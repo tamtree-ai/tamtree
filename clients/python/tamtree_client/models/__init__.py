@@ -4,6 +4,8 @@ from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_delta_out import AgentDeltaOut
+from .agent_drift_list_out import AgentDriftListOut
+from .agent_drift_out import AgentDriftOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -68,6 +70,10 @@ from .budget_envelope import BudgetEnvelope
 from .budget_in import BudgetIn
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .builtin_tool_entry import BuiltinToolEntry
+from .builtin_tool_entry_approval_type_0 import BuiltinToolEntryApprovalType0
+from .builtin_tool_entry_id import BuiltinToolEntryId
+from .builtin_tool_status import BuiltinToolStatus
 from .callback_in import CallbackIn
 from .callback_out import CallbackOut
 from .case_issue import CaseIssue
@@ -808,6 +814,8 @@ __all__ = (
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
     "AgentDeltaOut",
+    "AgentDriftListOut",
+    "AgentDriftOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -872,6 +880,10 @@ __all__ = (
     "BudgetIn",
     "BudgetOut",
     "BudgetPut",
+    "BuiltinToolEntry",
+    "BuiltinToolEntryApprovalType0",
+    "BuiltinToolEntryId",
+    "BuiltinToolStatus",
     "CallbackIn",
     "CallbackOut",
     "CaseIssue",

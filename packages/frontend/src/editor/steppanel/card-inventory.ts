@@ -27,7 +27,10 @@
  */
 
 import {
+  Bot,
   Braces,
+  Gauge,
+  Hourglass,
   Clock,
   Cloud,
   Eye,
@@ -48,6 +51,7 @@ import {
   SlidersHorizontal,
   Timer,
   CalendarClock,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -58,7 +62,14 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview' | 'next-runs';
+export type CardExtra =
+  | 'branches'
+  | 'merge-inputs'
+  | 'records-preview'
+  | 'next-runs'
+  // CE17: the crew lead's agent cards (several `StepCard`s) and its members.
+  | 'agent-facets'
+  | 'crew-members';
 
 export interface CardSpec {
   title: string;
@@ -86,6 +97,10 @@ export interface CardSpec {
    *  one that returns `null`, keeps today's behaviour: `description` (or
    *  nothing) plus `CardBadge`'s count. */
   summary?: (values: Record<string, unknown>) => string | null;
+  /** Draw the card's compact settings rows above its full-width fields, for a
+   *  card whose wide field reads as the follow-on to a setting ("Wait up to",
+   *  then what to tell the agent when that runs out). */
+  settingsFirst?: boolean;
 }
 
 /** A package row, as `PackagesControl` (`ParamPanel.tsx`) itself normalizes
@@ -413,6 +428,28 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   'tamtree.gmail_send': [
     { title: 'Config', icon: Mail, fields: ['to', 'subject'] },
     { title: 'Body', icon: FileText, fields: ['body'] },
+  ],
+  /* Crew lead: who leads, what the crew answers with, how far a run may go,
+     and what happens while it waits on a person. `on_max_iterations` and
+     `on_human_timeout` are named ahead of the engine params they render, so
+     each lands in its card the day the manifest grows it. */
+  'tamtree.agent': [
+    { title: 'Lead agent', icon: Bot, fields: ['agent_id'] },
+    // CE17: the member panel's cards, over the lead's `overrides` param.
+    { title: 'Agent settings', icon: Bot, extra: 'agent-facets' },
+    { title: 'Members', icon: Users, extra: 'crew-members' },
+    { title: 'Answer', icon: Braces, fields: ['output_schema'] },
+    {
+      title: 'Limits',
+      icon: Gauge,
+      fields: ['max_iterations', 'on_max_iterations', 'max_cost_usd'],
+    },
+    {
+      title: 'When waiting for a person',
+      icon: Hourglass,
+      fields: ['human_input_timeout_s', 'on_human_timeout', 'timeout_default'],
+      settingsFirst: true,
+    },
   ],
 };
 

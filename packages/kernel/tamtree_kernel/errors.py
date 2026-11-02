@@ -73,6 +73,21 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # §17.13: a suspended step's callback or poll did not finish before the
     # step's own `max_wait` — the author's deadline, so theirs to read
     "workflow.wait_timeout": ErrorCategory.WORKFLOW,
+    # CE13: a crew run reached the cost cap its author set for one run — their
+    # limit, working as intended, so never retried
+    "workflow.cost_limit": ErrorCategory.WORKFLOW,
+    # CE14: an agent's answer still missed the step's `output_schema` after its
+    # one corrective turn — the author's shape, so theirs to read
+    "workflow.output_schema_mismatch": ErrorCategory.WORKFLOW,
+    # CE10: a crew's input held no message at all — the author's wiring, and
+    # failed before any model call rather than answered with a guess
+    "workflow.crew_no_message": ErrorCategory.WORKFLOW,
+    # A crew used every turn its author allowed without answering, and its
+    # lead's "When the limit is reached" says fail — their limit, never retried
+    "workflow.turn_limit": ErrorCategory.WORKFLOW,
+    # Nobody answered a crew's question in time, and its lead's "If nobody
+    # replies" says fail (approval timeouts reject instead, §6.8)
+    "workflow.human_timeout": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

@@ -8,6 +8,13 @@
             "title": "Allow General Subagents",
             "type": "boolean"
           },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {
@@ -156,6 +163,73 @@
           "verdict"
         ],
         "title": "AgentDeltaOut",
+        "type": "object"
+      },
+      "AgentDriftListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDriftOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentDriftListOut",
+        "type": "object"
+      },
+      "AgentDriftOut": {
+        "description": "CE20: one agent the live version pinned that has moved on since.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "current_version": {
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "member_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Index"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "pinned_version": {
+            "title": "Pinned Version",
+            "type": "integer"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "node_id",
+          "member_index",
+          "agent_id",
+          "agent_name",
+          "pinned_version",
+          "current_version"
+        ],
+        "title": "AgentDriftOut",
         "type": "object"
       },
       "AgentInsights": {
@@ -337,6 +411,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -779,6 +860,20 @@
             ],
             "title": "Allow General Subagents"
           },
+          "builtin_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BuiltinToolEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Tools"
+          },
           "description": {
             "anyOf": [
               {
@@ -1031,6 +1126,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -2993,6 +3095,79 @@
           "monthly_limit_usd"
         ],
         "title": "BudgetPut",
+        "type": "object"
+      },
+      "BuiltinToolEntry": {
+        "additionalProperties": false,
+        "description": "One switched-on built-in, as stored. `allow_autonomous` is the same\nper-attachment opt-out of the approval gate a catalog tool carries.",
+        "properties": {
+          "allow_autonomous": {
+            "default": false,
+            "title": "Allow Autonomous",
+            "type": "boolean"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "enum": [
+                  "always",
+                  "after_untrusted_content",
+                  "never"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
+          },
+          "id": {
+            "enum": [
+              "web_fetch",
+              "http_request",
+              "web_search",
+              "current_datetime",
+              "code_run"
+            ],
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BuiltinToolEntry",
+        "type": "object"
+      },
+      "BuiltinToolStatus": {
+        "description": "CE6/CE7: whether a built-in can be switched on in this workspace. What\neach tool is (its label and description) is the editor's copy.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "available"
+        ],
+        "title": "BuiltinToolStatus",
         "type": "object"
       },
       "CallbackIn": {
@@ -22129,6 +22304,11 @@
             "default": false,
             "title": "Side Effecting",
             "type": "boolean"
+          },
+          "untrusted_source": {
+            "default": false,
+            "title": "Untrusted Source",
+            "type": "boolean"
           }
         },
         "required": [
@@ -23849,6 +24029,11 @@
       },
       "WorkspaceOut": {
         "properties": {
+          "agents_may_run_code": {
+            "default": false,
+            "title": "Agents May Run Code",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -23890,6 +24075,17 @@
       "WorkspacePatch": {
         "description": "Partial update: only the fields present in the request body change\n(`max_concurrent_runs: null` explicitly clears the cap back to the\ninstance default).",
         "properties": {
+          "agents_may_run_code": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents May Run Code"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {

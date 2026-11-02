@@ -10,8 +10,15 @@ import type {
   AgentCreate,
   AgentUpdate,
   AgentVersionDetail,
+  CodeRunApproval,
   ToolAttachOption,
 } from '../../lib/agents';
+import {
+  builtinEntries,
+  codeRunApprovalOf,
+  DEFAULT_BUILTIN_TOOLS,
+  DEFAULT_CODE_RUN_APPROVAL,
+} from '../../lib/builtin-tools';
 import type { MemoryMode } from '../../lib/memories';
 
 /** Radix Select has no empty-string value, so the UI needs an "unset" sentinel. */
@@ -44,6 +51,15 @@ export interface AgentFormState {
    * fresh one on every call.
    */
   tool_allow_autonomous: Record<string, boolean>;
+  /** CE7: the switched-on built-in tools (`web_fetch`, …), by id. A list so
+   *  `toggle` and the set-wise dirty check treat it like the other lists. */
+  builtin_tools: string[];
+  /** The built-ins' approval opt-out, sparse-truthy like
+   *  `tool_allow_autonomous` (only `http_request` can need one). */
+  builtin_allow_autonomous: Record<string, boolean>;
+  /** CE15: when `code_run` asks first. Kept while it is switched off, so
+   *  switching it back on restores the choice; only sent with it on. */
+  code_run_approval: CodeRunApproval;
 }
 
 /**
@@ -74,6 +90,10 @@ export function emptyAgentForm(): AgentFormState {
     memory_mode: 'long_term',
     model_tier: NONE,
     tool_allow_autonomous: {},
+    // D5: the server starts a new agent with the read-only pair switched on.
+    builtin_tools: [...DEFAULT_BUILTIN_TOOLS],
+    builtin_allow_autonomous: {},
+    code_run_approval: DEFAULT_CODE_RUN_APPROVAL,
   };
 }
 
@@ -82,7 +102,8 @@ export type AgentFormListKey =
   | 'policy_ids'
   | 'skill_version_ids'
   | 'tool_ids'
-  | 'knowledge_base_ids';
+  | 'knowledge_base_ids'
+  | 'builtin_tools';
 
 export function toForm(agent: Agent): AgentFormState {
   return {
@@ -99,6 +120,9 @@ export function toForm(agent: Agent): AgentFormState {
     memory_mode: agent.memory_mode,
     model_tier: agent.model_tier ?? NONE,
     tool_allow_autonomous: toolAllowAutonomousMap(agent.tools),
+    builtin_tools: (agent.builtin_tools ?? []).map((entry) => entry.id),
+    builtin_allow_autonomous: toolAllowAutonomousMap(agent.builtin_tools ?? []),
+    code_run_approval: codeRunApprovalOf(agent.builtin_tools ?? []),
   };
 }
 
@@ -130,6 +154,12 @@ export function toUpdate(form: AgentFormState): AgentUpdate {
     // because `toForm` seeded it from the agent in the first place.
     tool_options: toolOptionsFromForm(form),
     knowledge_base_ids: form.knowledge_base_ids,
+    // Always sent: a full replace, like `tool_ids`.
+    builtin_tools: builtinEntries(
+      form.builtin_tools,
+      form.builtin_allow_autonomous,
+      form.code_run_approval,
+    ),
     allow_general_subagents: form.allow_general_subagents,
     memory_mode: form.memory_mode,
     // null turns routing off on the server; NONE is the UI's empty sentinel.
@@ -169,6 +199,11 @@ export function formToCreate(form: AgentFormState, name: string): AgentCreate {
     // A duplicate keeps the grants, same reasoning as `toUpdate` above.
     tool_options: toolOptionsFromForm(form),
     knowledge_base_ids: form.knowledge_base_ids,
+    builtin_tools: builtinEntries(
+      form.builtin_tools,
+      form.builtin_allow_autonomous,
+      form.code_run_approval,
+    ),
   };
 }
 
@@ -198,6 +233,8 @@ export function versionToUpdate(version: AgentVersionDetail): AgentUpdate {
     tool_ids: version.tool_ids,
     tool_options: toolOptionsFromTools(version.tools),
     knowledge_base_ids: version.knowledge_base_ids,
+    // This version's own built-ins: omitting them would copy the active ones.
+    builtin_tools: version.builtin_tools ?? [],
   };
 }
 
@@ -231,6 +268,11 @@ export function toggleFormId(
       Object.entries(form.tool_allow_autonomous).filter(([id]) => id !== value),
     );
   }
+  if (key === 'builtin_tools' && removing && value in form.builtin_allow_autonomous) {
+    next.builtin_allow_autonomous = Object.fromEntries(
+      Object.entries(form.builtin_allow_autonomous).filter(([id]) => id !== value),
+    );
+  }
   return next;
 }
 
@@ -253,11 +295,8 @@ export function isAgentFormDirty(form: AgentFormState, agent: Agent): boolean {
   const baseline = toForm(agent);
   const keys = Object.keys(baseline) as (keyof AgentFormState)[];
   return keys.some((key) => {
-    if (key === 'tool_allow_autonomous') {
-      return (
-        trueKeys(form.tool_allow_autonomous).join(' ') !==
-        trueKeys(baseline.tool_allow_autonomous).join(' ')
-      );
+    if (key === 'tool_allow_autonomous' || key === 'builtin_allow_autonomous') {
+      return trueKeys(form[key]).join(' ') !== trueKeys(baseline[key]).join(' ');
     }
     const a = form[key];
     const b = baseline[key];

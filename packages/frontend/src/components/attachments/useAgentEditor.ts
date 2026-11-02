@@ -135,6 +135,8 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
   const invalidateAgent = () => {
     void queryClient.invalidateQueries({ queryKey: ['agent', agentId] });
     void queryClient.invalidateQueries({ queryKey: ['agents'] });
+    // CE20: a save is a new agent version, which published flows now lag.
+    void queryClient.invalidateQueries({ queryKey: ['agent-drift'] });
   };
 
   const save = useMutation({

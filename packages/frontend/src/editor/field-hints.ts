@@ -25,6 +25,13 @@ export function isSettingsListField(
   // Approval gate: timeout policy reads as one compact card (Wait for + If
   // nobody answers), not a full-width dropdown under an uppercase micro-label.
   if (nodeType === 'tamtree.approval' && field.name === 'on_timeout') return true;
+  // Crew lead: each policy sits beside the limit it answers.
+  if (
+    nodeType === 'tamtree.agent' &&
+    (field.name === 'on_max_iterations' || field.name === 'on_human_timeout')
+  ) {
+    return true;
+  }
   if (
     field.name === 'model_tier' &&
     !siblings.some((sibling) => sibling.name === 'model_profile')

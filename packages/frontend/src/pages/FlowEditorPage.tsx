@@ -131,7 +131,9 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getAgentDrift,
   getFlowVersion,
+  type AgentDrift,
   getNodeOutput,
   getRun,
   getRunDefinition,
@@ -262,6 +264,7 @@ function CodeManagedChip() {
 /** Stable identity for "arrived directly", so the trail is not a new array on
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+const EMPTY_DRIFT: readonly AgentDrift[] = [];
 
 
 export function FlowEditorPage() {
@@ -680,6 +683,15 @@ export function FlowEditorPage() {
     enabled: !viewing && liveVersionNumber > 0,
     staleTime: Infinity,
   });
+  /* CE20: the agents the live version pinned that have a newer version — each
+     is a change the next Publish makes, though the draft never moved. Keyed on
+     the live version, so a publish refetches it. */
+  const agentDrift = useQuery({
+    queryKey: ['agent-drift', id, liveVersionNumber],
+    queryFn: () => getAgentDrift(id),
+    enabled: !viewing && liveVersionNumber > 0,
+  });
+  const driftItems = agentDrift.data?.items ?? EMPTY_DRIFT;
   /* B4: on a run's data, what that run executed — so the strip can say how far
      the draft has moved from it. The same key the view mode reads, so flipping
      between the two faces of a run is one fetch. */
@@ -719,9 +731,14 @@ export function FlowEditorPage() {
      leaving the editor to take it would lose the draft. */
   const [publishOpen, setPublishOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
+  /* "Try your crew" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
+  /* …and it is a toggle: pressed while the Test panel is on screen, where a
+     second press collapses the dock (the dock owns that state, so it reports
+     up and takes the request back down as a counter, the same way). */
+  const [chatHideSignal, setChatHideSignal] = useState(0);
+  const [testChatShown, setTestChatShown] = useState(false);
   /* The trigger payload is no longer state here. It is the **trigger's own
      fixture** (`pinned_data[triggerId]`), read off the draft at run time — so
      it survives a reload, versions with the flow, and cannot disagree with what
@@ -1509,7 +1526,7 @@ export function FlowEditorPage() {
 
   const running = progress?.status === 'running';
   /* The header run control, decided by flow type: pipelines get "Run"
-     (fires the draft), crews get "Test chat" (opens the chat panel — a crew
+     (fires the draft), crews get "Try your crew" (opens the chat panel — a crew
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
@@ -1627,7 +1644,8 @@ export function FlowEditorPage() {
     draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
   const changeCount =
     liveVersion.data?.definition && draftForCount
-      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
+      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount)) +
+        driftItems.length
       : null;
 
   /* B4: on a run's data, how far the draft has moved from what the run
@@ -1839,13 +1857,15 @@ export function FlowEditorPage() {
             variant={affordance.kind === 'test_run' && runPanel ? 'run' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
-                ? setChatFocusSignal((signal) => signal + 1)
+                ? testChatShown
+                  ? setChatHideSignal((signal) => signal + 1)
+                  : setChatFocusSignal((signal) => signal + 1)
                 : runPanel?.entry === 'run'
                   ? setRunPanel(null)
                   : openRunPanel('run')
             }
             disabled={!affordance.enabled || lockedOut}
-            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : undefined}
+            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : testChatShown}
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
@@ -2120,6 +2140,7 @@ export function FlowEditorPage() {
                into a child flow was a new tab. A remount is also the right reset
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
+            agentDrift={driftItems}
             key={
               viewing
                 ? `view:${editorRun.runId}`
@@ -2157,8 +2178,10 @@ export function FlowEditorPage() {
             onDeclareVariable={draftOnly(onDeclareVariable)}
             manifests={manifests}
             chatFocusSignal={chatFocusSignal}
+            chatHideSignal={chatHideSignal}
+            onTestChatShownChange={setTestChatShown}
             /* CF3.2: the member panel's "Test this member" asks for the same
-               bump the header's "Test chat" makes, so both routes into the Test
+               bump the header's "Try your crew" makes, so both routes into the Test
                tab are one counter and one behaviour. */
             onTestChat={draftOnly(() => setChatFocusSignal((signal) => signal + 1))}
             onDefinitionChange={draftOnly(onDefinitionChange)}

@@ -32,6 +32,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -82,6 +83,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.agent_pins import agent_pins, strip_agent_pins
 from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
@@ -2123,6 +2125,81 @@ async def get_flow_version(
     )
 
 
+class AgentDriftOut(BaseModel):
+    """CE20: one agent the live version pinned that has moved on since."""
+
+    #: Where it is named: a node id, or `node#members[i]` for a member.
+    place: str
+    node_id: str
+    member_index: int | None
+    agent_id: str
+    agent_name: str
+    #: The agent version the live flow version runs.
+    pinned_version: int
+    #: The agent's version now — what the next Publish pins.
+    current_version: int
+
+
+class AgentDriftListOut(BaseModel):
+    items: list[AgentDriftOut]
+
+
+@studio_flows_router.get("/flows/{flow_id}/agent-drift")
+async def get_agent_drift(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentDriftListOut:
+    """CE20: the agents the live version pinned that have a newer active
+    version. Publishing picks them up; until then the live flow runs the pinned
+    ones. Empty for a flow with no live version, or one published before pins."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        live = await _fetch_published_definition(conn, ctx.workspace_id, flow_id)
+        if live is None:
+            return AgentDriftListOut(items=[])
+        pins = agent_pins(live.model_dump(mode="json", by_alias=True))
+        if not pins:
+            return AgentDriftListOut(items=[])
+        rows = await conn.execute(
+            text(
+                "SELECT a.id, a.name, av.version AS current_version,"
+                " pv.id AS pinned_id, pv.version AS pinned_version"
+                " FROM agents a"
+                " JOIN agent_versions av ON av.id = a.active_version_id"
+                " JOIN agent_versions pv ON pv.agent_id = a.id"
+                " WHERE a.workspace_id = :ws AND pv.id = ANY(CAST(:pins AS uuid[]))"
+            ),
+            {
+                "ws": ctx.workspace_id,
+                "pins": sorted({version for _, version in pins.values() if _is_uuid(version)}),
+            },
+        )
+        found = {(str(row.id), str(row.pinned_id)): row for row in rows}
+    items: list[AgentDriftOut] = []
+    for place, (agent_id, version_id) in sorted(pins.items()):
+        row = found.get((agent_id, version_id))
+        if row is None or row.current_version == row.pinned_version:
+            continue
+        node_id, _, member = place.partition("#members[")
+        items.append(
+            AgentDriftOut(
+                place=place,
+                node_id=node_id,
+                member_index=int(member.rstrip("]")) if member else None,
+                agent_id=agent_id,
+                agent_name=row.name,
+                pinned_version=row.pinned_version,
+                current_version=row.current_version,
+            )
+        )
+    return AgentDriftListOut(items=items)
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 class VersionDeleteIn(BaseModel):
     """Version clarity D3a: which versions to delete, with their runs."""
 
@@ -2238,11 +2315,15 @@ async def rollback_flow_version(
             )
         # C2a: a rollback rewrites the draft, so it is the lock holder's to make.
         await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
+        # CE19: the draft never holds agent pins; the republished version
+        # keeps the target's, so it runs the agent versions it ran before.
+        target_definition = FlowDefinition.model_validate(target.definition)
+        draft = strip_agent_pins(target_definition).model_dump(mode="json", by_alias=True)
         await record_draft_revision(
             conn,
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
-            definition=target.definition,
+            definition=draft,
             source="rollback",
             author_id=_session_user_id(ctx),
         )
@@ -2251,7 +2332,7 @@ async def rollback_flow_version(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
                 " updated_at = now() WHERE id = :id"
             ),
-            {"definition": json.dumps(target.definition), "id": flow_id},
+            {"definition": json.dumps(draft), "id": flow_id},
         )
         staged = await stage_publish(
             conn,
@@ -2262,6 +2343,7 @@ async def rollback_flow_version(
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
+            keep_agent_pins_from=target_definition,
         )
         # SEC-H1 minimum event set: rollback is auditable.
         await record_audit(
@@ -2310,7 +2392,8 @@ async def restore_flow_version(
         raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
     return await _restore_draft(
         flow_id,
-        FlowDefinition.model_validate(row.definition),
+        # CE19: a draft follows its agents' latest versions, so no pins.
+        strip_agent_pins(FlowDefinition.model_validate(row.definition)),
         body,
         ctx,
         deps,

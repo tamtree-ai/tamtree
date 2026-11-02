@@ -13,6 +13,7 @@ principle and for the same reason.
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from tamtree_exec.code_execution import (
@@ -25,9 +26,11 @@ from tamtree_exec.code_execution import (
     run_code,
     unsupported_language,
 )
+from tamtree_exec.code_run_policy import ALLOWED_IMPORTS
 from tamtree_exec.sandbox import (
     DEFAULT_FSIZE_BYTES,
     SandboxResult,
+    netns_isolation_available,
     safe_workdir_path,
 )
 from tamtree_kernel.workspace_runtime import (
@@ -319,6 +322,39 @@ def _collect_declared_outputs(workdir: str, result: SandboxResult, fsize: int) -
     return files
 
 
+#: CE15 `code_run`: what the code may write to `./out/` and get back.
+CODE_RUN_OUT_DIR = "out"
+CODE_RUN_MAX_OUT_FILES = 10
+CODE_RUN_MAX_OUT_BYTES = 10 * 1024 * 1024
+_OUT_MARKER = f"{CODE_RUN_OUT_DIR}/.keep"
+
+
+def _collect_code_run_out(workdir: str, _result: SandboxResult) -> dict[str, bytes]:
+    """Runs inside `run_sandboxed` before teardown: read back the regular files
+    `code_run` wrote under `./out/`, keyed by their path below it. Over the
+    file or byte cap is an error the model reads, never a silent cut."""
+    root = safe_workdir_path(workdir, CODE_RUN_OUT_DIR)
+    files: dict[str, bytes] = {}
+    total = 0
+    for folder, _dirs, names in os.walk(root, followlinks=False):
+        for name in sorted(names):
+            target = os.path.join(folder, name)
+            relative = os.path.relpath(target, root)
+            if relative == ".keep" or os.path.islink(target) or not os.path.isfile(target):
+                continue
+            safe_workdir_path(workdir, os.path.join(CODE_RUN_OUT_DIR, relative))
+            if len(files) == CODE_RUN_MAX_OUT_FILES:
+                raise _OutputManifestError(
+                    f"code_run may write at most {CODE_RUN_MAX_OUT_FILES} files to ./out/"
+                )
+            total += os.path.getsize(target)
+            if total > CODE_RUN_MAX_OUT_BYTES:
+                raise _OutputManifestError("the files written to ./out/ are over 10 MB in total")
+            with open(target, "rb") as handle:
+                files[relative] = handle.read()
+    return files
+
+
 async def _attach_outputs(
     out_items: list[Any],
     manifest: list[Any],
@@ -465,6 +501,10 @@ class SubprocessToolRuntime:
         if not isinstance(code, str) or not code.strip():
             return fail(EMPTY_CODE_MESSAGE)
 
+        code_run = input.get("code_run")
+        if code_run is not None:
+            return await self._run_code_run(code, input, code_run, limits, fail)
+
         # CN6: a declared package set must be `ready` *and* built before the
         # sandbox starts. Failing here keeps run time free of registry access.
         try:
@@ -535,6 +575,58 @@ class SubprocessToolRuntime:
             output={"items": out_items, "logs": execution.logs},
             error=None,
             duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    async def _run_code_run(
+        self,
+        code: str,
+        input: dict[str, Any],
+        code_run: dict[str, Any],
+        limits: ToolLimits,
+        fail: Callable[..., ToolResult],
+    ) -> ToolResult:
+        """CE15 `code_run`: agent-written Python under the D6 import allowlist,
+        with no packages and no network whatever `limits` says. The scratch
+        files it names are staged as text; what it writes to `./out/` comes
+        back as text in `files_written`."""
+        if input.get("package_set_hash") or input.get("materialize_binaries"):
+            return fail("code_run can't use packages or binaries")
+        if input.get("require_netns") and not netns_isolation_available():
+            # Stricter than a Code step, which only warns: without the network
+            # namespace the in-process guard is all that stops a connection.
+            return fail("code_run needs network isolation, which this worker doesn't have")
+        staged = {
+            str(name): str(text).encode("utf-8")
+            for name, text in (code_run.get("files") or {}).items()
+        }
+        try:
+            execution = await run_code(
+                code=code,
+                language="python",
+                items=[],
+                inputs={"data": input.get("data")},
+                limits=ExecLimits(timeout_s=limits.timeout_s, memory_mb=limits.memory_mb),
+                binary_files={**staged, _OUT_MARKER: b""},
+                collect=_collect_code_run_out,
+                import_allowlist=ALLOWED_IMPORTS,
+                return_result=True,
+            )
+        except _OutputManifestError as error:
+            return fail(str(error))
+        if not execution.ok:
+            return fail(execution.error or "the code failed", execution.logs, execution.error_line)
+        return ToolResult(
+            ok=True,
+            output={
+                "logs": execution.logs,
+                "result": execution.raw.get("result"),
+                "files_written": {
+                    name: data.decode("utf-8", errors="replace")
+                    for name, data in execution.output_files.items()
+                },
+            },
+            error=None,
+            duration_ms=execution.duration_ms,
         )
 
 

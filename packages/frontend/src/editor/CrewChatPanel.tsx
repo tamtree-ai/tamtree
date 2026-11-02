@@ -6,7 +6,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Button } from '../components/ui';
+import { RotateCcw } from 'lucide-react';
+
+import { Button, Switch } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import {
@@ -32,7 +34,7 @@ import {
 
 export interface CrewChatPanelProps {
   flowId: string;
-  /** Bumped by the header's "Test chat" control to focus the input (Task 1.1). */
+  /** Bumped by the header's "Try your crew" control to focus the input (Task 1.1). */
   focusSignal?: number;
   /** CF3.2 — a crew member the author just pressed **Test this member** on.
    *  It names that member in the placeholder and **does nothing else**: a crew
@@ -165,44 +167,53 @@ export function CrewChatPanel({
     /* `h-full` for the same reason the Composer carries it: a block child of
        the dock's stretched cell stops at its own content, and the column's grey
        showed below the foot. */
-    <aside className="flex h-full min-h-0 flex-col border-l border-line bg-surface">
-      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-sm font-semibold text-ink">Test your crew</h2>
+    <aside
+      aria-label="Try your crew"
+      className="flex h-full min-h-0 flex-col border-l border-line bg-surface"
+    >
+      {/* No heading: the Try it tab above already names this panel. */}
+      <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
         {/* R2-F-004: this used to say "Draft" unconditionally, even once the
             crew had a published version — the badge now reflects reality. */}
-        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-3">
+        <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink-3">
           {publishedVersion ? `Published v${publishedVersion}` : 'Draft'}
         </span>
         <label
-          className="ml-auto flex items-center gap-1.5 text-sm text-ink-3"
+          className="ml-auto flex cursor-pointer items-center gap-2 text-sm text-ink-3"
           title="Run as an untrusted customer channel — side-effecting tools ask for your approval (§6.8)"
         >
-          <input
-            type="checkbox"
+          <Switch
             checked={asCustomer}
-            onChange={toggleAsCustomer}
-            aria-label="Test as customer"
+            onCheckedChange={toggleAsCustomer}
+            aria-label="Chat as a customer"
           />
-          As customer
+          Chat as a customer
         </label>
-        <Button variant="ghost" size="sm" title="Restart conversation" onClick={restart}>
-          ↺
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Restart conversation"
+          aria-label="Restart conversation"
+          onClick={restart}
+        >
+          <RotateCcw className="size-4" aria-hidden />
         </Button>
       </div>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
         {progress?.messages.length ? (
           <ChatMessageList items={progress.messages} />
         ) : (
-          <div className="space-y-3">
+          <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+            <h2 className="text-sm font-semibold text-ink">Talk to your draft crew</h2>
             <p className="text-sm text-ink-3">
-              Send a message to exercise the draft crew. Traces and replies stream here live.
+              Replies and each member&apos;s steps stream in here as they happen.
             </p>
             <Button
               size="sm"
               disabled={pending || !canStart}
               onClick={() => void postMessage({ content: 'Hello' })}
             >
-              Send a test message
+              Say hello
             </Button>
           </div>
         )}

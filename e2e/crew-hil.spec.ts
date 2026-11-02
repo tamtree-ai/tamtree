@@ -4,7 +4,7 @@
  * Closes the standing P4.11 deviation. The seeded "Refund Assistant (crew, HiL
  * demo)" runs on a scripted `fake` profile (`ScriptedToolModel`) that emits one
  * side-effecting tool call (`dev.action`) then a final answer. Running it on the
- * editor chat's "As customer" (untrusted-channel) preview makes the tool call
+ * editor chat's "Chat as a customer" (untrusted-channel) preview makes the tool call
  * land on the §6.8 approval gate, so a run organically parks on `awaiting_human:
  * approval` in a real browser — the piece the fixed-string `mock_response` fake
  * model never could.
@@ -19,6 +19,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -33,31 +34,29 @@ async function login(page: Page) {
 }
 
 /** Open the HiL demo crew editor, publishing once (chats route to the published
- * version, §6.9), and return its "Test your crew" panel. */
+ * version, §6.9), and return its "Try it" panel. */
 async function openParkedCrew(page: Page) {
-  await page.goto('/flows');
-  const row = page.locator('tr', { hasText: CREW });
-  await expect(row).toBeVisible();
-  await row.click();
-  await page.waitForURL('**/flows/*/edit');
+  await openFlowByName(page, CREW);
 
-  const publishButton = page.getByRole('button', { name: 'Publish' });
+  const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
     await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
-  const panel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  // The chat lives on the dock's Try it tab; the header's "Try your crew" opens it.
+  await page.getByRole('button', { name: 'Try your crew' }).click();
+  const panel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(panel).toBeVisible();
   return panel;
 }
 
-/** Send the first message on the untrusted "As customer" channel and wait for
+/** Send the first message on the untrusted "Chat as a customer" channel and wait for
  * the run to park on the approval card. */
 async function park(panel: ReturnType<Page['getByRole']>) {
-  await panel.getByLabel('Test as customer').check();
-  await panel.getByRole('button', { name: 'Send a test message' }).click();
+  await panel.getByRole('switch', { name: 'Chat as a customer' }).click();
+  await panel.getByRole('button', { name: 'Say hello' }).click();
   await expect(panel.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({
     timeout: 30_000,
   });

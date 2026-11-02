@@ -15,7 +15,7 @@ Find and change your workspace's settings: its name, members, API keys, model pr
 | Members | Who is in the workspace, their roles, and invites. See [Members and access](members-and-access.md). |
 | API keys | Keys that let your own programs call Tamtree. |
 | Model pricing | What each model costs, and which ones have no price. See [Model prices](../models/model-prices.md). |
-| Code security | Which websites Code steps may reach. |
+| Code security | Which websites Code steps may reach, and whether agents may run code. |
 | Community catalog | Whether this workspace sees templates from vendors and the community. |
 | Audit log | Every important change: what, who and when. |
 | Budgets | The monthly spending cap. See [Budgets](../runs/budgets.md). |
@@ -52,6 +52,8 @@ Give each key only the permissions it needs. Each key shows *Active* or *Revoked
 ## Code security
 
 Under *Code internet access*, choose which websites Code steps may reach. By default they can reach any website. Turn off *Allow full internet access* and list the *Allowed websites*, such as `api.example.com` or `hooks.slack.com`, to limit them to those.
+
+Under *Agents running code*, *Agents may run code* lets agents use the *Run code* built-in tool. It is off until you turn it on, and the change is saved at once and recorded in the audit log. Turning it off stops agents that already have *Run code* at their next program. See [Run code](../agents-and-ai/tools-and-mcp.md#run-code).
 
 ## Community catalog
 

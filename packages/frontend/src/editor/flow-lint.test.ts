@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  crewLeadLimitLint,
+  crewLeadLimitProblems,
   CODE_INPUT_LINT_COPY,
   codeInputLint,
   agentReferenceLint,
@@ -1255,5 +1257,37 @@ describe('requiredParamLint (a required param left blank)', () => {
       },
     ]);
     expect(issues.map((issue) => issue.message)).toEqual([REQUIRED_PARAM_LINT_COPY.empty('URL')]);
+  });
+});
+
+describe('crew lead limits', () => {
+  const lead = (params: Record<string, unknown>) => ({
+    id: 'lead',
+    type: 'tamtree.agent',
+    kind: 'ai_root' as const,
+    params,
+  });
+
+  it('accepts the defaults and empty boxes', () => {
+    expect(crewLeadLimitProblems({})).toEqual({});
+    expect(crewLeadLimitProblems({ max_iterations: 40, max_cost_usd: '', human_input_timeout_s: 60 })).toEqual({});
+  });
+
+  it('refuses what the engine refuses at load', () => {
+    expect(Object.keys(crewLeadLimitProblems({ max_iterations: -1 }))).toEqual(['max_iterations']);
+    expect(Object.keys(crewLeadLimitProblems({ max_iterations: 2.5 }))).toEqual(['max_iterations']);
+    expect(Object.keys(crewLeadLimitProblems({ max_cost_usd: 0 }))).toEqual(['max_cost_usd']);
+    expect(Object.keys(crewLeadLimitProblems({ human_input_timeout_s: 0 }))).toEqual([
+      'human_input_timeout_s',
+    ]);
+  });
+
+  it('raises a blocking issue per bad limit on the lead only', () => {
+    const issues = crewLeadLimitLint([
+      lead({ max_iterations: 0, max_cost_usd: -2 }),
+      { id: 'step', type: 'tamtree.set', kind: 'action', params: { max_iterations: 0 } },
+    ]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['lead', 'lead']);
+    expect(issues.every((issue) => issue.severity === undefined)).toBe(true);
   });
 });

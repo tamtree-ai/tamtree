@@ -734,4 +734,13 @@ from typing import Final
 # `DryRunSendError`, unless the call is marked `extensions=AUTH_REQUEST` (a
 # credential exchange that changes nothing outside Tamtree). A node that
 # honours `ctx.dry_run()` never meets it. `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.11.0"
+#
+# 2.12.0 (crew-essentials CE4/CE5): additive — `ToolSpec.untrusted_source`
+# (default `False`) marks a tool whose output is outside content; after a
+# segment reads it, later side-effecting calls need approval even on a trusted
+# channel. The first-party built-in tools (`web_fetch`, `web_search`,
+# `http_request`) set it; no existing tool changes. Also (CE6) a new group,
+# `tamtree.search_providers`: the `SearchProvider` Protocol (`search.py`, with
+# `SearchResult`/`SearchProviderError`), `SearchProviderContract`, and
+# `registry.search_providers()`. `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.12.0"

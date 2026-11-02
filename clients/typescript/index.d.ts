@@ -1485,6 +1485,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /** Description */
             description?: string | null;
             /**
@@ -1535,6 +1537,31 @@ export interface components {
             persona_conflict: boolean;
             /** Verdict */
             verdict: string;
+        };
+        /** AgentDriftListOut */
+        AgentDriftListOut: {
+            /** Items */
+            items: components["schemas"]["AgentDriftOut"][];
+        };
+        /**
+         * AgentDriftOut
+         * @description CE20: one agent the live version pinned that has moved on since.
+         */
+        AgentDriftOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Current Version */
+            current_version: number;
+            /** Member Index */
+            member_index: number | null;
+            /** Node Id */
+            node_id: string;
+            /** Pinned Version */
+            pinned_version: number;
+            /** Place */
+            place: string;
         };
         /** AgentInsights */
         AgentInsights: {
@@ -1593,6 +1620,8 @@ export interface components {
         AgentOut: {
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1732,6 +1761,8 @@ export interface components {
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][] | null;
             /** Description */
             description?: string | null;
             /** Instructions */
@@ -1800,6 +1831,8 @@ export interface components {
             agent_id: string;
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -2454,6 +2487,38 @@ export interface components {
             unpriced_block_count?: number | null;
             /** Warn Threshold Pct */
             warn_threshold_pct?: number | null;
+        };
+        /**
+         * BuiltinToolEntry
+         * @description One switched-on built-in, as stored. `allow_autonomous` is the same
+         *     per-attachment opt-out of the approval gate a catalog tool carries.
+         */
+        BuiltinToolEntry: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
+            /** Approval */
+            approval?: ("always" | "after_untrusted_content" | "never") | null;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "web_fetch" | "http_request" | "web_search" | "current_datetime" | "code_run";
+        };
+        /**
+         * BuiltinToolStatus
+         * @description CE6/CE7: whether a built-in can be switched on in this workspace. What
+         *     each tool is (its label and description) is the editor's copy.
+         */
+        BuiltinToolStatus: {
+            /** Available */
+            available: boolean;
+            /** Hint */
+            hint?: string | null;
+            /** Id */
+            id: string;
         };
         /** CallbackIn */
         CallbackIn: {
@@ -10061,6 +10126,11 @@ export interface components {
              * @default false
              */
             side_effecting: boolean;
+            /**
+             * Untrusted Source
+             * @default false
+             */
+            untrusted_source: boolean;
         };
         /** ToolTestRequest */
         ToolTestRequest: {
@@ -10751,6 +10821,11 @@ export interface components {
         /** WorkspaceOut */
         WorkspaceOut: {
             /**
+             * Agents May Run Code
+             * @default false
+             */
+            agents_may_run_code: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -10771,6 +10846,8 @@ export interface components {
          *     instance default).
          */
         WorkspacePatch: {
+            /** Agents May Run Code */
+            agents_may_run_code?: boolean | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** Name */

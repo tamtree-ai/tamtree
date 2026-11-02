@@ -1992,7 +1992,7 @@ function RailChevron({
  *  in the flow between them, then where you are: `Workflows / <flow> / <step>`,
  *  with the latest attempt's pass or fail beside the step. Moving forward along
  *  the rail still carries the newest attempt as the next step's input (4.3). */
-function RailBar({
+export function RailBar({
   flowId,
   flowName,
   current,

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from tamtree_ai import nodes as ai_nodes
 from tamtree_ai.nodes import AgentStepNode
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.events import ActEvent, ObserveEvent
 from tamtree_kernel.testing import FakeRunContext
 from tamtree_plugin_sdk import Item
@@ -386,6 +387,20 @@ async def test_dry_run_previews_even_when_a_gated_tool_would_refuse(
     assert ctx.usage == []
 
 
+async def test_a_published_step_reads_the_agent_version_it_pinned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CE19: Publish stamps `agent_version_id`; the step asks for that version."""
+    Script([[_content("never reached")]]).install(monkeypatch)
+    pinned = _ctx(params={"dry_run": True, "agent_version_id": "v3"})
+    await AgentStepNode().execute(pinned)
+    assert pinned.agent_calls == [("a1", "v3")]
+
+    draft = _ctx(params={"dry_run": True})
+    await AgentStepNode().execute(draft)
+    assert draft.agent_calls == [("a1", None)]
+
+
 async def test_a_failing_tool_is_fed_back_as_an_error_the_model_can_react_to(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -483,3 +498,90 @@ async def test_an_agent_with_no_tools_advertises_none() -> None:
     outputs = await AgentStepNode().execute(ctx)
 
     assert outputs["main"][0].json_["text"] == "FakeModel reply"
+
+
+# -- CE14: structured output -----------------------------------------------------
+
+ORDER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
+
+
+def _answer_turn(args: str, *, call_id: str = "a1") -> list[Any]:
+    return [_call_fragment(call_id=call_id, name="final_answer", args=args)]
+
+
+async def test_structured_answer_is_the_output_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script([_answer_turn('{"order": 4021, "status": "shipped"}')]).install(monkeypatch)
+    ctx = _ctx(params={"output_schema": ORDER_SCHEMA})
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert [item.json_ for item in outputs["main"]] == [{"order": 4021, "status": "shipped"}]
+    offered = [tool["function"]["name"] for tool in script.offered[0]]
+    assert offered == ["final_answer"]
+    assert script.offered[0][0]["function"]["parameters"] == ORDER_SCHEMA
+
+
+async def test_structured_answer_stays_on_offer_after_the_tool_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-read", args='{"input": {}}')],
+            _answer_turn('{"order": 1, "status": "ok"}'),
+        ]
+    ).install(monkeypatch)
+    ctx = _ctx(
+        tools=[READ_TOOL],
+        tool_runtime=RecordingToolRuntime(),
+        params={"output_schema": ORDER_SCHEMA, "max_tool_calls": 1},
+    )
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert outputs["main"][0].json_ == {"order": 1, "status": "ok"}
+    assert [tool["function"]["name"] for tool in script.offered[1]] == ["final_answer"]
+
+
+async def test_structured_mismatch_is_corrected_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(
+        [
+            _answer_turn('{"order": "4021"}', call_id="a1"),
+            _answer_turn('{"order": 4021, "status": "shipped"}', call_id="a2"),
+        ]
+    ).install(monkeypatch)
+    ctx = _ctx(params={"output_schema": ORDER_SCHEMA})
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert outputs["main"][0].json_ == {"order": 4021, "status": "shipped"}
+    told = script.messages[1][-1]
+    assert told["role"] == "tool" and told["tool_call_id"] == "a1"
+    assert "order: '4021' is not of type 'integer'" in told["content"]
+
+
+async def test_structured_second_mismatch_fails_the_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    Script(
+        [
+            [_content("It shipped.")],
+            _answer_turn('{"status": "shipped"}'),
+        ]
+    ).install(monkeypatch)
+    ctx = _ctx(params={"output_schema": ORDER_SCHEMA})
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await AgentStepNode().execute(ctx)
+    assert raised.value.error.code == "workflow.output_schema_mismatch"
+    assert "'order' is a required property" in raised.value.error.message
+
+
+async def test_no_schema_keeps_the_text_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script([[_content("There are 2 rows.")]]).install(monkeypatch)
+
+    outputs = await AgentStepNode().execute(_ctx())
+
+    assert outputs["main"][0].json_["text"] == "There are 2 rows."
+    assert script.offered[0] == []

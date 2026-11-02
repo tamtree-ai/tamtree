@@ -31,6 +31,10 @@ ai = "tamtree_ai.nodes:AI_NODES"
 [project.entry-points."tamtree.rerankers"]
 ai = "tamtree_ai.rerankers:RERANKERS"
 
+# CE6 (D1): Tavily, the first-party provider behind the built-in `web_search`.
+[project.entry-points."tamtree.search_providers"]
+ai = "tamtree_ai.search_providers:SEARCH_PROVIDERS"
+
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }
 tamtree-nodes = { workspace = true }

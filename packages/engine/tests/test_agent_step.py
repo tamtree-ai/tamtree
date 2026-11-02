@@ -134,9 +134,13 @@ class SpyAgentSource:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.versions: list[str | None] = []
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
         self.calls.append((workspace_id, agent_id))
+        self.versions.append(version_id)
         if agent_id != "agent-1":
             return None
         return {

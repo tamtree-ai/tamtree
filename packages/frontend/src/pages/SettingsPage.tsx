@@ -113,9 +113,14 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   },
   code: {
     title: 'Code security',
-    lede: 'Which websites code steps may reach — unbounded by default.',
+    lede: 'Which websites code steps may reach, and whether agents may run code.',
     docs: 'user-guide/workspace/settings',
-    render: () => <CodeSecurityPanel />,
+    render: () => (
+      <>
+        <CodeSecurityPanel />
+        <AgentCodePanel />
+      </>
+    ),
   },
   catalog: {
     title: 'Community catalog',
@@ -1137,6 +1142,49 @@ function CodeSecurityPanel() {
             </Button>
           </div>
       </div>
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * CE15: the workspace switch for the `code_run` built-in. Off by default; with
+ * it off, no agent can switch `code_run` on, and agents that already have it
+ * stop running code at their next call. Saved as soon as it is changed, and
+ * audited as `workspace.update`.
+ */
+function AgentCodePanel() {
+  const queryClient = useQueryClient();
+  const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
+  const save = useMutation({
+    mutationFn: (allowed: boolean) => updateWorkspace({ agents_may_run_code: allowed }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['workspace'], updated);
+      void queryClient.invalidateQueries({ queryKey: ['agents', 'builtin-tools'] });
+    },
+  });
+
+  if (workspace.isLoading || !workspace.data) return null;
+  const allowed = Boolean(workspace.data.agents_may_run_code);
+
+  return (
+    <Section
+      title="Agents running code"
+      description="Whether agents may use Run code: short Python programs for exact sums and reshaping data."
+    >
+      <div className="max-w-xl space-y-3 p-5">
+        <Checkbox
+          label="Agents may run code"
+          description="Lets an agent’s author switch on Run code. The code runs in a sandbox with no internet access, no stored secrets and no package installs, and every run is recorded on the run."
+          checked={allowed}
+          disabled={save.isPending}
+          onChange={(event) => save.mutate(event.target.checked)}
+        />
+        {save.isError && (
+          <p className="text-sm text-danger-ink">
+            {errorMessage(save.error, 'Could not change the setting.')}
+          </p>
+        )}
       </div>
     </Section>
   );

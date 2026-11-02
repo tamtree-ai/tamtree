@@ -47,6 +47,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_PLUGINS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -58,6 +59,7 @@ from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, Pl
 from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
@@ -89,6 +91,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_CURATED_BACKENDS: CuratedBackend,
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
     GROUP_RECORD_SOURCES: RecordSource,
+    GROUP_SEARCH_PROVIDERS: SearchProvider,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -625,6 +628,11 @@ class PluginRegistry:
         """Where the Records nodes read and take work from (sheet-records), by
         `name`. Google Sheets is core; other providers are plugins."""
         return cast(dict[str, RecordSource], dict(self._families[GROUP_RECORD_SOURCES]))
+
+    def search_providers(self) -> dict[str, SearchProvider]:
+        """The web search behind the built-in `web_search` tool (CE6), by
+        `name`. Tavily is core (`tamtree_ai`); empty on a kernel-only boot."""
+        return cast(dict[str, SearchProvider], dict(self._families[GROUP_SEARCH_PROVIDERS]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

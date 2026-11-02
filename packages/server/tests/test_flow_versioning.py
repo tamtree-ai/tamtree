@@ -302,6 +302,115 @@ async def test_rollback_republishes_old_definition_as_new_version(
     assert actions.count("flow.rollback") == 1
 
 
+async def _agent_version(admin_engine: AsyncEngine, agent_id: str) -> str:
+    async with admin_engine.begin() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT active_version_id FROM agents WHERE id = :id"), {"id": agent_id}
+                )
+            ).scalar_one()
+        )
+
+
+def _agent_step_flow(agent_id: str) -> dict[str, Any]:
+    return {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+            {
+                "id": "ask",
+                "type": "tamtree.agent_step",
+                "position": [1.0, 0.0],
+                "params": {"agent_id": agent_id},
+            },
+        ],
+        "connections": [{"from_node": "start", "to_node": "ask"}],
+        "nodes_in_order": ["start", "ask"],
+    }
+
+
+def _pin(definition: dict[str, Any]) -> str | None:
+    (node,) = [n for n in definition["nodes"] if n["id"] == "ask"]
+    return cast("str | None", node["params"].get("agent_version_id"))
+
+
+async def _seed_agent_version(
+    admin_engine: AsyncEngine, ws: str, agent_id: str, version: int, instructions: str
+) -> str:
+    """A new agent version, made active — what an agent save does. Seeded as
+    admin: the studio app here runs under the engine role, which owns flows,
+    not agents."""
+    version_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        if version == 1:
+            await conn.execute(
+                text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Pinned')"),
+                {"id": agent_id, "ws": ws},
+            )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, :v, :ins)"
+            ),
+            {"id": version_id, "ws": ws, "aid": agent_id, "v": version, "ins": instructions},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+    return version_id
+
+
+async def test_publish_pins_agent_versions_and_the_draft_never_holds_them(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """CE19: a published version runs the agent version it was published with;
+    restore strips the pins; rollback keeps the old version's."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    ws = await _workspace_id(admin_engine, flow_id)
+    agent_id = str(uuid.uuid4())
+    first = await _seed_agent_version(admin_engine, ws, agent_id, 1, "First.")
+    await _save_draft(api, flow_id, _agent_step_flow(agent_id))
+
+    await _publish(api, flow_id)  # v1 pins the first agent version
+    v1 = (await api.get(f"/api/flows/{flow_id}/versions/1")).json()
+    assert _pin(v1["definition"]) == first
+    draft = (await api.get(f"/api/flows/{flow_id}")).json()["definition"]
+    assert _pin(draft) is None
+
+    assert (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"] == []
+    second = await _seed_agent_version(admin_engine, ws, agent_id, 2, "Second.")
+    # Saving the agent changes nothing that is live — and the editor is told.
+    assert _pin((await api.get(f"/api/flows/{flow_id}/versions/1")).json()["definition"]) == first
+    drift = (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"]
+    assert drift == [
+        {
+            "place": "ask",
+            "node_id": "ask",
+            "member_index": None,
+            "agent_id": agent_id,
+            "agent_name": "Pinned",
+            "pinned_version": 1,
+            "current_version": 2,
+        }
+    ]
+
+    await _publish(api, flow_id)  # v2 picks the new agent version up
+    assert (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"] == []
+    assert _pin((await api.get(f"/api/flows/{flow_id}/versions/2")).json()["definition"]) == second
+
+    restored = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert restored.status_code == 200, restored.text
+    assert _pin(restored.json()["definition"]) is None
+
+    rolled = await api.post(f"/api/flows/{flow_id}/versions/1/rollback", headers=CSRF)
+    assert rolled.status_code == 200, rolled.text
+    v3 = (await api.get(f"/api/flows/{flow_id}/versions/3")).json()
+    assert _pin(v3["definition"]) == first  # what v1 ran, not today's agent
+    assert _pin((await api.get(f"/api/flows/{flow_id}")).json()["definition"]) is None
+
+
 async def test_rollback_rejects_active_and_unpublished_targets(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

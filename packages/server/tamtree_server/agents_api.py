@@ -10,10 +10,11 @@ the previous one. Attachment readiness (skills clean, tools approved, refs
 exist in-workspace) is validated through `attach_checks` before any write.
 """
 
+import json
 import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, Protocol
@@ -23,8 +24,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.builtin_tools import (
+    BUILTIN_TOOL_IDS,
+    DEFAULT_BUILTIN_TOOLS,
+    BuiltinToolEntry,
+)
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
+from tamtree_kernel.registry import PluginRegistry
 
 from tamtree_server.attach_checks import (
     check_knowledge_base_ids,
@@ -37,7 +44,9 @@ from tamtree_server.attach_checks import (
 )
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.builtin_tools import code_run_hint, resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["agents_router"]
@@ -78,6 +87,7 @@ _VERSION_FIELDS = frozenset(
         "skill_version_ids",
         "tool_ids",
         "tool_options",
+        "builtin_tools",
         "knowledge_base_ids",
     }
 )
@@ -121,6 +131,13 @@ class AgentCreate(BaseModel):
     # defaults to `allow_autonomous=False`, same as the column's own default.
     tool_options: dict[str, ToolAttachOptions] | None = None
     knowledge_base_ids: list[str] = Field(default_factory=list)
+    # CE4: switched-on first-party built-ins, `{id, allow_autonomous}` each. An
+    # id outside the registry is a 422 (`BuiltinToolEntry`); a repeat binds once.
+    # Omitted, a new agent starts with the read-only pair (D5, CE8); send `[]`
+    # for none.
+    builtin_tools: list[BuiltinToolEntry] = Field(
+        default_factory=lambda: [BuiltinToolEntry(id=tool_id) for tool_id in DEFAULT_BUILTIN_TOOLS]
+    )
 
 
 class AgentUpdate(BaseModel):
@@ -142,6 +159,9 @@ class AgentUpdate(BaseModel):
     # this is what the agent form's Save always sends once it renders switches.
     tool_options: dict[str, ToolAttachOptions] | None = None
     knowledge_base_ids: list[str] | None = None
+    # Omitted copies forward from the active version; sent is a full replace,
+    # like `tool_ids`.
+    builtin_tools: list[BuiltinToolEntry] | None = None
 
 
 class AgentToolSummary(BaseModel):
@@ -189,6 +209,7 @@ class AgentOut(BaseModel):
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     # D-AI4 resolved attachment summaries, in `attach_order`: one fetch renders
     # the agent's whole capability surface, including status that decayed after
     # attach (a suspended tool, a quarantined skill). Additive — the id arrays
@@ -326,6 +347,7 @@ class AgentVersionDetail(BaseModel):
     skill_version_ids: list[str]
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     tools: list[AgentToolSummary] = Field(default_factory=list)
     skills: list[AgentSkillSummary] = Field(default_factory=list)
     knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
@@ -360,10 +382,31 @@ class _VersionFields:
     # column's own default and `_insert_join`'s `.get(ref_id, False)` read.
     tool_allow_autonomous: dict[str, bool]
     knowledge_base_ids: list[str]
+    # Defaulted so the other version writers (template import, git sync) that
+    # predate built-ins keep building this unchanged and write `[]`.
+    builtin_tools: list[BuiltinToolEntry] = field(default_factory=list)
 
 
 def _ids(value: object) -> list[str]:
     return [str(item) for item in value] if isinstance(value, (list, tuple)) else []
+
+
+def _builtin_entries(value: object) -> list[BuiltinToolEntry]:
+    """Stored or posted built-in entries, validated and de-duplicated by id
+    (first wins). A stored id the registry no longer knows is dropped, so an
+    old version still reads rather than failing the whole agent."""
+    entries: list[BuiltinToolEntry] = []
+    seen: set[str] = set()
+    for item in value if isinstance(value, (list, tuple)) else []:
+        raw = item.model_dump() if isinstance(item, BuiltinToolEntry) else item
+        try:
+            entry = BuiltinToolEntry.model_validate(raw)
+        except ValueError:
+            continue
+        if entry.id not in seen:
+            seen.add(entry.id)
+            entries.append(entry)
+    return entries
 
 
 def _tool_flag_map(ids: object, flags: object) -> dict[str, bool]:
@@ -394,6 +437,7 @@ def _agent_out(row: object) -> AgentOut:
         skill_version_ids=_ids(row.skill_version_ids),  # type: ignore[attr-defined]
         tool_ids=_ids(row.tool_ids),  # type: ignore[attr-defined]
         knowledge_base_ids=_ids(row.knowledge_base_ids),  # type: ignore[attr-defined]
+        builtin_tools=_builtin_entries(row.builtin_tools),  # type: ignore[attr-defined]
         created_at=row.created_at,  # type: ignore[attr-defined]
         updated_at=row.updated_at,  # type: ignore[attr-defined]
     )
@@ -408,7 +452,7 @@ _SELECT = (
     " COALESCE(v.policy_ids, '{}') AS policy_ids,"
     " COALESCE(v.allow_general_subagents, false) AS allow_general_subagents,"
     " COALESCE(v.memory_mode, 'long_term') AS memory_mode,"
-    " v.model_tier,"
+    " v.model_tier, COALESCE(v.builtin_tools, '[]'::jsonb) AS builtin_tools,"
     " COALESCE((SELECT array_agg(s.skill_version_id ORDER BY s.attach_order)"
     "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
     " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
@@ -981,6 +1025,7 @@ _VERSION_DETAIL_SELECT = (
     " COALESCE(v.policy_ids, '{}') AS policy_ids,"
     " COALESCE(v.allow_general_subagents, false) AS allow_general_subagents,"
     " COALESCE(v.memory_mode, 'long_term') AS memory_mode, v.model_tier,"
+    " COALESCE(v.builtin_tools, '[]'::jsonb) AS builtin_tools,"
     " COALESCE((SELECT array_agg(s.skill_version_id ORDER BY s.attach_order)"
     "  FROM agent_skills s WHERE s.agent_version_id = v.id), '{}') AS skill_version_ids,"
     " COALESCE((SELECT array_agg(t.tool_id ORDER BY t.attach_order)"
@@ -1049,6 +1094,7 @@ def _version_detail(row: object) -> AgentVersionDetail:
         skill_version_ids=_ids(row.skill_version_ids),  # type: ignore[attr-defined]
         tool_ids=_ids(row.tool_ids),  # type: ignore[attr-defined]
         knowledge_base_ids=_ids(row.knowledge_base_ids),  # type: ignore[attr-defined]
+        builtin_tools=_builtin_entries(row.builtin_tools),  # type: ignore[attr-defined]
     )
 
 
@@ -1109,10 +1155,11 @@ async def _insert_version(
         text(
             "INSERT INTO agent_versions"
             " (id, workspace_id, agent_id, version, instructions, model_profile_id,"
-            " persona_id, policy_ids, allow_general_subagents, memory_mode, model_tier)"
+            " persona_id, policy_ids, allow_general_subagents, memory_mode, model_tier,"
+            " builtin_tools)"
             " VALUES (:id, :ws, :agent_id, :version, :instructions, :model_profile_id,"
             " :persona_id, CAST(:policy_ids AS uuid[]), :allow_general_subagents, :memory_mode,"
-            " :model_tier)"
+            " :model_tier, CAST(:builtin_tools AS jsonb))"
         ),
         {
             "id": version_id,
@@ -1126,6 +1173,9 @@ async def _insert_version(
             "allow_general_subagents": fields.allow_general_subagents,
             "memory_mode": fields.memory_mode,
             "model_tier": fields.model_tier,
+            "builtin_tools": json.dumps(
+                [entry.model_dump() for entry in _builtin_entries(fields.builtin_tools)]
+            ),
         },
     )
     await _insert_join(
@@ -1237,6 +1287,67 @@ async def get_agents_rollup(
             for row in run_totals
         ],
     )
+
+
+class BuiltinToolStatus(BaseModel):
+    """CE6/CE7: whether a built-in can be switched on in this workspace. What
+    each tool is (its label and description) is the editor's copy."""
+
+    id: str
+    available: bool
+    # Why not, in a sentence the picker shows ("Set up web search: …").
+    hint: str | None = None
+
+
+async def _search_hint(
+    conn: AsyncConnection, registry: PluginRegistry, workspace_id: str
+) -> str | None:
+    """None when web search is set up in this workspace, else what to do."""
+    providers = registry.search_providers()
+    if await resolve_search_setup(conn, workspace_id, providers) is not None:
+        return None
+    return search_setup_hint(providers)
+
+
+async def _check_builtin_setup(
+    conn: AsyncConnection,
+    registry: PluginRegistry,
+    workspace_id: str,
+    fields: _VersionFields,
+    *,
+    before: list[BuiltinToolEntry] | None = None,
+) -> None:
+    """Refuse switching `web_search` on where no search provider is set up,
+    and `code_run` where the workspace hasn't allowed it (CE15). Only a newly
+    switched-on tool is refused: an agent that already has it stays saveable
+    after the key is removed or the switch turned off (the tool then tells
+    the model why it can't run)."""
+    had = {entry.id for entry in before or []}
+    wanted = {entry.id for entry in fields.builtin_tools}
+    if "web_search" in wanted - had:
+        hint = await _search_hint(conn, registry, workspace_id)
+        if hint is not None:
+            raise ApiError(422, "web_search_not_set_up", hint)
+    if "code_run" in wanted - had:
+        hint = await code_run_hint(conn, workspace_id, hosted=Settings().is_hosted_profile())
+        if hint is not None:
+            raise ApiError(422, "code_run_not_allowed", hint)
+
+
+# Registered before `/{agent_id}`, like `/rollup`, so it is not read as an id.
+@agents_router.get("/builtin-tools")
+async def list_builtin_tools(ctx: WorkspaceDep, deps: DepsDep) -> list[BuiltinToolStatus]:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        hints = {
+            "web_search": await _search_hint(conn, deps.registry, ctx.workspace_id),
+            "code_run": await code_run_hint(
+                conn, ctx.workspace_id, hosted=Settings().is_hosted_profile()
+            ),
+        }
+    return [
+        BuiltinToolStatus(id=tool_id, available=hints.get(tool_id) is None, hint=hints.get(tool_id))
+        for tool_id in sorted(BUILTIN_TOOL_IDS)
+    ]
 
 
 @agents_router.get("/{agent_id}")
@@ -1435,9 +1546,11 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
         tool_ids=body.tool_ids,
         tool_allow_autonomous=_tool_options_map(body.tool_ids, body.tool_options),
         knowledge_base_ids=body.knowledge_base_ids,
+        builtin_tools=_builtin_entries(body.builtin_tools),
     )
     async with _tx(deps, ctx.workspace_id) as conn:
         await _validate_attachments(conn, fields)
+        await _check_builtin_setup(conn, deps.registry, ctx.workspace_id, fields)
         try:
             await conn.execute(
                 text(
@@ -1503,6 +1616,13 @@ async def update_agent(
         if _VERSION_FIELDS & body.model_fields_set:
             fields = _merge_version(body, base)
             await _validate_attachments(conn, fields)
+            await _check_builtin_setup(
+                conn,
+                deps.registry,
+                ctx.workspace_id,
+                fields,
+                before=_builtin_entries(base.builtin_tools),
+            )
             next_version = (
                 await conn.execute(
                     text(
@@ -1601,6 +1721,9 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
         tool_ids=tool_ids,
         tool_allow_autonomous=tool_allow_autonomous,
         knowledge_base_ids=lst("knowledge_base_ids", base.knowledge_base_ids),  # type: ignore[attr-defined]
+        builtin_tools=_builtin_entries(
+            body.builtin_tools if "builtin_tools" in fields_set else base.builtin_tools  # type: ignore[attr-defined]
+        ),
     )
 
 

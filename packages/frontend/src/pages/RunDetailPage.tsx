@@ -1291,11 +1291,14 @@ export function RunDetailPage() {
         </Section>
       )}
 
-      {/* A crew run records no steps — a crew flow only runs through a
-          conversation, and a crew segment writes no StepRecord — so its trace
-          has no step to hang off. Without this the agent's whole story would
-          be unreachable for exactly the runs it was written for. */}
-      {steps.length === 0 && traceEvents.length > 0 && (
+      {/* A crew segment writes no StepRecord of its own, so its trace has no
+          step to hang off. Without this the agent's whole story would be
+          unreachable for exactly the runs it was written for. A crew run does
+          now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), but their
+          Agent view shows only their own model calls, so a run with crew
+          events (`step_id: "crew"`) gets the transcript whatever its rows. */}
+      {traceEvents.length > 0 &&
+        (steps.length === 0 || traceEvents.some((event) => event.step_id === 'crew')) && (
         <Section
           icon={Bot}
           title="What the agent did"

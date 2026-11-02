@@ -45,8 +45,17 @@ import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
-import { AgentReferenceControl } from './AgentReferenceControl';
+import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
+import {
+  AnswerShapeField,
+  CrewLeadAgentField,
+  CrewLeadFacetCards,
+  CrewMembersField,
+  DurationInput,
+  MoneyInput,
+  TurnsInput,
+} from './CrewLeadFields';
 import { CrewReferenceControl } from './CrewReferenceControl';
 import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
@@ -71,7 +80,14 @@ import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
+import {
+  CREW_LEAD_TYPES,
+  crewLeadLimitProblems,
+  type CrewLeadLimitField,
+  VARIABLE_ASSIGNMENTS_PARAM,
+  VARIABLE_WRITER_TYPES,
+  WEBHOOK_TRIGGER_TYPES,
+} from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { NextRunsCard } from './steppanel/NextRunsCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
@@ -130,6 +146,7 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
+import { AGENT_PIN_PARAM, LEAD_OVERRIDES_PARAM, MEMBERS_PARAM } from './members-projection';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
@@ -1519,20 +1536,35 @@ function PreviewLine({ preview }: { preview?: FieldPreview }) {
   );
 }
 
-/** One row inside a compact settings card. */
-function SettingFieldRow(props: FieldControlProps) {
-  const { field, value, onChange } = props;
+/** One row inside a compact settings card. `error` tints the row and names
+ *  what is wrong (the crew lead's limits, `crewLeadLimitProblems`). */
+function SettingFieldRow(props: FieldControlProps & { error?: string | null }) {
+  const { field, value, onChange, error } = props;
   const compactSelect = field.type === 'options';
   const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
   const help = useFieldHelp(field);
+  const errorId = useId();
+  const invalid = { invalid: Boolean(error), describedBy: errorId };
   return (
-    <CompactSettingRow label={field.label} hint={help}>
+    <CompactSettingRow label={field.label} hint={help} error={error} errorId={errorId}>
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
-        className={compactSelect ? 'w-[148px]' : undefined}
+        className={
+          compactSelect
+            ? field.name === 'on_max_iterations'
+              ? 'w-[208px]'
+              : 'w-[148px]'
+            : undefined
+        }
       >
-        {isApprovalWait ? (
+        {field.name === 'human_input_timeout_s' ? (
+          <DurationInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : field.name === 'max_cost_usd' ? (
+          <MoneyInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : field.name === 'max_iterations' ? (
+          <TurnsInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : isApprovalWait ? (
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -1707,6 +1739,13 @@ export interface ParamPanelProps {
   /** The flow this step belongs to, when it is not the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. */
   belongsToFlow?: string;
+  /** A crew canvas draws the lead's members as tiles beside it, each opening
+   *  its own drawer, so the lead's raw `members` JSON is left out here. A
+   *  pipeline's Agent step has no tiles, and keeps the field. */
+  membersOnCanvas?: boolean;
+  /** A crew lead's "Add member" — the canvas's own member catalogue, so the
+   *  panel and the `+` on the canvas are one gesture. */
+  onAddMember?: () => void;
   /** C5: hovering Run from here asks the canvas to dim everything outside the
    *  scope that run would touch. */
   onRunScopeHover?: (active: boolean) => void;
@@ -1789,6 +1828,8 @@ export function ParamPanel({
   onStopAndRun,
   downstreamCount,
   belongsToFlow,
+  membersOnCanvas = false,
+  onAddMember,
   onRunScopeHover,
   onClose,
   inboundSources = [],
@@ -2172,6 +2213,10 @@ export function ParamPanel({
   // Stage E: the panel body, for "Open the failing …" to find its field in.
   const bodyRef = useRef<HTMLDivElement | null>(null);
   useReadOnlyGuard(bodyRef, !!readOnly);
+  // CE17: a crew lead's workbench title names its agent ("Lead · Researcher").
+  const leadAgentName = useAgentName(
+    manifest && CREW_LEAD_TYPES.has(manifest.name) ? instance?.params.agent_id : null,
+  );
 
   if (!instance || !manifest) {
     return (
@@ -2201,6 +2246,9 @@ export function ParamPanel({
      second copy of the same payload sitting above the fields was the thing
      you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
+  const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
+  // The same bounds the engine refuses at load, shown at the field.
+  const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
   const triggerSchemaField = isTrigger
@@ -2226,7 +2274,18 @@ export function ParamPanel({
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'))
+    .filter(
+      (field) =>
+        !(membersOnCanvas && CREW_LEAD_TYPES.has(manifest.name) && field.name === MEMBERS_PARAM),
+    )
+    // How often the engine checkpoints a crew (§6.4) — nothing an author can
+    // see change, and 0 would stall the run, so it is not offered here.
+    .filter((field) => !(isCrewLead && field.name === 'segment_max_turns'))
+    // CE16: the agent cards edit the lead's `overrides`; no raw JSON field.
+    .filter((field) => !(isCrewLead && field.name === LEAD_OVERRIDES_PARAM))
+    // CE19: Publish stamps the pinned agent version; nobody edits it.
+    .filter((field) => field.name !== AGENT_PIN_PARAM);
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */
@@ -2339,7 +2398,20 @@ export function ParamPanel({
      inside whichever section their field bucketed into. */
   const renderField = (field: ParamField) =>
 
-            hasModelPicker && field.name === 'model_profile' ? (
+            isCrewLead && field.name === 'agent_id' ? (
+              <CrewLeadAgentField
+                key={`${instance.id}:${field.name}`}
+                value={values.agent_id ?? null}
+                onChange={(next) => onChange('agent_id', next)}
+                description={shortFieldHint(field)}
+              />
+            ) : isCrewLead && field.name === 'output_schema' ? (
+              <AnswerShapeField
+                key={`${instance.id}:${field.name}`}
+                value={values.output_schema ?? null}
+                onChange={(next) => onChange('output_schema', next)}
+              />
+            ) : hasModelPicker && field.name === 'model_profile' ? (
               <ModelPickerRow
                 key={`${instance.id}:${field.name}`}
                 field={field}
@@ -2663,6 +2735,7 @@ export function ParamPanel({
     <SettingFieldRow
       key={`${instance.id}:${field.name}`}
       field={field}
+      error={limitProblems[field.name as CrewLeadLimitField]}
       value={values[field.name] ?? field.default ?? null}
       upstreamNames={upstreamNames}
       nodeNames={nodeNames}
@@ -2722,6 +2795,7 @@ export function ParamPanel({
             ? `Runs your ${values.language === 'javascript' ? 'JavaScript' : 'Python'} in a sandbox`
             : undefined
         }
+        heading={isCrewLead && leadAgentName ? `Lead · ${leadAgentName}` : undefined}
         onDuplicate={inWorkbench ? onDuplicate : undefined}
         onDelete={inWorkbench ? onDelete : undefined}
       />
@@ -2886,6 +2960,33 @@ export function ParamPanel({
               belongs. */}
           {(() => {
           const renderCard = ({ spec, fields }: (typeof plan.cards)[number]) => {
+            if (spec.extra === 'agent-facets') {
+              // CE17: several cards, the member panel's, over `overrides`.
+              return (
+                <CrewLeadFacetCards
+                  key={`${instance.id}:agent-facets`}
+                  agentId={values.agent_id ?? null}
+                  value={values[LEAD_OVERRIDES_PARAM]}
+                  onInput={(next) => (onInput ?? onChange)(LEAD_OVERRIDES_PARAM, next)}
+                  onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
+                  onCommit={onCommit ?? (() => {})}
+                  readOnly={readOnly}
+                />
+              );
+            }
+            if (spec.extra === 'crew-members') {
+              // Members are tiles only on a crew canvas; elsewhere, no card.
+              if (!membersOnCanvas) return null;
+              return (
+                <StepCard key={`${instance.id}:crew-members`} title={spec.title} icon={spec.icon}>
+                  <CrewMembersField
+                    instance={instance}
+                    onSelectStep={onSelectStep}
+                    onAddMember={readOnly ? undefined : onAddMember}
+                  />
+                </StepCard>
+              );
+            }
             if (spec.extra === 'branches') {
               return (
                 <BranchesCard
@@ -3011,10 +3112,17 @@ export function ParamPanel({
                     {cloudConnectionRow}
                     {renderRows(held.primary.filter((field) => field.name !== 'provider'))}
                   </>
+                ) : spec.settingsFirst ? (
+                  <>
+                    {held.settings.length > 0 && (
+                      <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
+                    )}
+                    {renderRows(held.primary)}
+                  </>
                 ) : (
                   renderRows(held.primary)
                 )}
-                {held.settings.length > 0 && (
+                {!spec.settingsFirst && held.settings.length > 0 && (
                   <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
                 )}
               </StepCard>
@@ -3112,9 +3220,13 @@ export function ParamPanel({
               looking for, never the content you land on. */}
           {hasAdvanced && (
             <StepCard
-              title="Error handling &amp; retries"
+              title={isCrewLead ? 'If the crew fails' : 'Error handling & retries'}
               icon={Settings2}
-              description="What happens when this step fails, and how it is annotated."
+              description={
+                isCrewLead
+                  ? "A failed crew runs the flow's error workflow, set in Flow settings."
+                  : 'What happens when this step fails, and how it is annotated.'
+              }
               collapsible
             >
               {advancedRows.map((row) => (
@@ -3125,9 +3237,22 @@ export function ParamPanel({
               {advancedSettings.length > 0 && (
                 <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
               )}
-              {onSettingsChange && (
-                <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
-              )}
+              {/* A crew lead is never dispatched as a step, so per-step
+                  retries and on-error never apply to it; its failures go to
+                  the flow's error workflow instead. */}
+              {isCrewLead
+                ? onEditVariables && (
+                    <button
+                      type="button"
+                      className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+                      onClick={onEditVariables}
+                    >
+                      Flow settings
+                    </button>
+                  )
+                : onSettingsChange && (
+                    <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
+                  )}
               {onNoteInput && (
                 <PanelField
                   label="Note"

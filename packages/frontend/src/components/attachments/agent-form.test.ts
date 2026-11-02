@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Agent, AgentToolSummary, AgentVersionDetail } from '../../lib/agents';
 import {
   NONE,
+  emptyAgentForm,
+  formToCreate,
   isAgentFormDirty,
   toForm,
   toUpdate,
@@ -185,5 +187,69 @@ describe('isAgentFormDirty', () => {
 
     const revoked = { ...form, tool_allow_autonomous: {} };
     expect(isAgentFormDirty(revoked, AGENT)).toBe(true);
+  });
+});
+
+describe('built-in tools (crew-essentials CE7/CE8)', () => {
+  const WITH_BUILTINS: Agent = {
+    ...AGENT,
+    builtin_tools: [
+      { id: 'web_fetch', allow_autonomous: false },
+      { id: 'http_request', allow_autonomous: true },
+    ],
+  };
+
+  it('a new agent starts with the read-only pair, like the server', () => {
+    const form = emptyAgentForm();
+    expect(form.builtin_tools).toEqual(['web_fetch', 'current_datetime']);
+    expect(formToCreate(form, 'New').builtin_tools).toEqual([
+      { id: 'web_fetch', allow_autonomous: false },
+      { id: 'current_datetime', allow_autonomous: false },
+    ]);
+  });
+
+  it('round-trips the switched-on tools and the opt-out', () => {
+    const form = toForm(WITH_BUILTINS);
+    expect(form.builtin_tools).toEqual(['web_fetch', 'http_request']);
+    expect(form.builtin_allow_autonomous).toEqual({ http_request: true });
+    expect(toUpdate(form).builtin_tools).toEqual(WITH_BUILTINS.builtin_tools);
+  });
+
+  it('round-trips code_run’s approval mode, and a mode change is a change', () => {
+    const agent: Agent = {
+      ...AGENT,
+      builtin_tools: [{ id: 'code_run', allow_autonomous: false, approval: 'always' }],
+    };
+    const form = toForm(agent);
+    expect(form.code_run_approval).toBe('always');
+    expect(toUpdate(form).builtin_tools).toEqual(agent.builtin_tools);
+    expect(isAgentFormDirty(form, agent)).toBe(false);
+    expect(isAgentFormDirty({ ...form, code_run_approval: 'never' }, agent)).toBe(true);
+  });
+
+  it('reads an agent saved before built-ins as having none', () => {
+    expect(toForm(AGENT).builtin_tools).toEqual([]);
+    expect(toUpdate(toForm(AGENT)).builtin_tools).toEqual([]);
+  });
+
+  it('switching http_request off drops its opt-out, and the form sees the change', () => {
+    const off = toggleFormId(toForm(WITH_BUILTINS), 'builtin_tools', 'http_request');
+    expect(off.builtin_tools).toEqual(['web_fetch']);
+    expect(off.builtin_allow_autonomous).toEqual({});
+    expect(isAgentFormDirty(off, WITH_BUILTINS)).toBe(true);
+    const back = toggleFormId(off, 'builtin_tools', 'http_request');
+    // Back on, but gated again: still a change from the saved agent.
+    expect(isAgentFormDirty(back, WITH_BUILTINS)).toBe(true);
+  });
+
+  it('restoring a version sends that version\'s own built-ins', () => {
+    const version = {
+      ...AGENT,
+      agent_id: 'a1',
+      builtin_tools: [{ id: 'current_datetime', allow_autonomous: false }],
+    } as unknown as AgentVersionDetail;
+    expect(versionToUpdate(version).builtin_tools).toEqual([
+      { id: 'current_datetime', allow_autonomous: false },
+    ]);
   });
 });

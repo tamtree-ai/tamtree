@@ -39,6 +39,41 @@ const POLICIES = [
   { id: 'po-2', name: 'PII handling', enforcement: 'mandatory' },
 ];
 const AGENTS = [{ id: 'ag-1', name: 'Billing Specialist' }];
+/* The base agent itself (`GET /api/agents/ag-1`), so inherited cards can show
+   what they inherit rather than describe it (CE17). */
+const BASE_AGENT = {
+  id: 'ag-1',
+  name: 'Billing Specialist',
+  description: null,
+  version: 3,
+  instructions: 'You handle billing.',
+  model_profile_id: 'mp-1',
+  model_profile_name: 'prod sonnet',
+  persona_id: null,
+  persona_name: null,
+  policy_ids: [],
+  allow_general_subagents: false,
+  memory_mode: 'none',
+  model_tier: null,
+  skill_version_ids: [],
+  tool_ids: ['t-alpha'],
+  knowledge_base_ids: [],
+  builtin_tools: [{ id: 'web_fetch', allow_autonomous: false }],
+  tools: [TOOLS[0]],
+  skills: [],
+  knowledge: [],
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
+/** The card titled `title` — `StepCard` titles are spans, not headings. */
+function card(title: string): HTMLElement {
+  const label = screen
+    .getAllByText(title)
+    .find((element) => element.tagName === 'SPAN' && element.closest('section'));
+  if (!label) throw new Error(`no card titled ${title}`);
+  return label.closest('section')!;
+}
 
 function memberNode(member: MemberRecord): SyntheticMemberNode {
   return {
@@ -79,6 +114,12 @@ function setup(
       if (url.includes('/api/skills')) return json({ items: SKILLS });
       if (url.includes('/api/personas')) return json({ items: PERSONAS });
       if (url.includes('/api/policies')) return json({ items: POLICIES });
+      /* CE24: v1's brief differs from today's (v3); v2's does not. */
+      if (url.includes('/api/agents/ag-1/versions/1'))
+        return json({ ...BASE_AGENT, agent_id: 'ag-1', version: 1, instructions: 'Old brief.' });
+      if (url.includes('/api/agents/ag-1/versions/2'))
+        return json({ ...BASE_AGENT, agent_id: 'ag-1', version: 2 });
+      if (url.includes('/api/agents/ag-1')) return json(BASE_AGENT);
       if (url.includes('/api/agents')) return json({ items: AGENTS });
       return json({ items: [] });
   });
@@ -166,11 +207,13 @@ describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha', 't-beta'] });
   });
 
+  /* Removing the last one says "none" in the keys the runtime reads as none:
+     an empty `tool_ids` alone would hand the field back (CE17). */
   it('removing a row removes the id', async () => {
     const { onCommitPatch } = setup({ name: 'Researcher', tool_ids: ['t-alpha'] });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Order lookup' }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [] });
+    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
   });
 
   it('commits a skill pick as one patch, appended to what is there', async () => {
@@ -210,7 +253,7 @@ describe('MemberInspector legacy tools', () => {
   it('shows the JSON-managed note and offers no editing rather than migrating', async () => {
     setup(LEGACY);
 
-    expect(await screen.findByText("This member's tools are managed as JSON.")).toBeInTheDocument();
+    expect(await screen.findByText('These tools are managed as JSON.')).toBeInTheDocument();
     // The row is there — it shows what the member actually has — but read-only:
     // no remove control and no way to add, since the JSON is the source of truth
     // until the user explicitly switches.
@@ -249,7 +292,7 @@ describe('MemberInspector legacy tools', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Remove Order lookup' })).toBeEnabled(),
     );
-    expect(screen.queryByText("This member's tools are managed as JSON.")).not.toBeInTheDocument();
+    expect(screen.queryByText('These tools are managed as JSON.')).not.toBeInTheDocument();
   });
 });
 
@@ -266,9 +309,8 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
      copy has to make the blast radius of an edit obvious. */
   it('names the agent it is based on and scopes edits to this crew', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    // The name appears in the select trigger and again in the note under it.
-    await waitFor(() => expect(screen.getAllByText('Billing Specialist').length).toBe(2));
-    expect(screen.getByText(/edits apply only here/)).toBeInTheDocument();
+    expect(await screen.findByText(/Follows Billing Specialist/)).toBeInTheDocument();
+    expect(screen.getByText('Edit Billing Specialist')).toBeInTheDocument();
   });
 });
 
@@ -312,7 +354,9 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
 
   it('offers the persona catalog with an explicit no-persona option', async () => {
     setup({ name: 'Researcher' });
-    expect(await screen.findByRole('combobox', { name: 'Member persona' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('combobox', { name: 'Persona for this member' }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -378,7 +422,7 @@ describe('MemberInspector panel frame (CF3.1)', () => {
 
     // The band is a header, not the first row of the body: it says what you
     // are looking at whether or not the tools list has been scrolled past.
-    const band = screen.getByText('Researcher').closest('header');
+    const band = screen.getByText('Member · Researcher').closest('header');
     expect(band).not.toBeNull();
     expect(
       within(band!).getByText('Crew member · a delegate the lead can hand work to'),
@@ -389,7 +433,7 @@ describe('MemberInspector panel frame (CF3.1)', () => {
     setup({ name: '' });
     // The same string `MemberNode` prints under an unnamed tile, so the panel
     // and the thing that was clicked agree.
-    expect(await screen.findByText('Unnamed member')).toBeInTheDocument();
+    expect(await screen.findByText('Member · Unnamed member')).toBeInTheDocument();
   });
 
   it('closes only where the caller can give the track back', async () => {
@@ -458,74 +502,248 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
 /* CF6. The panel used to describe the runtime in words that were, in two
    places, false — and the fix is only worth anything if it stays true, so each
    test below names the harness rule it is standing in for. */
-describe('MemberInspector inheritance (CF6)', () => {
+describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
+  const settings = () => screen.getByRole('group', { name: /^How this crew uses/ });
+  const radio = (name: 'Use base' | 'Override') =>
+    within(settings()).getByRole('button', { name });
+  const sectionSwitch = (title: string) =>
+    screen.queryByRole('group', { name: new RegExp(`^${title}:`) });
+  const mode = (title: string, label: 'Use base' | 'Override') =>
+    within(sectionSwitch(title)!).getByRole('button', { name: label });
+
   it('says nothing about inheritance for a member with no base agent', async () => {
     setup({ name: 'Solo' });
     await screen.findByRole('button', { name: 'Add tool' });
-    expect(screen.queryByText('Same as base')).not.toBeInTheDocument();
-    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reset to base agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /^How this crew uses/ })).not.toBeInTheDocument();
+    expect(sectionSwitch('Instructions')).not.toBeInTheDocument();
   });
 
-  it('marks every untouched facet as the base agent’s', async () => {
+  it('starts on Use base: everything read-only, no section switches', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    await screen.findByRole('button', { name: 'Add tool' });
-    /* Scoped per card rather than counted: Role's note quotes the chip's own
-       words back ("everything below that says Same as base comes from …"), so a
-       global count would be asserting the prose as well as the state. */
-    for (const heading of ['Instructions', 'Model', 'Tools', 'Skills', 'Voice & rules']) {
-      const card = screen.getByRole('heading', { name: heading }).closest('section')!;
-      expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    await screen.findByText('1 from Billing Specialist');
+    expect(radio('Use base')).toHaveAttribute('aria-pressed', 'true');
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'false');
+    for (const title of ['Instructions', 'Model', 'Built-in tools', 'Tools', 'Skills']) {
+      expect(sectionSwitch(title)).not.toBeInTheDocument();
     }
-    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
+    expect(within(card('Instructions')).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(card('Model')).queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   /* `_resolve_member_tool_ids` skips a member whose `tool_ids` is EMPTY, so the
      inherited tools survive. "Nothing attached" over that was wrong about what
      the run would bind — the lie this task was opened for. */
-  it('does not call an inherited tool list "nothing attached"', async () => {
+  it('shows the inherited tools, never "nothing attached", and read-only', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(await screen.findByText(/Uses Billing Specialist's tools/)).toBeInTheDocument();
-    const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!;
+    expect(await screen.findByText('1 from Billing Specialist')).toBeInTheDocument();
+    const tools = card('Tools');
+    expect(within(tools).getByText('Order lookup')).toBeInTheDocument();
     expect(within(tools).queryByText('Nothing attached')).not.toBeInTheDocument();
+    expect(within(tools).queryByRole('button', { name: 'Add tool' })).not.toBeInTheDocument();
     // Policies keep it, and correctly: that list really can be empty.
     expect(screen.getByText('Nothing attached')).toBeInTheDocument();
   });
 
-  /* And the way to actually mean it. `tool_ids: []` alone is not a refusal —
-     the explicit empty `tools` is what `model_fields_set` reads as one. */
-  it('offers a real refusal, which takes both keys', async () => {
+  it('Override shows the section switches, all on Use base, and writes nothing', async () => {
     const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Give this member no tools' }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
+    await screen.findByText('1 from Billing Specialist');
+    fireEvent.click(radio('Override'));
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'true');
+    for (const title of ['Instructions', 'Model', 'Built-in tools', 'Tools', 'Skills']) {
+      expect(mode(title, 'Use base')).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(onCommitPatch).not.toHaveBeenCalled();
   });
 
-  /* The residue, asserted so it stays a known shape rather than drifting: the
-     Model card says where the model comes from in its chip and its note, but
-     the select TRIGGER still reads "Workspace default", because an empty pair
-     decodes to that option and `ModelChoice` has no "inherit" kind. See the
-     comment beside this control for why relabelling the option is not the fix. */
-  it('says which agent the model follows, in the card if not yet in the trigger', async () => {
+  it('goes back to Use base at once when nothing was overridden', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(
-      await screen.findByText(/Following Billing Specialist's model/),
-    ).toBeInTheDocument();
-    const card = screen.getByRole('heading', { name: 'Model' }).closest('section')!;
-    expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    await screen.findByText('1 from Billing Specialist');
+    fireEvent.click(radio('Override'));
+    fireEvent.click(radio('Use base'));
+    expect(radio('Use base')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/^Go back to/)).not.toBeInTheDocument();
+    expect(sectionSwitch('Instructions')).not.toBeInTheDocument();
   });
 
-  it('flips to overridden, and hands the facet back on reset', async () => {
+  /* Each Override starts from the agent's value, and records the agent
+     version it started from (CE24). */
+  it("overrides a section from the agent's value, stamping its version", async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByText('1 from Billing Specialist');
+    fireEvent.click(radio('Override'));
+    fireEvent.click(mode('Tools', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      tool_ids: ['t-alpha'],
+      override_base_versions: { tools: 3 },
+    });
+    fireEvent.click(mode('Instructions', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      instructions: 'You handle billing.',
+      override_base_versions: { instructions: 3 },
+    });
+    fireEvent.click(mode('Model', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      model_profile: 'prod sonnet',
+      override_base_versions: { model: 3 },
+    });
+  });
+
+  it('shows the agent’s built-ins read-only, and overrides from them', async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByText('1 from Billing Specialist');
+    expect(await screen.findByRole('switch', { name: /Check the date and time/ })).toBeDisabled();
+    fireEvent.click(radio('Override'));
+    fireEvent.click(mode('Built-in tools', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      builtin_tools: [{ id: 'web_fetch', allow_autonomous: false }],
+      override_base_versions: { builtin_tools: 3 },
+    });
+  });
+
+  it('opens on Override when a section is overridden, and hands one back', async () => {
+    const { onCommitPatch } = setup({
+      name: 'Billing',
+      agent_id: 'ag-1',
+      instructions: 'Only handle refunds.',
+      override_base_versions: { instructions: 3 },
+    });
+    await screen.findByDisplayValue('Only handle refunds.');
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'true');
+    expect(mode('Instructions', 'Override')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(mode('Instructions', 'Use base'));
+    // `undefined` is a DELETE (see `applyMemberEdit`): the runtime decides
+    // inheritance on key presence, so writing '' here would be the opposite of
+    // what the button says. The starting version goes with it.
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      instructions: undefined,
+      override_base_versions: undefined,
+    });
+  });
+
+  it('asks before Use base discards overrides, then resets all in one patch', async () => {
     const { onCommitPatch } = setup({
       name: 'Billing',
       agent_id: 'ag-1',
       instructions: 'Only handle refunds.',
     });
-    expect(await screen.findByText('Overridden here')).toBeInTheDocument();
+    await screen.findByDisplayValue('Only handle refunds.');
+    fireEvent.click(radio('Use base'));
+    expect(onCommitPatch).not.toHaveBeenCalled();
+    expect(screen.getByText('Go back to Billing Specialist?')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset to base agent' }));
-    // `undefined` is a DELETE (see `applyMemberEdit`): the runtime decides
-    // inheritance on key presence, so writing '' here would be the opposite of
-    // what the button says.
-    expect(onCommitPatch).toHaveBeenCalledWith({ instructions: undefined });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep changes' }));
+    expect(screen.queryByText('Go back to Billing Specialist?')).not.toBeInTheDocument();
+    expect(onCommitPatch).not.toHaveBeenCalled();
+
+    fireEvent.click(radio('Use base'));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes and use base' }));
+    expect(onCommitPatch).toHaveBeenCalledTimes(1);
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      instructions: undefined,
+      model_profile: undefined,
+      model_tier: undefined,
+      tool_ids: undefined,
+      tools: undefined,
+      skills: undefined,
+      persona_id: undefined,
+      persona: undefined,
+      builtin_tools: undefined,
+      override_base_versions: undefined,
+    });
+  });
+
+  it("compares an overridden brief with the agent's", async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1', instructions: 'Only handle refunds.' });
+    await screen.findByDisplayValue('Only handle refunds.');
+    expect(screen.queryByText('You handle billing.')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare with Billing Specialist' }));
+    expect(screen.getByText('You handle billing.')).toBeInTheDocument();
+  });
+
+  it('says when the agent changed an overridden section since (CE24)', async () => {
+    const { onCommitPatch } = setup({
+      name: 'Billing',
+      agent_id: 'ag-1',
+      instructions: 'Only handle refunds.',
+      override_base_versions: { instructions: 1 },
+    });
+    expect(
+      await screen.findByText(
+        "Billing Specialist's brief changed after you overrode it (v1 → v3).",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ override_base_versions: { instructions: 3 } });
+  });
+
+  it('stays quiet when the agent changed other fields only (CE24)', async () => {
+    setup({
+      name: 'Billing',
+      agent_id: 'ag-1',
+      instructions: 'Only handle refunds.',
+      override_base_versions: { instructions: 2 },
+    });
+    await screen.findByDisplayValue('Only handle refunds.');
+    await waitFor(() =>
+      expect(screen.queryByText(/changed after you overrode it/)).not.toBeInTheDocument(),
+    );
+  });
+});
+
+/* CE21: the member drawer's header carries the step panel's controls. */
+describe('MemberInspector header controls (CE21)', () => {
+  function renderWith(history?: {
+    canUndo: boolean;
+    canRedo: boolean;
+    onUndo: () => void;
+    onRedo: () => void;
+  }) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <MemberInspector
+            member={memberNode({ name: 'Researcher' })}
+            onInput={vi.fn()}
+            onChange={vi.fn()}
+            onCommit={vi.fn()}
+            onRemove={vi.fn()}
+            history={history}
+            inWorkbench
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('undoes and redoes through the canvas history', () => {
+    const onUndo = vi.fn();
+    renderWith({ canUndo: true, canRedo: false, onUndo, onRedo: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Undo change' }));
+    expect(onUndo).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Redo change' })).toBeDisabled();
+  });
+
+  it('links to the docs and keeps Remove behind the footer confirm', async () => {
+    renderWith();
+    expect(screen.getByRole('link', { name: 'Read about crew members' })).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for this member' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy member name/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Remove member/ }));
+    expect(await screen.findByText('Remove this member from the crew?')).toBeInTheDocument();
   });
 });

@@ -17,6 +17,9 @@ import {
 } from './types';
 
 interface PanelOptions {
+  /** Workspace agents by id: each one answers `GET /api/agents/{id}`, and all
+   *  of them the `GET /api/agents` list (CE17's lead cards). */
+  agents?: Record<string, Record<string, unknown>>;
   /** Manifest-level credential slots (§17.2 `NodeManifest.credentials`). */
   slots?: CredentialRequirement[];
   /** Existing `NodeInstance.credentials` bindings (slot type -> id). */
@@ -99,6 +102,11 @@ function panel(
       }
       if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
       if (url.endsWith('/api/app-runtime')) return json(options.appRuntime ?? { items: [] });
+      const agentMatch = url.match(/\/api\/agents\/([^/?]+)$/);
+      if (agentMatch && options.agents?.[agentMatch[1]!]) {
+        return json(options.agents[agentMatch[1]!]);
+      }
+      if (url.endsWith('/api/agents')) return json({ items: Object.values(options.agents ?? {}) });
       if (url.endsWith('/api/knowledge-bases')) {
         if (options.knowledgeBases === 'error') {
           return Promise.resolve(new Response('nope', { status: 500 }));
@@ -718,6 +726,272 @@ describe('display_options gating', () => {
     // Advanced behind a tab rather than a closed disclosure.
     openTab('Advanced');
     expect(screen.getByText('Message text')).toBeInTheDocument();
+  });
+
+  describe('the crew lead\'s members', () => {
+    const lead: ParamField[] = [
+      { name: 'agent_id', label: 'Agent', type: 'string' },
+      { name: 'members', label: 'Members', type: 'json', default: [] },
+    ];
+
+    it('leaves out the members JSON on a crew canvas, where they are tiles', () => {
+      panel(lead, {}, [], { name: 'tamtree.agent', props: { membersOnCanvas: true } });
+      expect(screen.getByText('Lead agent')).toBeInTheDocument();
+      // The list that names the tiles, not the JSON field behind them.
+      expect(screen.getByTestId('crew-lead-members')).toBeInTheDocument();
+      expect(screen.getAllByText('Members')).toHaveLength(1);
+    });
+
+    it('keeps it on a pipeline Agent step, which has no tiles', () => {
+      panel(lead, {}, [], { name: 'tamtree.agent' });
+      expect(screen.getByText('Members')).toBeInTheDocument();
+      expect(screen.queryByTestId('crew-lead-members')).not.toBeInTheDocument();
+    });
+
+    it('names each member and opens its tile', () => {
+      const onSelectStep = vi.fn();
+      panel(
+        lead,
+        { members: [{ name: 'Researcher', tools: [] }, { name: 'Writer' }] },
+        [],
+        { name: 'tamtree.agent', props: { membersOnCanvas: true, onSelectStep } },
+      );
+      const list = screen.getByTestId('crew-lead-members');
+      expect(within(list).getByText('Researcher')).toBeInTheDocument();
+      fireEvent.click(within(list).getAllByRole('button', { name: 'Open' })[1]!);
+      expect(onSelectStep).toHaveBeenCalledWith('member:demo_1:1');
+    });
+
+    /* CE17: what a member works with, not "No tools of its own" for one whose
+       tools all come from its base agent. */
+    it('says what each member works with', () => {
+      panel(
+        lead,
+        { members: [{ name: 'Writer', tool_ids: ['t-1', 't-2'], skills: ['sv-1'] }] },
+        [],
+        { name: 'tamtree.agent', props: { membersOnCanvas: true } },
+      );
+      const list = screen.getByTestId('crew-lead-members');
+      expect(within(list).getByText('2 tools · 1 skill')).toBeInTheDocument();
+    });
+
+    it('adds a member through the canvas catalogue', () => {
+      const onAddMember = vi.fn();
+      panel(lead, {}, [], { name: 'tamtree.agent', props: { membersOnCanvas: true, onAddMember } });
+      fireEvent.click(screen.getByRole('button', { name: /Add member/ }));
+      expect(onAddMember).toHaveBeenCalled();
+    });
+  });
+
+  describe('the crew lead panel', () => {
+    const lead: ParamField[] = [
+      { name: 'agent_id', label: 'Agent', type: 'agent_reference' },
+      { name: 'max_iterations', label: 'Max turns per run', type: 'number', default: 40 },
+      {
+        name: 'on_max_iterations',
+        label: 'When the limit is reached',
+        type: 'options',
+        default: 'fail',
+        options: [
+          { value: 'fail', label: 'Fail the run' },
+          { value: 'return_last', label: 'Return the last answer' },
+        ],
+      },
+      { name: 'max_cost_usd', label: 'Cost limit per run (USD)', type: 'number' },
+      { name: 'output_schema', label: 'Answer shape', type: 'json' },
+      { name: 'segment_max_turns', label: 'Segment max turns', type: 'number', default: 10 },
+      { name: 'human_input_timeout_s', label: 'Wait up to', type: 'number', default: 86400 },
+      {
+        name: 'timeout_default',
+        label: 'Then tell the agent',
+        type: 'string',
+        literal_only: true,
+        default: 'No human reply arrived in time; continue with your best judgment.',
+      },
+    ];
+    const open = (values: Record<string, unknown> = {}, props = {}) =>
+      panel(lead, values, [], {
+        name: 'tamtree.agent',
+        props: { membersOnCanvas: true, onSettingsChange: vi.fn(), ...props },
+      });
+
+    it('groups the fields into the lead\'s cards and hides the engine knob', () => {
+      open();
+      for (const title of ['Answer', 'Limits', 'When waiting for a person']) {
+        expect(screen.getByText(title)).toBeInTheDocument();
+      }
+      expect(screen.queryByText('Segment max turns')).not.toBeInTheDocument();
+      // Each policy sits in the card of the limit it answers.
+      const limits = screen.getByText('Limits').closest('section') ?? document.body;
+      expect(within(limits as HTMLElement).getByText('When the limit is reached')).toBeInTheDocument();
+    });
+
+    it('answers in text until structured fields are asked for', () => {
+      const { onChange } = open();
+      expect(screen.getByText(/replies in a paragraph/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Structured fields' }));
+      expect(screen.getByRole('button', { name: 'Paste an example answer' })).toBeInTheDocument();
+      // The trigger's wording never reaches a crew's answer.
+      expect(screen.queryByText(/this trigger sends/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('opens on structured fields when the answer already has some, and Text clears them', () => {
+      const schema = { type: 'object', properties: { summary: { type: 'string' } } };
+      const { onChange } = open({ output_schema: schema });
+      expect(screen.getByRole('button', { name: 'Structured fields' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+      expect(onChange).toHaveBeenCalledWith('output_schema', null);
+    });
+
+    it('reads the wait in hours and stores seconds', () => {
+      const { onChange } = open();
+      const wait = screen.getByRole('spinbutton', { name: 'Wait up to' });
+      expect(wait).toHaveValue(1);
+      expect(screen.getByRole('combobox', { name: 'Wait up to unit' })).toHaveTextContent('days');
+      fireEvent.change(wait, { target: { value: '2' } });
+      expect(onChange).toHaveBeenCalledWith('human_input_timeout_s', 172800);
+    });
+
+    it('takes the cost limit as dollars, empty for no limit', () => {
+      const { onChange } = open({ max_cost_usd: 5 });
+      const cost = screen.getByRole('spinbutton', { name: 'Cost limit per run (USD)' });
+      expect(cost).toHaveValue(5);
+      fireEvent.change(cost, { target: { value: '' } });
+      expect(onChange).toHaveBeenCalledWith('max_cost_usd', null);
+    });
+
+    it('offers the timeout message as plain text, with no ƒx toggle', () => {
+      open();
+      expect(
+        screen.getByDisplayValue(/No human reply arrived in time/),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('switch', { name: /expression/i })).not.toBeInTheDocument();
+    });
+
+    it('marks a turn limit below 1 on its row, as the engine would refuse it', () => {
+      open({ max_iterations: -3 });
+      const turns = screen.getByRole('spinbutton', { name: 'Max turns per run' });
+      expect(turns).toHaveAttribute('aria-invalid', 'true');
+      expect(turns).toHaveAttribute('min', '1');
+      expect(turns).toHaveAccessibleDescription(/at least 1/);
+    });
+
+    it('marks a cost limit of $0 and leaves a valid one alone', () => {
+      open({ max_cost_usd: 0, max_iterations: 40 });
+      expect(screen.getByRole('spinbutton', { name: 'Cost limit per run (USD)' })).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+      expect(screen.getByText(/amount above \$0/)).toBeInTheDocument();
+      expect(screen.getByRole('spinbutton', { name: 'Max turns per run' })).not.toHaveAttribute(
+        'aria-invalid',
+      );
+    });
+
+    it('frames the answer fields with their actions below, not a second header', () => {
+      const schema = { type: 'object', properties: { summary: { type: 'string' } } };
+      open({ output_schema: schema });
+      expect(screen.queryByRole('group', { name: 'Schema view' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '+ Add field' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit as JSON' }));
+      expect(screen.getByRole('button', { name: 'Edit as fields' })).toBeInTheDocument();
+    });
+
+    describe("the lead's agent cards (CE17)", () => {
+      const AGENT = {
+        id: 'ag-1',
+        name: 'Research Lead',
+        version: 2,
+        instructions: 'You lead research.',
+        model_profile_name: 'prod sonnet',
+        model_tier: null,
+        persona_name: null,
+        tool_ids: ['t-1'],
+        skill_version_ids: [],
+        builtin_tools: [],
+        tools: [
+          {
+            id: 't-1',
+            name: 'Order lookup',
+            description: 'Look up an order.',
+            kind: 'native',
+            review_status: 'approved',
+            side_effecting: false,
+          },
+        ],
+        skills: [],
+      };
+      const withAgent = (values: Record<string, unknown> = {}) =>
+        panel([...lead, { name: 'overrides', label: 'Changes', type: 'json' }], values, [], {
+          name: 'tamtree.agent',
+          agents: { 'ag-1': AGENT },
+          props: { membersOnCanvas: true, onSettingsChange: vi.fn() },
+        });
+
+      it('waits for an agent to be picked', () => {
+        open();
+        expect(screen.queryByText('Instructions')).not.toBeInTheDocument();
+      });
+
+      it("shows what the agent brings, and never the raw overrides JSON", async () => {
+        withAgent({ agent_id: 'ag-1' });
+        expect(await screen.findByText('You lead research.')).toBeInTheDocument();
+        expect(await screen.findByText('1 from Research Lead')).toBeInTheDocument();
+        expect(screen.queryByText('Changes')).not.toBeInTheDocument();
+      });
+
+      it('writes a change to `overrides`, never to the agent', async () => {
+        const { onChange } = withAgent({ agent_id: 'ag-1' });
+        await screen.findByText('You lead research.');
+        // Use base first: nothing to edit until the whole agent is on Override.
+        expect(screen.queryByRole('group', { name: /^Instructions:/ })).not.toBeInTheDocument();
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^How this crew uses/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^Instructions:/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
+        expect(onChange).toHaveBeenCalledWith('overrides', {
+          instructions: 'You lead research.',
+          override_base_versions: { instructions: 2 },
+        });
+      });
+
+      it('adds to the changes already made, one patch at a time', async () => {
+        const { onChange } = withAgent({ agent_id: 'ag-1', overrides: { instructions: 'Mine.' } });
+        await screen.findByText('1 from Research Lead');
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^Tools:/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
+        expect(onChange).toHaveBeenCalledWith('overrides', {
+          instructions: 'Mine.',
+          tool_ids: ['t-1'],
+          override_base_versions: { tools: 2 },
+        });
+      });
+    });
+
+    it('sends failures to Flow settings instead of per-step retries', () => {
+      const onEditVariables = vi.fn();
+      open({}, { onEditVariables });
+      expect(screen.getByText('If the crew fails')).toBeInTheDocument();
+      expect(screen.queryByText('Error handling & retries')).not.toBeInTheDocument();
+      const summary = screen.getByText('If the crew fails').closest('summary');
+      if (summary) fireEvent.click(summary);
+      fireEvent.click(screen.getByRole('button', { name: 'Flow settings' }));
+      expect(onEditVariables).toHaveBeenCalled();
+    });
   });
 
   it('isFieldVisible: missing controller value never satisfies the clause', () => {

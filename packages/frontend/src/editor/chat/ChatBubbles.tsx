@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../../components/ui';
 import { cn } from '../../lib/utils';
+import { CodeEditor } from '../CodeEditor';
 import type {
   AwaitingHumanState,
   ChatItem,
@@ -53,9 +54,28 @@ function TraceBubble({
   );
 }
 
-export function ThinkBubble({ iteration, summary }: { iteration: number; summary: string }) {
+/** CW5/CE1: the crew member a trace item is attributed to. */
+function MemberChip({ member }: { member?: string | null }) {
+  if (!member) return null;
+  return (
+    <span className="mr-1.5 rounded bg-neutral-soft px-1 text-xs font-semibold text-ink-2">
+      {member}
+    </span>
+  );
+}
+
+export function ThinkBubble({
+  iteration,
+  summary,
+  member,
+}: {
+  iteration: number;
+  summary: string;
+  member?: string | null;
+}) {
   return (
     <TraceBubble tag="THINKING" className="bg-neutral-soft text-ink-2">
+      <MemberChip member={member} />
       {summary} (step {iteration})
     </TraceBubble>
   );
@@ -64,13 +84,16 @@ export function ThinkBubble({ iteration, summary }: { iteration: number; summary
 export function ActBubble({
   actType,
   target,
+  member,
 }: {
   actType: 'tool' | 'delegate';
   target: string;
+  member?: string | null;
 }) {
   const tag = actType === 'delegate' ? 'HANDOFF' : 'TOOL';
   return (
     <TraceBubble tag={tag} className="bg-running-soft text-running-ink">
+      <MemberChip member={member} />
       {actType === 'delegate' ? (
         <>→ {target}</>
       ) : (
@@ -92,16 +115,45 @@ export function ObserveBubble({
       tag="SAW"
       className="border border-dashed border-line-2 bg-surface-2 text-ink-3"
     >
-      {member ? (
-        // CW5: a member's returned result is chipped with the member's name.
+      {/* CW5: a member's returned result is chipped with the member's name. */}
+      <MemberChip member={member} />
+      {summary}
+    </TraceBubble>
+  );
+}
+
+/**
+ * CE3: what each open delegation is doing right now — "alpha is calling
+ * `lookup`…" — so a delegation is not silence until the member returns. Open
+ * means its `act` has no returned result yet; a run that ended (a banner after
+ * it) closes every delegation, whether or not the result arrived.
+ */
+export function openDelegations(items: ChatItem[]): { member: string; tool: string | null }[] {
+  const open = new Map<string, { member: string; tool: string | null }>();
+  for (const item of items) {
+    if (item.type === 'banner') {
+      open.clear();
+    } else if (item.type === 'act' && item.actType === 'delegate' && item.callId) {
+      open.set(item.callId, { member: item.target, tool: null });
+    } else if (item.type === 'act' && item.delegationId && open.has(item.delegationId)) {
+      open.get(item.delegationId)!.tool = item.target;
+    } else if (item.type === 'observe' && !item.delegationId && item.callId) {
+      open.delete(item.callId);
+    }
+  }
+  return [...open.values()];
+}
+
+export function MemberActivityLine({ member, tool }: { member: string; tool: string | null }) {
+  return (
+    <TraceBubble tag="WORKING" className="animate-pulse bg-running-soft text-running-ink">
+      {member}{' '}
+      {tool ? (
         <>
-          <span className="mr-1.5 rounded bg-neutral-soft px-1 text-xs font-semibold text-ink-2">
-            {member}
-          </span>
-          {summary}
+          is calling <span className="font-mono text-xs">{tool}</span>…
         </>
       ) : (
-        summary
+        'is working…'
       )}
     </TraceBubble>
   );
@@ -238,15 +290,31 @@ export function ApprovalCard({
 }: ApprovalCardProps) {
   const [argsText, setArgsText] = useState(formatToolArgs(pendingTool));
   const [rejectNote, setRejectNote] = useState('');
+  // CE15: `code_run` is approved by reading the program, not a JSON string of it.
+  const code =
+    pendingTool.name === 'code_run' && typeof pendingTool.args?.code === 'string'
+      ? pendingTool.args.code
+      : null;
 
   return (
     <div className="rounded-md border border-line bg-surface-2 p-3 text-sm">
       <p className="font-semibold text-ink">
         Approve <span className="font-mono text-sm">{pendingTool.name}</span>?
       </p>
-      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
-        {argsText}
-      </pre>
+      {code !== null ? (
+        <CodeEditor
+          className="mt-2 h-48"
+          language="python"
+          value={code}
+          onChange={() => {}}
+          readOnly
+          wrap
+        />
+      ) : (
+        <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
+          {argsText}
+        </pre>
+      )}
       <label className="mt-2 block text-sm font-medium text-ink-3">Edit arguments</label>
       <textarea
         className="mt-1 w-full rounded-btn border border-line-2 bg-surface px-2 py-1.5 font-mono text-xs text-ink"
@@ -379,11 +447,21 @@ export function ChatMessageList({
             );
           case 'think':
             return (
-              <ThinkBubble key={item.id} iteration={item.iteration} summary={item.summary} />
+              <ThinkBubble
+                key={item.id}
+                iteration={item.iteration}
+                summary={item.summary}
+                member={item.member}
+              />
             );
           case 'act':
             return (
-              <ActBubble key={item.id} actType={item.actType} target={item.target} />
+              <ActBubble
+                key={item.id}
+                actType={item.actType}
+                target={item.target}
+                member={item.member}
+              />
             );
           case 'observe':
             return <ObserveBubble key={item.id} summary={item.summary} member={item.member} />;
@@ -410,6 +488,9 @@ export function ChatMessageList({
             return null;
         }
       })}
+      {openDelegations(items).map((activity, index) => (
+        <MemberActivityLine key={`${activity.member}-${index}`} {...activity} />
+      ))}
     </div>
   );
 }
@@ -419,7 +500,7 @@ export interface ChatInputBarProps {
   placeholder: string;
   onSend: (content: string) => void;
   pending?: boolean;
-  /** Incremented by the "Test chat" header control to focus this input
+  /** Incremented by the "Try your crew" header control to focus this input
    *  (Task 1.1) — a crew has no test run, so its run affordance opens the chat. */
   focusSignal?: number;
   /** §20.3: load text into the draft without sending it — the composer's empty

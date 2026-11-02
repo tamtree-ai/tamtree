@@ -51,6 +51,12 @@ class ToolSpec(BaseModel):
     # SEC-F3 (§6.8): per-attachment opt-out of the untrusted-channel HiL
     # approval gate — explicit and per tool, never global.
     allow_autonomous: bool = False
+    # Contracts 2.12.0 (crew-essentials CE5): this tool's output is content
+    # from outside the workspace (a fetched page, a search result). Once a
+    # segment has read such output, its later side-effecting calls park on
+    # approval even on a trusted channel, unless `allow_autonomous` (OWASP
+    # ASI01). Defaults off, so every existing tool behaves as before.
+    untrusted_source: bool = False
     endpoint: str | None = None  # mcp_external
     entrypoint: str | None = None  # native/community/code
     # mcp_external: the registered server this tool belongs to, so the runtime

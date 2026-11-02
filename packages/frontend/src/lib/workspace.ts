@@ -12,6 +12,8 @@ export interface Workspace {
   id: string;
   name: string;
   slug: string;
+  /** CE15: the admin's "Agents may run code" switch for the `code_run` tool. */
+  agents_may_run_code?: boolean;
   created_at: string;
 }
 
@@ -59,7 +61,7 @@ export interface AuditPage {
 
 export const getWorkspace = () => api<Workspace>('/api/workspaces');
 
-export const updateWorkspace = (body: { name: string }) =>
+export const updateWorkspace = (body: { name?: string; agents_may_run_code?: boolean }) =>
   api<Workspace>('/api/workspaces', { method: 'PATCH', body });
 
 export const listMembers = () => api<{ items: Member[] }>('/api/workspaces/members');

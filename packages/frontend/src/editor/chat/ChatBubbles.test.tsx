@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ChatItem } from '../run';
-import { ChatMessageList } from './ChatBubbles';
+import { ApprovalCard, ChatMessageList } from './ChatBubbles';
 
 const ITEMS: ChatItem[] = [
   { id: 'u1', seq: 1, type: 'user', content: 'Ship the order' },
@@ -69,5 +69,34 @@ describe('ChatMessageList trace collapse (R2-F-010)', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Show trace (1 step)' })).toBeInTheDocument();
+  });
+});
+
+describe('ApprovalCard', () => {
+  it('shows code_run’s program as code, not a JSON string', () => {
+    const { container } = render(
+      <ApprovalCard
+        pendingTool={{ name: 'code_run', args: { code: 'import json\nresult = 1', data: null } }}
+        onApprove={() => {}}
+        onReject={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    const shown = container.querySelector('.cm-content');
+    expect(shown?.textContent).toContain('import json');
+    // The JSON preview is replaced; the edit box below still holds the args.
+    expect(container.querySelector('pre')).toBeNull();
+  });
+
+  it('shows any other tool’s arguments as JSON', () => {
+    render(
+      <ApprovalCard
+        pendingTool={{ name: 'http_request', args: { method: 'POST' } }}
+        onApprove={() => {}}
+        onReject={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    expect(screen.getAllByText(/"method": "POST"/).length).toBeGreaterThan(0);
   });
 });

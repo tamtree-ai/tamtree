@@ -7,13 +7,17 @@ validation, the per-workspace heavy-activity cap (MS4), heartbeating, and
 the delegation-trace `run_steps` writes.
 """
 
+import base64
+import hashlib
+import json
 from datetime import UTC, datetime
 from typing import Any
 
+from tamtree_exec.code_run_policy import check_code
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.events import AwaitingHumanEvent
-from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -34,12 +38,14 @@ from tamtree_engine.models import (
     PreparePipelineCallInput,
     PrivacyEraseInput,
     ResumeCrewFromHumanInput,
+    RunCodeToolInput,
     SegmentResult,
     StepRecord,
 )
 from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import (
     SegmentRunner,
+    crew_fs_key,
     draft_definition_key,
     nested_trigger_input_key,
     step_output_key,
@@ -49,6 +55,21 @@ __all__ = ["CrewActivities", "WorkspaceHeavyLimiter"]
 
 # Manifest kind that marks the crew's Agent root node (WS5 cluster pattern).
 _AI_ROOT_KIND = "ai_root"
+
+# CE15 `code_run`: limits the platform fixes. Neither the author nor the model
+# can change them, and the network is off at every level.
+CODE_RUN_LIMITS = ToolLimits(network="off", timeout_s=30, memory_mb=256)
+CODE_RUN_MAX_CONCURRENT = 2  # per workspace, on this worker
+CODE_RUN_MAX_FILES_BYTES = 10 * 1024 * 1024
+#: What goes back to the model and into workflow history. Past this the
+#: result is replaced by a note to write it to ./out/ instead.
+CODE_RUN_MAX_RESULT_BYTES = 256 * 1024
+_CODE_RUN_SPEC = ToolSpec(id="code_run", kind="code", entrypoint="code_run")
+CODE_RUN_OFF = (
+    "Running code is switched off for this workspace, so code_run can't run. Tell"
+    " the user an admin can allow it in workspace settings."
+)
+CODE_RUN_UNAVAILABLE = "code_run isn't available on this deployment."
 
 
 def _trigger_item(value: dict[str, Any] | str | None) -> dict[str, Any]:
@@ -96,6 +117,7 @@ class CrewActivities:
     def __init__(self, ctx: RuntimeContext) -> None:
         self._ctx = ctx
         self._limiter = WorkspaceHeavyLimiter(ctx.settings.ws_max_concurrent_heavy)
+        self._code_limiter = WorkspaceHeavyLimiter(CODE_RUN_MAX_CONCURRENT)
 
     def _runner(self) -> SegmentRunner:
         if self._ctx.crew is None:
@@ -151,9 +173,14 @@ class CrewActivities:
                 "segment_max_turns",
                 "human_input_timeout_s",
                 "timeout_default",
+                "max_cost_usd",
+                "on_max_iterations",
+                "on_human_timeout",
             )
             if root.params.get(key) not in (None, "")
         }
+        if run.max_cost_usd is not None:  # CE13: a Crew step's own cap wins
+            knobs["max_cost_usd"] = run.max_cost_usd
         if definition.settings.error_flow_id:  # P9.2 flow-level on-failure handler
             knobs["error_flow_id"] = definition.settings.error_flow_id
         # A nested crew-as-node (P4.10b) shares the parent run row, already
@@ -179,6 +206,13 @@ class CrewActivities:
         if self._ctx.traces is not None and not inp.run.simulate:
             capture = await self._ctx.traces.capture_prompts_enabled(workspace_id)
         traced = inp.model_copy(update={"capture_prompts": capture})
+        if inp.max_cost_usd is not None:
+            # CE13: refuse to start a segment the run cannot afford, and tell
+            # the harness what is left so it stops mid-segment at the cap.
+            spent = await self._spent_usd(inp)
+            if spent >= inp.max_cost_usd:
+                return SegmentResult(kind="cost_cap", turns_used=0, cost_capped=True)
+            traced = traced.model_copy(update={"cost_budget_usd": inp.max_cost_usd - spent})
         self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
@@ -202,7 +236,20 @@ class CrewActivities:
             # P4.9 kill-switch: the segment's usage step just ledgered — the
             # workflow cancels at this boundary instead of looping on.
             segment = segment.model_copy(update={"budget_exceeded": True})
+        if inp.max_cost_usd is not None and (
+            segment.kind == "cost_cap" or await self._spent_usd(inp) >= inp.max_cost_usd
+        ):
+            # CE13: read back from the ledger rather than trusted from the
+            # harness, so a pipeline-as-tool child's rows count as well.
+            segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    async def _spent_usd(self, inp: CrewSegmentInput) -> float:
+        if self._ctx.runs is None:
+            raise worker_misconfigured("a run store")
+        return await self._ctx.runs.spent_usd(
+            inp.run.workspace_id, inp.run.run_id, step_prefix=inp.run.step_prefix
+        )
 
     @activity.defn
     @run_error_boundary
@@ -346,3 +393,174 @@ class CrewActivities:
             if isinstance(doc, dict) and doc.get("main"):
                 return PipelineCallResult(output_ref=key, output=list(doc["main"]))
         return PipelineCallResult()
+
+    # -- CE15 code_run ------------------------------------------------------
+
+    @activity.defn
+    @run_error_boundary
+    async def run_code_tool(self, inp: RunCodeToolInput) -> dict[str, Any]:
+        """Run one `code_run` call and return what the parked segment resumes
+        with: `{"ok", "result", "output", "files_written", "duration_ms"}` or
+        `{"ok": false, "error", ...}`. Dispatched to `tq-default`, so the code
+        runs on engine-workers beside Code steps, never in the ai-worker that
+        holds the provider keys.
+
+        Every check is made here again, whatever the harness did: the
+        deployment and the workspace switch (turning it off stops a running
+        crew's next call), and the static pre-check. Each call, refused or
+        run, is recorded on a `crew.code_run` step with the code itself."""
+        run = inp.run
+        workspace_id = run.workspace_id
+        started = datetime.now(UTC)
+        refusal: str | None = None
+        if not self._ctx.settings.code_run_available or self._ctx.tool_runtime is None:
+            refusal = CODE_RUN_UNAVAILABLE
+        elif self._ctx.runs is None or not await self._ctx.runs.agents_may_run_code(workspace_id):
+            refusal = CODE_RUN_OFF
+        else:
+            refusal = check_code(inp.code)
+        files: dict[str, str] = {}
+        if refusal is None:
+            files, refusal = await self._code_run_files(run, inp.files)
+        if refusal is not None:
+            outcome: dict[str, Any] = {"ok": False, "error": refusal, "refused": True}
+            await self._record_code_run(inp, outcome, started)
+            return outcome
+        self._code_limiter.acquire(workspace_id)
+        try:
+            result = await self._ctx.tool_runtime.execute(  # type: ignore[union-attr]
+                _CODE_RUN_SPEC,
+                {
+                    "code": inp.code,
+                    "language": "python",
+                    "data": inp.data,
+                    "code_run": {"files": files},
+                    # Stricter than a Code step: no network namespace, no run,
+                    # outside a dev machine.
+                    "require_netns": not self._ctx.settings.dev_mode,
+                },
+                workspace_id=workspace_id,
+                idempotency_key=None,
+                limits=CODE_RUN_LIMITS,
+            )
+        finally:
+            self._code_limiter.release(workspace_id)
+        output = result.output or {}
+        logs = output.get("logs") or []
+        if not result.ok:
+            outcome = {"ok": False, "error": result.error or "the code failed", "output": logs}
+            if output.get("error_line"):
+                outcome["line"] = output["error_line"]
+        else:
+            written = await self._save_code_run_files(run, output.get("files_written") or {})
+            value = output.get("result")
+            if len(json.dumps(value, default=str)) > CODE_RUN_MAX_RESULT_BYTES:
+                value = "[result over 256 KB: write large output to a file in ./out/ instead]"
+            outcome = {
+                "ok": True,
+                "result": value,
+                "output": logs,
+                "files_written": written,
+            }
+        outcome["duration_ms"] = result.duration_ms
+        await self._record_code_run(inp, outcome, started)
+        return outcome
+
+    async def _code_run_files(
+        self, run: CrewRunInput, names: list[str]
+    ) -> tuple[dict[str, str], str | None]:
+        """The named scratch files as {relative path: text}, or why not. Read
+        from the crew's scratch filesystem doc, which the segment persisted
+        before it parked. The scratch filesystem holds text; a file stored
+        base64 is decoded and staged as UTF-8 text."""
+        if not names:
+            return {}, None
+        if self._ctx.object_store is None:
+            raise worker_misconfigured("an object store")
+        doc = await self._ctx.object_store.get_json(crew_fs_key(run.workspace_id, run.run_id))
+        stored: dict[str, Any] = doc if isinstance(doc, dict) else {}
+        files: dict[str, str] = {}
+        total = 0
+        for name in names:
+            path = "/" + str(name).lstrip("/")
+            data = stored.get(path)
+            if not isinstance(data, dict):
+                return {}, f"There's no scratch file {path}."
+            content = data.get("content")
+            text = "\n".join(content) if isinstance(content, list) else str(content or "")
+            if data.get("encoding") == "base64":
+                text = base64.b64decode(text).decode("utf-8", errors="replace")
+            total += len(text.encode("utf-8"))
+            if total > CODE_RUN_MAX_FILES_BYTES:
+                return {}, "The files passed to code_run are over 10 MB in total."
+            files[path.lstrip("/")] = text
+        return files, None
+
+    async def _save_code_run_files(self, run: CrewRunInput, written: dict[str, str]) -> list[str]:
+        """Write what the code left in ./out/ back to the scratch filesystem
+        under `/out/`, and return the paths the model can read them at. The
+        segment is parked, so nothing else writes the doc meanwhile."""
+        if not written:
+            return []
+        if self._ctx.object_store is None:
+            raise worker_misconfigured("an object store")
+        key = crew_fs_key(run.workspace_id, run.run_id)
+        doc = await self._ctx.object_store.get_json(key)
+        stored: dict[str, Any] = dict(doc) if isinstance(doc, dict) else {}
+        now = datetime.now(UTC).isoformat()
+        paths = []
+        for name, text in written.items():
+            path = f"/out/{name}"
+            previous = stored.get(path)
+            created = previous.get("created_at") if isinstance(previous, dict) else None
+            stored[path] = {
+                "content": text,
+                "encoding": "utf-8",
+                "created_at": created or now,
+                "modified_at": now,
+            }
+            paths.append(path)
+        await self._ctx.object_store.put_json(key, stored)
+        return paths
+
+    async def _record_code_run(
+        self, inp: RunCodeToolInput, outcome: dict[str, Any], started: datetime
+    ) -> None:
+        """Layer 6: the call on a `crew.code_run` step — the code, its digest,
+        input sizes and the outcome, in the step's output doc."""
+        if self._ctx.runs is None or self._ctx.object_store is None:
+            return
+        run = inp.run
+        node_id = f"{run.step_prefix}code_run:{inp.ordinal}"
+        ref = step_output_key(run.workspace_id, run.run_id, node_id)
+        await self._ctx.object_store.put_json(
+            ref,
+            {
+                "main": [
+                    {
+                        "json": {
+                            "code": inp.code,
+                            "code_digest": hashlib.sha256(inp.code.encode()).hexdigest(),
+                            "data_bytes": len(json.dumps(inp.data, default=str)),
+                            "files": inp.files,
+                            **{k: v for k, v in outcome.items() if k != "output"},
+                        }
+                    }
+                ]
+            },
+        )
+        await self._ctx.runs.record_step(
+            StepRecord(
+                run_id=run.run_id,
+                workspace_id=run.workspace_id,
+                node_id=node_id,
+                node_type="crew.code_run",
+                step_index=0,
+                attempt=activity.info().attempt,
+                status="succeeded" if outcome.get("ok") else "failed",
+                output_ref=ref,
+                duration_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
+                error=None if outcome.get("ok") else {"message": str(outcome.get("error"))},
+                logs=list(outcome.get("output") or []),
+            )
+        )

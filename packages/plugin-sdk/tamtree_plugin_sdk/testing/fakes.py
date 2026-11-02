@@ -462,6 +462,7 @@ class FakeExecutionContext:
         # shape is unchanged, the keys are no longer a closed three-value set.
         self._model_collections = model_collections or {}
         self._agents = agents or {}  # agent_id -> resolved config (None => unpublished)
+        self.agent_calls: list[tuple[str, str | None]] = []  # (agent_id, version_id)
         self._skills = skills or {}  # skill_version_id -> stored version row
         self._tool_runtime = tool_runtime
         self.tool_calls: list[tuple[ToolSpec, dict[str, Any]]] = []  # what `run_tool` accepted
@@ -687,7 +688,12 @@ class FakeExecutionContext:
                 return route
         return [await self.model_profile(None)]
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
+        # A fake keeps one config per agent, so a pin (CE19) reads the same
+        # one; the call is recorded so a test can see the pin was passed.
+        self.agent_calls.append((agent_id, version_id))
         agent = self._agents.get(agent_id)
         return dict(agent) if agent is not None else None
 

@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
@@ -13,6 +14,12 @@ export interface ChoiceProps {
   name: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
+  /** An icon in place of the radio dot, for a choice whose two options read
+   *  as two different things (e.g. *Use base* / *Override*). */
+  icon?: LucideIcon;
+  /** How the checked state is drawn. `ink` is for the option that is the
+   *  quiet default, so only the active departure from it wears the brand. */
+  checkedTone?: 'brand' | 'ink';
   /** Set by `RadioGroup` for roving focus; leave unset for a standalone Choice. */
   tabIndex?: number;
   className?: string;
@@ -24,6 +31,8 @@ export function Choice({
   name,
   description,
   disabled,
+  icon: Icon,
+  checkedTone = 'brand',
   tabIndex,
   className,
 }: ChoiceProps) {
@@ -40,18 +49,32 @@ export function Choice({
         'focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
         'disabled:cursor-not-allowed disabled:opacity-45',
         checked
-          ? 'border-brand bg-brand-soft'
+          ? checkedTone === 'ink'
+            ? 'border-ink bg-surface shadow-[inset_0_0_0_1px_var(--ink)]'
+            : 'border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--brand)]'
           : 'border-line-2 bg-surface hover:border-line-strong hover:bg-nested',
         className,
       )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          'mt-0.5 size-4 shrink-0 rounded-full bg-surface',
-          checked ? 'border-[5px] border-brand' : 'border border-line-strong',
-        )}
-      />
+      {Icon ? (
+        <Icon
+          aria-hidden
+          size={18}
+          strokeWidth={2}
+          className={cn(
+            'mt-0.5 shrink-0',
+            checked ? (checkedTone === 'ink' ? 'text-ink' : 'text-brand') : 'text-ink-3',
+          )}
+        />
+      ) : (
+        <span
+          aria-hidden
+          className={cn(
+            'mt-0.5 size-4 shrink-0 rounded-full bg-surface',
+            checked ? 'border-[5px] border-brand' : 'border border-line-strong',
+          )}
+        />
+      )}
       <span className="min-w-0">
         <span className="block text-sm font-[560] text-ink">{name}</span>
         {description && (

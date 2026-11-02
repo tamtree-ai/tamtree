@@ -250,6 +250,80 @@ describe('AgentTracePanel', () => {
     expect(screen.queryByText(/Prompt capture is off for this workspace/)).toBeNull();
   });
 
+  describe('a crew member’s own steps (CE3)', () => {
+    const delegate = event({
+      event: 'act',
+      seq: 1,
+      payload: { act_type: 'delegate', target: 'researcher', call_id: 'call-task' },
+    });
+    const inner = [
+      event({
+        event: 'act',
+        seq: 2,
+        member: 'researcher',
+        payload: {
+          act_type: 'tool',
+          target: 'web_fetch',
+          delegation_id: 'call-task',
+          call_id: 'call-fetch',
+        },
+      }),
+      event({
+        event: 'observe',
+        seq: 3,
+        member: 'researcher',
+        payload: { summary: 'a page of results', delegation_id: 'call-task' },
+      }),
+    ];
+    const result = event({
+      event: 'observe',
+      seq: 4,
+      member: 'researcher',
+      payload: { summary: 'Found it.', call_id: 'call-task' },
+    });
+
+    it('nests them under the delegation, collapsed', () => {
+      mount([delegate, ...inner, result]);
+      const group = screen.getByText('2 steps').closest('details');
+      expect(group).not.toBeNull();
+      expect(group).not.toHaveAttribute('open');
+      expect(group).toContainElement(screen.getByText('web_fetch'));
+      expect(group).toContainElement(screen.getByText('a page of results'));
+      // The returned result is the lead's story, outside the group.
+      expect(group).not.toContainElement(screen.getByText('Found it.'));
+    });
+
+    it('says the member is working while the delegation is open', () => {
+      mount([delegate, ...inner]);
+      expect(screen.getByText('Working…')).toBeInTheDocument();
+    });
+
+    it('keeps two parallel delegations apart', () => {
+      const other = event({
+        event: 'act',
+        seq: 5,
+        payload: { act_type: 'delegate', target: 'writer', call_id: 'call-other' },
+      });
+      const otherStep = event({
+        event: 'think',
+        seq: 6,
+        member: 'writer',
+        payload: { summary: 'drafting', delegation_id: 'call-other' },
+      });
+      mount([delegate, other, ...inner, otherStep]);
+      const groups = Array.from(document.querySelectorAll('details'));
+      expect(groups).toHaveLength(2);
+      expect(groups[0]).toContainElement(screen.getByText('web_fetch'));
+      expect(groups[1]).toContainElement(screen.getByText('drafting'));
+    });
+
+    it('shows a delegation from before CE1 as the plain row it always was', () => {
+      mount([event({ event: 'act', payload: { act_type: 'delegate', target: 'researcher' } })]);
+      expect(document.querySelector('details')).toBeNull();
+      expect(screen.getByText('researcher')).toBeInTheDocument();
+    });
+  });
+
   it('is an empty state, never an error, for a run with no trace', () => {
     // Every run from before OB-T1 shipped looks like this.
     mount([]);

@@ -51,6 +51,7 @@ runtime and works on Cloud.
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.record_sources` | `RecordSource` | `append`, `credential_types`, `find`, `name`, `schema`, `update` | code only | `name` (a Protocol member) | `RecordSourceContract` |
+| `tamtree.search_providers` | `SearchProvider` | `credential_type`, `display_name`, `name`, `search` | code only | `name` (a Protocol member) | `SearchProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
 | `tamtree.credential_setup` | `CredentialSetupProvider` | `credential_types`, `name`, `render` | code only | `name` (a Protocol member) | `CredentialSetupProviderContract` |
@@ -190,6 +191,14 @@ async def append(
     self, ctx: ExecutionContext, location: Mapping[str, Any], fields: Mapping[str, Any],
     *, key_column: str | None = None,
 ) -> Record: ...
+
+# tamtree.search_providers — SearchProvider (behind the built-in web_search tool)
+name: ClassVar[str]             # the provider's id
+display_name: ClassVar[str]     # shown in "Set up web search: add a … API key"
+credential_type: ClassVar[str]  # a workspace holding one of these has web search set up
+async def search(
+    self, query: str, k: int, *, credential: Mapping[str, str], http: SafeHttpClient,
+) -> list[SearchResult]: ...  # at most k, absolute URLs; SearchProviderError on failure
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])

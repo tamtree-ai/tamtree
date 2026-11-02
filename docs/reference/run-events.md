@@ -12,9 +12,9 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `token` | `TokenEvent` | `step_id`, `delta`, `member` |
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
 | `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash`, `dry_run` |
-| `think` | `ThinkEvent` | `iteration`, `summary`, `member` |
-| `act` | `ActEvent` | `iteration`, `act_type`, `target` |
-| `observe` | `ObserveEvent` | `iteration`, `summary`, `member` |
+| `think` | `ThinkEvent` | `iteration`, `summary`, `member`, `delegation_id` |
+| `act` | `ActEvent` | `iteration`, `act_type`, `target`, `member`, `delegation_id`, `call_id` |
+| `observe` | `ObserveEvent` | `iteration`, `summary`, `member`, `delegation_id`, `call_id` |
 | `awaiting_human` | `AwaitingHumanEvent` | `kind`, `prompt`, `payload` |
 | `human_message` | `HumanMessageEvent` | `content` |
 | `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id` |
@@ -81,6 +81,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `iteration` | `int` | yes |
 | `summary` | `str` | yes |
 | `member` | `str \| None` | no |
+| `delegation_id` | `str \| None` | no |
 
 ### `act`
 
@@ -89,6 +90,9 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `iteration` | `int` | yes |
 | `act_type` | `Literal` | yes |
 | `target` | `str` | yes |
+| `member` | `str \| None` | no |
+| `delegation_id` | `str \| None` | no |
+| `call_id` | `str \| None` | no |
 
 ### `observe`
 
@@ -97,6 +101,8 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `iteration` | `int` | yes |
 | `summary` | `str` | yes |
 | `member` | `str \| None` | no |
+| `delegation_id` | `str \| None` | no |
+| `call_id` | `str \| None` | no |
 
 ### `awaiting_human`
 

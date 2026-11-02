@@ -113,6 +113,7 @@ __all__ = [
     "TraceStore",
     "WorkspaceObjectStore",
     "WorkspaceRuntimeReconciler",
+    "crew_fs_key",
     "draft_definition_key",
     "nested_trigger_input_key",
     "run_options_key",
@@ -121,6 +122,14 @@ __all__ = [
     "tool_calls_key",
     "trigger_input_key",
 ]
+
+
+def crew_fs_key(workspace_id: str, run_id: str) -> str:
+    """A crew run's scratch filesystem doc. The same key as
+    `tamtree_ai.fsbackend.crew_fs_key`, restated because the engine does not
+    import `tamtree_ai`; CE15's `code_run` activity reads and writes it while
+    the segment that owns it is parked."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs.json"
 
 
 def step_output_key(workspace_id: str, run_id: str, node_id: str) -> str:
@@ -379,6 +388,18 @@ class RunStore(Protocol):
     async def usage_totals(self, workspace_id: str, run_id: str) -> "UsageTotals":
         """P4.9 rollup read-back (§6.5 `record_usage`): the SUM over the
         run's `run_steps` usage columns, for the terminal event."""
+        ...
+
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        """CE13: what the steps under `step_prefix` of this run have cost so
+        far. A crew's lead, members and pipeline-as-tool children all write
+        their rows under the crew's prefix, so one sum covers them; `""` is the
+        whole run."""
+        ...
+
+    async def agents_may_run_code(self, workspace_id: str) -> bool:
+        """CE15: the workspace admin's "Agents may run code" switch, read
+        before every `code_run` call so turning it off takes effect at once."""
         ...
 
     async def clear_conversation(
@@ -730,7 +751,9 @@ class AgentSource(Protocol):
     `allow_general_subagents`/`memory_mode`. None ⇒ the agent is gone or has no
     published version."""
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
 
 @runtime_checkable

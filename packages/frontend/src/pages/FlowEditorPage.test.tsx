@@ -400,20 +400,20 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     stubApi(flow('pipeline'));
     renderEditor();
     expect(await screen.findByRole('button', { name: /^Run draft…$/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /test chat/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /try your crew/i })).not.toBeInTheDocument();
   });
 
-  it('a crew offers Test chat and never a Run', async () => {
+  it('a crew offers Try your crew and never a Run', async () => {
     stubApi(flow('crew'));
     renderEditor();
-    expect(await screen.findByRole('button', { name: /test chat/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /try your crew/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Run draft…$/ })).not.toBeInTheDocument();
   });
 
-  it('Test chat focuses the crew chat input', async () => {
+  it('Try your crew focuses the crew chat input', async () => {
     stubApi(flow('crew'));
     renderEditor();
-    const button = await screen.findByRole('button', { name: /test chat/i });
+    const button = await screen.findByRole('button', { name: /try your crew/i });
     const input = await screen.findByPlaceholderText('Send a message…');
     expect(input).not.toHaveFocus();
     fireEvent.click(button);

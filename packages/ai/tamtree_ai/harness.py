@@ -28,16 +28,20 @@ error back to the lead); the segment then retries under the §6.4.1
 exactly-once contract. Isolating member failures would require forking
 deepagents (out of scope, §20.2).
 
-Member attribution + spend (CW5/LL5, v1 boundary): the segment streams with
+Member attribution + spend (CW5/LL5): the segment streams with
 `stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
 inside the `tools` node and its **internal** messages never surface to the
-parent stream. So a member's token/act/think events are not individually
-streamed. What IS attributed on the stream: the delegation (`act` with
+parent stream. What the stream itself attributes: the delegation (`act` with
 `act_type="delegate"`, `target=member`) and the member's **returned result**
-(the `task` ToolMessage → an `observe` stamped with `member`, CW5). Full
-per-member *streaming* would require `subgraphs=True`, which rewrites this
-interrupt/budget/exactly-once loop — deferred rather than destabilize the
-§6.4.1 path (tracked as a known v1 limitation).
+(the `task` ToolMessage → an `observe` stamped with `member`, CW5).
+
+A member's own steps stream as of CE1, without `subgraphs=True` (which would
+rewrite this interrupt/budget/exactly-once loop): `MemberEventMiddleware`
+(`member_events.py`) sits outermost in each member's stack and reports its
+think / act / observe, stamped with `member` and the `delegation_id` of the
+lead's `task` call, which `DelegationScopeMiddleware` in the lead's stack
+scopes. They never count as turns. A member's token deltas are dropped rather
+than streamed unattributed as the lead's (D3).
 
 Member **spend**, however, is metered as of T4, and not through the stream:
 `MemberUsageMiddleware` (`usage_middleware.py`) sits innermost in each
@@ -59,6 +63,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
@@ -79,7 +84,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import WithJsonSchema
 from tamtree_kernel import FlowDefinition, PluginRegistry
-from tamtree_kernel.errors import unresolvable_agent
+from tamtree_kernel.errors import TamtreeRunError, unresolvable_agent
 from tamtree_kernel.guardrails import (
     GuardrailDecision,
     GuardrailEventRecord,
@@ -92,6 +97,14 @@ from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
+from tamtree_ai.builtin_tools import BuiltinToolEntry, with_builtin_tools
+from tamtree_ai.code_run import (
+    CODE_RUN,
+    CODE_RUN_ENTRYPOINT,
+    always_gate,
+    code_run_tool,
+    code_run_view,
+)
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
     CapturedLlmCall,
@@ -106,11 +119,18 @@ from tamtree_ai.events import (
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
+from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import skill_bodies
+from tamtree_ai.structured_answer import (
+    StructuredAnswerMiddleware,
+    output_schema,
+    structured_answer,
+)
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
+from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
 
 __all__ = [
@@ -136,6 +156,25 @@ _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
 # `tamtree_engine.stores.nested_trigger_input_key` — duplicated rather than
 # imported because §20.2 rule 3 keeps this package and the engine apart.
 _NESTED_TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/nested/{step_prefix}trigger.json"
+
+_NO_MESSAGE = (
+    "This crew got no message: its input was empty. Give the step before it a"
+    " `message` field (a Set Fields step works), or start the run with one."
+)
+
+
+def _has_content(payload: dict[str, Any]) -> bool:
+    """Whether a trigger item carries anything for the crew to work on.
+    Blank strings, None and empty containers don't; `0` and `False` do."""
+    for value in payload.values():
+        if value is None or value == [] or value == {}:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return True
+    return False
+
+
 # P7.4 simulate mode: where the run's recorded tool calls accumulate
 # (mirrors `tamtree_engine.stores.tool_calls_key` — the eval gateway reads it).
 _TOOL_CALLS_KEY = "ws/{workspace_id}/runs/{run_id}/toolcalls.json"
@@ -262,9 +301,14 @@ class AgentSource(Protocol):
     (content_md), `policies` (list[content_md]), `allow_general_subagents`,
     `tools` (ToolSpec-shaped dicts), `skills` (skill_version_ids in attach
     order). `members` is not included — crew composition stays per-flow.
-    Returns None if the agent or its active version is gone."""
+    Returns None if the agent or its active version is gone.
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+    CE19: `version_id` is a published flow's pin; the resolver reads that
+    version, falling back to the active one when the pin is not this agent's."""
+
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
     async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
         """CW-MC 1.2: resolve catalog tool ids to `ToolSpec`-shaped dicts in
@@ -351,6 +395,9 @@ class MemberConfig(BaseModel):
     # the agent shape (skill_version_id list) — no id/spec split needed.
     tool_ids: list[str] = Field(default_factory=list)
     tools: list[ToolSpec] = Field(default_factory=list)
+    # CE4: switched-on first-party built-ins (`web_fetch`, …), bound as native
+    # specs at graph build beside `tools` (`with_builtin_tools`).
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     # CW-MC 2.2: a member may *reference* a published workspace agent instead of
     # spelling itself out — build "Billing Specialist" once, drop it into any
@@ -361,6 +408,9 @@ class MemberConfig(BaseModel):
     # `allow_general_subagents` and `memory_mode` are deliberately IGNORED — a
     # member cannot re-delegate or own a memory identity.
     agent_id: str | None = None
+    # CE19: set by Publish — the version of `agent_id` this published flow runs.
+    # A draft has none and follows the agent's active version.
+    agent_version_id: str | None = None
     # CW-MC 2.3: prompt-assembly slots ①② for members, authored as ids and
     # resolved to content at build (the `tool_ids` pattern). `persona`/`policies`
     # hold the resolved content and may also be set directly (inline/test path).
@@ -383,6 +433,8 @@ class CrewConfig(BaseModel):
     # §5.1: ad-hoc general-purpose subagents are off by default.
     allow_general_subagents: bool = False
     tools: list[ToolSpec] = Field(default_factory=list)
+    # CE4: the lead's switched-on built-ins; see `MemberConfig.builtin_tools`.
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     # P4.7 prompt assembly slots ①② (full DB attach lands with agents tables).
     persona: str = ""
     policies: list[str] = Field(default_factory=list)
@@ -393,6 +445,9 @@ class CrewConfig(BaseModel):
     # gate) — long-term memory is on for "summary"/"long_term" only.
     memory_mode: str = "long_term"
     context_budgeter: ContextBudgeter | None = None
+    # CE14: the Agent root's `output_schema` — the lead answers with an object
+    # of this shape (`structured_answer`). A Crew step's own schema wins.
+    output_schema: dict[str, Any] | str | None = None
 
 
 async def crew_config_from_flow(
@@ -417,14 +472,23 @@ async def crew_config_from_flow(
         if agent_id:
             if agents is None or workspace_id is None:
                 raise ValueError("crew references an agent but no AgentSource is wired")
-            resolved = await agents.resolve_agent(workspace_id, str(agent_id))
+            resolved = await agents.resolve_agent(
+                workspace_id, str(agent_id), version_id=_pin(node.params)
+            )
             if resolved is None:
                 raise unresolvable_agent(str(agent_id), node_id=node.id)
             data = dict(resolved)
             data["members"] = node.params.get("members", [])  # per-flow (decision 1)
+            # CE14: the answer's shape is the flow's, like its members.
+            data["output_schema"] = node.params.get("output_schema")
             config = _crew_config(data)
         else:
             config = _crew_config(node.params)
+        # CE16: the lead's own changes go first, because every member's
+        # policies are merged with the lead's below.
+        await _apply_lead_overrides(
+            config, node.params.get("overrides"), agents=agents, workspace_id=workspace_id
+        )
         # Order matters: a referenced agent supplies a member's baseline first,
         # then the member's own `tool_ids` are resolved over it, then prompt
         # slots are composed from whatever survived.
@@ -447,7 +511,115 @@ _AGENT_INHERITED_FIELDS = (
     "policies",
     "skills",
     "tools",
+    "builtin_tools",
 )
+
+
+def _pin(params: dict[str, Any]) -> str | None:
+    """The `agent_version_id` Publish stamped beside an `agent_id` (CE19)."""
+    value = params.get("agent_version_id")
+    return value if isinstance(value, str) and value else None
+
+
+def _member_ref(member: MemberConfig) -> tuple[str, str | None]:
+    return str(member.agent_id), member.agent_version_id or None
+
+
+def _inherit_from(target: BaseModel, base: dict[str, Any], explicit: set[str]) -> None:
+    """Copy each `_AGENT_INHERITED_FIELDS` value from `base` onto `target`
+    unless `explicit` names it. Shared by members and the lead (CE16)."""
+    for field in _AGENT_INHERITED_FIELDS:
+        if field in explicit or field not in base:
+            continue
+        value = base[field]
+        if field == "tools":
+            value = [ToolSpec.model_validate(spec) for spec in value]
+        elif field == "builtin_tools":
+            value = [BuiltinToolEntry.model_validate(entry) for entry in value]
+        setattr(target, field, value)
+
+
+async def _apply_lead_overrides(
+    config: CrewConfig,
+    raw: object,
+    *,
+    agents: "AgentSource | None",
+    workspace_id: str | None,
+) -> None:
+    """CE16: the lead's `overrides` param — what this crew changes about its
+    lead agent. Mutates in place.
+
+    It is a member-shaped record read by the member's rules exactly, so one
+    editor writes both:
+    - each `_AGENT_INHERITED_FIELDS` key that is present wins, a blank included;
+    - a non-empty `tool_ids` replaces the tools from the catalog
+      (`tools: []` is "none");
+    - a non-empty `persona_id` replaces the voice;
+    - `policy_ids` only ever add to the agent's policies, never replace them
+      (`POLICIES_ARE_ADDITIVE` in the editor).
+
+    `policies` itself is never taken from here. `allow_general_subagents`,
+    `memory_mode` and knowledge stay the agent's. One param rather than flat
+    keys, because a flow from before the agent reference can still carry
+    inline `instructions`/`tools` keys on this node that were never meant to
+    apply beside an `agent_id`."""
+    if not isinstance(raw, dict) or not raw:
+        return
+    own = MemberConfig.model_validate({**raw, "name": "lead"})
+    explicit = own.model_fields_set - {"policies"}
+    for field in _AGENT_INHERITED_FIELDS:
+        if field in explicit:
+            setattr(config, field, getattr(own, field))
+
+    if not (own.tool_ids or own.persona_id or own.policy_ids):
+        return
+    if agents is None or workspace_id is None:
+        raise ValueError("crew lead overrides reference ids but no AgentSource is wired")
+
+    if own.tool_ids:
+        resolved = await agents.resolve_tools(workspace_id, list(dict.fromkeys(own.tool_ids)))
+        config.tools = _specs_in_order(own.tool_ids, resolved, who="crew lead")
+
+    if own.persona_id or own.policy_ids:
+        parts = await agents.resolve_prompt_parts(
+            workspace_id,
+            [str(own.persona_id)] if own.persona_id else [],
+            list(dict.fromkeys(own.policy_ids)),
+        )
+        if own.persona_id:
+            content = (parts.get("personas") or {}).get(str(own.persona_id))
+            if content:
+                config.persona = content
+            else:
+                _log.warning(
+                    "crew lead references a persona that no longer exists (skipped): %s",
+                    own.persona_id,
+                )
+        found = parts.get("policies") or {}
+        added = [found[str(pid)] for pid in own.policy_ids if found.get(str(pid))]
+        config.policies = _merge_policies(config.policies, added)
+
+
+def _specs_in_order(
+    tool_ids: list[str], resolved: list[dict[str, Any]], *, who: str
+) -> list[ToolSpec]:
+    """`tool_ids` as `ToolSpec`s in authoring order from a `resolve_tools`
+    answer: case-insensitive match, one spec per tool, missing ids dropped
+    with a warning naming `who`."""
+    by_id = {spec["id"].casefold(): ToolSpec.model_validate(spec) for spec in resolved}
+    specs: list[ToolSpec] = []
+    missing: list[str] = []
+    for tid in tool_ids:
+        spec = by_id.get(str(tid).casefold())
+        if spec is None:
+            missing.append(tid)
+        elif spec not in specs:  # a duplicated id binds the tool once
+            specs.append(spec)
+    if missing:
+        _log.warning(
+            "%s references tools not in the catalog (skipped): %s", who, ", ".join(missing)
+        )
+    return specs
 
 
 async def _resolve_member_agents(
@@ -478,26 +650,18 @@ async def _resolve_member_agents(
     if agents is None or workspace_id is None:
         raise ValueError("crew member references an agent but no AgentSource is wired")
 
-    # One resolve per distinct agent, not per member: the same agent dropped in
-    # twice is one lookup.
-    wanted = list(dict.fromkeys(str(member.agent_id) for member in needs))
-    resolved: dict[str, dict[str, Any]] = {}
-    for agent_id in wanted:
-        found = await agents.resolve_agent(workspace_id, agent_id)
+    # One resolve per distinct agent version, not per member: the same agent
+    # dropped in twice is one lookup.
+    wanted = list(dict.fromkeys(_member_ref(member) for member in needs))
+    resolved: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for agent_id, version_id in wanted:
+        found = await agents.resolve_agent(workspace_id, agent_id, version_id=version_id)
         if found is None:
             raise unresolvable_agent(agent_id)
-        resolved[agent_id] = found
+        resolved[(agent_id, version_id)] = found
 
     for member in needs:
-        base = resolved[str(member.agent_id)]
-        explicit = member.model_fields_set
-        for field in _AGENT_INHERITED_FIELDS:
-            if field in explicit or field not in base:
-                continue
-            value = base[field]
-            if field == "tools":
-                value = [ToolSpec.model_validate(spec) for spec in value]
-            setattr(member, field, value)
+        _inherit_from(member, resolved[_member_ref(member)], member.model_fields_set)
 
 
 async def _resolve_member_prompt_parts(
@@ -607,26 +771,18 @@ async def _resolve_member_tool_ids(
 
     wanted = list(dict.fromkeys(tid for member in needs for tid in member.tool_ids))
     resolved = await agents.resolve_tools(workspace_id, wanted)
-    # Keyed case-insensitively: the resolver canonicalizes ids, so a member
-    # whose JSON stores the same id upper-cased must still match its spec (and
-    # must not be reported missing below).
-    by_id = {spec["id"].casefold(): ToolSpec.model_validate(spec) for spec in resolved}
-
+    # Matched case-insensitively (`_specs_in_order`): the resolver canonicalizes
+    # ids, so a member whose JSON stores the same id upper-cased must still
+    # match its spec and must not be reported missing.
     for member in needs:
-        specs, missing = [], []
-        for tid in member.tool_ids:
-            spec = by_id.get(str(tid).casefold())
-            if spec is None:
-                missing.append(tid)
-            elif spec not in specs:  # a duplicated id binds the tool once
-                specs.append(spec)
-        if missing:
-            _log.warning(
-                "crew member %r references tools not in the catalog (skipped): %s",
-                member.name,
-                ", ".join(missing),
-            )
-        member.tools = specs
+        member.tools = _specs_in_order(
+            member.tool_ids, resolved, who=f"crew member {member.name!r}"
+        )
+
+
+def _without_always_gated(specs: list[ToolSpec], gate: object | None) -> list[ToolSpec]:
+    """`specs` minus `code_run` when its own `always` gate is installed."""
+    return specs if gate is None else [spec for spec in specs if spec.id != CODE_RUN]
 
 
 def _crew_config(source: dict[str, Any]) -> CrewConfig:
@@ -860,6 +1016,8 @@ class _SegmentRun(BaseModel):
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
+    # CE14: a Crew step's own `output_schema`, which wins over the crew's.
+    output_schema: dict[str, Any] | None = None
 
 
 class _SegmentInput(BaseModel):
@@ -871,6 +1029,8 @@ class _SegmentInput(BaseModel):
     turn_budget: int
     segment_seq: int = 0  # deterministic usage-step key (P4.9)
     capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
+    # CE13: what this segment may spend before the run's cost cap; None = no cap.
+    cost_budget_usd: float | None = None
 
 
 # -- the runner ---------------------------------------------------------------
@@ -1210,6 +1370,10 @@ class CrewSegmentRunner:
         across the whole segment like `clock`."""
         tools: list[BaseTool] = []
         for spec in specs:
+            if spec.entrypoint == CODE_RUN_ENTRYPOINT:
+                # CE15: parks the segment; the engine runs the code (never here).
+                tools.append(code_run_tool())
+                continue
             if runtime is None:
                 raise ValueError("crew has tools attached but no ToolRuntime is wired")
             tools.append(
@@ -1240,7 +1404,13 @@ class CrewSegmentRunner:
         return [
             _human_input_tool(),
             _run_pipeline_tool(),
-            *self._runtime_tools(config.tools, run, clock, runtime, binary_sink),
+            *self._runtime_tools(
+                with_builtin_tools(config.tools, config.builtin_tools),
+                run,
+                clock,
+                runtime,
+                binary_sink,
+            ),
         ]
 
     @staticmethod
@@ -1316,6 +1486,10 @@ class CrewSegmentRunner:
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
         ]
+        if config.members or config.allow_general_subagents:
+            # CE1: scopes each `task` call so the member's events know which
+            # delegation they belong to.
+            middleware.append(DelegationScopeMiddleware())
         if guard is not None:
             # First = outermost (§5.1): the guardrail wrap sees the final
             # request and the final response of every lead model call.
@@ -1323,6 +1497,21 @@ class CrewSegmentRunner:
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
+        # CE5: once an agent reads output from an `untrusted_source` tool, its
+        # later side-effecting calls park on approval even on a trusted
+        # channel. The ledger carries a member's reading back to the lead.
+        lead_specs = with_builtin_tools(config.tools, config.builtin_tools)
+        member_specs_by_name = {
+            member.name: with_builtin_tools(member.tools, member.builtin_tools)
+            for member in config.members
+        }
+        untrusted_ids = {
+            spec.id
+            for specs in (lead_specs, *member_specs_by_name.values())
+            for spec in specs
+            if spec.untrusted_source
+        }
+        ledger = UntrustedLedger()
         subagents: list[SubAgent] = []
         rates_by_profile: dict[tuple[str, str], dict[str, Any] | None] = {}
         for member in config.members:
@@ -1337,12 +1526,33 @@ class CrewSegmentRunner:
             # in its system prompt). The approval gate wraps a member's
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
-            member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime, binary_sink)
-            member_middleware = list(base_member_middleware)
+            member_specs = member_specs_by_name[member.name]
+            member_tools = self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink)
+            # CE1: first = outermost, so it reports what the guardrail let
+            # through, not a draft a `regenerate` replaced.
+            member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
+                MemberEventMiddleware(member=member.name, sink=emitter),
+                *base_member_middleware,
+            ]
+            member_always = (
+                None if run.untrusted_channel else always_gate(member.builtin_tools, member_specs)
+            )
             if run.untrusted_channel:
-                member_gate = self._approval_gate(member.tools)
+                member_gate = self._approval_gate(member_specs)
                 if member_gate is not None:
                     member_middleware.append(member_gate)
+            elif member_always is not None:
+                member_middleware.append(member_always)
+            if any(spec.untrusted_source for spec in member_specs):
+                member_middleware.append(
+                    UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
+                )
+                if not run.untrusted_channel:
+                    member_taint_gate = untrusted_gate(
+                        _without_always_gated(member_specs, member_always)
+                    )
+                    if member_taint_gate is not None:
+                        member_middleware.append(member_taint_gate)
             # T4: last = innermost, so it wraps the model call itself and
             # counts a guardrail `regenerate`'s second call too. This is the
             # only place a member's spend is visible — its messages never
@@ -1351,7 +1561,11 @@ class CrewSegmentRunner:
                 emitter, member.name, member_profile, rates_by_profile
             )
             member_middleware.append(
-                MemberUsageMiddleware(member=member.name, report=emitter.on_member_usage)
+                MemberUsageMiddleware(
+                    member=member.name,
+                    report=emitter.on_member_usage,
+                    over_budget=lambda: emitter.over_cost_budget,
+                )
             )
             subagents.append(
                 SubAgent(
@@ -1377,14 +1591,24 @@ class CrewSegmentRunner:
                         "model": lead_model,
                         "tools": [],
                         "middleware": [
+                            MemberEventMiddleware(member=general, sink=emitter),
                             *base_member_middleware,
-                            MemberUsageMiddleware(member=general, report=emitter.on_member_usage),
+                            MemberUsageMiddleware(
+                                member=general,
+                                report=emitter.on_member_usage,
+                                over_budget=lambda: emitter.over_cost_budget,
+                            ),
                         ],
                     }
                 )
             )
         if subagents:
             middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
+        if untrusted_ids:
+            # Ahead of summarization, so the evidence is seen before compaction.
+            middleware.append(
+                UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
+            )
         middleware.extend(
             [
                 create_summarization_middleware(
@@ -1403,9 +1627,26 @@ class CrewSegmentRunner:
         # only — editor test-runs and API-key runs execute directly; the
         # per-attachment `allow_autonomous` flag opts a single tool out.
         if run.untrusted_channel:
-            lead_gate = self._approval_gate(config.tools)
+            lead_gate = self._approval_gate(lead_specs)
             if lead_gate is not None:
                 middleware.append(lead_gate)
+        else:
+            # CE15: `code_run` set to `always` asks every time, so the taint
+            # gate below leaves it out rather than asking twice.
+            lead_always = always_gate(config.builtin_tools, lead_specs)
+            if lead_always is not None:
+                middleware.append(lead_always)
+            if untrusted_ids:
+                # CE5: on a trusted channel, gated only after an untrusted read
+                # (on an untrusted one the §6.8 gate above already parks them).
+                taint_gate = untrusted_gate(_without_always_gated(lead_specs, lead_always))
+                if taint_gate is not None:
+                    middleware.append(taint_gate)
+        # CE14: last, so its `after_model` runs first and an accepted answer
+        # ends the turn before any other hook sees it.
+        schema = output_schema(run.output_schema or config.output_schema)
+        if schema is not None:
+            middleware.append(StructuredAnswerMiddleware(schema))
         system_prompt = assemble_system_prompt(
             PromptAssemblyInput(
                 policies=config.policies,
@@ -1521,6 +1762,14 @@ class CrewSegmentRunner:
                     payload = item.get("json") if isinstance(item, dict) else None
                     if isinstance(payload, dict):
                         payloads.append(payload)
+            # CE10: every ingress writes this doc, and a Crew step stages its
+            # upstream items here, so an all-blank doc is a crew wired to
+            # nothing — a bare Manual trigger's `{}`. Answering that with a
+            # model's guess spent money on a reply nobody could use; fail
+            # before the first call instead. (No doc at all keeps the
+            # fallback below: nothing in production starts a crew that way.)
+            if not any(_has_content(payload) for payload in payloads):
+                raise TamtreeRunError.of("workflow.crew_no_message", _NO_MESSAGE)
             # A crew node is fed a whole port, and dropping every item but the
             # first would lose data silently. Only the nested path fans out:
             # the top-level trigger keeps its long-standing first-item rule.
@@ -1581,7 +1830,7 @@ class CrewSegmentRunner:
         every gated call of the turn; anything that is not an explicit
         decision (plain text, a timeout default) REJECTS: the gate never
         auto-approves (SEC-F3)."""
-        if cls._pipeline_call_view(pending) is not None:
+        if cls._pipeline_call_view(pending) is not None or code_run_view(pending) is not None:
             return Command(resume=value if value is not None else {})
         kind, _, tool = cls._interrupt_view(pending)
         if kind != "approval":
@@ -1643,7 +1892,13 @@ class CrewSegmentRunner:
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
         emitter = CrewEventEmitter(
-            run_id=run.run_id, workspace_id=run.workspace_id, sink=self._events, rates=rates
+            run_id=run.run_id,
+            workspace_id=run.workspace_id,
+            sink=self._events,
+            rates=rates,
+            cost_budget_usd=(
+                Decimal(str(seg.cost_budget_usd)) if seg.cost_budget_usd is not None else None
+            ),
         )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
         # mocks (never real effects) and every call is recorded for the
@@ -1700,15 +1955,20 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
+        cost_capped = False
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
 
         async def _emit_interrupt() -> None:
             nonlocal pending_interrupt
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
-            if pending is None or self._pipeline_call_view(pending) is not None:
-                # A pipeline-as-tool call is not a human wait — no
-                # awaiting_human event; the workflow drives it (P4.10c).
+            if (
+                pending is None
+                or self._pipeline_call_view(pending) is not None
+                or code_run_view(pending) is not None
+            ):
+                # A pipeline-as-tool or `code_run` call is not a human wait —
+                # no awaiting_human event; the workflow drives it (P4.10c, CE15).
                 return
             pending_interrupt = self._interrupt_view(pending)
             human_kind, prompt, pending_tool = pending_interrupt
@@ -1744,6 +2004,13 @@ class CrewSegmentRunner:
                     backend.dirty = False
                 if turns_used >= seg.turn_budget:
                     break
+                if emitter.over_cost_budget:
+                    # CE13: stop at this superstep. Members stopped calling
+                    # their models the moment the cap was crossed; this ends
+                    # the lead's loop too. The usage rows below still record
+                    # everything that was spent.
+                    cost_capped = True
+                    break
         finally:
             reset_token_sink(token_token)
             if capture_token is not None:
@@ -1762,10 +2029,28 @@ class CrewSegmentRunner:
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
         pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
-        if pipeline_call is not None:
+        code_call = code_run_view(pending) if pending is not None else None
+        # What the lead last said, for a segment that stops short of an
+        # answer — the run may end on it (a cost cap, or a turn limit whose
+        # author chose "Return the last answer").
+        last_said = next(
+            (
+                str(message.content)
+                for message in reversed(state.values.get("messages", []))
+                if isinstance(message, AIMessage) and message.content
+            ),
+            "",
+        )
+        if cost_capped:
+            result |= {"kind": "cost_cap", "answer": last_said}
+        elif pipeline_call is not None:
             # P4.10c: parked on a `run_pipeline` call — the workflow runs the
             # child pipeline and resumes this segment with its result.
             result |= {"kind": "pipeline_call", "pipeline_call": pipeline_call}
+        elif code_call is not None:
+            # CE15: parked on a `code_run` call — the workflow runs it on
+            # engine-workers and resumes this segment with the result.
+            result |= {"kind": "code_run", "code_run": code_call}
         elif pending is not None or interrupted:
             if pending_interrupt is not None:
                 human_kind, prompt, pending_tool = pending_interrupt
@@ -1783,17 +2068,26 @@ class CrewSegmentRunner:
                 "pending_tool": pending_tool,
             }
         elif getattr(state, "next", ()):
-            result |= {"kind": "turn_budget"}
+            result |= {"kind": "turn_budget", "answer": last_said}
         else:
-            answer = next(
-                (
-                    str(message.content)
-                    for message in reversed(state.values.get("messages", []))
-                    if isinstance(message, AIMessage) and message.content
-                ),
-                "",
-            )
-            result |= {"kind": "final_answer", "answer": answer}
+            messages = state.values.get("messages", [])
+            structured = structured_answer(messages)
+            if structured is not None:
+                # CE14: the object is the step's output; the chat still gets
+                # text — what the lead said with it, or the object itself.
+                said = messages[-2].text.strip()
+                answer = said or json.dumps(structured, indent=2, ensure_ascii=False)
+                result |= {"kind": "final_answer", "answer": answer, "structured": structured}
+            else:
+                answer = next(
+                    (
+                        str(message.content)
+                        for message in reversed(messages)
+                        if isinstance(message, AIMessage) and message.content
+                    ),
+                    "",
+                )
+                result |= {"kind": "final_answer", "answer": answer}
         if binary_sink:
             # P14 T6/F1: refs only (§6.2). Attach on EVERY segment kind — a
             # segment that produced binary then parked (awaiting_human,

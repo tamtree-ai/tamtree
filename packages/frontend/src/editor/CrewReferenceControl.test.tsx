@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Radix Select scrolls the highlighted item into view on open; jsdom has no
@@ -49,9 +50,11 @@ function setup(options: { value?: unknown; flows?: StudioFlow[] } = {}) {
     ),
   );
   const result = render(
-    <QueryClientProvider client={client}>
-      <CrewReferenceControl value={options.value ?? ''} onChange={onChange} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <CrewReferenceControl value={options.value ?? ''} onChange={onChange} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   return { ...result, onChange };
 }
@@ -110,5 +113,78 @@ describe('CrewReferenceControl', () => {
   it('says nothing about emptiness while the list is still loading', async () => {
     setup();
     expect(screen.queryByText('Publish a crew to use it here.')).not.toBeInTheDocument();
+  });
+
+  it('lists a selected draft crew in the trigger and says what it needs', async () => {
+    setup({ value: 'crew-draft' });
+    expect(await screen.findByText('Publish Refunds to run it here.')).toBeInTheDocument();
+    expect(screen.queryByText(/no longer exists/)).not.toBeInTheDocument();
+  });
+});
+
+describe('CrewReferenceControl "＋ New crew…" (CE9)', () => {
+  const json = (body: unknown, status = 200) =>
+    Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+  function setupCreate(createStatus = 201) {
+    const onChange = vi.fn();
+    const tab = { location: { href: '' }, close: vi.fn() };
+    vi.stubGlobal('open', vi.fn(() => tab));
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/node-types')) return json({ items: [] });
+      if (url.startsWith('/api/flows') && init?.method === 'POST') {
+        return createStatus === 201
+          ? json(flow({ id: 'crew-new', name: 'New crew', published_version: 0 }), 201)
+          : json({ code: 'internal', message: 'boom' }, createStatus);
+      }
+      return json({ items: FLOWS });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <CrewReferenceControl value="" onChange={onChange} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    return { onChange, tab, fetchMock };
+  }
+
+  it('creates an AI-crew workflow, selects it and opens it in a new tab', async () => {
+    const { onChange, tab, fetchMock } = setupCreate();
+    await openMenu();
+    const item = await screen.findByRole('option', { name: '＋ New crew…' });
+    await waitFor(() => expect(item).not.toHaveAttribute('aria-disabled'));
+    fireEvent.click(item);
+
+    // The tab opens on the click, before the request — after an await the
+    // browser would block it as a popup.
+    expect(window.open).toHaveBeenCalledWith('', '_blank');
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('crew-new'));
+    expect(tab.location.href).toMatch(/\/flows\/crew-new\/edit$/);
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: 'New crew',
+      flow_type: 'crew',
+    });
+  });
+
+  it('closes the blank tab and says so when the create fails', async () => {
+    const { onChange, tab } = setupCreate(500);
+    await openMenu();
+    const item = await screen.findByRole('option', { name: '＋ New crew…' });
+    await waitFor(() => expect(item).not.toHaveAttribute('aria-disabled'));
+    fireEvent.click(item);
+
+    expect(await screen.findByText('Couldn’t create the crew. Try again.')).toBeInTheDocument();
+    expect(tab.close).toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

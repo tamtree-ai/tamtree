@@ -641,6 +641,76 @@ async def test_a_delegated_members_result_is_attributed_to_the_member(
     assert span.attributes["tamtree.crew.member"] == "researcher"
 
 
+async def test_a_members_own_tool_call_does_not_close_the_lead_s_delegation(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """CE1: a member's steps stream inside the delegation, on the lead's
+    iteration. Paired by position, the member's observe would end the lead's
+    `task` span and the member's own tool call would never close. `call_id`
+    pairs each observe with its own act."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    def at(seconds: int) -> datetime:
+        return started + timedelta(seconds=seconds)
+
+    events: list[ActEvent | ObserveEvent] = [
+        ActEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(0),
+            iteration=1,
+            act_type="delegate",
+            target="researcher",
+            call_id="call-task",
+        ),
+        ActEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(1),
+            iteration=1,
+            act_type="tool",
+            target="web_fetch",
+            call_id="call-fetch",
+            member="researcher",
+            delegation_id="call-task",
+        ),
+        ObserveEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(3),
+            iteration=1,
+            summary="<html>",
+            call_id="call-fetch",
+            member="researcher",
+            delegation_id="call-task",
+        ),
+        ObserveEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(5),
+            iteration=1,
+            summary="found it",
+            member="researcher",
+            call_id="call-task",
+        ),
+    ]
+    for event in events:
+        await sink.publish(event, workspace_id="ws-1")
+    await sink.flush()
+
+    emitted = {
+        s.attributes["gen_ai.tool.name"]: s
+        for s in spans.finished()
+        if s.name.startswith("execute_tool")
+    }
+    assert set(emitted) == {"researcher", "web_fetch"}
+    fetch, delegation = emitted["web_fetch"], emitted["researcher"]
+    assert (fetch.end_time - fetch.start_time) == 2_000_000_000
+    assert (delegation.end_time - delegation.start_time) == 5_000_000_000
+    assert fetch.attributes["tamtree.crew.member"] == "researcher"
+
+
 async def test_events_api_returns_the_trace_after_the_redis_stream_is_gone(
     admin_engine: AsyncEngine,
     app_engine: AsyncEngine,

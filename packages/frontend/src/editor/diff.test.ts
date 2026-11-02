@@ -143,3 +143,38 @@ describe('diffDefinitions', () => {
     expect(diff.nodesAdded.map((n) => n.id)).toEqual(['b', 'c']);
   });
 });
+
+/* CE19/CE20: Publish pins agent versions into a version; a draft never has
+   them, so a pin is a change only between two versions that both carry one. */
+describe('agent version pins', () => {
+  const lead = (params: Record<string, unknown>) =>
+    def([node('lead', { type: 'tamtree.agent', params })]);
+
+  it('does not count the live version’s pins against the draft', () => {
+    const live = lead({
+      agent_id: 'a',
+      agent_version_id: 'v1',
+      members: [{ name: 'R', agent_id: 'b', agent_version_id: 'v9' }],
+    });
+    const draft = lead({ agent_id: 'a', members: [{ name: 'R', agent_id: 'b' }] });
+    expect(isEmptyDiff(diffDefinitions(live, draft))).toBe(true);
+  });
+
+  it('reports a pin that moved between two versions', () => {
+    const before = lead({ agent_id: 'a', agent_version_id: 'v1' });
+    const after = lead({ agent_id: 'a', agent_version_id: 'v2' });
+    expect(diffDefinitions(before, after).nodesChanged[0]?.changedParams).toEqual([
+      'agent_version_id',
+    ]);
+  });
+
+  it('reports a member’s moved pin, apart from a real members edit', () => {
+    const before = lead({ members: [{ name: 'R', agent_id: 'b', agent_version_id: 'v1' }] });
+    const after = lead({ members: [{ name: 'R', agent_id: 'b', agent_version_id: 'v2' }] });
+    expect(diffDefinitions(before, after).nodesChanged[0]?.changedParams).toEqual([
+      'agent_version_id',
+    ]);
+    const renamed = lead({ members: [{ name: 'S', agent_id: 'b', agent_version_id: 'v1' }] });
+    expect(diffDefinitions(before, renamed).nodesChanged[0]?.changedParams).toEqual(['members']);
+  });
+});

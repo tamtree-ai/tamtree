@@ -4,7 +4,7 @@
  * for what it runs, since the canvas is always the draft and never the live
  * version; a crew
  * has no test run — the backend 409s (studio.py) because crews execute through
- * conversations — so its control is "Test chat", which focuses the always-mounted
+ * conversations — so its control is "Try your crew", which focuses the always-mounted
  * crew chat panel instead of firing a run. The label is plain text: the icon is the
  * page's to render (lucide, like the pipeline's Play), never an emoji in the string.
  *
@@ -41,7 +41,7 @@ export function runAffordance(
   state: RunAffordanceState = {},
 ): RunAffordance {
   if (flowType === 'crew') {
-    return { kind: 'test_chat', enabled: true, label: 'Test chat' };
+    return { kind: 'test_chat', enabled: true, label: 'Try your crew' };
   }
   const busy = Boolean(state.running || state.pending);
   return { kind: 'test_run', enabled: !busy, label: 'Run draft' };

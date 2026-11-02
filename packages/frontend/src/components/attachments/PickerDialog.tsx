@@ -520,6 +520,15 @@ export function PickerDialog({
           narrow.
         </p>
       )}
+
+      {/* CE12 (UXJ-F-019): name the picks before the commit, so a tick that
+          landed on the wrong row is caught here rather than as a wrong chip.
+          The line is always laid out, empty or not — appearing on the first
+          tick would grow the centred modal and move every row under the
+          pointer, the very shift the audit reported. */}
+      <p aria-live="polite" className="mt-2 min-h-5 truncate text-sm text-ink-3">
+        {staged.length > 0 && `Adding: ${staged.map((option) => option.name).join(', ')}`}
+      </p>
     </Modal>
   );
 }

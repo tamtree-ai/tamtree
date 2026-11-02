@@ -108,6 +108,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # one batched query set for the whole listing (task 6.5) — same footing
     # as the per-agent insights read below
     ("GET", "/api/agents/rollup"): _VIEWER,
+    ("GET", "/api/agents/builtin-tools"): _VIEWER,
     ("DELETE", "/api/agents/{agent_id}"): _EDITOR,
     ("GET", "/api/agents/{agent_id}"): _VIEWER,
     ("PATCH", "/api/agents/{agent_id}"): _EDITOR,
@@ -331,6 +332,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/publish-preview"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
+    ("GET", "/api/flows/{flow_id}/agent-drift"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
     # Version clarity B1: restore a version into the draft (no publish) — a
     # draft edit, so the same footing as the draft-history restores.

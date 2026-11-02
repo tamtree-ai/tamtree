@@ -105,6 +105,7 @@ __all__ = [
     "ResumeTokenSweepInput",
     "ResumeTokenSweepResult",
     "ResumeValue",
+    "RunCodeToolInput",
     "RunInput",
     "RunOptions",
     "RunOutput",
@@ -136,7 +137,9 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
-SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
+SegmentKind = Literal[
+    "final_answer", "awaiting_human", "turn_budget", "pipeline_call", "code_run", "cost_cap"
+]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
 # Each nested child appends one dot-terminated segment to `step_prefix`, so
@@ -461,6 +464,13 @@ class CrewRunInput(RunInput):
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.
     carried_binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE13: a Crew step's own cost cap, which wins over the crew's. None = use
+    # the crew's (`CrewSpec.max_cost_usd`). Carried across Continue-As-New by
+    # `model_copy`; what the run has spent is read from its ledger, never carried.
+    max_cost_usd: float | None = None
+    # CE14: a Crew step's own `output_schema`, which wins over the crew's Agent
+    # root. Carried across Continue-As-New like the cap.
+    output_schema: dict[str, Any] | None = None
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -537,14 +547,28 @@ class CrewSpec(BaseModel):
     branches on. Everything the harness needs (instructions, members, tools,
     model profile) stays activity-side — refs-not-payloads (§6.2)."""
 
-    max_iterations: int = 40
-    segment_max_turns: int = 10  # §6.4 default
-    human_input_timeout_s: float = 86_400.0  # 24 h park before timeout_default
+    # Bounded: 0 turns would end a crew before it starts (and report success),
+    # a 0-turn segment would loop without ever advancing, and a 0 s wait times
+    # out on arrival. Each is refused at load as the author's error.
+    max_iterations: int = Field(default=40, ge=1)
+    segment_max_turns: int = Field(default=10, ge=1)  # §6.4 default
+    human_input_timeout_s: float = Field(default=86_400.0, gt=0)  # 24 h park
     timeout_default: str = "No human reply arrived in time; continue with your best judgment."
+    # What a run that used every turn without answering does: fail
+    # (`workflow.turn_limit`), or succeed with what the lead last said.
+    on_max_iterations: Literal["fail", "return_last"] = "fail"
+    # What an unanswered *question* does once the wait runs out: hand the lead
+    # `timeout_default`, or fail (`workflow.human_timeout`). An approval that
+    # times out is rejected either way — never approved (§6.8).
+    on_human_timeout: Literal["continue", "fail"] = "continue"
     # P9.2 error workflows: the crew flow's on-failure handler
     # (`FlowDefinition.settings.error_flow_id`), carried so a failed
     # top-level crew run can dispatch it like a pipeline does.
     error_flow_id: str | None = None
+    # CE13: the most one run of this crew may spend, lead plus members plus any
+    # pipeline it runs as a tool. None = no cap (the workspace budget, P9.7,
+    # still applies). Not positive is an authoring error, not "no limit".
+    max_cost_usd: float | None = Field(default=None, gt=0)
 
 
 class CrewSegmentInput(BaseModel):
@@ -565,6 +589,11 @@ class CrewSegmentInput(BaseModel):
     # read in a workflow body), so a mid-run toggle cannot leave one run half
     # captured. Off by default — capture is opt-in per workspace (OB-D2).
     capture_prompts: bool = False
+    # CE13: the run's cost cap, set by the workflow from `CrewSpec`; the
+    # activity reads what the run has spent and hands the harness the rest as
+    # `cost_budget_usd`, so a long segment stops at its next superstep.
+    max_cost_usd: float | None = None
+    cost_budget_usd: float | None = None
 
 
 class SegmentResult(BaseModel):
@@ -583,12 +612,22 @@ class SegmentResult(BaseModel):
     # ({"flow_id", "input"}) when kind == "pipeline_call" — the workflow runs
     # the child `PipelineWorkflow` and resumes the segment with its result.
     pipeline_call: dict[str, Any] | None = None
+    # CE15: the `code_run` interrupt payload ({"code", "data", "files"}) when
+    # kind == "code_run". The workflow runs it on engine-workers, never in the
+    # ai-worker that ran this segment, and resumes with the result.
+    code_run: dict[str, Any] | None = None
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
+    # CE13: the run has spent its cost cap — set by `run_crew_segment` after
+    # the segment's usage is ledgered. The workflow fails the run, non-retryably.
+    cost_capped: bool = False
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: the object a `final_answer` carried when the crew has an
+    # `output_schema`; `answer` then holds the chat's text for it.
+    structured: dict[str, Any] | None = None
 
 
 class SuspensionInfo(BaseModel):
@@ -655,6 +694,9 @@ class RunOutput(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced — persisted
     # onto the crew node's output item alongside `answer`.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: a nested crew's structured answer, which becomes the crew node's
+    # output item in place of `{"answer": …}`.
+    structured: dict[str, Any] | None = None
 
 
 class NodeStepInput(BaseModel):
@@ -818,6 +860,8 @@ class PersistCrewNodeOutputInput(BaseModel):
     # written onto the node's "main" output item so a downstream Save Asset
     # persists them.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: the crew's structured answer; when set it *is* the item's json.
+    structured: dict[str, Any] | None = None
 
 
 class StageCrewInput(BaseModel):
@@ -1150,6 +1194,20 @@ class PipelineCallResult(BaseModel):
     output: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RunCodeToolInput(BaseModel):
+    """CE15: one `code_run` call, run by `CrewActivities.run_code_tool` on
+    `tq-default`. `ordinal` is the workflow's own count of calls, so it keys
+    the call's step row deterministically. `data` is capped by the harness
+    (it rides workflow history); scratch files are read from the object
+    store by the activity, never passed through here."""
+
+    run: CrewRunInput
+    ordinal: str
+    code: str
+    data: Any = None
+    files: list[str] = Field(default_factory=list)
+
+
 class PublishedFlow(BaseModel):
     """`FlowProvider.resolve_published` result (P4.10): the currently
     published version and the queue the flow routes to (§6.11)."""
@@ -1441,6 +1499,12 @@ class PlanNode(BaseModel):
     crew_flow_id: str | None = None
     crew_flow_version: int | None = None
     crew_task_queue: str | None = None
+    # CE13: the Crew step's own cost cap (its `max_cost_usd` param), handed to
+    # the child as `CrewRunInput.max_cost_usd`.
+    crew_max_cost_usd: float | None = None
+    # CE14: the Crew step's own `output_schema` (validated at plan time),
+    # handed to the child as `CrewRunInput.output_schema`.
+    crew_output_schema: dict[str, Any] | None = None
     # P9.2 Execute Sub-workflow: the referenced pipeline flow, pinned the
     # same way — the workflow stages the input contract and starts the child
     # `PipelineWorkflow` from these.

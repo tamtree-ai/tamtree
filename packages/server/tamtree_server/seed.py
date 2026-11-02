@@ -26,7 +26,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from argon2 import PasswordHasher
 from sqlalchemy import text
@@ -63,6 +63,35 @@ DEV_API_KEY_NAME = "dev (seeded)"
 HIL_CREW_NAME = "Refund Assistant (crew, HiL demo)"
 HIL_SCRIPTED_PROFILE = "Scripted HiL (dev)"
 HIL_TOOL_NAME = "Send refund (demo)"
+
+# CE3: a crew whose lead delegates to one member that calls a tool, so a real
+# run streams the member's own steps (think / act / observe under its
+# delegation). Both run on scripted profiles; the member reuses the HiL tool,
+# which runs ungated on the editor's trusted channel.
+MEMBER_EVENTS_CREW_NAME = "Order Desk (crew, member events demo)"
+MEMBER_EVENTS_MEMBER = "Order Lookup"
+MEMBER_EVENTS_LEAD_PROFILE = "Scripted delegation (dev)"
+MEMBER_EVENTS_MEMBER_PROFILE = "Scripted member (dev)"
+
+# CE7: a crew whose lead reads one web page with the `web_fetch` built-in. The
+# lead is seeded with no built-ins, so the e2e switches the tool on in the
+# editor first; the page is served by the spec itself on a fixed local port
+# (dev egress allows private addresses).
+WEB_FETCH_CREW_NAME = "Release Notes Reader (crew, web fetch demo)"
+WEB_FETCH_PROFILE = "Scripted web fetch (dev)"
+WEB_FETCH_FIXTURE_URL = "http://127.0.0.1:4599/release-notes.html"
+
+# CE14: a pipeline whose Crew step carries an `output_schema`, and the crew it
+# runs. The crew's scripted lead answers with `final_answer`, so the Set Fields
+# step after it reads `$json['status']` straight off the step's item.
+STRUCTURED_CREW_NAME = "Order Status (crew, answer shape demo)"
+STRUCTURED_PIPELINE_NAME = "Order Status Report (answer shape demo)"
+STRUCTURED_PROFILE = "Scripted answer shape (dev)"
+STRUCTURED_ANSWER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
 
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
@@ -392,6 +421,361 @@ async def _ensure_hil_demo_crew(
     return True, profile_created
 
 
+async def _ensure_scripted_profile(
+    conn: AsyncConnection, workspace_id: str, name: str, script: dict[str, Any]
+) -> tuple[str, bool]:
+    """A `fake` profile carrying `script` as its `scripted_tool`, and whether
+    it was created. Repoints an existing one whose script drifted (a
+    hand-deleted tool's fresh id)."""
+    params = json.dumps({"scripted_tool": script})
+    profile_id = await _lookup_id(conn, "model_profiles", workspace_id, name)
+    if profile_id is not None:
+        await conn.execute(
+            text(
+                "UPDATE model_profiles SET params = CAST(:params AS jsonb)"
+                " WHERE id = :id AND workspace_id = :ws"
+                " AND params -> 'scripted_tool' IS DISTINCT FROM CAST(:script AS jsonb)"
+            ),
+            {"id": profile_id, "ws": workspace_id, "params": params, "script": json.dumps(script)},
+        )
+        return profile_id, False
+    profile_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO model_profiles (id, workspace_id, name, provider, model, params,"
+            " is_default)"
+            " VALUES (:id, :ws, :name, 'fake', 'fakemodel', CAST(:params AS jsonb), false)"
+        ),
+        {"id": profile_id, "ws": workspace_id, "name": name, "params": params},
+    )
+    return profile_id, True
+
+
+async def _ensure_scripted_agent(
+    conn: AsyncConnection, workspace_id: str, name: str, instructions: str, profile_id: str
+) -> str:
+    """A reusable agent with one active version on `profile_id`, by name. The
+    crew lead's config lives on the agent, never on the Agent root node."""
+    agent = (
+        await conn.execute(
+            text("SELECT id, active_version_id FROM agents WHERE workspace_id = :ws AND name = :n"),
+            {"ws": workspace_id, "n": name},
+        )
+    ).first()
+    if agent is not None and agent.active_version_id:
+        await conn.execute(
+            text(
+                "UPDATE agent_versions SET model_profile_id = :mp"
+                " WHERE id = :vid AND workspace_id = :ws"
+                " AND model_profile_id IS DISTINCT FROM :mp"
+            ),
+            {"mp": profile_id, "ws": workspace_id, "vid": str(agent.active_version_id)},
+        )
+        return str(agent.id)
+    agent_id = str(agent.id) if agent else str(uuid7())
+    if agent is None:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": agent_id, "ws": workspace_id, "name": name},
+        )
+    version_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
+            " model_profile_id)"
+            " SELECT :id, :ws, :aid, COALESCE(MAX(version), 0) + 1, :ins, :mp"
+            " FROM agent_versions WHERE agent_id = :aid"
+        ),
+        {
+            "id": version_id,
+            "ws": workspace_id,
+            "aid": agent_id,
+            "ins": instructions,
+            "mp": profile_id,
+        },
+    )
+    await conn.execute(
+        text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+        {"vid": version_id, "id": agent_id},
+    )
+    return agent_id
+
+
+async def _ensure_member_events_demo_crew(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[bool, int]:
+    """Install the CE3 member-events fixture. Returns (flow created, profiles
+    created). Runs after `_ensure_hil_demo_crew`, whose tool the member uses."""
+    tool_id = await _lookup_id(conn, "tools", workspace_id, HIL_TOOL_NAME)
+    if tool_id is None:
+        return False, 0
+    lead_profile_id, lead_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        MEMBER_EVENTS_LEAD_PROFILE,
+        {
+            "tool_name": "task",
+            "tool_args": {
+                "description": "Look up order #4021 and say where it is.",
+                "subagent_type": MEMBER_EVENTS_MEMBER,
+            },
+            "prelude": "I'll ask Order Lookup.",
+            "final_text": "Order Lookup checked: order #4021 is on its way.",
+        },
+    )
+    _, member_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        MEMBER_EVENTS_MEMBER_PROFILE,
+        {
+            "tool_name": tool_id,
+            "tool_input": {"message": "Look up order #4021"},
+            "prelude": "Checking the order system.",
+            "final_text": "Order #4021 shipped yesterday.",
+        },
+    )
+    profiles = int(lead_created) + int(member_created)
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{MEMBER_EVENTS_CREW_NAME} lead",
+        "You run the order desk. Ask Order Lookup for order status.",
+        lead_profile_id,
+    )
+    if await _lookup_id(conn, "flows", workspace_id, MEMBER_EVENTS_CREW_NAME) is not None:
+        return False, profiles
+
+    definition = FlowDefinition.model_validate(
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "crew",
+            "nodes": [
+                {
+                    "id": "lead",
+                    "type": "tamtree.agent",
+                    "position": [80.0, 160.0],
+                    "params": {
+                        "agent_id": agent_id,
+                        "members": [
+                            {
+                                "name": MEMBER_EVENTS_MEMBER,
+                                "description": "Looks orders up in the order system.",
+                                "instructions": "Use your tool to look the order up.",
+                                "model_profile": MEMBER_EVENTS_MEMBER_PROFILE,
+                                "tools": [
+                                    {"id": tool_id, "kind": "native", "side_effecting": True}
+                                ],
+                            }
+                        ],
+                    },
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+    _validate_definition(definition, registry)
+    await conn.execute(
+        text(
+            "INSERT INTO flows (workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:ws, :name, 'crew', :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "ws": workspace_id,
+            "name": MEMBER_EVENTS_CREW_NAME,
+            "task_queue": TQ_CREW,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return True, profiles
+
+
+async def _ensure_web_fetch_demo_crew(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[bool, bool]:
+    """Install the CE7 web-fetch fixture. Returns (flow, profile) created."""
+    profile_id, profile_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        WEB_FETCH_PROFILE,
+        {
+            # `tool_input`, not `tool_args`: a built-in takes the same
+            # `{"input": …}` envelope as any catalog tool, and a failed fetch
+            # then answers `reject_text`, so the reply shows the read worked.
+            "tool_name": "web_fetch",
+            "tool_input": {"url": WEB_FETCH_FIXTURE_URL},
+            "prelude": "Reading the release notes page.",
+            "final_text": "The release notes say version 4.2 adds dark mode.",
+            "reject_text": "I couldn't read the release notes page.",
+        },
+    )
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{WEB_FETCH_CREW_NAME} lead",
+        "Read the release notes page and summarise what is new.",
+        profile_id,
+    )
+    if await _lookup_id(conn, "flows", workspace_id, WEB_FETCH_CREW_NAME) is not None:
+        return False, profile_created
+
+    definition = FlowDefinition.model_validate(
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "crew",
+            "nodes": [
+                {
+                    "id": "lead",
+                    "type": "tamtree.agent",
+                    "position": [80.0, 160.0],
+                    "params": {"agent_id": agent_id, "members": []},
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+    _validate_definition(definition, registry)
+    await conn.execute(
+        text(
+            "INSERT INTO flows (workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:ws, :name, 'crew', :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "ws": workspace_id,
+            "name": WEB_FETCH_CREW_NAME,
+            "task_queue": TQ_CREW,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return True, profile_created
+
+
+async def _ensure_structured_answer_demo(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[int, bool]:
+    """Install the CE14 answer-shape fixture: a published crew and a pipeline
+    that runs it as a Crew step. Returns (flows created, profile created)."""
+    profile_id, profile_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        STRUCTURED_PROFILE,
+        {
+            "tool_name": "final_answer",
+            "tool_args": {"order": 4021, "status": "shipped"},
+            "prelude": "Order 4021 has shipped.",
+        },
+    )
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{STRUCTURED_CREW_NAME} lead",
+        "Look up the order and report its status.",
+        profile_id,
+    )
+    created = 0
+    crew_id = await _lookup_id(conn, "flows", workspace_id, STRUCTURED_CREW_NAME)
+    if crew_id is None:
+        crew_id = str(uuid7())
+        crew = FlowDefinition.model_validate(
+            {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [80.0, 160.0],
+                        "params": {"agent_id": agent_id, "members": []},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            }
+        )
+        _validate_definition(crew, registry)
+        await _insert_flow(conn, workspace_id, crew_id, STRUCTURED_CREW_NAME, crew, TQ_CREW)
+        created += 1
+    # The Crew step resolves the published crew at plan time.
+    await _publish_seeded(conn, workspace_id, [crew_id])
+
+    if await _lookup_id(conn, "flows", workspace_id, STRUCTURED_PIPELINE_NAME) is None:
+        pipeline = FlowDefinition.model_validate(
+            {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "pipeline",
+                "nodes": [
+                    {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+                    {
+                        # CE10: a crew handed a bare Manual trigger's empty item
+                        # fails before any model call, so give it a message.
+                        "id": "question",
+                        "type": "tamtree.set",
+                        "position": [240.0, 0.0],
+                        "params": {"fields": {"message": "Where is order 4021?"}},
+                    },
+                    {
+                        "id": "ask",
+                        "type": "tamtree.crew",
+                        "position": [480.0, 0.0],
+                        "params": {
+                            "crew_flow_id": crew_id,
+                            "output_schema": STRUCTURED_ANSWER_SCHEMA,
+                        },
+                    },
+                    {
+                        "id": "report",
+                        "type": "tamtree.set",
+                        "position": [720.0, 0.0],
+                        "params": {
+                            "fields": {
+                                "status_line": (
+                                    "Order {{ $json['order'] }} is {{ $json['status'] }}"
+                                )
+                            }
+                        },
+                    },
+                ],
+                "connections": [
+                    {"from_node": "start", "to_node": "question"},
+                    {"from_node": "question", "to_node": "ask"},
+                    {"from_node": "ask", "to_node": "report"},
+                ],
+                "nodes_in_order": ["start", "question", "ask", "report"],
+            }
+        )
+        _validate_definition(pipeline, registry)
+        await _insert_flow(
+            conn, workspace_id, str(uuid7()), STRUCTURED_PIPELINE_NAME, pipeline, TQ_DEFAULT
+        )
+        created += 1
+    return created, profile_created
+
+
+async def _insert_flow(
+    conn: AsyncConnection,
+    workspace_id: str,
+    flow_id: str,
+    name: str,
+    definition: FlowDefinition,
+    task_queue: str,
+) -> None:
+    await conn.execute(
+        text(
+            "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:id, :ws, :name, :flow_type, :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "id": flow_id,
+            "ws": workspace_id,
+            "name": name,
+            "flow_type": definition.flow_type,
+            "task_queue": task_queue,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+
+
 #: Params that name another flow by id. Both are resolved statically when the
 #: run's plan is built (`build_plan`), against published flows only — which is
 #: why the seeder has to rewrite the corpus slugs and publish what they point at.
@@ -613,6 +997,25 @@ async def seed_dev(
         flows_existing += not hil_flow
         profiles_created += hil_profile
         profiles_existing += not hil_profile
+        events_flow, events_profiles = await _ensure_member_events_demo_crew(
+            conn, workspace_id, registry
+        )
+        flows_created += events_flow
+        flows_existing += not events_flow
+        profiles_created += events_profiles
+        profiles_existing += 2 - events_profiles
+        fetch_flow, fetch_profile = await _ensure_web_fetch_demo_crew(conn, workspace_id, registry)
+        flows_created += fetch_flow
+        flows_existing += not fetch_flow
+        profiles_created += fetch_profile
+        profiles_existing += not fetch_profile
+        shape_flows, shape_profile = await _ensure_structured_answer_demo(
+            conn, workspace_id, registry
+        )
+        flows_created += shape_flows
+        flows_existing += 2 - shape_flows
+        profiles_created += shape_profile
+        profiles_existing += not shape_profile
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

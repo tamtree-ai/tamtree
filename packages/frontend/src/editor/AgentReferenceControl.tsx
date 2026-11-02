@@ -8,13 +8,42 @@
  * whether the target is the lead or a member.
  */
 
-import { useId } from 'react';
+import { createContext, useContext, useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SquarePen } from 'lucide-react';
 
 import { listAgents } from '../lib/agents';
+import type { AgentDrift } from '../lib/flows';
 import { buttonClass, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
+
+/**
+ * CE20: the agents the live version pinned that have a newer version, from the
+ * editor page. A picker naming one says so under itself: the draft (and Try
+ * it) already uses the newer version, and the live workflow will once it is
+ * published.
+ */
+export const AgentDriftContext = createContext<readonly AgentDrift[]>([]);
+
+/** The note under a picker whose agent the live workflow runs an older
+ *  version of. */
+function DriftNote({ agentId }: { agentId: string }) {
+  const drift = useContext(AgentDriftContext).find((item) => item.agent_id === agentId);
+  if (!drift) return null;
+  return (
+    <p className="text-sm text-warn-ink" role="status">
+      {drift.agent_name} has a newer version (v{drift.current_version}). The live workflow runs
+      v{drift.pinned_version} until you publish.
+    </p>
+  );
+}
+
+const EDIT_CLASS = buttonClass(
+  { variant: 'secondary' },
+  cn(
+    'size-[34px] shrink-0 rounded-btn border-brand-soft-2 bg-brand-soft px-0 text-brand-ink hover:bg-brand-soft-2',
+  ),
+);
 
 export function AgentReferenceControl({
   value,
@@ -35,6 +64,7 @@ export function AgentReferenceControl({
   const selectedId = value == null ? '' : String(value);
 
   return (
+    <div className="flex flex-col gap-1.5">
     <div className="flex items-center gap-2">
       {description && (
         <span id={descriptionId} className="sr-only">
@@ -61,25 +91,24 @@ export function AgentReferenceControl({
       </div>
       {/* Its instructions, skills & model define the call — worth an edit
           shortcut beside the picker rather than a second full-width row: the
-          verb belongs next to what it acts on. Opens in a new tab because it
-          navigates away from an unsaved flow draft. */}
+          verb belongs next to what it acts on. It opens the agent page in a
+          new tab: leaving would drop an unsaved flow draft, and an in-place
+          drawer (CE18) was removed at Prasad's call — what a crew changes
+          belongs under Override, not in the shared agent beside it. */}
       {selectedId && (
         <a
           href={`/agents/${selectedId}`}
           target="_blank"
           rel="noreferrer"
           aria-label="Edit this agent"
-          title="Edit this agent"
-          className={buttonClass(
-            { variant: 'secondary' },
-            cn(
-              'size-[34px] shrink-0 rounded-btn border-brand-soft-2 bg-brand-soft px-0 text-brand-ink hover:bg-brand-soft-2',
-            ),
-          )}
+          title="Edit this agent — changes apply everywhere it's used"
+          className={EDIT_CLASS}
         >
           <SquarePen className="size-[18px]" aria-hidden />
         </a>
       )}
+    </div>
+      {selectedId && <DriftNote agentId={selectedId} />}
     </div>
   );
 }

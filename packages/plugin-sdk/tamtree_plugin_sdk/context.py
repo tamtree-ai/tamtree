@@ -194,7 +194,9 @@ class ExecutionContext(Protocol):
     # routing rule's ordered list; neither ⇒ the workspace default. Same dict
     # shape as `model_profile`. Raises if the resolver yields no candidate.
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None: ...
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
     # One published reusable agent's config as a plain dict — instructions /
     # model_profile / model_tier / persona (content) / policies (contents, with

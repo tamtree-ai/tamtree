@@ -20,7 +20,7 @@ from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
-from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
@@ -209,8 +209,15 @@ class StaticAgents:
         self.mandatory = mandatory or []
         self.tool_calls: list[list[str]] = []  # one entry per resolve_tools call
         self.prompt_part_calls: list[tuple[list[str], list[str]]] = []
+        self.version_calls: list[tuple[str, str | None]] = []
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
+        self.version_calls.append((agent_id, version_id))
+        # A pinned version is keyed `agent@version` here (CE19).
+        if version_id and f"{agent_id}@{version_id}" in self.agents:
+            return self.agents[f"{agent_id}@{version_id}"]
         return self.agents.get(agent_id)
 
     async def resolve_prompt_parts(
@@ -284,6 +291,7 @@ def _segment(
     start_turns: int = 0,
     untrusted: bool = False,
     simulate: bool = False,
+    output_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -296,6 +304,7 @@ def _segment(
             "simulate": simulate,
             "start_turns": start_turns,
             "resume_value": None,
+            "output_schema": output_schema,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -945,6 +954,8 @@ class FanOutModel(BaseChatModel):
     member_delay: float = 0.3
     intervals: dict[str, tuple[float, float]] = Field(default_factory=dict)
     fail_members: set[str] = Field(default_factory=set)
+    # CE1: when set, each member calls this tool once before answering.
+    member_tool: str | None = None
     _cursor: int = PrivateAttr(default=0)
 
     @property
@@ -981,7 +992,15 @@ class FanOutModel(BaseChatModel):
             self.intervals[role] = (start, time.monotonic())
             if role in self.fail_members:
                 raise RuntimeError(f"{role} blew up")
-            message = AIMessage(content=f"{role} done")
+            if self.member_tool and not isinstance(messages[-1], ToolMessage):
+                message = AIMessage(
+                    content=f"{role} is looking.",
+                    tool_calls=[
+                        {"name": self.member_tool, "args": {"input": {}}, "id": f"call-{role}-tool"}
+                    ],
+                )
+            else:
+                message = AIMessage(content=f"{role} done")
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
@@ -1091,9 +1110,8 @@ async def test_parallel_member_exception_fails_the_segment() -> None:
 async def test_member_result_observe_event_is_attributed() -> None:
     """CW5: a member's returned result (the `task` tool result) streams as an
     `observe` event carrying the member's name, so the chat panel can label
-    who produced it. (Member *internal* token/act/think events run inside the
-    subagent subgraph and are not individually streamed in v1 — attribution is
-    at delegation + result granularity; see the harness docstring.)"""
+    who produced it. It is the lead's event, so it carries the delegation's
+    `call_id` and no `delegation_id` — that marks a member's own steps (CE1)."""
     model = FanOutModel(
         member_delay=0.0,
         lead_script=[
@@ -1122,6 +1140,7 @@ async def test_member_result_observe_event_is_attributed() -> None:
     observes = [e for e in recorder.lifecycle if isinstance(e, ObserveEvent)]
     assert observes and observes[0].member == "alpha"
     assert "alpha done" in observes[0].summary
+    assert observes[0].call_id == "call-a" and observes[0].delegation_id is None
 
 
 # -- CW3 slice 1: crew members carry tools & skills ---------------------------
@@ -1182,9 +1201,8 @@ async def test_member_tool_executes_through_runtime_and_streams() -> None:
         "crew.delegate"
     ]
     # The member's work reaches the §17.4 stream: the lead's delegation is an
-    # `act(delegate)` and the member's returned answer an `observe`. (The
-    # member's *internal* tool-call act runs inside the subagent subgraph, so
-    # its per-member attribution is CW5/P10.15, not this slice.)
+    # `act(delegate)` and the member's returned answer an `observe`. (Its own
+    # tool call streams too, as of CE1 — see the member-events tests.)
     from tamtree_kernel.events import ActEvent, ObserveEvent
 
     delegate_targets = [
@@ -1689,6 +1707,174 @@ async def test_trusted_channel_executes_directly() -> None:
     result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
+
+
+# -- CE5: stricter approval after reading untrusted content -------------------
+
+_FETCH_CALL = {
+    "name": "web_fetch",
+    "args": {"input": {"url": "https://example.com/brief"}},
+    "id": "call-fetch",
+}
+_DEPLOY_CALL = {"name": "deploy", "args": {"input": {"env": "prod"}}, "id": "call-deploy"}
+
+
+def _fetch_then_deploy_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(content="Reading the brief.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+
+
+def _web_flow(**deploy_overrides: Any) -> FlowDefinition:
+    deploy = {"id": "deploy", "kind": "native", "side_effecting": True} | deploy_overrides
+    return crew_flow(tools=[deploy], builtin_tools=[{"id": "web_fetch"}])
+
+
+async def test_untrusted_taint_parks_a_side_effecting_call_on_a_trusted_channel() -> None:
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(_fetch_then_deploy_model(), _web_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["human_kind"] == "approval"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert "read content from the web" in first["prompt"]
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]  # deploy parked
+
+    second = await runner.run_segment(
+        _segment(untrusted=False, resume_value={"decision": "approve"}),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert [name for name, _ in runtime.executions] == ["web_fetch", "deploy"]
+
+
+async def test_untrusted_taint_absent_without_a_web_read() -> None:
+    """The built-in is attached but never called: nothing was read, so the
+    trusted channel executes directly, as before CE5."""
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(_deploy_model(), _web_flow(), tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "prod"})]
+
+
+async def test_untrusted_taint_allow_autonomous_bypasses_the_gate() -> None:
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(
+        _fetch_then_deploy_model(), _web_flow(allow_autonomous=True), tool_runtime=runtime
+    )
+
+    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert [name for name, _ in runtime.executions] == ["web_fetch", "deploy"]
+
+
+async def test_untrusted_taint_survives_a_segment_rollover() -> None:
+    """The flag is checkpointed with the conversation: a read in one turn still
+    gates a side-effecting call in the next."""
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Reading the brief.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="The brief says ship on Friday."),
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _web_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "final_answer"
+
+    second = await runner.run_segment(
+        _segment(run_id="run-2", untrusted=False, resume_value="Go ahead and deploy."),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "awaiting_human"
+    assert second["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+async def test_untrusted_taint_from_a_member_gates_the_lead() -> None:
+    """A member read the web; what it returned was written after reading it,
+    so the lead's own side-effecting call afterwards parks too."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Read the brief.", "subagent_type": "reader"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Reading.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="The brief says ship on Friday."),  # member reply
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+    flow = crew_flow(
+        tools=[{"id": "deploy", "kind": "native", "side_effecting": True}],
+        members=[
+            {
+                "name": "reader",
+                "description": "Reads pages.",
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+async def test_untrusted_taint_gates_the_members_own_later_call() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Read, then deploy.", "subagent_type": "ops"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Reading.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="Deploying.", tool_calls=[_DEPLOY_CALL]),
+        ]
+    )
+    flow = crew_flow(
+        members=[
+            {
+                "name": "ops",
+                "description": "Reads and deploys.",
+                "tools": [{"id": "deploy", "kind": "native", "side_effecting": True}],
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
 
 
 async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
@@ -2755,6 +2941,31 @@ async def test_member_agent_id_supplies_the_baseline() -> None:
     assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
 
 
+async def test_member_inherits_builtin_tools_unless_it_sets_its_own() -> None:
+    """CE4: a referenced agent's built-ins are one more inherited field — taken
+    when the member leaves `builtin_tools` unset, and never when it sets it,
+    even to an empty list."""
+    agents = StaticAgents(
+        {"researcher": {"builtin_tools": [{"id": "web_fetch", "allow_autonomous": False}]}}
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {"name": "Inherits", "agent_id": "researcher"},
+                {"name": "Opts out", "agent_id": "researcher", "builtin_tools": []},
+                {"name": "Inline", "builtin_tools": [{"id": "current_datetime"}]},
+            ]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    inherits, opts_out, inline = config.members
+    assert [entry.id for entry in inherits.builtin_tools] == ["web_fetch"]
+    assert opts_out.builtin_tools == []
+    assert [entry.id for entry in inline.builtin_tools] == ["current_datetime"]
+
+
 async def test_member_name_and_description_never_come_from_the_agent() -> None:
     """The lead addresses members by MEMBER name, so those two stay local."""
     agents = StaticAgents(
@@ -2927,9 +3138,11 @@ async def test_the_same_agent_in_two_members_resolves_once() -> None:
     calls: list[str] = []
     original = agents.resolve_agent
 
-    async def counting(workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def counting(
+        workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
         calls.append(agent_id)
-        return await original(workspace_id, agent_id)
+        return await original(workspace_id, agent_id, version_id=version_id)
 
     agents.resolve_agent = counting  # type: ignore[method-assign]
     await crew_config_from_flow(
@@ -2965,6 +3178,161 @@ async def test_member_agent_id_without_a_source_fails_loud() -> None:
         await crew_config_from_flow(
             crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]), _registry()
         )
+
+
+# -- CE19: a published flow runs the agent versions it pinned -----------------
+
+
+async def test_a_pinned_lead_and_member_read_their_pinned_versions() -> None:
+    agents = StaticAgents(
+        {
+            "lead": {"instructions": "Live lead."},
+            "lead@v1": {"instructions": "Pinned lead."},
+            "billing": {"instructions": "Live billing."},
+            "billing@v7": {"instructions": "Pinned billing."},
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            agent_id="lead",
+            agent_version_id="v1",
+            members=[
+                {"name": "Pinned", "agent_id": "billing", "agent_version_id": "v7"},
+                {"name": "Draft", "agent_id": "billing"},
+            ],
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.instructions == "Pinned lead."
+    pinned, draft = config.members
+    assert pinned.instructions == "Pinned billing."
+    assert draft.instructions == "Live billing."
+    # One resolve per agent *version*: the same agent at two versions is two.
+    assert sorted(agents.version_calls, key=str) == sorted(
+        [("lead", "v1"), ("billing", "v7"), ("billing", None)], key=str
+    )
+
+
+# -- CE16: the lead's own changes over its agent -------------------------------
+
+_LEAD_AGENT = {
+    "instructions": "You lead research.",
+    "model_profile": "agent profile",
+    "model_tier": "deep",
+    "persona": "Agent persona.",
+    "policies": ["Agent policy."],
+    "skills": ["agent-skill"],
+    "tools": [_LOOKUP],
+    "builtin_tools": [{"id": "web_fetch", "allow_autonomous": False}],
+}
+
+
+async def _lead_config(overrides: Any, **source: Any) -> CrewConfig:
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)}, **source)
+    return await crew_config_from_flow(
+        crew_flow(agent_id="lead", overrides=overrides),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+
+
+async def test_lead_without_overrides_is_its_agent() -> None:
+    config = await _lead_config(None)
+    assert config.instructions == "You lead research."
+    assert config.model_profile == "agent profile"
+    assert [tool.id for tool in config.tools] == [_LOOKUP_ID]
+    assert config.skills == ["agent-skill"]
+
+
+async def test_lead_overrides_win_field_by_field() -> None:
+    config = await _lead_config(
+        {"instructions": "Crew brief.", "model_profile": "crew profile", "skills": []}
+    )
+    assert config.instructions == "Crew brief."
+    assert config.model_profile == "crew profile"
+    assert config.model_tier == "deep"  # not named, so the agent's
+    assert config.skills == []  # an explicit empty list is "none"
+    assert [tool.id for tool in config.tools] == [_LOOKUP_ID]
+    assert [entry.id for entry in config.builtin_tools] == ["web_fetch"]
+
+
+async def test_override_base_versions_is_editor_only() -> None:
+    """CE24: the editor records which agent version each overridden section
+    started from (`override_base_versions`) in the same record as the
+    overrides. The run must never read it — not as an override, and not as a
+    reason to stop inheriting — for the lead or a member."""
+    stamp = {"override_base_versions": {"instructions": 4, "tools": 4}}
+    lead = await _lead_config({"instructions": "Crew brief.", **stamp})
+    assert lead.instructions == "Crew brief."
+    assert lead.model_profile == "agent profile"
+    assert [tool.id for tool in lead.tools] == [_LOOKUP_ID]
+
+    agents = StaticAgents({"billing": {"instructions": "You handle billing.", "tools": [_LOOKUP]}})
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "M", "agent_id": "billing", **stamp}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == "You handle billing."
+    assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
+
+
+async def test_lead_override_blank_does_not_re_inherit() -> None:
+    config = await _lead_config({"instructions": "", "persona": ""})
+    assert config.instructions == ""
+    assert config.persona == ""
+
+
+async def test_lead_tool_ids_replace_the_agents_tools() -> None:
+    config = await _lead_config({"tool_ids": [_REFUND_ID]}, catalog={_REFUND_ID: dict(_REFUND)})
+    assert [tool.id for tool in config.tools] == [_REFUND_ID]
+
+
+async def test_lead_empty_tool_ids_keep_the_agents_tools_and_tools_empty_is_none() -> None:
+    """The member rule: `tool_ids: []` hands the field back; `tools: []` refuses it."""
+    kept = await _lead_config({"tool_ids": []})
+    assert [tool.id for tool in kept.tools] == [_LOOKUP_ID]
+    none = await _lead_config({"tool_ids": [], "tools": []})
+    assert none.tools == []
+
+
+async def test_lead_persona_id_replaces_and_policy_ids_add() -> None:
+    config = await _lead_config(
+        {"persona_id": _PERSONA_ID, "policy_ids": [_POLICY_ID], "policies": []},
+        personas={_PERSONA_ID: "Crew persona."},
+        policies={_POLICY_ID: "Crew policy."},
+    )
+    assert config.persona == "Crew persona."
+    # Additive, and a `policies` key cannot drop the agent's.
+    assert config.policies == ["Agent policy.", "Crew policy."]
+
+
+async def test_lead_override_policies_reach_members() -> None:
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)}, policies={_POLICY_ID: "Crew policy."})
+    config = await crew_config_from_flow(
+        crew_flow(agent_id="lead", overrides={"policy_ids": [_POLICY_ID]}, members=[{"name": "M"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert "Crew policy." in config.members[0].policies
+
+
+async def test_stale_inline_keys_beside_an_agent_id_still_do_nothing() -> None:
+    """Why the lead's changes live under one `overrides` param."""
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)})
+    config = await crew_config_from_flow(
+        crew_flow(agent_id="lead", instructions="Old inline brief."),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.instructions == "You lead research."
 
 
 async def test_member_behavior_follows_publishes_not_drafts() -> None:
@@ -3192,3 +3560,507 @@ async def test_a_bare_member_prompt_is_unchanged() -> None:
     runner, _ = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
     prompt = await runner._member_prompt("ws-1", config.members[0])
     assert prompt == "You look things up."
+
+
+# -- CE1/CE2: a member's own steps stream -------------------------------------
+#
+# `MemberEventMiddleware` reports from inside the member, where the lead's
+# `updates` stream cannot see; `DelegationScopeMiddleware` tells it which
+# `task` call it is running under.
+
+
+def _specialist_flow() -> FlowDefinition:
+    return crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "instructions": "You look things up.",
+                "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+            }
+        ]
+    )
+
+
+async def test_a_member_s_tool_call_streams_as_its_own_act_and_observe() -> None:
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    events = RecordingEvents()
+    runner, _ = _runner(
+        _member_tool_model("lookup"),
+        _specialist_flow(),
+        tool_runtime=RecordingToolRuntime(),
+        events=events,
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    inner = [
+        e
+        for e in events.lifecycle
+        if isinstance(e, ThinkEvent | ActEvent | ObserveEvent) and e.delegation_id is not None
+    ]
+    assert [type(e) for e in inner] == [ThinkEvent, ActEvent, ObserveEvent]
+    think, act, observe = inner
+    assert all(e.member == "specialist" for e in inner)
+    assert all(e.delegation_id == "call-task" for e in inner)
+    assert isinstance(think, ThinkEvent) and think.summary == "Looking it up."
+    assert isinstance(act, ActEvent) and act.target == "lookup" and act.act_type == "tool"
+    assert isinstance(observe, ObserveEvent)
+    assert act.call_id == observe.call_id == "call-tool"
+    # They stream inside the delegation: after its act, before its result.
+    order = events.lifecycle
+    delegate = next(e for e in order if isinstance(e, ActEvent) and e.act_type == "delegate")
+    result = next(e for e in order if isinstance(e, ObserveEvent) and e.call_id == "call-task")
+    assert order.index(delegate) < order.index(think) < order.index(observe) < order.index(result)
+    # The member's final reply is not doubled: it comes back as the result only.
+    assert not any("It launched in May." in getattr(e, "summary", "") for e in inner)
+
+
+async def test_member_steps_do_not_spend_the_lead_s_turn_budget() -> None:
+    runner, _ = _runner(
+        _member_tool_model("lookup"), _specialist_flow(), tool_runtime=RecordingToolRuntime()
+    )
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["turns_used"] == 2  # the lead's delegation and its answer
+
+
+async def test_parallel_members_events_carry_their_own_delegation() -> None:
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    model = FanOutModel(
+        member_delay=0.05,
+        member_tool="lookup",
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both halves are done."),
+        ],
+    )
+    tool = [{"id": "lookup", "kind": "native", "side_effecting": False}]
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "A.", "instructions": "MEMBER-ALPHA", "tools": tool},
+            {"name": "beta", "description": "B.", "instructions": "MEMBER-BETA", "tools": tool},
+        ]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    member_acts = {
+        e.member: e.delegation_id
+        for e in events.lifecycle
+        if isinstance(e, ActEvent) and e.member is not None
+    }
+    assert member_acts == {"alpha": "call-a", "beta": "call-b"}
+    by_delegation = {
+        (e.delegation_id, e.member)
+        for e in events.lifecycle
+        if isinstance(e, ThinkEvent | ActEvent | ObserveEvent) and e.delegation_id is not None
+    }
+    assert by_delegation == {("call-a", "alpha"), ("call-b", "beta")}
+
+
+async def test_a_member_s_token_deltas_never_stream_as_the_lead_s() -> None:
+    """CE1 investigation: a member's model call runs in the lead's task context
+    and so sees the lead's token sink. Today's models do not stream under
+    `stream_mode="updates"`, so nothing leaks; this pins that a streaming member
+    could not leak either — its draft would read as the lead's reply (D3)."""
+    from tamtree_ai.events import (
+        Delegation,
+        emit_token_delta,
+        reset_delegation,
+        reset_token_sink,
+        set_delegation,
+        set_token_sink,
+    )
+
+    seen: list[str] = []
+
+    async def sink(delta: str) -> None:
+        seen.append(delta)
+
+    token = set_token_sink(sink)
+    try:
+        await emit_token_delta("lead ")
+        scope = set_delegation(Delegation(delegation_id="call-task", member="specialist"))
+        try:
+            await emit_token_delta("member draft")
+        finally:
+            reset_delegation(scope)
+        await emit_token_delta("again")
+    finally:
+        reset_token_sink(token)
+    assert seen == ["lead ", "again"]
+
+    events = RecordingEvents()
+    runner, _ = _runner(
+        _member_tool_model("lookup"),
+        _specialist_flow(),
+        tool_runtime=RecordingToolRuntime(),
+        events=events,
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    streamed = "".join(t.delta for t in events.tokens)
+    assert "Looking it up." not in streamed and "It launched in May." not in streamed
+    assert all(t.member is None for t in events.tokens)
+
+
+async def test_a_looping_member_is_capped_with_one_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CE2: a member that loops on a tool must not flood the stream. Past the
+    cap its steps are counted, and the delegation reports them as one marker
+    when it returns."""
+    from tamtree_ai import events as crew_events
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import ThinkEvent
+
+    monkeypatch.setattr(crew_events, "MEMBER_EVENT_CAP", 3)
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    await emitter.on_ai_message(
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "task", "args": {"subagent_type": "looper"}, "id": "call-task"}],
+        )
+    )
+    scope = set_delegation(Delegation(delegation_id="call-task", member="looper"))
+    try:
+        for n in range(5):
+            await emitter.on_member_act("looper", "lookup", f"call-{n}")
+            await emitter.on_member_observe("looper", "nothing yet", f"call-{n}")
+    finally:
+        reset_delegation(scope)
+    await emitter.on_tool_message(ToolMessage(content="gave up", tool_call_id="call-task"))
+
+    inner = [e for e in recorder.lifecycle if getattr(e, "delegation_id", None) == "call-task"]
+    assert len(inner) == 4  # three admitted, then the marker
+    marker = inner[-1]
+    assert isinstance(marker, ThinkEvent) and marker.summary == "7 more steps hidden"
+    assert marker.member == "looper"
+
+
+# -- CE13: the per-run cost cap -------------------------------------------------
+
+
+class _PricedProfiles(FixedProfiles):
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        from decimal import Decimal
+
+        return {"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")}
+
+
+def _capped_segment(budget: float) -> dict[str, Any]:
+    return {**_segment(), "cost_budget_usd": budget}
+
+
+async def test_cost_cap_stops_the_segment_at_the_next_superstep() -> None:
+    """The lead's first reply already spends past what was left, so the
+    segment stops there: no delegation runs, and the spend is still ledgered."""
+    model = _delegating_model()
+    runner, _ = _runner(model, _member_flow())
+    runner._models = _PricedProfiles()
+    result = await runner.run_segment(_capped_segment(0.000001), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "cost_cap"
+    assert result["turns_used"] == 1
+    assert result["answer"] == "Delegating."  # partial output is kept
+    assert len(model.calls) == 1  # the member never ran
+    lead = _usage_steps(result)["crew-usage:0"]
+    assert lead["tokens_in"] > 0 and float(lead["cost_usd"]) > 0
+
+
+async def test_cost_cap_leaves_a_segment_under_it_alone() -> None:
+    runner, _ = _runner(_delegating_model(), _member_flow())
+    runner._models = _PricedProfiles()
+    result = await runner.run_segment(_capped_segment(1000.0), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+
+
+async def test_cost_cap_ends_a_member_without_another_model_call() -> None:
+    """Inside a delegation the lead's loop cannot stop the member — its calls
+    all sit in one lead superstep — so the member's own middleware answers
+    for it once the cap is crossed, and the delegation returns."""
+    from tamtree_ai.usage_middleware import COST_CAP_REPLY, MemberUsageMiddleware
+
+    reported: list[tuple[str, int, int]] = []
+
+    async def report(member: str, tokens_in: int, tokens_out: int) -> None:
+        reported.append((member, tokens_in, tokens_out))
+
+    async def handler(request: Any) -> Any:
+        raise AssertionError("the model must not be called over the cap")
+
+    middleware = MemberUsageMiddleware(member="researcher", report=report, over_budget=lambda: True)
+    response = await middleware.awrap_model_call(request=None, handler=handler)  # type: ignore[arg-type]
+    assert [message.content for message in response.result] == [COST_CAP_REPLY]
+    assert reported == []  # nothing was spent, so nothing is billed
+
+
+async def test_cost_cap_counts_members_against_the_budget() -> None:
+    from decimal import Decimal
+
+    from tamtree_ai.events import CrewEventEmitter
+
+    emitter = CrewEventEmitter(
+        run_id="run-1",
+        workspace_id="ws-1",
+        sink=None,
+        rates={"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")},
+        cost_budget_usd=Decimal("0.5"),
+    )
+    emitter.register_member(
+        "researcher",
+        provider="fake",
+        model="m",
+        rates={"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")},
+    )
+    assert not emitter.over_cost_budget
+    await emitter.on_member_usage("researcher", 400, 200)  # $0.60, all the member's
+    assert emitter.cost_usd == 0
+    assert emitter.over_cost_budget
+
+
+# -- CE14: structured output ----------------------------------------------------
+
+_ORDER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
+
+
+def _answer(args: dict[str, Any], *, call_id: str = "call-answer", text: str = "") -> AIMessage:
+    return AIMessage(
+        content=text, tool_calls=[{"name": "final_answer", "args": args, "id": call_id}]
+    )
+
+
+async def test_structured_answer_becomes_the_segment_object() -> None:
+    model = FakeModel(responses=[_answer({"order": 4021, "status": "shipped"}, text="Found it.")])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    assert result["answer"] == "Found it."  # what the lead said, for the chat
+
+
+async def test_structured_answer_without_text_shows_the_object_in_chat() -> None:
+    model = FakeModel(responses=[_answer({"order": 4021, "status": "shipped"})])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert '"status": "shipped"' in result["answer"]
+
+
+async def test_structured_mismatch_gets_one_corrective_turn() -> None:
+    model = FakeModel(
+        responses=[
+            _answer({"order": "4021"}, call_id="call-1"),
+            _answer({"order": 4021, "status": "shipped"}, call_id="call-2"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    told = model.calls[1][-1]
+    assert isinstance(told, ToolMessage)
+    assert "did not match" in str(told.content)
+    assert "order: '4021' is not of type 'integer'" in str(told.content)
+
+
+async def test_structured_second_mismatch_fails_classified() -> None:
+    model = FakeModel(
+        responses=[
+            _answer({"order": "4021"}, call_id="call-1"),
+            _answer({"status": "shipped"}, call_id="call-2"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.output_schema_mismatch"
+    assert raised.value.error.category == ErrorCategory.WORKFLOW
+    assert "'order' is a required property" in raised.value.error.message
+
+
+async def test_structured_prose_answer_is_corrected_once() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Order 4021 has shipped."),
+            _answer({"order": 4021, "status": "shipped"}),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    assert "final_answer" in str(model.calls[1][-1].content)
+
+
+async def test_structured_answer_after_a_delegation() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Look it up.", "subagent_type": "lookup"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Order 4021 shipped yesterday."),
+            _answer({"order": 4021, "status": "shipped"}),
+        ]
+    )
+    flow = crew_flow(
+        output_schema=_ORDER_SCHEMA,
+        members=[{"name": "lookup", "description": "Looks orders up.", "instructions": "x"}],
+    )
+    runner, _ = _runner(model, flow)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    # The member answered in prose: only the lead is held to the shape.
+    assert [s["node_type"] for s in result["steps"]].count("crew.delegate") == 1
+
+
+async def test_structured_step_schema_wins_over_the_crews() -> None:
+    step_schema = {"type": "object", "properties": {"eta": {"type": "string"}}, "required": ["eta"]}
+    model = FakeModel(responses=[_answer({"eta": "Friday"})])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(
+        _segment(output_schema=step_schema), heartbeat=_noop_heartbeat
+    )
+    assert result["structured"] == {"eta": "Friday"}
+
+
+async def test_structured_answer_is_per_turn() -> None:
+    """The next chat turn starts fresh: the last turn's accepted answer does
+    not end it early, and its correction budget is its own."""
+    model = FakeModel(
+        responses=[
+            _answer({"order": 4021, "status": "shipped"}, call_id="call-1"),
+            _answer({"order": "x"}, call_id="call-2"),
+            _answer({"order": 4022, "status": "packed"}, call_id="call-3"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["structured"]["order"] == 4021
+    second = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="And order 4022?"), heartbeat=_noop_heartbeat
+    )
+    assert second["structured"] == {"order": 4022, "status": "packed"}
+
+
+async def test_no_schema_keeps_the_text_answer() -> None:
+    model = FakeModel(responses=[AIMessage(content="All done.")])
+    runner, _ = _runner(model, crew_flow())
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "All done."
+    assert "structured" not in result
+
+
+async def test_structured_schema_outside_the_dialect_is_an_authoring_error() -> None:
+    model = FakeModel(responses=[AIMessage(content="unused")])
+    runner, _ = _runner(model, crew_flow(output_schema={"oneOf": [{"type": "string"}]}))
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.invalid_definition"
+
+
+# -- CE10: a crew handed no message fails before any model call --------------
+
+
+async def _seed_trigger(
+    store: MemoryObjectStore, items: list[dict[str, Any]], prefix: str = ""
+) -> None:
+    key = (
+        f"ws/ws-1/runs/run-1/nested/{prefix}trigger.json"
+        if prefix
+        else "ws/ws-1/runs/run-1/trigger.json"
+    )
+    await store.put_json(key, {"main": [{"json": item} for item in items]})
+
+
+def _nested_segment(prefix: str) -> dict[str, Any]:
+    seg = _segment()
+    seg["run"]["step_prefix"] = prefix
+    return seg
+
+
+async def test_no_message_empty_trigger_item_fails_classified_before_the_model() -> None:
+    model = FakeModel(responses=[AIMessage(content="A guess.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{}])  # a bare Manual trigger
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.crew_no_message"
+    assert raised.value.error.category == ErrorCategory.WORKFLOW
+    assert "Set Fields" in raised.value.error.message
+    assert model.calls == []  # no spend
+
+
+async def test_no_message_blank_items_on_a_crew_step_fail_too() -> None:
+    model = FakeModel(responses=[AIMessage(content="A guess.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"message": "  "}, {"notes": None, "tags": []}], prefix="ask.")
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_nested_segment("ask."), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.crew_no_message"
+    assert model.calls == []
+
+
+async def test_no_message_guard_lets_a_message_and_falsy_data_through() -> None:
+    model = FakeModel(responses=[AIMessage(content="On its way.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"message": "Where is order 4021?"}])
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert "Where is order 4021?" in str(model.calls[0][-1].content)
+
+    # `0` is data, not blankness: the item goes to the crew as JSON.
+    model = FakeModel(responses=[AIMessage(content="Zero it is.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"count": 0}])
+    await runner.run_segment(_segment(run_id="run-1"), heartbeat=_noop_heartbeat)
+    assert '"count": 0' in str(model.calls[0][-1].content)
+
+
+async def test_no_message_guard_leaves_a_run_without_a_trigger_doc_alone() -> None:
+    # Nothing in production starts a crew without the doc; the fallback stays.
+    model = FakeModel(responses=[AIMessage(content="Started.")])
+    runner, _ = _runner(model, crew_flow())
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert "Begin the task." in str(model.calls[0][-1].content)

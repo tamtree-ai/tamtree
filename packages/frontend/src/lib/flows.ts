@@ -601,6 +601,24 @@ export const deleteFlowVersions = (id: string, versions: number[], preview = fal
 export const getFlowVersion = (id: string, version: number) =>
   api<FlowVersionDetail>(`/api/flows/${id}/versions/${version}`);
 
+/** CE20: an agent the live version pinned that has moved on since. */
+export interface AgentDrift {
+  /** A node id, or `node#members[i]` for a member. */
+  place: string;
+  node_id: string;
+  member_index: number | null;
+  agent_id: string;
+  agent_name: string;
+  /** What the live flow runs. */
+  pinned_version: number;
+  /** What the next Publish pins. */
+  current_version: number;
+}
+
+/** CE20: the live version's agents that have a newer version. */
+export const getAgentDrift = (id: string) =>
+  api<{ items: AgentDrift[] }>(`/api/flows/${id}/agent-drift`);
+
 /**
  * **The workflow a run actually executed**, whichever way it was recorded.
  *

@@ -94,6 +94,8 @@ function setup(
   focusFacet?: { facet: MemberFacet; nonce: number },
   extra: { onTest?: () => void; onClose?: () => void } = {},
 ) {
+  // LA4: every member is based on an agent; the inspector edits nothing else.
+  if (!('agent_id' in member)) member = { agent_id: 'ag-1', ...member };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const json = (body: unknown) =>
     Promise.resolve(
@@ -237,7 +239,7 @@ describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
   /* D6 survives the move to the picker: the gate is now `disabledReason`, which
      also says WHY, where the checkbox could only be greyed out. */
   it('leaves a quarantined skill unattachable (D6)', async () => {
-    setup({ name: 'Researcher' });
+    setup({ name: 'Researcher', skills: [] });
     fireEvent.click(await screen.findByRole('button', { name: 'Add skill' }));
     const picker = within(await screen.findByRole('dialog'));
     expect((await picker.findByLabelText(/Risky/)) as HTMLInputElement).toBeDisabled();
@@ -297,12 +299,16 @@ describe('MemberInspector legacy tools', () => {
 });
 
 describe('MemberInspector agent reference (CW-MC 2.2)', () => {
-  it('offers the reference as optional, with no agent chosen by default', async () => {
-    setup({ name: 'Researcher' });
+  /* LA4: every member is based on an agent. Only a hand-edited flow can hold
+     one without, and then there is nothing to configure until one is picked. */
+  it('asks for an agent, and offers nothing else, when a member has none', async () => {
+    setup({ name: 'Researcher', agent_id: '' });
     expect(await screen.findByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
     expect(
-      screen.getByText('Optional — reuse a published agent, or configure below.'),
+      screen.getByText('Every member is based on an agent. Pick one, or create one.'),
     ).toBeInTheDocument();
+    expect(screen.queryByText('Instructions')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tools')).not.toBeInTheDocument();
   });
 
   /* IM6: the member is a crew-local instance of a shared definition, and the
@@ -353,7 +359,7 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
   });
 
   it('offers the persona catalog with an explicit no-persona option', async () => {
-    setup({ name: 'Researcher' });
+    setup({ name: 'Researcher', persona: '' });
     expect(
       await screen.findByRole('combobox', { name: 'Persona for this member' }),
     ).toBeInTheDocument();
@@ -371,7 +377,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('renders an anchor for every facet a capability tile can point at', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
 
     // The strip's tiles are useless if these ids are absent — the class of
     // "component tested, never mounted" gap that bit batches 2 and 4.
@@ -382,7 +388,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('scrolls to and flashes the facet a tile named', async () => {
     setup({ name: 'Researcher' }, { facet: 'skills', nonce: 1 });
-    await screen.findByRole('button', { name: 'Add skill' });
+    await screen.findByText('1 from Billing Specialist');
 
     const skills = document.getElementById(MEMBER_FACET_ANCHORS.skills)!;
     expect(skills.classList.contains(FACET_FLASH_CLASS)).toBe(true);
@@ -394,7 +400,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('re-focuses when the same tile is clicked again (the nonce, not the facet)', async () => {
     const { rerender } = setup({ name: 'Researcher' }, { facet: 'tools', nonce: 1 });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     // Strip the flash the first activation left, so what comes back can only
@@ -408,7 +414,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('does nothing until a tile asks', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(false);
@@ -418,7 +424,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 describe('MemberInspector panel frame (CF3.1)', () => {
   it('names the member in the identity band, above the scroll', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
 
     // The band is a header, not the first row of the body: it says what you
     // are looking at whether or not the tools list has been scrolled past.
@@ -445,7 +451,7 @@ describe('MemberInspector panel frame (CF3.1)', () => {
 
   it('offers no close affordance when there is nothing to close to', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
     expect(screen.queryByRole('button', { name: 'Close the member panel' })).not.toBeInTheDocument();
   });
 
@@ -494,7 +500,7 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
 
   it('carries no test verb where there is no chat to focus', async () => {
     setup({ name: 'Researcher' });
-    await screen.findByRole('button', { name: 'Add tool' });
+    await screen.findByText('1 from Billing Specialist');
     expect(screen.queryByRole('button', { name: 'Test this member' })).not.toBeInTheDocument();
   });
 });
@@ -510,13 +516,6 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
     screen.queryByRole('group', { name: new RegExp(`^${title}:`) });
   const mode = (title: string, label: 'Use base' | 'Override') =>
     within(sectionSwitch(title)!).getByRole('button', { name: label });
-
-  it('says nothing about inheritance for a member with no base agent', async () => {
-    setup({ name: 'Solo' });
-    await screen.findByRole('button', { name: 'Add tool' });
-    expect(screen.queryByRole('group', { name: /^How this crew uses/ })).not.toBeInTheDocument();
-    expect(sectionSwitch('Instructions')).not.toBeInTheDocument();
-  });
 
   it('starts on Use base: everything read-only, no section switches', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });

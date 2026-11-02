@@ -49,7 +49,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Textarea,
   useToast,
   Tooltip,
 } from '../components/ui';
@@ -83,6 +82,7 @@ import { LiveStatusChip } from '../editor/LiveStatusChip';
 import { ModeChip } from '../editor/ModeChip';
 import { liveTriggerNames } from '../editor/live-triggers';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
+import { activateAfterPublish, activationOnGateSettled, PublishNoteDialog } from '../editor/PublishNoteDialog';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
   conversionEligibility,
@@ -155,6 +155,7 @@ import {
   getRunSteps,
   RUN_STEP_PATH_SEP,
   startTestRun,
+  type PublishStatus,
   type TestRunOptions,
   updateFlow,
   waitingDigestItems,
@@ -1049,7 +1050,16 @@ export function FlowEditorPage() {
   const [noteOpen, setNoteOpen] = useState(false);
   const [publishNote, setPublishNote] = useState('');
   const publishNoteRef = useRef('');
-  const publish = useMutation({
+  /* TB7: the dialog's Activate answer, held while a promotion gate decides
+     whether the version goes live at all (D2) — `activateAfterPublish`'s
+     verdict, applied when the gate reports `published`. */
+  const activateOnGate = useRef<boolean | null>(null);
+  /* The variable is the dialog's Activate answer; only `onSuccess` reads it. */
+  const publish = useMutation<
+    { flow: StudioFlow; definitionAtPublish: FlowDefinition | null },
+    unknown,
+    boolean | null | void
+  >({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
       // publish of a code-managed flow overrides the guard (the banner is shown).
@@ -1071,12 +1081,18 @@ export function FlowEditorPage() {
       await saveChildren();
       return { flow: await publishFlow(id, publishNoteRef.current), definitionAtPublish };
     },
-    onSuccess: ({ flow, definitionAtPublish }) => {
+    onSuccess: ({ flow, definitionAtPublish }, activate) => {
       setRefusal(null);
       setPublishNote('');
       publishNoteRef.current = '';
       markPersisted(definitionAtPublish);
       onFlowChanged(flow);
+      const next = activateAfterPublish(activate ?? null, flow.is_active);
+      if (next === null) return;
+      /* A gated version isn't live yet — switching it on now would arm the
+         old version's triggers. Wait for the gate's verdict. */
+      if (flow.publish_status === 'pending_gate') activateOnGate.current = next;
+      else void onToggleActive(next);
     },
     onError: onWriteError,
   });
@@ -1097,6 +1113,17 @@ export function FlowEditorPage() {
       }
     }
     toggleActive.mutate(next);
+  };
+
+  /** The gate settled: switch Active as the publish dialog asked, but only if
+   *  the version went live — a blocked one is not activated, and says so. */
+  const onPublishGateSettled = (status: PublishStatus['status'] | undefined) => {
+    onGateSettled();
+    const { next, notActivated } = activationOnGateSettled(activateOnGate.current, status);
+    activateOnGate.current = null;
+    if (next !== null) void onToggleActive(next);
+    if (notActivated)
+      toast('The promotion gate blocked this version, so the workflow was not activated.', 'error');
   };
 
   const renameFlow = useMutation({
@@ -1672,6 +1699,8 @@ export function FlowEditorPage() {
      triggers. Empty until the live version loads, which shows the quiet grey
      chip for a moment rather than a warning that might not apply. */
   const liveTriggers = liveTriggerNames(liveVersion.data?.definition, manifests);
+  /* TB7: and the ones the next publish puts live — the draft's. */
+  const draftTriggers = liveTriggerNames(draftForCount, manifests);
 
   /* B4: on a run's data, how far the draft has moved from what the run
      executed (steps only — "N steps differ"), and which version it was, when
@@ -2165,7 +2194,7 @@ export function FlowEditorPage() {
         <GateStatusBanner
           flowId={id}
           publishStatus={flow!.publish_status}
-          onSettled={onGateSettled}
+          onSettled={onPublishGateSettled}
         />
       </div>
       {focusMode && (
@@ -2720,39 +2749,21 @@ export function FlowEditorPage() {
           </>
         }
       />
-      <Modal
+      <PublishNoteDialog
         isOpen={noteOpen}
         onClose={() => setNoteOpen(false)}
-        title="What changed?"
-        description="Optional. Kept on the new version, so its history says why it exists."
-        maxWidth={460}
-        footer={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setNoteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setNoteOpen(false);
-                publishNoteRef.current = publishNote;
-                publish.mutate();
-              }}
-            >
-              Publish now
-            </Button>
-          </>
-        }
-      >
-        <Textarea
-          aria-label="What changed"
-          rows={3}
-          maxLength={2000}
-          value={publishNote}
-          onChange={(event) => setPublishNote(event.target.value)}
-          placeholder="e.g. Retries the payment step twice before giving up"
-        />
-      </Modal>
+        note={publishNote}
+        onNoteChange={setPublishNote}
+        publishedVersion={flow!.published_version}
+        isActive={flow!.is_active}
+        changeCount={changeCount}
+        triggerNames={draftTriggers}
+        onPublish={(activate) => {
+          setNoteOpen(false);
+          publishNoteRef.current = publishNote;
+          publish.mutate(activate);
+        }}
+      />
       {/* A7/D6 — the same question `/runs/:id` asks, in the same words. The
           editor's Stop now reaches runs this session did not start, and
           cancelling someone else's run on a single unguarded click is not the

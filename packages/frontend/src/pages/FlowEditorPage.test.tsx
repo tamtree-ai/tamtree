@@ -1444,7 +1444,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    fireEvent.click(await screen.findByTestId('publish-confirm'));
     await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
@@ -1458,7 +1458,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    fireEvent.click(await screen.findByTestId('publish-confirm'));
     await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
@@ -1475,7 +1475,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText('v1')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    fireEvent.click(await screen.findByTestId('publish-confirm'));
     await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
@@ -1483,7 +1483,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     stubApi(flow('pipeline'), undefined, { judgeProfile: 'gpt-4o', models: [], policies: [] });
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
-    expect(await screen.findByText('What changed?')).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'What changed' })).toBeInTheDocument();
     // Nothing is published until the author says so.
     expect(
       vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/publish')),
@@ -1491,7 +1491,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     fireEvent.change(screen.getByRole('textbox', { name: 'What changed' }), {
       target: { value: 'Retry the payment twice' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }));
+    fireEvent.click(screen.getByTestId('publish-confirm'));
     await waitFor(() => {
       const call = vi
         .mocked(fetch)

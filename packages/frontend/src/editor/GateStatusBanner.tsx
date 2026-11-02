@@ -11,14 +11,15 @@
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
-import { getPublishStatus, type GateResult } from '../lib/flows';
+import { getPublishStatus, type GateResult, type PublishStatus } from '../lib/flows';
 import { noticeBox, noticeInk } from '../components/ui';
 import { cn } from '../lib/utils';
 
 export interface GateStatusBannerProps {
   flowId: string;
   publishStatus: 'idle' | 'pending_gate' | 'blocked';
-  onSettled: () => void;
+  /** Called once the gate leaves `pending_gate`, with where it went. */
+  onSettled: (status: PublishStatus['status']) => void;
 }
 
 function gateLabel(gate: GateResult): { text: string; className: string } {
@@ -47,7 +48,7 @@ export function GateStatusBanner({ flowId, publishStatus, onSettled }: GateStatu
     if (query.data?.status === 'pending_gate') wasGating.current = true;
     else if (wasGating.current && query.data) {
       wasGating.current = false;
-      onSettled();
+      onSettled(query.data.status);
     }
   }, [query.data, onSettled]);
 

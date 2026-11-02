@@ -100,7 +100,7 @@ async function openCrew(page: Page) {
   const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
-    await page.getByRole('button', { name: 'Publish now' }).click();
+    await page.getByTestId('publish-confirm').click();
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 

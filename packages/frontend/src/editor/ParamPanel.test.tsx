@@ -17,6 +17,8 @@ import {
 } from './types';
 
 interface PanelOptions {
+  /** The editor URL the panel opens at (`?run=…` picks a past run in Tests). */
+  initialEntries?: string[];
   /** Workspace agents by id: each one answers `GET /api/agents/{id}`, and all
    *  of them the `GET /api/agents` list (CE17's lead cards). */
   agents?: Record<string, Record<string, unknown>>;
@@ -124,7 +126,7 @@ function panel(
   );
   const result = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={options.initialEntries}>
         <ParamPanel
           instance={instance}
           manifest={manifest}
@@ -218,6 +220,21 @@ describe('ParamPanel field rendering', () => {
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
   });
 
+  it('says a past run picked in Tests is read-only, in the band above the data', () => {
+    panel([FIELDS.string], {}, [], {
+      kind: 'trigger',
+      name: 'tamtree.manual_trigger',
+      initialEntries: ['/flows/f/edit?run=run-0000b8e1fe'],
+    });
+    const band = screen.getByTestId('read-only-band');
+    expect(band).toHaveTextContent('Read-only view');
+    expect(band).toHaveTextContent('Run #b8e1fe’s input, picked in Tests.');
+    expect(
+      band.compareDocumentPosition(screen.getByText('Data it sends')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('keeps the purpose card to the Manual Trigger', () => {
     panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.webhook_trigger' });
     expect(screen.queryByText('You start it, by hand')).not.toBeInTheDocument();
@@ -227,9 +244,11 @@ describe('ParamPanel field rendering', () => {
   it('shows the empty state when no node is selected', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={client}>
-        <ParamPanel instance={null} manifest={null} upstreamNames={[]} onChange={vi.fn()} />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ParamPanel instance={null} manifest={null} upstreamNames={[]} onChange={vi.fn()} />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
   });

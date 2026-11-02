@@ -73,6 +73,13 @@ describe('LiveStatusChip', () => {
     expect(props.onToggleActive).toHaveBeenCalledWith(false);
   });
 
+  it('inactive, but the draft removed its triggers: grey, no Activate for a trigger you deleted', () => {
+    mount({ isActive: false, draftHasTriggers: false });
+    expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'inactive');
+    expect(screen.getByRole('button', { name: /v3 live · Inactive/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+  });
+
   it('while the live version loads: grey Inactive, switch usable — not knowing is not having none', () => {
     mount({ isActive: false, triggerNames: null });
     expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'inactive');

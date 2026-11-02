@@ -19,8 +19,9 @@
  *   While off, the menu shows a "Runs by hand" row instead of the switch;
  *   while on (switched on before the last trigger was removed) the switch
  *   stays, so it can be turned off.
- * - **Inactive, still loading** — `vN live · Inactive ▾`, grey, until the live
- *   version says whether it has triggers.
+ * - **Inactive, no warning** — `vN live · Inactive ▾`, grey: while the live
+ *   version loads, or when the draft has removed every self-firing trigger
+ *   (the amber Activate would switch on a trigger you deleted).
  *
  * Its menu holds the Active row with a line naming the triggers it runs or
  * pauses (rule 5, `live-triggers.ts`), then Version history and Discard draft.
@@ -41,6 +42,9 @@ export interface LiveStatusChipProps {
   /** Self-firing triggers in the live version (`liveTriggerNames`); `null`
    *  while the live version loads. */
   triggerNames: readonly string[] | null;
+  /** The draft still has a self-firing trigger. When it has removed them all,
+   *  an inactive chip stays grey: Activate would arm a trigger you deleted. */
+  draftHasTriggers?: boolean;
   /** When the live version was published; `null` while unknown. */
   publishedAt?: string | null;
   /** Changed steps + connections since the live version; `null` while unknown. */
@@ -58,6 +62,7 @@ export function LiveStatusChip({
   publishedVersion,
   isActive,
   triggerNames,
+  draftHasTriggers = true,
   publishedAt = null,
   changeCount = null,
   togglePending,
@@ -66,7 +71,12 @@ export function LiveStatusChip({
   onOpenHistory,
   onDiscardDraft,
 }: LiveStatusChipProps) {
-  const status = liveStatus(publishedVersion, isActive, triggerNames === null ? null : triggerNames.length > 0);
+  const status = liveStatus(
+    publishedVersion,
+    isActive,
+    triggerNames === null ? null : triggerNames.length > 0,
+    draftHasTriggers,
+  );
 
   if (status === 'unpublished') {
     return (

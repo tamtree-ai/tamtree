@@ -127,6 +127,11 @@ describe('liveStatus', () => {
     expect(liveStatus(2, false, false)).toBe('manual');
   });
 
+  it('stays quiet when the draft has removed every trigger the live version has', () => {
+    expect(liveStatus(2, false, true, false)).toBe('inactive');
+    expect(liveStatus(2, true, true, false)).toBe('active');
+  });
+
   it('stays quiet, not manual, while the live version loads', () => {
     expect(liveStatus(2, true, null)).toBe('active');
     expect(liveStatus(2, false, null)).toBe('inactive');

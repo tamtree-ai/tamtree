@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   crewLeadLimitLint,
   crewLeadLimitProblems,
+  scheduleTriggerLint,
+  scheduleTriggerProblems,
   CODE_INPUT_LINT_COPY,
   codeInputLint,
   agentReferenceLint,
@@ -1289,5 +1291,34 @@ describe('crew lead limits', () => {
     ]);
     expect(issues.map((issue) => issue.nodeId)).toEqual(['lead', 'lead']);
     expect(issues.every((issue) => issue.severity === undefined)).toBe(true);
+  });
+});
+
+describe('scheduleTriggerProblems', () => {
+  it('accepts a blank cron, real crons, macros and a blank zone', () => {
+    expect(scheduleTriggerProblems({})).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '', timezone: '' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '0 9 * * 1-5', timezone: 'Europe/Berlin' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '*/15 0-23 1,15 JAN-DEC MON-FRI' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: 'CRON_TZ=Asia/Colombo 30 8 * * 0' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '@every 1h' })).toEqual({});
+  });
+
+  it('names what Temporal would refuse', () => {
+    expect(scheduleTriggerProblems({ cron: 'ddddd' }).cron).toMatch(/five fields .* has 1/);
+    expect(scheduleTriggerProblems({ cron: '0 9 * * 1-5 extra stuff here' }).cron).toMatch(/has 8/);
+    expect(scheduleTriggerProblems({ cron: '0 9 * * $' }).cron).toMatch(/“\$” can’t go/);
+    expect(scheduleTriggerProblems({ cron: '61 * * * *' }).cron).toMatch(/minute field takes 0–59/);
+    expect(scheduleTriggerProblems({ cron: '0 9 0 * *' }).cron).toMatch(/day-of-month/);
+    expect(scheduleTriggerProblems({ timezone: 'Mars/Olympus' }).timezone).toMatch(/isn’t a time zone/);
+  });
+
+  it('raises a blocking issue on schedule triggers only', () => {
+    const issues = scheduleTriggerLint([
+      { id: 'sched', type: 'tamtree.schedule_trigger', kind: 'trigger', params: { cron: 'ddddd' } },
+      { id: 'step', type: 'tamtree.set', kind: 'action', params: { cron: 'ddddd' } },
+    ]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['sched']);
+    expect(issues[0].severity).toBeUndefined();
   });
 });

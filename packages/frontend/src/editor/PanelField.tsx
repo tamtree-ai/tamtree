@@ -10,6 +10,8 @@ export function PanelField({
   htmlFor,
   required,
   hint,
+  error,
+  errorId,
   className,
   children,
 }: {
@@ -17,6 +19,10 @@ export function PanelField({
   htmlFor?: string;
   required?: boolean;
   hint?: string | null;
+  /** What is wrong with the value, said under the hint — the full-width twin of
+   *  `CompactSettingRow`'s error. `errorId` lets the control point at it. */
+  error?: string | null;
+  errorId?: string;
   /** Tighter vertical rhythm for compact rows (e.g. agent picker). */
   className?: string;
   children: ReactNode;
@@ -31,6 +37,11 @@ export function PanelField({
       </Label>
       {children}
       {hint && <p className={cn(hintSize, 'leading-snug text-ink-3')}>{hint}</p>}
+      {error && (
+        <p id={errorId} className={cn(hintSize, 'font-semibold leading-snug text-danger-ink')}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }

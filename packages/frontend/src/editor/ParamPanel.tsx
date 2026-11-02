@@ -84,6 +84,8 @@ import {
   CREW_LEAD_TYPES,
   crewLeadLimitProblems,
   type CrewLeadLimitField,
+  SCHEDULE_TRIGGER_TYPE,
+  scheduleTriggerProblems,
   VARIABLE_ASSIGNMENTS_PARAM,
   VARIABLE_WRITER_TYPES,
   WEBHOOK_TRIGGER_TYPES,
@@ -185,6 +187,11 @@ interface FieldControlProps {
   value: unknown;
   /** Step Workbench 3.1: what this field resolves to on the current item. */
   preview?: FieldPreview;
+  /** What is wrong with the value (a schedule's cron, `scheduleTriggerProblems`):
+   *  the row says so and the control turns red. `errorId` is the message's id,
+   *  set by the row. Only the literal box reads it today. */
+  error?: string | null;
+  errorId?: string;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
   /** An `options` param that may also be an expression: the select, with a
@@ -388,9 +395,11 @@ function FieldControl(props: FieldControlProps) {
   if (field.literal_only) {
     return (
       <input
-        className={CONTROL_CLASS}
+        className={cn(CONTROL_CLASS, props.error && 'border-danger')}
         value={toText(value)}
         aria-label={field.label}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? props.errorId : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
     );
@@ -1476,7 +1485,9 @@ function useFieldHelp(field: ParamField): string | null {
 }
 
 /** One labelled field block in the panel body. */
-function FieldRow(props: FieldControlProps) {
+function FieldRow(rowProps: FieldControlProps) {
+  const errorId = useId();
+  const props = { ...rowProps, errorId };
   const { field } = props;
   const help = useFieldHelp(field);
 
@@ -1503,6 +1514,8 @@ function FieldRow(props: FieldControlProps) {
       label={field.label}
       required={field.required}
       hint={field.type === 'agent_reference' ? null : help}
+      error={props.error}
+      errorId={errorId}
       className={field.type === 'agent_reference' ? 'gap-1' : undefined}
     >
       <div onBlur={props.onCommit} data-param-field={field.name}>
@@ -2249,6 +2262,9 @@ export function ParamPanel({
   const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
   // The same bounds the engine refuses at load, shown at the field.
   const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
+  // Likewise the cron and time zone activation would refuse.
+  const scheduleProblems: Partial<Record<string, string>> =
+    manifest.name === SCHEDULE_TRIGGER_TYPE ? scheduleTriggerProblems(values) : {};
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
   const triggerSchemaField = isTrigger
@@ -2677,6 +2693,7 @@ export function ParamPanel({
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
                 field={field}
                 preview={previews[field.name]}
+                error={scheduleProblems[field.name]}
                 value={values[field.name] ?? field.default ?? null}
                 optionsExpression={isCloudFunction && field.name === 'region'}
                 upstreamNames={upstreamNames}
@@ -3023,6 +3040,7 @@ export function ParamPanel({
                   flowId={flowId}
                   cron={typeof values.cron === 'string' ? values.cron : ''}
                   timezone={typeof values.timezone === 'string' && values.timezone ? values.timezone : null}
+                  invalid={Boolean(scheduleProblems.cron || scheduleProblems.timezone)}
                 />
               );
             }

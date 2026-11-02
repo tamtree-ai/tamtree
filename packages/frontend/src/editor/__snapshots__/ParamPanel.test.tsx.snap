@@ -1241,7 +1241,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                     aria-label="Edit as expression"
                     class="peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-[180ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-brand data-[state=unchecked]:bg-line-strong"
                     data-state="unchecked"
-                    id="_r_0_"
+                    id="_r_1_"
                     role="switch"
                     type="button"
                     value="on"
@@ -1253,7 +1253,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                   </button>
                   <label
                     class="cursor-pointer font-mono text-xs font-semibold text-ink-2"
-                    for="_r_0_"
+                    for="_r_1_"
                   >
                     <span
                       class="italic"

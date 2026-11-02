@@ -188,6 +188,7 @@ import {
   variableLint,
   CREW_LEAD_TYPES,
   crewLeadLimitLint,
+  scheduleTriggerLint,
   type FlowLintIssue,
 } from './flow-lint';
 import {
@@ -3802,9 +3803,13 @@ function FlowCanvasInner({
      the chip and this generic one does not displace it. */
   const requiredParamIssues = useMemo(() => requiredParamLint(lintNodes), [lintNodes]);
   const crewLeadLimitIssues = useMemo(() => crewLeadLimitLint(lintNodes), [lintNodes]);
+  /* First in the list: a trigger's own broken cron is what its chip should
+     name, ahead of a "not connected" that is true but not what you are fixing. */
+  const scheduleIssues = useMemo(() => scheduleTriggerLint(lintNodes), [lintNodes]);
 
   const lintIssues = useMemo(
     () => [
+      ...scheduleIssues,
       ...topologyIssues,
       ...agentRefIssues,
       ...agentToolIssues,
@@ -3822,6 +3827,7 @@ function FlowCanvasInner({
       ...crewLeadLimitIssues,
     ],
     [
+      scheduleIssues,
       topologyIssues,
       agentRefIssues,
       agentToolIssues,

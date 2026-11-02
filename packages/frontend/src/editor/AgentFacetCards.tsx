@@ -230,7 +230,7 @@ type FacetMode = 'base' | 'own';
 
 const FACET_MODES = [
   { value: 'base', label: 'Use base' },
-  { value: 'own', label: 'Override' },
+  { value: 'own', label: 'Override', tone: 'brand' },
 ] as const;
 
 /**
@@ -600,6 +600,7 @@ export function AgentFacetCards({
                   },
                   {
                     value: 'own',
+                    tone: 'brand',
                     label: (
                       <span
                         className="inline-flex items-center gap-1.5"

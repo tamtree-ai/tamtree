@@ -34,6 +34,10 @@ import { cn } from '../../lib/utils';
 export interface SegmentedTabOption<T extends string> {
   value: T;
   label: ReactNode;
+  /** `brand` fills the segment when it is the one showing — for the option
+   *  that departs from a default and must be seen from across the panel
+   *  (e.g. *Override*). Omit for the usual lifted-white segment. */
+  tone?: 'brand';
 }
 
 export interface SegmentedTabsProps<T extends string> {
@@ -83,7 +87,9 @@ export function SegmentedTabs<T extends string>({
               'rounded-sm font-semibold transition-colors',
               size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-sm',
               active
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                ? option.tone === 'brand'
+                  ? 'bg-brand-solid text-ink-inv shadow-[0_1px_2px_rgba(154,52,18,0.25)]'
+                  : 'bg-surface text-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                 : 'text-ink-3 hover:text-ink-2',
             )}
           >

@@ -28,17 +28,24 @@ export type LiveStatus =
   /** Live, off, and the live version has a trigger that would fire: the amber
    *  chip with the inline Activate. */
   | 'inactive-triggers'
-  /** Live and off while the live version is still loading: a grey dot, no
-   *  warning that might not apply. */
+  /** Live and off with no warning to give: while the live version is still
+   *  loading, or when the draft has removed every trigger the live version
+   *  has — Activate would switch on what the next publish takes away. */
   | 'inactive';
 
 /** `hasTriggers` is `null` while the live version loads. Not knowing is not
- *  having none: `manual` would disable the switch for that moment. */
-export function liveStatus(publishedVersion: number, isActive: boolean, hasTriggers: boolean | null): LiveStatus {
+ *  having none: `manual` would disable the switch for that moment.
+ *  `draftHasTriggers` is whether the draft still has a self-firing trigger. */
+export function liveStatus(
+  publishedVersion: number,
+  isActive: boolean,
+  hasTriggers: boolean | null,
+  draftHasTriggers = true,
+): LiveStatus {
   if (publishedVersion <= 0) return 'unpublished';
   if (hasTriggers === false) return 'manual';
   if (isActive) return 'active';
-  return hasTriggers ? 'inactive-triggers' : 'inactive';
+  return hasTriggers && draftHasTriggers ? 'inactive-triggers' : 'inactive';
 }
 
 /** The one chip on the left: live status in the draft modes, the mode
@@ -85,6 +92,9 @@ export interface ToolbarState {
   /** Whether the live version has a self-firing trigger (`liveTriggerNames`);
    *  `null` while the live version loads. */
   hasTriggers: boolean | null;
+  /** Whether the draft still has a self-firing trigger; when it has none, an
+   *  inactive live version is not worth warning about. */
+  draftHasTriggers?: boolean;
   /** The run on screen can be saved as a test case. */
   canSaveRunAsCase?: boolean;
   /** The viewed version can be restored into the draft. */
@@ -101,7 +111,7 @@ export function publishOffered(state: Pick<ToolbarState, 'publishedVersion' | 'c
 export function toolbarLayout(mode: CanvasMode['kind'], state: ToolbarState): ToolbarLayout {
   const live: ToolbarStatus = {
     kind: 'live',
-    status: liveStatus(state.publishedVersion, state.isActive, state.hasTriggers),
+    status: liveStatus(state.publishedVersion, state.isActive, state.hasTriggers, state.draftHasTriggers),
   };
   const publish = publishOffered(state) ? 'publish' : null;
 

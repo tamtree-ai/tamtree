@@ -1835,6 +1835,7 @@ export function FlowEditorPage() {
     isActive: flow!.is_active,
     changeCount,
     hasTriggers: liveTriggers === null ? null : liveTriggers.length > 0,
+    draftHasTriggers: draftTriggers.length > 0,
     canSaveRunAsCase,
     canRestoreVersion: viewingVersion && canWrite,
     canRunVersionTests:
@@ -1874,6 +1875,7 @@ export function FlowEditorPage() {
             publishedVersion={flow!.published_version}
             isActive={flow!.is_active}
             triggerNames={liveTriggers}
+            draftHasTriggers={draftTriggers.length > 0}
             publishedAt={liveVersion.data?.published_at ?? null}
             changeCount={changeCount}
             togglePending={toggleActive.isPending}

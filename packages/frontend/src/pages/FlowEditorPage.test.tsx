@@ -428,9 +428,9 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
   });
 });
 
-/* Version clarity A1/A2: the canvas is always the draft, so the toolbar says
-   so — the chip names the draft first and the live version second, and the
-   run control is named for what it runs. */
+/* Version clarity A1/A2, as toolbar-modes TB2 split them: the live-status
+   chip says what is live, and Publish carries the count of changes waiting to
+   go live — and is not offered when there are none. */
 describe('FlowEditorPage version clarity (A1/A2)', () => {
   function published(): StudioFlow {
     return { ...flow('pipeline'), published_version: 1 };
@@ -440,10 +440,9 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     const current = published();
     stubApi(current, undefined, undefined, [], undefined, { 1: current.definition as FlowDefinition });
     renderEditor();
-    expect(
-      await screen.findByRole('button', { name: /Workflow state: v1 live · no changes/ }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/\d+ changes?\b/)).toBeNull();
+    expect(await screen.findByRole('button', { name: /v1 live · Inactive/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull());
+    expect(screen.queryByTestId('publish-change-count')).toBeNull();
   });
 
   it('counts how far the draft has moved from the live version', async () => {
@@ -458,9 +457,7 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     } as FlowDefinition;
     stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
     renderEditor();
-    expect(
-      await screen.findByRole('button', { name: /Workflow state: Draft · 2 changes · v1 live/ }),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId('publish-change-count')).toHaveTextContent('2');
   });
 
   it('discards the draft back to the live version, after a confirm, publishing nothing (B3)', async () => {
@@ -473,10 +470,11 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     } as FlowDefinition;
     stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
     renderEditor();
-    fireEvent.pointerDown(
-      await screen.findByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
-      { button: 0, pointerType: 'mouse' },
-    );
+    expect(await screen.findByTestId('publish-change-count')).toHaveTextContent('1');
+    fireEvent.pointerDown(screen.getByRole('button', { name: /v1 live · Inactive/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Discard draft (reset to v1)…' }));
     expect(screen.getByText(/Nothing is published\. Your current draft is kept in Draft history/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
@@ -499,9 +497,8 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
   it('says an unpublished flow is not published', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    expect(
-      await screen.findByRole('button', { name: /Workflow state: Draft · not published/ }),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId('live-status-chip')).toHaveTextContent('Not published yet');
+    expect(screen.getByRole('button', { name: 'Publish' })).toHaveTextContent('Publish…');
   });
 });
 
@@ -1400,7 +1397,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
   it('publishes immediately when the judge model is real', async () => {
@@ -1414,7 +1411,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
   it('confirms before publishing when a mandatory policy depends on an unusable judge', async () => {
@@ -1431,7 +1428,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
   });
 
   it('asks what changed and keeps the answer on the version (C1)', async () => {
@@ -1470,7 +1467,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     await waitFor(() =>
       expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument(),
     );
-    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.getByTestId('live-status-chip')).toHaveTextContent('Not published yet');
   });
 });
 

@@ -1,0 +1,173 @@
+/**
+ * LiveStatusChip — what is live, and whether it is on (toolbar-modes TB2).
+ *
+ * The Active switch used to sit in the Draft ▾ menu of `PublishControls`,
+ * beside Version history and Discard draft. It has nothing to do with the
+ * draft: it decides whether the *live version's* triggers fire. People
+ * published, saw nothing happen, and never found out the workflow was off.
+ *
+ * So live status is its own chip, separate from the draft (design rule 4):
+ *
+ * - **Never published** — `Not published yet`, grey dot, no menu: there is
+ *   nothing live to switch on yet.
+ * - **Active** — `vN live · Active ▾` with a green dot.
+ * - **Inactive, with triggers** — amber, with an inline **Activate**. This is
+ *   the state people got stuck in, so it is the one that asks to be fixed.
+ * - **Inactive, nothing to fire** — `vN live · Inactive ▾`, grey. Off is the
+ *   right state for a workflow only ever run by hand; no warning.
+ *
+ * Its menu holds the Active row with a line naming the triggers it runs or
+ * pauses (rule 5, `live-triggers.ts`), then Version history and Discard draft.
+ * Draft changes show only as the count on Publish.
+ */
+
+import { AlertTriangle, ChevronDown, History, RotateCcw } from 'lucide-react';
+
+import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
+import { formatTimestamp } from '../lib/format';
+import { cn } from '../lib/utils';
+import { activeLine, pausedTriggersTitle } from './live-triggers';
+import { liveStatus } from './toolbar-layout';
+
+export interface LiveStatusChipProps {
+  publishedVersion: number;
+  isActive: boolean;
+  /** Self-firing triggers in the live version (`liveTriggerNames`). */
+  triggerNames: readonly string[];
+  /** When the live version was published; `null` while unknown. */
+  publishedAt?: string | null;
+  /** Changed steps + connections since the live version; `null` while unknown. */
+  changeCount?: number | null;
+  togglePending: boolean;
+  /** A promotion gate is running: neither the switch nor a discard may race it. */
+  gating?: boolean;
+  onToggleActive: (next: boolean) => void;
+  onOpenHistory?: () => void;
+  /** Reset the draft to the live version. Offered only while they differ. */
+  onDiscardDraft?: () => void;
+}
+
+export function LiveStatusChip({
+  publishedVersion,
+  isActive,
+  triggerNames,
+  publishedAt = null,
+  changeCount = null,
+  togglePending,
+  gating = false,
+  onToggleActive,
+  onOpenHistory,
+  onDiscardDraft,
+}: LiveStatusChipProps) {
+  const status = liveStatus(publishedVersion, isActive, triggerNames.length > 0);
+
+  if (status === 'unpublished') {
+    return (
+      <span
+        data-testid="live-status-chip"
+        className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-nested px-2.5 text-sm font-medium text-ink-2"
+      >
+        <span aria-hidden className="size-1.5 rounded-full bg-ink-3" />
+        Not published yet
+      </span>
+    );
+  }
+
+  const live = `v${publishedVersion} live`;
+  const word = isActive ? 'Active' : 'Inactive';
+  const amber = status === 'inactive-triggers';
+  /* Nothing to discard when the draft is the live version; an unknown count
+     (still loading) still offers it — the confirm says what it does. */
+  const canDiscard = Boolean(onDiscardDraft) && changeCount !== 0;
+  const changes =
+    changeCount && changeCount > 0
+      ? ` · the draft has ${changeCount} ${changeCount === 1 ? 'change' : 'changes'} since`
+      : '';
+
+  return (
+    <div className="flex shrink-0 items-center gap-1" data-testid="live-status-chip" data-status={status}>
+      <Menu>
+        <Tooltip content={amber ? pausedTriggersTitle(triggerNames) : `${live} · ${word}`}>
+          <MenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={`${live} · ${word}. Open live status`}
+              className={cn(
+                'rounded-full px-2.5 font-semibold',
+                amber && 'border-warn bg-warn-soft text-warn-ink hover:border-warn hover:bg-warn-soft',
+              )}
+            >
+              {amber ? (
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <span aria-hidden className={cn('size-1.5 rounded-full', isActive ? 'bg-good' : 'bg-ink-3')} />
+              )}
+              <span className="whitespace-nowrap">
+                {live} · {word}
+              </span>
+              <ChevronDown className={cn('h-3.5 w-3.5', amber ? 'text-warn-ink' : 'text-ink-3')} aria-hidden />
+            </Button>
+          </MenuTrigger>
+        </Tooltip>
+        <MenuContent className="min-w-[260px]">
+          <div className="px-4 py-2">
+            <div className="text-sm font-semibold text-ink">{live}</div>
+            {(publishedAt || changes) && (
+              <p className="mt-0.5 text-xs leading-snug text-ink-3">
+                {publishedAt ? `Published ${formatTimestamp(publishedAt)}` : 'Published'}
+                {changes}
+              </p>
+            )}
+          </div>
+          <MenuSeparator />
+          {/* Not a MenuItem: selecting a menu item closes the menu, and a
+              toggle that dismisses its own container gives you no chance to
+              see what it did. The row is a label wrapping the switch instead. */}
+          <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm font-medium text-ink hover:bg-hover">
+            <span>
+              Active
+              <span className="block text-xs font-normal text-ink-3">
+                {activeLine(publishedVersion, isActive, triggerNames)}
+              </span>
+            </span>
+            <Switch
+              checked={isActive}
+              disabled={togglePending || gating}
+              onCheckedChange={onToggleActive}
+              aria-label="Active"
+            />
+          </label>
+          {(onOpenHistory || canDiscard) && <MenuSeparator />}
+          {onOpenHistory && (
+            <MenuItem icon={<History className="h-4 w-4" />} onSelect={() => onOpenHistory()}>
+              Version history…
+            </MenuItem>
+          )}
+          {canDiscard && (
+            <MenuItem
+              icon={<RotateCcw className="h-4 w-4" />}
+              disabled={gating}
+              onSelect={() => onDiscardDraft?.()}
+            >
+              Discard draft (reset to v{publishedVersion})…
+            </MenuItem>
+          )}
+        </MenuContent>
+      </Menu>
+      {/* The fix, one click from the warning: the state people got stuck in
+          is the one that carries its own way out. */}
+      {amber && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="rounded-full border-warn bg-warn font-semibold text-ink hover:border-warn hover:bg-warn"
+          disabled={togglePending || gating}
+          onClick={() => onToggleActive(true)}
+        >
+          Activate
+        </Button>
+      )}
+    </div>
+  );
+}

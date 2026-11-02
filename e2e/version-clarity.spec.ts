@@ -100,9 +100,8 @@ test('the editor names the draft, the live version, and what each run executed',
   // -- A1/A2: the toolbar says the canvas is the draft ----------------------
   await page.goto(`/flows/${flowId}/edit`);
   await expect(page.locator('.react-flow')).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
-  ).toBeVisible();
+  await expect(page.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeVisible();
+  await expect(page.getByTestId('publish-change-count')).toHaveText('1');
   await expect(runDraftButton(page)).toBeVisible();
   await runDraft(page);
   await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
@@ -148,6 +147,7 @@ test('a version goes back into the draft without being published', async ({ page
   await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('wip') } });
 
   const chip = (text: RegExp) => page.getByRole('button', { name: text });
+  const changes = page.getByTestId('publish-change-count');
   const greeting = async () =>
     ((await (await page.request.get(`/api/flows/${flowId}`)).json()).definition.nodes as {
       id: string;
@@ -156,8 +156,9 @@ test('a version goes back into the draft without being published', async ({ page
 
   // -- B2: Version history → Restore to draft (v1), v2 stays live ------------
   await page.goto(`/flows/${flowId}/edit`);
-  await expect(chip(/Workflow state: Draft · 1 change · v2 live/)).toBeVisible();
-  await chip(/Open publish options/).click();
+  await expect(chip(/v2 live · (Active|Inactive)/)).toBeVisible();
+  await expect(changes).toHaveText('1');
+  await chip(/Open live status/).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
   await dialog.getByRole('button', { name: /^v1/ }).click();
@@ -167,16 +168,18 @@ test('a version goes back into the draft without being published', async ({ page
   await v1Detail.getByRole('button', { name: 'Restore to draft' }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(greeting).toBe('hello');
-  await expect(chip(/Workflow state: Draft · 1 change · v2 live/)).toBeVisible();
+  await expect(changes).toHaveText('1');
   const flow = await (await page.request.get(`/api/flows/${flowId}`)).json();
   expect(flow.published_version).toBe(2);
 
   // -- B3: chip menu → Discard draft resets to v2 ----------------------------
-  await chip(/Open publish options/).click();
+  await chip(/Open live status/).click();
   await page.getByRole('menuitem', { name: 'Discard draft (reset to v2)…' }).click();
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect.poll(greeting).toBe('bye');
-  await expect(chip(/Workflow state: v2 live · no changes/)).toBeVisible();
+  // TB2: nothing to publish, so no Publish at all.
+  await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
+  await expect(chip(/v2 live · (Active|Inactive)/)).toBeVisible();
   const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
   expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
 });
@@ -258,9 +261,7 @@ test('a second tab is read-only while the first edits, and takes over when it le
 
   // B frees up by itself within a renewal, on the latest draft.
   await expect(band).toBeHidden({ timeout: 45_000 });
-  await expect(
-    pageB.getByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
-  ).toBeVisible();
+  await expect(pageB.getByTestId('publish-change-count')).toHaveText('1');
   await a.close();
   await b.close();
 });
@@ -344,7 +345,7 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   expect(new URL(page.url()).searchParams.get('version')).toBeNull();
 
   // -- Version history → View, then Restore to draft from the band ------------
-  await page.getByRole('button', { name: /Open publish options/ }).click();
+  await page.getByRole('button', { name: /Open live status/ }).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
   await dialog.getByRole('button', { name: /^v1/ }).click();
@@ -387,7 +388,7 @@ test('deleting old versions takes their runs and leaves the live one intact', as
   }
 
   await page.goto(`/flows/${flowId}/edit`);
-  await page.getByRole('button', { name: /Open publish options/ }).click();
+  await page.getByRole('button', { name: /Open live status/ }).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
   await dialog.getByRole('button', { name: /^v3/ }).click();

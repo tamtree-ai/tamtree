@@ -74,6 +74,8 @@ import { EditLockBand } from '../editor/EditLockBand';
 import { StaleDraftBand } from '../editor/StaleDraftBand';
 import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
 import { useSession } from '../lib/session';
+import { LiveStatusChip } from '../editor/LiveStatusChip';
+import { liveTriggerNames } from '../editor/live-triggers';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
@@ -91,6 +93,7 @@ import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
+import { publishOffered } from '../editor/toolbar-layout';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { forgetStepData } from '../editor/steppanel/flow-data';
 import { useTestWith } from '../editor/use-test-with';
@@ -1647,6 +1650,10 @@ export function FlowEditorPage() {
       ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount)) +
         driftItems.length
       : null;
+  /* TB3: what the Active switch turns on — the live version's self-firing
+     triggers. Empty until the live version loads, which shows the quiet grey
+     chip for a moment rather than a warning that might not apply. */
+  const liveTriggers = liveTriggerNames(liveVersion.data?.definition, manifests);
 
   /* B4: on a run's data, how far the draft has moved from what the run
      executed (steps only — "N steps differ"), and which version it was, when
@@ -1811,26 +1818,38 @@ export function FlowEditorPage() {
             Save as test case
           </Button>
         )}
+        {/* TB2: live status is its own chip — what is live and whether its
+            triggers fire — and Publish is the verb alone, offered only while
+            the draft differs from what is live. */}
         {!readOnlyView && (
-        <PublishControls
-          publishedVersion={flow!.published_version}
-          isActive={flow!.is_active}
-          publishPending={publish.isPending}
-          togglePending={toggleActive.isPending}
-          publishStatus={flow!.publish_status}
-          publishBlockedReason={publishBlockedReason}
-          onPublish={() =>
-            onlyDryRun.length > 0
-              ? setConfirmDryRunOpen(true)
-              : mandatoryDependsOnUnusableJudge
-                ? setConfirmPublishOpen(true)
-                : setNoteOpen(true)
-          }
-          onToggleActive={(next) => void onToggleActive(next)}
-          onOpenHistory={() => setHistoryOpen(true)}
-          changeCount={changeCount}
-          onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
-        />
+          <LiveStatusChip
+            publishedVersion={flow!.published_version}
+            isActive={flow!.is_active}
+            triggerNames={liveTriggers}
+            publishedAt={liveVersion.data?.published_at ?? null}
+            changeCount={changeCount}
+            togglePending={toggleActive.isPending}
+            gating={flow!.publish_status === 'pending_gate'}
+            onToggleActive={(next) => void onToggleActive(next)}
+            onOpenHistory={() => setHistoryOpen(true)}
+            onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
+          />
+        )}
+        {!readOnlyView && publishOffered({ publishedVersion: flow!.published_version, changeCount }) && (
+          <PublishControls
+            publishedVersion={flow!.published_version}
+            publishPending={publish.isPending}
+            publishStatus={flow!.publish_status}
+            publishBlockedReason={publishBlockedReason}
+            onPublish={() =>
+              onlyDryRun.length > 0
+                ? setConfirmDryRunOpen(true)
+                : mandatoryDependsOnUnusableJudge
+                  ? setConfirmPublishOpen(true)
+                  : setNoteOpen(true)
+            }
+            changeCount={changeCount}
+          />
         )}
         {/* T4.2: the run control is a split button, and the test payload is its
             menu. "Test input" was a top-level slot for something that only ever

@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
@@ -24,6 +25,9 @@ export interface RadioOption<T extends string = string> {
   name: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
+  /** See `Choice`. */
+  icon?: LucideIcon;
+  checkedTone?: 'brand' | 'ink';
 }
 
 export interface RadioGroupProps<T extends string = string> {
@@ -34,6 +38,11 @@ export interface RadioGroupProps<T extends string = string> {
   value: T;
   onChange: (value: T) => void;
   options: RadioOption<T>[];
+  /** Side by side, for two short options that are a pair. */
+  columns?: 1 | 2;
+  /** The legend stays the group's accessible name but is not drawn — for a
+   *  group whose options already say everything (it sits under its field). */
+  hideLegend?: boolean;
   className?: string;
 }
 
@@ -43,6 +52,8 @@ export function RadioGroup<T extends string = string>({
   value,
   onChange,
   options,
+  columns = 1,
+  hideLegend,
   className,
 }: RadioGroupProps<T>) {
   const list = useRef<HTMLDivElement>(null);
@@ -75,12 +86,14 @@ export function RadioGroup<T extends string = string>({
 
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <Label as="span">{legend}</Label>
+      <Label as="span" className={hideLegend ? 'sr-only' : undefined}>
+        {legend}
+      </Label>
       <div
         ref={list}
         role="radiogroup"
         aria-label={typeof legend === 'string' ? legend : undefined}
-        className="flex flex-col gap-2"
+        className={columns === 2 ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-2'}
         onKeyDown={onKeyDown}
       >
         {options.map((option) => (
@@ -92,6 +105,8 @@ export function RadioGroup<T extends string = string>({
             onSelect={() => onChange(option.value)}
             name={option.name}
             description={option.description}
+            icon={option.icon}
+            checkedTone={option.checkedTone}
           />
         ))}
       </div>

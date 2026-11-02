@@ -36,13 +36,14 @@ import {
   BookOpen,
   Cpu,
   FileText,
+  Link2,
   Mic2,
+  PencilLine,
   Plus,
   ScrollText,
-  SlidersHorizontal,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { AttachmentRow } from '../components/attachments/AttachmentRow';
 import {
@@ -89,7 +90,7 @@ import {
 } from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
-import { useAgentName } from './AgentReferenceControl';
+import { AgentEditContext, useAgentName } from './AgentReferenceControl';
 import {
   agentFacetValue,
   attachPoliciesPatch,
@@ -219,6 +220,11 @@ function DriftNote({
     />
   );
 }
+
+/** A value the crew takes from its base agent, drawn so it can't be mistaken
+ *  for a field: dashed, filled, no control (design guide 03). */
+const READ_ONLY_VALUE =
+  'max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-dashed border-line-strong bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2';
 
 /** The two sides of a card's switch, in the header's words. */
 type FacetMode = 'base' | 'own';
@@ -388,6 +394,8 @@ export function AgentFacetCards({
   const [overridingFor, setOverridingFor] = useState<string | null>(null);
   const [confirmingBase, setConfirmingBase] = useState(false);
   const [comparing, setComparing] = useState(false);
+  /* CE18's in-place agent drawer, the same one the pencil opens. */
+  const editAgent = useContext(AgentEditContext);
 
   const hasBase = baseId !== null;
   const base = useQuery({
@@ -566,14 +574,13 @@ export function AgentFacetCards({
   return (
     <>
       {hasBase && (
-        <StepCard
-          title="Settings"
-          icon={SlidersHorizontal}
-          description="Changes here apply to this crew only; the agent itself stays as it is."
-          className="scroll-mt-2"
-        >
+        /* Headless and borderless: the choice belongs to *Based on* just
+           above it, not to a section of its own (design guide 03). */
+        <StepCard title="How this crew uses the agent" headless className="border-t-0 pt-0">
           <RadioGroup<'base' | 'own'>
             legend={`How this crew uses ${baseLabel}`}
+            hideLegend
+            columns={2}
             value={overrideMode ? 'own' : 'base'}
             onChange={chooseMode}
             options={[
@@ -581,6 +588,8 @@ export function AgentFacetCards({
                 value: 'base',
                 name: 'Use base',
                 description: `Run ${baseLabel} as it is. When the agent is updated, this crew gets the update. Read-only here.`,
+                icon: Link2,
+                checkedTone: 'ink',
                 disabled: readOnly,
               },
               {
@@ -588,6 +597,7 @@ export function AgentFacetCards({
                 name: 'Override',
                 description:
                   "Choose, section by section, what to change for this crew. Sections you don't change still follow the agent.",
+                icon: PencilLine,
                 disabled: readOnly,
               },
             ]}
@@ -618,7 +628,21 @@ export function AgentFacetCards({
               crew. Pick Override on a section to change it.
             </Note>
           ) : (
-            <Note>To change it for every crew that uses it, use the pencil beside Based on.</Note>
+            <Note>
+              Need a change for every crew that uses it?{' '}
+              {editAgent && baseId ? (
+                <TextAction onClick={() => editAgent(baseId)}>Edit {baseLabel}</TextAction>
+              ) : (
+                <a
+                  href={`/agents/${baseId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-brand hover:underline"
+                >
+                  Edit {baseLabel}
+                </a>
+              )}
+            </Note>
           )}
         </StepCard>
       )}
@@ -639,7 +663,7 @@ export function AgentFacetCards({
         {driftNote('instructions', () => setComparing(true))}
         {instructionsOrigin === 'base' ? (
           <p
-            className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2"
+            className={READ_ONLY_VALUE}
             aria-label={`${baseLabel}'s brief`}
           >
             {base ? base.instructions || 'No brief yet.' : '…'}
@@ -696,10 +720,9 @@ export function AgentFacetCards({
             would decode to *Workspace default* (it has no "inherit" choice),
             which is not what runs. The card names the model instead. */}
         {modelOrigin === 'base' ? (
-          <Note>
-            Uses <span className="font-medium text-ink-2">{baseModelLabel(base)}</span>, from{' '}
-            {baseLabel}.
-          </Note>
+          <p className={READ_ONLY_VALUE} aria-label={`${baseLabel}'s model`}>
+            {baseModelLabel(base)}
+          </p>
         ) : (
           <ModelPickerControl
             profileValue={record.model_profile}

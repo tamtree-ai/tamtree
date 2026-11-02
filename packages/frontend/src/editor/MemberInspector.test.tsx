@@ -503,7 +503,7 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
    places, false — and the fix is only worth anything if it stays true, so each
    test below names the harness rule it is standing in for. */
 describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
-  const settings = () => card('Settings');
+  const settings = () => screen.getByRole('radiogroup', { name: /^How this crew uses/ });
   const radio = (name: 'Use base' | 'Override') =>
     within(settings()).getByRole('radio', { name: new RegExp(`^${name}`) });
   const sectionSwitch = (title: string) =>

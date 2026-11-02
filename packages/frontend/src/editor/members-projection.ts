@@ -295,17 +295,23 @@ export function applyMemberEdit(
 export function addMember(
   agentNode: NodeInstance,
   name: string,
-  /** CF1.1: what "From your agents" carries over — the agent's own description,
-   *  and the reference itself. `agent_id` is the one *extra* key a seeded
+  /** CF1.1: what the card carries over — the member's description, and the
+   *  agent reference itself (required since LA4: every member is based on an
+   *  agent). `agent_id` is the one *extra* key a seeded
    *  member may hold, and it is safe for the reason the warning above is a
    *  warning: presence of `agent_id` is what turns inheritance **on**, where
    *  presence of `instructions` is what turns part of it off. A seeded member
    *  is therefore "this agent, in this crew", never a copy of it. */
-  seed?: { description?: string; agentId?: string | null },
+  seed: { description?: string; agentId: string },
 ): NodeInstance {
-  const blank: MemberRecord = { name, description: seed?.description ?? '' };
-  if (seed?.agentId) blank.agent_id = seed.agentId;
-  return withMembers(agentNode, [...readMembers(agentNode), blank]);
+  // LA4: every member is based on an agent — there is no agent-less entry to
+  // write.
+  const member: MemberRecord = {
+    name,
+    description: seed.description ?? '',
+    agent_id: seed.agentId,
+  };
+  return withMembers(agentNode, [...readMembers(agentNode), member]);
 }
 
 /** Drop one member. Remaining members keep their references (their synthetic

@@ -325,25 +325,27 @@ describe('applyMemberEdit', () => {
 });
 
 describe('addMember', () => {
-  it('appends a blank member; existing members keep their references', () => {
+  it('appends a member based on an agent; existing members keep their references', () => {
     const m0 = { name: 'a', extra: 1 };
     const agent = agentNode([m0]);
-    const next = addMember(agent, 'Newcomer');
+    const next = addMember(agent, 'Newcomer', { agentId: 'ag-1' });
     const members = next.params.members as MemberRecord[];
     expect(members).toHaveLength(2);
     expect(members[0]).toBe(m0);
     // No `instructions` key: seeding one would read as a deliberate blank and
     // suppress a referenced agent's instructions (see addMember's note).
-    expect(members[1]).toEqual({ name: 'Newcomer', description: '' });
+    expect(members[1]).toEqual({ name: 'Newcomer', description: '', agent_id: 'ag-1' });
   });
 
   it('creates a fresh array when members was absent or not an array', () => {
-    expect((addMember(agentNode(undefined), 'First').params.members as MemberRecord[])[0]).toEqual({
+    const seed = { agentId: 'ag-1', description: 'Finds things' };
+    expect((addMember(agentNode(undefined), 'First', seed).params.members as MemberRecord[])[0]).toEqual({
       name: 'First',
-      description: '',
+      description: 'Finds things',
+      agent_id: 'ag-1',
     });
-    expect(addMember(agentNode('mid-edit'), 'First').params.members).toEqual([
-      { name: 'First', description: '' },
+    expect(addMember(agentNode('mid-edit'), 'First', seed).params.members).toEqual([
+      { name: 'First', description: 'Finds things', agent_id: 'ag-1' },
     ]);
   });
 });
@@ -382,12 +384,12 @@ describe('addMember and agent-reference inheritance', () => {
     // seeded `instructions: ''` therefore reads as a deliberate blank and costs
     // a based-on member the agent's instructions while everything else
     // inherits. Confirmed against the runtime before this was fixed.
-    const member = (addMember(agentNode([]), 'New').params.members as MemberRecord[])[0];
+    const member = (addMember(agentNode([]), 'New', { agentId: 'ag-1' }).params.members as MemberRecord[])[0];
     expect('instructions' in member).toBe(false);
 
     // A deliberate blank still works: editing the textarea writes the key.
     const edited = applyMemberEdit(
-      addMember(agentNode([]), 'New'),
+      addMember(agentNode([]), 'New', { agentId: 'ag-1' }),
       memberNodeId('agent_1', 0),
       { instructions: '' },
     );

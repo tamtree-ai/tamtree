@@ -500,6 +500,13 @@ export function AgentConfigSections({
         description="You usually don't need to touch these."
       >
         <div className="flex flex-col gap-4">
+          {/* LA4: every crew member is a workspace agent now, so this panel is
+              on screen for agents the harness deliberately ignores these two
+              settings on (members are depth-1 and own no memory, CW10). */}
+          <p className="text-sm text-ink-3">
+            Neither applies when this agent is a crew member: members don’t keep memories or
+            create helpers.
+          </p>
           <div id={AGENT_SECTION_ANCHORS.memory} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="memory-mode">How much this agent remembers</Label>
             <Select

@@ -35,6 +35,7 @@ export interface NewAgentRequest {
   name: string;
   /** Omitted: the server's default (the lead sentence). */
   instructions?: string;
+  description?: string | null;
 }
 
 function isNameTaken(error: unknown): boolean {
@@ -48,8 +49,11 @@ export async function createNamedAgent(
 ): Promise<Agent> {
   const base = request.name.trim() || 'New agent';
   const first = freeAgentName(base, taken);
-  const body = (name: string) =>
-    request.instructions === undefined ? { name } : { name, instructions: request.instructions };
+  const body = (name: string) => ({
+    name,
+    ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
+    ...(request.description ? { description: request.description } : {}),
+  });
   try {
     return await createAgent(body(first));
   } catch (error) {
@@ -66,9 +70,12 @@ export function useCreateAgentInPlace(options: {
 }) {
   const queryClient = useQueryClient();
   return useMutation<Agent, Error, NewAgentRequest & { tab: Window | null }>({
-    mutationFn: ({ tab: _tab, ...request }) => {
+    mutationFn: ({ name, instructions, description }) => {
       const cached = queryClient.getQueryData<{ items: Agent[] }>(['agents']);
-      return createNamedAgent(request, (cached?.items ?? []).map((agent) => agent.name));
+      return createNamedAgent(
+        { name, instructions, description },
+        (cached?.items ?? []).map((agent) => agent.name),
+      );
     },
     onSuccess: (agent, { tab }) => {
       void queryClient.invalidateQueries({ queryKey: ['agents'] });

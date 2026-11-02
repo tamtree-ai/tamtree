@@ -18,8 +18,10 @@
  * - **Lead agent.** A crew has exactly one (§17.10). Offered always and
  *   *disabled with its reason* once the crew has one — never hidden, because
  *   "why can't I add another lead?" has to have an answer on screen.
- * - **Blank member.** Today's behaviour, now one card among several rather than
- *   the only door.
+ * - **New agent.** Name it and say what it does; a workspace agent is created
+ *   from that and the member is based on it (`NewMemberAgentDialog`). It
+ *   replaced the Blank member card (LA4): every agent in a crew is a workspace
+ *   agent, so a member with no agent is no longer a thing to offer.
  * - **From your agents.** The workspace agent catalogue — the same list
  *   `AgentReferenceControl` offers inside the member panel, moved to the moment
  *   the member is created. Picking one seeds the member's name and description
@@ -57,13 +59,15 @@ import type { FlowDefinition, NodeManifest } from './types';
  *  variations of one action, they create different objects. */
 export type CrewPick =
   | { kind: 'lead'; manifest: NodeManifest }
-  | { kind: 'member'; seed: MemberSeed };
+  | { kind: 'member'; seed: MemberSeed }
+  /** LA4: create an agent first — the canvas asks for its name and job. */
+  | { kind: 'new-agent' };
 
-/** The fields a new member starts life with. `null` agent for a blank one. */
+/** The fields a new member starts life with. Always based on an agent (LA4). */
 export interface MemberSeed {
   name: string;
   description: string;
-  agentId: string | null;
+  agentId: string;
 }
 
 const LEAD_SECTION = 'lead';
@@ -131,16 +135,14 @@ export function AddMemberDialog({
       title: 'Members',
       items: [
         {
-          key: 'member:blank',
-          title: 'Blank member',
-          description: 'Start empty and describe the job in the panel.',
-          keywords: 'blank empty new member subagent',
+          key: 'member:new-agent',
+          title: 'New agent',
+          description: 'Name it and say what it does. It becomes an agent you can reuse.',
+          keywords: 'new agent blank empty member subagent create',
           tile: MEMBER_TILE,
           icon: <UserPlus className="size-[22px]" aria-hidden />,
           disabledReason: needsLead,
-          // The name is minted against the crew's current size at *pick* time,
-          // not here — the dialog can be open while the Composer adds members.
-          value: { kind: 'member', seed: { name: '', description: '', agentId: null } },
+          value: { kind: 'new-agent' },
         },
       ],
     });

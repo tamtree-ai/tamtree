@@ -26,7 +26,13 @@ from typing import Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine import TQ_DEFAULT, PromotionGateItem, PromotionInput, PromotionWorkflow
+from tamtree_engine import (
+    TQ_DEFAULT,
+    PromotionGateItem,
+    PromotionInput,
+    PromotionWorkflow,
+    check_crew_agents,
+)
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
@@ -129,6 +135,7 @@ async def stage_publish(
     # Call-time import: these helpers live in v1.py, which imports this module.
     from tamtree_server.v1 import (
         ApiError,
+        FlowValidationApiError,
         _check_skill_attachments,
         check_budget,
         check_compute_entitlements,
@@ -153,6 +160,9 @@ async def stage_publish(
     await validate_definition_for_workspace(
         definition, registry, engine=db, workspace_id=workspace_id
     )
+    # LA2: publish only — a draft may still be choosing its agents.
+    if issues := check_crew_agents(definition):
+        raise FlowValidationApiError(issues)
     # SEC-D3: refuse to publish a Code-node flow the workspace tier forbids
     # before it can be triggered on shared compute (OSS default allows all).
     await check_compute_entitlements(db, ctx, registry=registry, definition=definition)

@@ -47,7 +47,10 @@ class AgentRootNode:
             "kind": "ai_root",
             "inputs": [],
             "outputs": [{"name": "main"}],
-            "params": [{"name": "skills", "label": "Skills", "type": "json", "default": []}],
+            "params": [
+                {"name": "agent_id", "label": "Agent", "type": "string"},
+                {"name": "skills", "label": "Skills", "type": "json", "default": []},
+            ],
         }
     )
 
@@ -55,7 +58,10 @@ class AgentRootNode:
         raise NotImplementedError
 
 
-def _crew_definition(skill_version_ids: list[str]) -> dict[str, Any]:
+def _crew_definition(skill_version_ids: list[str], agent_id: str | None = None) -> dict[str, Any]:
+    params: dict[str, Any] = {"skills": skill_version_ids}
+    if agent_id:
+        params["agent_id"] = agent_id
     return {
         "flow_type": "crew",
         "nodes": [
@@ -63,7 +69,7 @@ def _crew_definition(skill_version_ids: list[str]) -> dict[str, Any]:
                 "id": "lead",
                 "type": "tamtree.agent",
                 "position": [0.0, 0.0],
-                "params": {"skills": skill_version_ids},
+                "params": params,
             }
         ],
         "connections": [],
@@ -149,14 +155,14 @@ async def _set_scan_status(admin_engine: AsyncEngine, version_id: str, status: s
 
 
 async def _post_flow(
-    client: httpx.AsyncClient, name: str, skill_version_ids: list[str]
+    client: httpx.AsyncClient, name: str, skill_version_ids: list[str], agent_id: str | None = None
 ) -> httpx.Response:
     return await client.post(
         "/api/flows",
         json={
             "name": name,
             "flow_type": "crew",
-            "definition": _crew_definition(skill_version_ids),
+            "definition": _crew_definition(skill_version_ids, agent_id),
         },
         headers=CSRF,
     )
@@ -244,7 +250,25 @@ async def test_publish_recheck_catches_scan_flip(
     publish (the WS9 scan/gate step re-runs at publish time)."""
     client, workspace_id = api
     version_id = await _seed_skill(admin_engine, workspace_id)
-    created = await _post_flow(client, "crew that flips", [version_id])
+    # Publish wants the lead's agent (LA2), which it checks before the skills.
+    agent_id, agent_version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Lead')"),
+            {"id": agent_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, 1, 'Lead.')"
+            ),
+            {"id": agent_version_id, "ws": workspace_id, "aid": agent_id},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": agent_version_id, "id": agent_id},
+        )
+    created = await _post_flow(client, "crew that flips", [version_id], agent_id)
     assert created.status_code == 201, created.text
     flow_id = created.json()["id"]
 

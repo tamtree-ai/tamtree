@@ -177,6 +177,7 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   subflowReferenceLint,
+  crewAgentLint,
   crewLint,
   ifBranchLint,
   loopLint,
@@ -3627,6 +3628,9 @@ function FlowCanvasInner({
     return [
       ...crewLint(definition.flow_type, lintNodes),
       ...pipelineLint(definition.flow_type, lintNodes),
+      /* LA2: after topology, so a missing lead agent chips the lead ahead of
+         the generic required-param warning on the same field. */
+      ...crewAgentLint(definition.flow_type, lintNodes),
     ];
   }, [definition.flow_type, lintNodes]);
 
@@ -5474,11 +5478,17 @@ function FlowCanvasInner({
       // ResizeObserver (member-dims) so the node has dimensions and paints.
       ...memberGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
-        return {
+        /* LA2: a member's own issue (`crewAgentLint`). The stamping effect
+           only reaches `nodes` state, which a member is never in. */
+        const lintMessage = lintByNode.get(node.id);
+        const shown = {
           ...node,
           selected: node.id === selectedId,
           ...(dims ? { measured: dims } : {}),
         };
+        return lintMessage && node.type === MEMBER_NODE_TYPE
+          ? { ...shown, data: { ...node.data, lintMessage } }
+          : shown;
       }),
     ];
   }, [
@@ -5488,6 +5498,7 @@ function FlowCanvasInner({
     selectedId,
     selectedIds,
     memberDims,
+    lintByNode,
     liveChildPositions,
     subflowGraph,
     docRegistry,

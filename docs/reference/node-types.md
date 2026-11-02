@@ -29,7 +29,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
+| `agent_id` | `agent_reference` | yes | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
 | `agent_version_id` | `string` | no | — | Set when the workflow is published: the version of the agent that the published workflow runs. A draft follows the agent's latest version. |
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
 | `overrides` | `json` | no | — | What this crew changes about its lead agent, leaving the agent itself as it is: instructions, model_profile/model_tier, tool_ids (or tools: [] for none), builtin_tools, skills, persona_id, and policy_ids, which add to the agent's policies. A field left out follows the agent. |

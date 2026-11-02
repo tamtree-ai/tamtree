@@ -30,6 +30,7 @@ __all__ = [
     "StepSource",
     "ValidationIssue",
     "blocked_step_message",
+    "check_crew_agents",
     "check_step_params",
     "check_step_timeouts",
     "coerce_variable",
@@ -63,6 +64,9 @@ _CREW_NO_LEAD = "add an Agent to this crew — a crew runs its lead agent"
 _CREW_SECOND_LEAD = "a crew has one lead — remove or merge this second Agent"
 _CREW_TRIGGER = "crews start from conversations (chat, API), not triggers — remove this step"
 _CREW_DEAD_STEP = "this step will never run — a crew runs its lead agent, not steps"
+# The plus is fullwidth on purpose: it is the agent picker's own label.
+_CREW_LEAD_NO_AGENT = "pick the agent that leads this crew — or create one with ＋ New agent"  # noqa: RUF001
+_CREW_AGENT_MISSING = "workflow.crew_agent_missing"
 
 # Phase 6 workflow variables (§6.7 `$vars`). Like the crew lead types above, the
 # writer's node *type* is caller-supplied policy so the kernel imports no
@@ -919,6 +923,53 @@ def _check_returns(
         for node in definition.nodes
         if node.type in return_types
     ]
+
+
+def _member_label(member: dict[str, object], index: int) -> str:
+    name = member.get("name")
+    return name.strip() if isinstance(name, str) and name.strip() else f"Member {index + 1}"
+
+
+def check_crew_agents(
+    definition: FlowDefinition,
+    crew_lead_types: frozenset[str] = DEFAULT_CREW_LEAD_TYPES,
+) -> list[ValidationIssue]:
+    """LA2: every agent in a crew is a workspace agent — the lead's `agent_id`
+    and each member's are set.
+
+    Publish only, like `check_step_timeouts`, and not part of `validate_flow`:
+    a crew is saved and test-run halfway built (its lead picked last), and a
+    version pinned before the LA1 migration must keep running — the harness
+    still reads an inline lead or member (D12). A member is pointed at as
+    `members[i]` on the lead, the way agent pins name one."""
+    if definition.flow_type != "crew":
+        return []
+    issues: list[ValidationIssue] = []
+    for node in definition.nodes:
+        if node.type not in crew_lead_types:
+            continue
+        if not str(node.params.get("agent_id") or "").strip():
+            issues.append(
+                ValidationIssue(
+                    _CREW_LEAD_NO_AGENT,
+                    node_id=node.id,
+                    code=_CREW_AGENT_MISSING,
+                    field="agent_id",
+                )
+            )
+        members = node.params.get("members")
+        for index, member in enumerate(members if isinstance(members, list) else []):
+            if not isinstance(member, dict) or str(member.get("agent_id") or "").strip():
+                continue
+            issues.append(
+                ValidationIssue(
+                    f"{_member_label(member, index)} needs an agent — pick one or create one",
+                    node_id=node.id,
+                    code=_CREW_AGENT_MISSING,
+                    field=f"members[{index}]",
+                )
+            )
+    return issues
 
 
 def check_step_timeouts(definition: FlowDefinition, ceiling: int) -> list[ValidationIssue]:

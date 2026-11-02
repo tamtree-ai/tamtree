@@ -354,6 +354,8 @@ class AgentNode:
                 "name": "agent_id",
                 "label": "Agent",
                 "type": "agent_reference",
+                # LA2: Publish refuses a lead without one (`check_crew_agents`).
+                "required": True,
                 "description": (
                     "Reference a reusable agent; its instructions, model, persona,"
                     " policies, skills, tools, and knowledge define the lead."

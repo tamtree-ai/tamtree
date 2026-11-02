@@ -429,6 +429,20 @@ def _param_visible(param: ParamField, params: Mapping[str, Any]) -> bool:
     return True
 
 
+def _member_agent_issues(lead: NodeInstance) -> list[str]:
+    """LA2: a member with neither a listed agent nor a `new_agent` record —
+    Publish refuses it (`check_crew_agents`)."""
+    members = lead.params.get("members")
+    return [
+        f"{lead.id}: member {member.get('name') or index + 1!r} needs an agent"
+        " — set agent_id to a listed agent, or write new_agent"
+        for index, member in enumerate(members if isinstance(members, list) else [])
+        if isinstance(member, dict)
+        and _is_blank(member.get("agent_id"))
+        and _is_blank(member.get("new_agent"))
+    ]
+
+
 def _is_blank(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -503,6 +517,8 @@ class ComposerDraft:
                 if not _param_visible(param, node.params):
                     continue
                 blank = _is_blank(node.params.get(param.name))
+                if param.name == "agent_id" and not _is_blank(node.params.get("new_agent")):
+                    continue  # LA7: Apply creates this agent and sets `agent_id`
                 if param.required and blank:
                     issues.append(f"{node.id} needs a value for {param.name!r}")
                 elif param.load_options_method and blank:
@@ -527,6 +543,7 @@ class ComposerDraft:
                 continue
             if manifest.kind == "ai_root" and node.type in _CREW_LEAD_TYPES:
                 leads.append(node.id)
+                issues.extend(_member_agent_issues(node))
             elif manifest.kind == "trigger":
                 issues.append(f"{node.id}: crews start from conversations, not triggers")
             elif manifest.kind == "ai_sub":

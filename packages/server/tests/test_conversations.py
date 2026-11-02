@@ -46,7 +46,7 @@ class AgentRootNode:
             "kind": "ai_root",
             "inputs": [],
             "outputs": [{"name": "main"}],
-            "params": [],
+            "params": [{"name": "agent_id", "label": "Agent", "type": "string"}],
         }
     )
 
@@ -54,12 +54,21 @@ class AgentRootNode:
         raise NotImplementedError
 
 
-CREW_DEFINITION: dict[str, Any] = {
-    "flow_type": "crew",
-    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
-    "connections": [],
-    "nodes_in_order": ["lead"],
-}
+def _crew_definition(agent_id: str | None = None) -> dict[str, Any]:
+    """A one-lead crew. Publish wants the lead's agent (LA2); a draft may
+    still leave it unset."""
+    params: dict[str, Any] = {"agent_id": agent_id} if agent_id else {}
+    return {
+        "flow_type": "crew",
+        "nodes": [
+            {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": params}
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
+
+
+CREW_DEFINITION: dict[str, Any] = _crew_definition()
 
 
 class ParkThenAnswerRunner:
@@ -131,6 +140,31 @@ async def workspace_id(admin_engine: AsyncEngine) -> str:
     return ws_id
 
 
+@pytest.fixture
+async def lead_agent(admin_engine: AsyncEngine, workspace_id: str) -> str:
+    """The crew lead's agent, published in this workspace (LA2: Publish
+    refuses a lead without one). The runner here is a double, so its
+    content is never read."""
+    agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Lead')"),
+            {"id": agent_id, "ws": workspace_id},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, 1, 'Lead.')"
+            ),
+            {"id": version_id, "ws": workspace_id, "aid": agent_id},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": agent_id},
+        )
+    return agent_id
+
+
 def _stack(
     temporal_env: WorkflowEnvironment,
     registry: PluginRegistry,
@@ -170,9 +204,11 @@ async def _client(app: FastAPI) -> httpx.AsyncClient:
 
 
 async def _create_crew_conversation(
-    api: httpx.AsyncClient, *, simulate_untrusted: bool = False
+    api: httpx.AsyncClient, lead_agent: str, *, simulate_untrusted: bool = False
 ) -> str:
-    flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
+    flow = await api.post(
+        "/v1/flows", json={"name": "crew", "definition": _crew_definition(lead_agent)}
+    )
     assert flow.status_code == 201, flow.text
     assert flow.json()["task_queue"] == TQ_CREW  # §6.11 crew default routing
     conversation = await api.post(
@@ -214,6 +250,7 @@ async def test_message_starts_workflow_and_finalize_clears_pointer(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """First message -> 202 {run_id}, pointer set to conv-{cid}-{run_id};
     the run completes and `finalize_conversation` clears the pointer."""
@@ -223,7 +260,7 @@ async def test_message_starts_workflow_and_finalize_clears_pointer(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api)
+        conversation_id = await _create_crew_conversation(api, lead_agent)
         response = await api.post(
             f"/v1/conversations/{conversation_id}/message", json={"content": "hello"}
         )
@@ -243,6 +280,7 @@ async def test_concurrent_messages_serialize_onto_one_workflow(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """The §6.9 race test: two racing messages -> the row lock serializes
     them; exactly one workflow starts, the loser signals it."""
@@ -252,7 +290,7 @@ async def test_concurrent_messages_serialize_onto_one_workflow(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api)
+        conversation_id = await _create_crew_conversation(api, lead_agent)
         first, second = await asyncio.gather(
             api.post(f"/v1/conversations/{conversation_id}/message", json={"content": "msg-a"}),
             api.post(f"/v1/conversations/{conversation_id}/message", json={"content": "msg-b"}),
@@ -288,6 +326,7 @@ async def test_stale_pointer_falls_through_to_a_new_workflow(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """The message-vs-completion race: the pointer names a workflow Temporal
     no longer knows -> NotFound on signal -> fall through to a fresh
@@ -298,7 +337,7 @@ async def test_stale_pointer_falls_through_to_a_new_workflow(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api)
+        conversation_id = await _create_crew_conversation(api, lead_agent)
         stale = f"conv-{conversation_id}-{uuid.uuid4()}"
         async with engine_role_engine.begin() as conn:
             await conn.execute(
@@ -325,6 +364,7 @@ async def test_second_conversation_burst_reuses_the_thread(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """§6.12 scenario 2: after the first workflow ends and the pointer is
     cleared, the next message starts a NEW workflow bound to the SAME
@@ -335,7 +375,7 @@ async def test_second_conversation_burst_reuses_the_thread(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api)
+        conversation_id = await _create_crew_conversation(api, lead_agent)
         first = await api.post(
             f"/v1/conversations/{conversation_id}/message", json={"content": "burst one"}
         )
@@ -382,6 +422,7 @@ async def test_decision_message_reaches_the_parked_workflow(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """P4.5 API surface: a message carrying an approval decision rides the
     same §6.9 signal path and resumes the parked workflow with the
@@ -392,7 +433,7 @@ async def test_decision_message_reaches_the_parked_workflow(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api)
+        conversation_id = await _create_crew_conversation(api, lead_agent)
         first = await api.post(
             f"/v1/conversations/{conversation_id}/message", json={"content": "deploy it"}
         )
@@ -412,6 +453,7 @@ async def test_simulate_untrusted_conversation_runs_on_the_untrusted_channel(
     registry: PluginRegistry,
     engine_role_engine: AsyncEngine,
     workspace_id: str,
+    lead_agent: str,
 ) -> None:
     """P10.11/CW6: `simulate_untrusted` binds the thread to a synthetic end
     user so its run counts as untrusted-channel (SEC-F3) — the mechanism that
@@ -423,7 +465,7 @@ async def test_simulate_untrusted_conversation_runs_on_the_untrusted_channel(
         await _client(app) as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        conversation_id = await _create_crew_conversation(api, simulate_untrusted=True)
+        conversation_id = await _create_crew_conversation(api, lead_agent, simulate_untrusted=True)
         first = await api.post(
             f"/v1/conversations/{conversation_id}/message", json={"content": "refund it"}
         )

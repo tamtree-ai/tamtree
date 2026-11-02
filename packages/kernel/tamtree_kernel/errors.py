@@ -82,6 +82,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # CE10: a crew's input held no message at all — the author's wiring, and
     # failed before any model call rather than answered with a guess
     "workflow.crew_no_message": ErrorCategory.WORKFLOW,
+    # LA2: a crew's lead or one of its members names no agent — refused at
+    # publish. Not `missing_agent_root`: that is a crew with no Agent at all
+    "workflow.crew_agent_missing": ErrorCategory.WORKFLOW,
     # A crew used every turn its author allowed without answering, and its
     # lead's "When the limit is reached" says fail — their limit, never retried
     "workflow.turn_limit": ErrorCategory.WORKFLOW,

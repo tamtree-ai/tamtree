@@ -66,7 +66,12 @@ describe('trigger copy', () => {
     expect(activeLine(0, false, ['Schedule'])).toBe('Publish first');
     expect(activeLine(3, true, ['Schedule', 'Webhook'])).toBe('Triggers run v3 · Schedule, Webhook');
     expect(activeLine(3, false, ['Schedule', 'Webhook'])).toBe('Triggers are paused: Schedule, Webhook won’t fire');
-    expect(activeLine(3, false, [])).toBe('Add a trigger to run this automatically');
+    expect(activeLine(3, false, [])).toBe(
+      'Runs by hand. Add a trigger like Schedule or Webhook to run it automatically',
+    );
+    expect(activeLine(3, true, [])).toBe('Nothing here fires by itself, so this has no effect');
+    expect(activeLine(3, true, null)).toBe('Triggers run v3');
+    expect(activeLine(3, false, null)).toBe('Triggers are paused');
   });
 
   it('joins names as a sentence for the amber hover', () => {

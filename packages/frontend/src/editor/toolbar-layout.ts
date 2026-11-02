@@ -16,19 +16,27 @@
 import type { CanvasMode } from './CanvasModeStrip';
 import type { FlowDefinition } from './types';
 
-/** The live-status chip's four states (design guide, "Live-status chip"). */
+/** The live-status chip's states (design guide, "Live-status chip"). */
 export type LiveStatus =
   | 'unpublished'
+  /** Live, and nothing in it fires by itself (only a manual or sub-workflow
+   *  trigger). `is_active` gates nothing here, so the chip names no on/off
+   *  state — `vN live`, grey — whatever the flag says. */
+  | 'manual'
   /** Live and on: green dot, neutral chip. */
   | 'active'
   /** Live, off, and the live version has a trigger that would fire: the amber
    *  chip with the inline Activate. */
   | 'inactive-triggers'
-  /** Live, off, nothing to fire: a grey dot, no warning. */
+  /** Live and off while the live version is still loading: a grey dot, no
+   *  warning that might not apply. */
   | 'inactive';
 
-export function liveStatus(publishedVersion: number, isActive: boolean, hasTriggers: boolean): LiveStatus {
+/** `hasTriggers` is `null` while the live version loads. Not knowing is not
+ *  having none: `manual` would disable the switch for that moment. */
+export function liveStatus(publishedVersion: number, isActive: boolean, hasTriggers: boolean | null): LiveStatus {
   if (publishedVersion <= 0) return 'unpublished';
+  if (hasTriggers === false) return 'manual';
   if (isActive) return 'active';
   return hasTriggers ? 'inactive-triggers' : 'inactive';
 }
@@ -74,8 +82,9 @@ export interface ToolbarState {
    *  which still offers Publish — a guess of "nothing to publish" would hide
    *  the button on a draft that has changes. */
   changeCount: number | null;
-  /** Whether the live version has a self-firing trigger (`liveTriggerNames`). */
-  hasTriggers: boolean;
+  /** Whether the live version has a self-firing trigger (`liveTriggerNames`);
+   *  `null` while the live version loads. */
+  hasTriggers: boolean | null;
   /** The run on screen can be saved as a test case. */
   canSaveRunAsCase?: boolean;
   /** The viewed version can be restored into the draft. */

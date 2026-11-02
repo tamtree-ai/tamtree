@@ -100,7 +100,7 @@ test('the editor names the draft, the live version, and what each run executed',
   // -- A1/A2: the toolbar says the canvas is the draft ----------------------
   await page.goto(`/flows/${flowId}/edit`);
   await expect(page.locator('.react-flow')).toBeVisible();
-  await expect(page.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /v1 live.*Open live status/ })).toBeVisible();
   await expect(page.getByTestId('publish-change-count')).toHaveText('1');
   await expect(runDraftButton(page)).toBeVisible();
   await runDraft(page);
@@ -156,7 +156,7 @@ test('a version goes back into the draft without being published', async ({ page
 
   // -- B2: Version history → Restore to draft (v1), v2 stays live ------------
   await page.goto(`/flows/${flowId}/edit`);
-  await expect(chip(/v2 live · (Active|Inactive)/)).toBeVisible();
+  await expect(chip(/v2 live.*Open live status/)).toBeVisible();
   await expect(changes).toHaveText('1');
   await chip(/Open live status/).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
@@ -179,7 +179,7 @@ test('a version goes back into the draft without being published', async ({ page
   await expect.poll(greeting).toBe('bye');
   // TB2: nothing to publish, so no Publish at all.
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
-  await expect(chip(/v2 live · (Active|Inactive)/)).toBeVisible();
+  await expect(chip(/v2 live.*Open live status/)).toBeVisible();
   const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
   expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
 });

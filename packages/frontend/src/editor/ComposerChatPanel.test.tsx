@@ -228,6 +228,20 @@ function composedWithNode(): FlowDefinition {
   } as unknown as FlowDefinition;
 }
 
+/** LA7: a crew lead with one member — the shape a turn proposes when it asks
+ *  for a new agent (`new_agent`), and the one Apply returns (`agent_id`). */
+function composedWithMember(member: Record<string, unknown>): FlowDefinition {
+  const base = composedWithNode();
+  return {
+    ...base,
+    flow_type: 'crew',
+    nodes: [
+      { ...base.nodes[0], id: 'agent_1', type: 'tamtree.agent', params: { members: [member] } },
+    ],
+    nodes_in_order: ['agent_1'],
+  } as unknown as FlowDefinition;
+}
+
 async function landTurn(definition: FlowDefinition = composedWithNode()) {
   const stream = await send();
   stream.emit('flow_edit', CHIP);
@@ -296,6 +310,65 @@ describe('ComposerChatPanel — B1 propose before apply', () => {
     await waitFor(() =>
       expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'applied'),
     );
+  });
+
+  it('LA7: Apply creates the agents a turn asked for, then applies their ids', async () => {
+    const fetchMock = stubApi();
+    const base = fetchMock.getMockImplementation()!;
+    const applied = composedWithMember({ name: 'Researcher', agent_id: 'ag-new' });
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/composer/agents')
+        ? Promise.resolve(
+            new Response(JSON.stringify({ definition: applied, agent_ids: ['ag-new'] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : base(input, init),
+    );
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyProposal = vi.fn();
+    mount({ onPropose: vi.fn(), onApplyProposal });
+    const proposed = composedWithMember({ name: 'Researcher', new_agent: { instructions: 'Find.' } });
+
+    await landTurn(proposed);
+    // Nothing is created while the user is still deciding.
+    await screen.findByTestId('composer-proposal');
+    const agentsCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/composer/agents'));
+    expect(agentsCalls()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to canvas' }));
+
+    await waitFor(() => expect(onApplyProposal).toHaveBeenCalledWith(applied));
+    expect(agentsCalls()).toHaveLength(1);
+    expect(JSON.parse(String(agentsCalls()[0][1]?.body))).toEqual({ definition: proposed });
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'applied');
+  });
+
+  it('LA7: a failed agent create applies nothing and leaves the proposal open', async () => {
+    const fetchMock = stubApi();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/composer/agents')
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({ error: { code: 'internal', message: 'Could not create agents.' } }),
+              { status: 500, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : base(input, init),
+    );
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyProposal = vi.fn();
+    mount({ onPropose: vi.fn(), onApplyProposal });
+
+    await landTurn(composedWithMember({ name: 'Researcher', new_agent: { instructions: 'Find.' } }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply to canvas' }));
+
+    await screen.findByText('Could not create agents.');
+    expect(onApplyProposal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'pending');
   });
 
   it('a new turn supersedes an undecided proposal', async () => {

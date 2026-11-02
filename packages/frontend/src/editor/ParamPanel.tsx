@@ -147,7 +147,12 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
-import { AGENT_PIN_PARAM, LEAD_OVERRIDES_PARAM, MEMBERS_PARAM } from './members-projection';
+import {
+  AGENT_PIN_PARAM,
+  LEAD_OVERRIDES_PARAM,
+  MEMBERS_PARAM,
+  NEW_AGENT_PARAM,
+} from './members-projection';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
@@ -2295,7 +2300,9 @@ export function ParamPanel({
     // CE16: the agent cards edit the lead's `overrides`; no raw JSON field.
     .filter((field) => !(isCrewLead && field.name === LEAD_OVERRIDES_PARAM))
     // CE19: Publish stamps the pinned agent version; nobody edits it.
-    .filter((field) => field.name !== AGENT_PIN_PARAM);
+    .filter((field) => field.name !== AGENT_PIN_PARAM)
+    // LA7: the Composer's record, gone by the time the change is applied.
+    .filter((field) => field.name !== NEW_AGENT_PARAM);
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */

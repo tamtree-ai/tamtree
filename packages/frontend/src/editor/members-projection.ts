@@ -83,6 +83,10 @@ export const LEAD_OVERRIDES_PARAM = 'overrides';
 /** CE19: the agent version Publish pins beside an `agent_id`, on a node's
  *  params or a member entry. Only published versions carry it. */
 export const AGENT_PIN_PARAM = 'agent_version_id';
+/** LA7: the Composer's "create this agent" record, on the lead's params or a
+ *  member entry. Applying the turn's change swaps it for an `agent_id`
+ *  (`createComposerAgents`), so the document never holds one. */
+export const NEW_AGENT_PARAM = 'new_agent';
 export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
 
 /**

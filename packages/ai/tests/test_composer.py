@@ -474,18 +474,37 @@ def test_members_land_on_the_lead_rather_than_as_a_second_agent() -> None:
     subject = draft("crew")
     subject.add_node(AGENT, {"instructions": "Answer tickets."})
 
-    result = subject.update_node(
-        "agent_1", params={"members": [{"name": "Researcher", "description": "Looks things up."}]}
-    )
+    member = {
+        "name": "Researcher",
+        "description": "Looks things up.",
+        "new_agent": {"instructions": "Find sources."},
+    }
+    result = subject.update_node("agent_1", params={"members": [member]})
 
     assert result.ok
     lead = subject.node("agent_1")
     assert lead is not None
-    assert lead.params["members"] == [{"name": "Researcher", "description": "Looks things up."}]
+    assert lead.params["members"] == [member]
     # Still one lead — the second-lead open item is what a second node would
     # have cost.
     assert len(subject.definition.nodes) == 1
     assert subject.advisory_issues() == []
+
+
+def test_the_real_lead_accepts_a_new_agent_record() -> None:
+    """LA7: when no listed agent fits, the lead carries `new_agent` until Apply
+    creates the agent. The fixture catalog is not the real manifest, and an
+    undeclared param is refused, so this pins the declaration."""
+    from tamtree_ai.nodes import AgentNode
+
+    subject = ComposerDraft(empty_flow("crew"), {AgentNode.name: AgentNode.manifest})
+
+    result = subject.add_node(AGENT, {"new_agent": {"instructions": "Lead the crew."}})
+
+    assert result.ok
+    lead = subject.node("agent_1")
+    assert lead is not None
+    assert lead.params["new_agent"] == {"instructions": "Lead the crew."}
 
 
 def test_state_line_reports_shape_and_open_items() -> None:

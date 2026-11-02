@@ -22,6 +22,13 @@ tools materialized by entrypoint, such as `memory.write`).
 Ids that don't exist here (a package's tools and skills arrive as the
 exporting workspace's ids) are dropped, which is what the harness did with
 them anyway.
+
+`materialize_new_agents` is the Composer's variant (LA7, D11). The Composer
+runs on the worker and can't write rows, so when no listed agent fits it
+writes a `new_agent` record (instructions, built-ins, model profile) on the
+lead's params or on a member entry. Applying the turn's change calls this,
+which creates the agents and swaps each record for an `agent_id`. Only an
+applied change creates agents, and a saved draft never holds the marker.
 """
 
 from __future__ import annotations
@@ -31,11 +38,29 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.builtin_tools import DEFAULT_BUILTIN_TOOLS
 from tamtree_kernel.ids import uuid7
 
-__all__ = ["CREW_LEAD_TYPE", "MEMBER_OVERRIDE_KEYS", "materialize_blank_members"]
+__all__ = [
+    "CREW_LEAD_TYPE",
+    "MEMBER_OVERRIDE_KEYS",
+    "NEW_AGENT_KEY",
+    "materialize_blank_members",
+    "materialize_new_agents",
+]
 
 CREW_LEAD_TYPE = "tamtree.agent"
+
+#: The Composer's "create this agent" record, on the lead's params or a member
+#: entry. Declared on the lead's manifest; `members` is free-form JSON.
+NEW_AGENT_KEY = "new_agent"
+
+#: What a `new_agent` record may carry. Anything else is ignored: the Composer
+#: sees no tool or skill catalog, so it has no ids to give.
+_NEW_AGENT_FIELDS = ("description", "instructions", "builtin_tools", "model_profile", "model_tier")
+
+#: Instructions for a lead created without any (the agents API's own default).
+_LEAD_INSTRUCTIONS = "You are the lead agent of this crew."
 
 #: Every key the editor treats as a member override: the harness's
 #: `_AGENT_INHERITED_FIELDS` plus the id keys resolved over them.
@@ -220,6 +245,59 @@ async def materialize_blank_members(
             )
             for key in MEMBER_OVERRIDE_KEYS:
                 member.pop(key, None)
+            member.update(keep)
+            member["agent_id"] = agent_id
+            created.append(agent_id)
+    return created
+
+
+def _new_agent_fields(record: object) -> dict[str, Any]:
+    """A `new_agent` record as `_create_member_agent` reads a member. Built-ins
+    left out get the pair every new agent gets (CE4), as one made in the
+    editor would; an explicit `[]` stays empty."""
+    fields: dict[str, Any] = {}
+    if isinstance(record, dict):
+        fields = {key: record[key] for key in _NEW_AGENT_FIELDS if key in record}
+    if "builtin_tools" not in fields:
+        fields["builtin_tools"] = [{"id": tool_id} for tool_id in DEFAULT_BUILTIN_TOOLS]
+    return fields
+
+
+async def materialize_new_agents(
+    conn: AsyncConnection, workspace_id: str, definition: dict[str, Any], crew_name: str
+) -> list[str]:
+    """Create the agents `definition`'s `new_agent` records ask for, in place,
+    on `conn` (whose transaction the caller owns). The lead's agent is named
+    "<crew> lead" and a member's "<crew> · <member>", as the editor and the
+    migration name them. A record beside an `agent_id` is dropped: the
+    Composer picked an existing agent after all. Returns the ids created."""
+    created: list[str] = []
+    for node in definition.get("nodes") or []:
+        if not isinstance(node, dict) or node.get("type") != CREW_LEAD_TYPE:
+            continue
+        params = node.setdefault("params", {})
+        record = params.pop(NEW_AGENT_KEY, None)
+        if record is not None and not params.get("agent_id"):
+            fields = _new_agent_fields(record)
+            fields["instructions"] = fields.get("instructions") or _LEAD_INSTRUCTIONS
+            agent_id, _ = await _create_member_agent(
+                conn, workspace_id, f"{crew_name} lead", fields
+            )
+            params["agent_id"] = agent_id
+            created.append(agent_id)
+        members = params.get("members")
+        for member in members if isinstance(members, list) else []:
+            if not isinstance(member, dict):
+                continue
+            record = member.pop(NEW_AGENT_KEY, None)
+            if record is None or member.get("agent_id"):
+                continue
+            fields = _new_agent_fields(record)
+            fields.setdefault("description", member.get("description"))
+            name = str(member.get("name") or "Member")
+            agent_id, keep = await _create_member_agent(
+                conn, workspace_id, f"{crew_name} · {name}", fields
+            )
             member.update(keep)
             member["agent_id"] = agent_id
             created.append(agent_id)

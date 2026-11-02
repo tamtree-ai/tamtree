@@ -69,6 +69,34 @@ COMPOSED_DEFINITION: dict[str, Any] = {
 }
 
 
+#: LA7: a crew whose lead and one member the Composer asked new agents for.
+CREW_WITH_NEW_AGENTS: dict[str, Any] = {
+    "flow_type": "crew",
+    "nodes": [
+        {
+            "id": "agent_1",
+            "type": "tamtree.agent",
+            "position": [0.0, 0.0],
+            "params": {
+                "new_agent": {"description": "Runs the desk.", "instructions": "Lead the desk."},
+                "members": [
+                    {
+                        "name": "Researcher",
+                        "description": "Finds sources.",
+                        "new_agent": {
+                            "instructions": "Find three sources.",
+                            "builtin_tools": [{"id": "current_datetime"}],
+                        },
+                    }
+                ],
+            },
+        }
+    ],
+    "connections": [],
+    "nodes_in_order": ["agent_1"],
+}
+
+
 class ScriptedComposerRunner:
     """`ComposerRunner` double: replays a fixed event script onto the turn's
     stream, exactly as the real runner does, then returns counters.
@@ -265,6 +293,40 @@ async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
             json={
                 "name": "Composer Tester",
                 "email": f"composer-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+@pytest.fixture
+async def app_api(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    app_engine: AsyncEngine,
+    events: RedisRunEventStream,
+    object_store: InMemoryObjectStore,
+) -> AsyncIterator[httpx.AsyncClient]:
+    """`api` on the app role, as production wires the studio, and without a
+    worker: creating agents (LA7) writes rows the engine role may not."""
+    app = _app(
+        temporal_env=temporal_env,
+        registry=registry,
+        db=app_engine,
+        app_engine=app_engine,
+        events=events,
+        object_store=object_store,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Composer Agents Tester",
+                "email": f"composer-agents-{uuid.uuid4().hex[:10]}@example.com",
                 "password": "correct horse ok",
             },
             headers=CSRF,
@@ -802,7 +864,7 @@ async def test_a_composer_turn_creates_no_run_rows(
 async def test_viewer_cannot_compose(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, stack: FastAPI
 ) -> None:
-    """`_EDITOR` on both routes, the stream included: tailing a composer turn
+    """`_EDITOR` on every route, the stream included: tailing a composer turn
     delivers a definition the client applies to the draft, which is not the
     read-only act `viewer` covers."""
     workspace_id = await _workspace_id(api)
@@ -840,6 +902,12 @@ async def test_viewer_cannot_compose(
         assert posted.status_code == 403, posted.text
         streamed = await viewer.get(f"/api/flows/{flow_id}/composer/turns/{uuid.uuid4()}/stream")
         assert streamed.status_code == 403, streamed.text
+        agents = await viewer.post(
+            f"/api/flows/{flow_id}/composer/agents",
+            json={"definition": CREW_WITH_NEW_AGENTS},
+            headers=CSRF,
+        )
+        assert agents.status_code == 403, agents.text
 
 
 async def test_composer_routes_are_in_the_authz_matrix() -> None:
@@ -848,6 +916,7 @@ async def test_composer_routes_are_in_the_authz_matrix() -> None:
     from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
 
     assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/composer/message")] == "editor"
+    assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/composer/agents")] == "editor"
     assert (
         STUDIO_AUTHZ_MATRIX[("GET", "/api/flows/{flow_id}/composer/turns/{turn_id}/stream")]
         == "editor"
@@ -888,3 +957,94 @@ async def test_concurrent_turns_on_one_flow_each_get_their_own_stream(
     for response in (first, second):
         frames = await _collect_stream(api, flow_id, response.json()["turn_id"])
         assert frames[-1][1] == "run_complete"
+
+
+# -- LA7: the agents a turn asked for, created on Apply -----------------------
+
+
+async def test_apply_creates_the_agents_a_turn_asked_for(app_api: httpx.AsyncClient) -> None:
+    """The lead's and each member's `new_agent` become agents named for the
+    crew and the role; the definition comes back pointing at them, with no
+    record left for a later save to create a second time."""
+    flow_id = await _create_flow(app_api, "Support desk")
+
+    response = await app_api.post(
+        f"/api/flows/{flow_id}/composer/agents",
+        json={"definition": CREW_WITH_NEW_AGENTS},
+        headers=CSRF,
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    params = body["definition"]["nodes"][0]["params"]
+    member = params["members"][0]
+    assert body["agent_ids"] == [params["agent_id"], member["agent_id"]]
+    assert "new_agent" not in params and "new_agent" not in member
+    # The member keeps its name and description and carries no overrides.
+    assert member == {
+        "name": "Researcher",
+        "description": "Finds sources.",
+        "agent_id": member["agent_id"],
+    }
+
+    lead = (await app_api.get(f"/api/agents/{params['agent_id']}")).json()
+    assert lead["name"] == "Support desk lead"
+    assert lead["description"] == "Runs the desk."
+    assert lead["instructions"] == "Lead the desk."
+    # Built-ins left out: the pair every new agent gets.
+    assert [entry["id"] for entry in lead["builtin_tools"]] == ["web_fetch", "current_datetime"]
+    researcher = (await app_api.get(f"/api/agents/{member['agent_id']}")).json()
+    assert researcher["name"] == "Support desk · Researcher"
+    assert researcher["description"] == "Finds sources."
+    assert researcher["instructions"] == "Find three sources."
+    assert [entry["id"] for entry in researcher["builtin_tools"]] == ["current_datetime"]
+
+    # Nothing was written to the draft: the editor saves it the usual way.
+    flow = (await app_api.get(f"/api/flows/{flow_id}")).json()
+    assert [node["id"] for node in flow["definition"]["nodes"]] == ["start"]
+
+
+async def test_a_record_beside_an_agent_id_creates_nothing(app_api: httpx.AsyncClient) -> None:
+    """The Composer picked an existing agent after all: the record is dropped
+    and the pick stands."""
+    flow_id = await _create_flow(app_api)
+    agent = await app_api.post("/api/agents", json={"name": "Existing lead"}, headers=CSRF)
+    assert agent.status_code == 201, agent.text
+    existing = agent.json()["id"]
+    definition = json.loads(json.dumps(CREW_WITH_NEW_AGENTS))
+    lead = definition["nodes"][0]["params"]
+    lead["agent_id"] = existing
+    lead["members"] = []
+
+    response = await app_api.post(
+        f"/api/flows/{flow_id}/composer/agents", json={"definition": definition}, headers=CSRF
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_ids"] == []
+    params = response.json()["definition"]["nodes"][0]["params"]
+    assert params["agent_id"] == existing
+    assert "new_agent" not in params
+
+
+async def test_agents_for_another_workspaces_flow_is_404(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    other_ws, other_flow = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": other_ws, "slug": f"composer-agents-{other_ws[:8]}"},
+        )
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'theirs')"),
+            {"id": other_flow, "ws": other_ws},
+        )
+
+    response = await api.post(
+        f"/api/flows/{other_flow}/composer/agents",
+        json={"definition": CREW_WITH_NEW_AGENTS},
+        headers=CSRF,
+    )
+
+    assert response.status_code == 404, response.text

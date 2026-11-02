@@ -93,8 +93,8 @@ test('CE10: a crew given no message fails early and says how to fix it', async (
   // The open step panel stands in for the header's Run; close it first.
   await page.getByRole('button', { name: 'Close the step panel' }).click();
   await runDraft(page);
-  await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'Open run page' }).click();
+  // TB6: a settled run's chip is the mode chip, which links to the run page.
+  await page.getByTestId('mode-chip').click();
   await page.waitForURL('**/runs/*');
 
   await expect(page.getByText(/This crew got no message/).first()).toBeVisible({

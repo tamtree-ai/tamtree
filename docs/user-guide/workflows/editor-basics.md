@@ -26,6 +26,23 @@ flowchart LR
 
 Across the top are a **Workflows** link back to the list, the workflow's name (click it to rename), and a chip saying whether it is *Step-by-step* or *AI crew*. The editor opens in focus mode, with its controls as small floating buttons. Press ⌘. (Ctrl+. on Windows and Linux) to switch to the full toolbar and back.
 
+### The toolbar
+
+The toolbar reads left to right: where you are, then what you can do. On the left are the save label and one chip. The chip shows what is live while you edit the draft, or which mode you are in when you look at something else. On the right is at most one secondary button, then the main button, then **More actions** (…).
+
+| You are looking at | Left | Buttons |
+|---|---|---|
+| The draft, never published | Saved · *Not published yet* | **Publish…**, **Plan run** |
+| The draft, with a live version | Saved · *v3 live · Active* | **Publish** with the number of changes (only when there are some), **Plan run** |
+| The draft, live but switched off, with triggers | Saved · amber *v3 live · Inactive* and **Activate** | the same |
+| A test case's data | Saved · *Case: name* · *2 / 3 passed* | **Run all tests**, **Plan run** |
+| A run's data | Saved · *Run #id data · ran v3* · *N steps changed* | **Save as test case**, **Plan re-run** |
+| A run, read-only | the run | **Save as test case**, **Edit with this data** |
+| A published version, read-only | the version | **Run tests on v3**, **Restore to draft…** |
+| A crew's draft | as for the draft | **Publish** when there are changes, **Try your crew** |
+
+The read-only modes have no save label and no Publish; **Exit** in the band over the canvas takes you back to the draft. **Tests…** is in **More actions**, and so is **Publish** in a test case's mode.
+
 ## Work with steps
 
 | To | Do this |
@@ -66,13 +83,13 @@ Every step's settings end with a card called **Error handling & retries**:
 
 ## Saving
 
-The editor saves on its own about a second after you stop making changes. The save label says **Saving…** and then **Saved**, with how long ago. **Save** saves at once; use it just before you run or publish if you want to be sure. If you try to leave with changes not yet saved, the editor asks first.
+The editor saves on its own about a second after you stop making changes. The save label says **Saving…** and then **Saved**; hover over it to see how long ago, and click it to open the draft's history. **Save** saves at once; use it just before you run or publish if you want to be sure. If you try to leave with changes not yet saved, the editor asks first.
 
 Some workflows are managed from code, for example written in Python and pushed with `tamtree push`. Those show a *managed by code* chip next to their name. They never save on their own, and **Save** asks you to confirm, because the next push from code overwrites your edit.
 
 ## Run it to test
 
-Click **Run draft** on a pipeline, or **Test chat** on a crew. If you cannot see it, press ⌘. to show the full toolbar. A test run runs your draft, and you can watch it step by step. Steps that reach the outside world, such as sending an email, calling an API with POST or uploading a file, run as a **dry run** unless you choose otherwise: they build their request and send nothing. The next section explains how to choose.
+Click **Plan run** on a pipeline, or **Try your crew** on a crew. If you cannot see it, press ⌘. to show the full toolbar. **Plan run** runs nothing by itself: it opens the run panel beside the canvas, which lists what each step will do, and the panel's **Run draft** button starts the run. A test run runs your draft, and you can watch it step by step. Steps that reach the outside world, such as sending an email, calling an API with POST or uploading a file, run as a **dry run** unless you choose otherwise: they build their request and send nothing. The next section explains how to choose.
 
 - A status chip shows the run's progress, with a **Stop** button while it is running. When it finishes, the chip says **Run finished**.
 - The small button at the right of the chip (*Run details*) has **View details**, which opens the run's own page, and **Stop showing this run**.
@@ -115,7 +132,7 @@ A trigger has a **Pinned start data** card instead, where **Add sample data** se
 
 **Save as test case** on a run keeps the run's input and pins the output of every step that succeeded. Each pin also keeps the settings that made it. A step that failed has no pin and runs.
 
-With that test case picked in **Tests**, a pinned step's settings show the settings that made its output, and you can't change them there. When the workflow has changed since, the panel says how many settings differ.
+With that test case picked in **Tests…** (in **More actions**), a pinned step's settings show the settings that made its output, and you can't change them there. When the workflow has changed since, the panel says how many settings differ.
 
 To change a pinned step, click **Edit**. Tamtree lists the settings that differ and the pinned steps after it that use its output. Your edits change the workflow, not the test case. Then choose:
 
@@ -137,17 +154,20 @@ Open the **More actions** menu (…) and choose **Workflow settings**. The windo
 ```mermaid
 flowchart LR
     D["Draft<br/>you edit and test it"] -- "Publish" --> V["Version 1, 2, 3…<br/>saved copy"]
-    V -- "Active switch on" --> A["Trigger runs<br/>the published version"]
+    V -- "Active" --> A["Trigger runs<br/>the published version"]
 ```
 
 A draft does not run on its own. To let its trigger start runs:
 
-1. Click **Publish**. Tamtree saves the current draft as a new version. If the workflow has [evaluations](../../get-started/key-ideas.md#evaluation) attached, the button says **Gating…** while they run, and the version is only published if they pass.
-2. Open the menu next to **Publish**, which shows *Draft* or the current version, such as *v3*. Turn on the **Active** switch. Its note reads *Triggers run the published version*.
+1. Click **Publish** (**Publish…** the first time). The window says how many changes it publishes and as which version, such as *Publish 5 changes as v13*. Add a note on what changed if you like.
+2. Leave **Activate after publishing** ticked to have the triggers run the new version. Its note names them, for example *Schedule and Webhook will run v13*. It is ticked the first time you publish, and afterwards it starts as the workflow is now, on or off. A workflow whose only trigger is manual has nothing to switch on, so the window doesn't ask.
+3. Click **Publish v13**. If the workflow has [evaluations](../../get-started/key-ideas.md#evaluation) attached, the button says **Gating…** while they run, and the version is only published if they pass. It is switched on only once it is published: if the evaluations fail, Tamtree tells you it was not activated.
+
+The chip on the left of the toolbar shows the live version and whether it is **Active**. Its menu holds the **Active** switch, with a line naming the triggers it runs or pauses. When a workflow with triggers is switched off, the chip turns amber and offers **Activate**, because its triggers won't fire until you do.
 
 You can keep editing the draft after you publish. Changes reach the running workflow only when you publish again.
 
-**Version history…**, in the same menu and in **More actions**, lists every published version and what changed between them. **Compare** shows the differences with another version or with the current draft. **Roll back to this version** publishes an older version again, through the same evaluation check.
+**Version history…**, in the chip's menu, lists every published version and what changed between them. **Compare** shows the differences with another version or with the current draft. **Roll back to this version** publishes an older version again, through the same evaluation check.
 
 ## The Workflows list
 

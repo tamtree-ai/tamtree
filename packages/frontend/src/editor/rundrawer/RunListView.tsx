@@ -203,7 +203,7 @@ export function RunListView({
               title="No runs yet."
               detail={
                 canTestRun
-                  ? 'Press Run draft — every execution of this workflow lands here.'
+                  ? 'Press Plan run — every execution of this workflow lands here.'
                   : 'Send a message from the Test panel — every execution of this workflow lands here, along with anything a trigger starts.'
               }
             />

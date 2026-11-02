@@ -99,10 +99,9 @@ test('builds, configures, and activates a polling trigger', async ({ page }) => 
 
   // -- publish + activate -----------------------------------------------------
   await page.getByRole('button', { name: 'Publish' }).click();
-  await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
-  const active = page.getByRole('switch', { name: 'Active' });
-  await expect(active).toBeEnabled({ timeout: 30_000 });
-  await active.click();
+  // TB7: the first publish ticks "Activate after publishing" by default.
+  await expect(page.getByRole('checkbox', { name: /Activate after publishing/ })).toBeChecked();
+  await page.getByTestId('publish-confirm').click();
 
   // the flow is active server-side (activation registered the schedule)
   await expect

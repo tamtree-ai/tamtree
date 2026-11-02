@@ -156,11 +156,13 @@ export function SaveStatus({
         <StatusLabel
           state={state}
           label={label}
-          /* Toolbar diet: the routine receipts — "Saving…", "Saved · 12s
-             ago" — are an icon, their words in its tooltip and to a screen
-             reader. What asks for attention (a failure, sub-workflows still
-             to save) stays in words. */
-          iconOnly={pendingChildren === 0 && state !== 'error'}
+          /* The routine receipts — "Saving…", "Saved · 12s ago" — are an
+             icon and their first word; the age is in the tooltip. They were
+             once the bare icon (the toolbar diet), and a cloud alone was read
+             as decoration, not as "your work is safe" (toolbar-modes TB8).
+             What asks for attention (a failure, sub-workflows still to save)
+             stays in full words. */
+          compact={pendingChildren === 0 && state !== 'error'}
           onClick={state === 'error' ? undefined : onOpenHistory}
         />
       )}
@@ -172,29 +174,34 @@ export function SaveStatus({
 function StatusLabel({
   state,
   label,
-  iconOnly,
+  compact,
   onClick,
 }: {
   state: SaveState;
   label: string;
-  iconOnly: boolean;
+  compact: boolean;
   onClick?: () => void;
 }) {
-  const content = iconOnly ? (
+  /* "Saved · 12s ago" shows as "Saved": the word is the receipt, the age is
+     detail. The tail stays for a screen reader, so the text is the label. */
+  const [word, ...rest] = label.split(' · ');
+  const tail = rest.length > 0 ? ` · ${rest.join(' · ')}` : '';
+  const content = compact ? (
     <>
       {state === 'saving' ? (
         <Loader2 className="size-4 animate-spin" aria-hidden />
       ) : (
         <CloudCheck className="size-4 text-good-ink" aria-hidden />
       )}
-      <span className="sr-only">{label}</span>
+      <span className="whitespace-nowrap">{word}</span>
+      {tail && <span className="sr-only">{tail}</span>}
     </>
   ) : (
     label
   );
   if (onClick) {
     return (
-      <Tooltip content={iconOnly ? `${label} — open draft history` : 'Draft history — every saved draft, ready to restore'}>
+      <Tooltip content={compact ? `${label} — open draft history` : 'Draft history — every saved draft, ready to restore'}>
         <button
           type="button"
           data-testid="save-status"
@@ -202,8 +209,8 @@ function StatusLabel({
           aria-live="polite"
           onClick={onClick}
           className={
-            iconOnly
-              ? 'touch-target inline-flex size-7 shrink-0 items-center justify-center rounded-btn text-ink-3 hover:bg-hover hover:text-ink'
+            compact
+              ? 'touch-target inline-flex h-7 shrink-0 items-center gap-1 rounded-btn px-1.5 text-sm text-ink-3 hover:bg-hover hover:text-ink'
               : 'shrink-0 rounded-sm text-sm text-ink-3 hover:text-ink hover:underline'
           }
         >
@@ -222,15 +229,15 @@ function StatusLabel({
       className={
         state === 'error'
           ? 'shrink-0 text-sm font-medium text-danger-ink'
-          : iconOnly
-            ? 'inline-flex size-7 shrink-0 items-center justify-center text-ink-3'
+          : compact
+            ? 'inline-flex h-7 shrink-0 items-center gap-1 text-sm text-ink-3'
             : 'shrink-0 text-sm text-ink-3'
       }
     >
       {content}
     </span>
   );
-  return iconOnly ? <Tooltip content={label}>{status}</Tooltip> : status;
+  return compact ? <Tooltip content={label}>{status}</Tooltip> : status;
 }
 
 /** Workbench redesign S7: the draft's save state, for the step drawer's

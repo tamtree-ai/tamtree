@@ -73,6 +73,17 @@ describe('SaveStatus', () => {
     render(<SaveStatus state="saved" savedAt={Date.now()} autosave />);
     expect(screen.getByTestId('save-status')).toHaveTextContent(/^Saved · just now$/);
   });
+
+  it('shows its word beside the icon, never the bare icon (TB8)', () => {
+    render(<SaveStatus state="saved" savedAt={Date.now()} autosave onOpenHistory={() => {}} />);
+    expect(screen.getByText('Saved', { exact: true })).not.toHaveClass('sr-only');
+    expect(screen.getByText('· just now', { exact: false })).toHaveClass('sr-only');
+  });
+
+  it('shows Saving… in words while a save is in flight', () => {
+    render(<SaveStatus state="saving" savedAt={null} autosave />);
+    expect(screen.getByText('Saving…')).not.toHaveClass('sr-only');
+  });
 });
 
 /* D2 — one Save press now covers several documents, so the status has to say

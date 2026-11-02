@@ -17,6 +17,7 @@
  */
 
 import { expect, type Page, test } from '@playwright/test';
+import { openTestsMenu } from './tests-menu';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -135,7 +136,7 @@ async function saveRunAsCase(page: Page, flowId: string, runId: string, name: st
  *  picks a case — then come back and open the menu, which shows the results. */
 async function runAllInEvals(page: Page, allPass = false) {
   const editorUrl = page.url();
-  await page.getByTestId('tests-menu').click();
+  await openTestsMenu(page);
   await page.getByTestId('manage-tests').click();
   await page.waitForURL(/\/evals\//);
   await page.getByRole('button', { name: 'Run all tests' }).click();
@@ -145,7 +146,7 @@ async function runAllInEvals(page: Page, allPass = false) {
     .getByRole('button', { name: allPass ? /· Draft .* 100%$/ : /· Draft .* \d+%$/ });
   await expect(scored.first()).toBeVisible({ timeout: 90_000 });
   await page.goto(editorUrl);
-  await page.getByTestId('tests-menu').click();
+  await openTestsMenu(page);
   const strip = page.getByTestId('case-strip');
   await expect(strip).toBeVisible();
   return strip;
@@ -213,7 +214,7 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
   await page.goto(`/flows/${flowId}/edit?run=${runId}`);
   await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
   await expect(page.getByTestId('save-status')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Edit with this data' }).click();
+  await page.getByTestId('canvas-mode-strip').getByRole('button', { name: 'Edit with this data' }).click();
   await expect(page).toHaveURL(/[?&]mode=edit/);
   await expect(page.getByTestId('save-status')).toBeVisible();
   await openStep(page, 'label');
@@ -320,7 +321,7 @@ test('B10: a case keeps the settings it ran with, and says when it no longer fit
   expect((await refused.json()).error.code).toBe('case_incompatible');
 
   await page.goto(`/flows/${flowId}/edit`);
-  await page.getByTestId('tests-menu').click();
+  await openTestsMenu(page);
   await page.getByTestId('case-chip').filter({ hasText: 'Ada, as it ran' }).click();
   const notice = page.getByRole('dialog', { name: /doesn’t fit the workflow/ });
   await expect(notice).toContainText('no step label any more');

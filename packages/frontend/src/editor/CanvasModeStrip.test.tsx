@@ -93,8 +93,6 @@ describe('CanvasModeStrip', () => {
   /* Version clarity D2b: a published version, read-only, with its three ways on. */
   it('names a viewed version, who published it, and offers restore, tests and back', () => {
     const onDraft = vi.fn();
-    const onRestoreToDraft = vi.fn();
-    const onRunTestsOnVersion = vi.fn();
     render(
       <CanvasModeStrip
         mode={{
@@ -104,8 +102,6 @@ describe('CanvasModeStrip', () => {
           publishedBy: 'Alice',
         }}
         onDraft={onDraft}
-        onRestoreToDraft={onRestoreToDraft}
-        onRunTestsOnVersion={onRunTestsOnVersion}
       />,
     );
     const strip = screen.getByTestId('canvas-mode-strip');
@@ -113,11 +109,11 @@ describe('CanvasModeStrip', () => {
     expect(strip).toHaveTextContent('Viewing v3');
     expect(strip).toHaveTextContent(/published .*12.* by Alice/);
     expect(strip).toHaveTextContent('Read-only');
-    fireEvent.click(screen.getByRole('button', { name: 'Run tests on v3' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+    // D3 (toolbar-modes): Run tests on vN and Restore to draft are the
+    // toolbar's now; the band keeps only the way back.
+    expect(screen.queryByRole('button', { name: /Run tests on v3/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Restore to draft/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to draft' }));
-    expect(onRunTestsOnVersion).toHaveBeenCalledOnce();
-    expect(onRestoreToDraft).toHaveBeenCalledOnce();
     expect(onDraft).toHaveBeenCalledOnce();
   });
 

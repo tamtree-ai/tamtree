@@ -155,3 +155,18 @@ export function toolbarLayout(mode: CanvasMode['kind'], state: ToolbarState): To
       };
   }
 }
+
+/**
+ * Whether the bar shows the run chip as well as its status chip. On a run's
+ * data or a run as it ran, the mode chip already names the run, and a settled
+ * run chip beside it says the same thing twice (design guide, one status chip
+ * per mode). It comes back for what only it can show: a run in flight, with its
+ * progress and Stop, or a run that failed to start.
+ */
+export function showRunChip(
+  mode: CanvasMode['kind'],
+  run: { inFlight: boolean; triggerError: boolean },
+): boolean {
+  if (mode !== 'run-view' && mode !== 'run-data') return true;
+  return run.inFlight || run.triggerError;
+}

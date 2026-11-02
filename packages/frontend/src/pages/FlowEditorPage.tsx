@@ -94,12 +94,12 @@ import {
 import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
-import { RunChip } from '../editor/RunChip';
+import { RunChip, runChipStatus } from '../editor/RunChip';
 import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
-import { toolbarLayout } from '../editor/toolbar-layout';
+import { showRunChip, toolbarLayout } from '../editor/toolbar-layout';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { forgetStepData } from '../editor/steppanel/flow-data';
 import { useTestWith } from '../editor/use-test-with';
@@ -1778,7 +1778,11 @@ export function FlowEditorPage() {
 
   const runCluster = (
     <>
-      {(progress || pinnedRun.data || run.isError) && (
+      {(progress || pinnedRun.data || run.isError) &&
+        showRunChip(canvasMode.kind, {
+          inFlight: isRunInFlight(editorRun.live?.status ?? pinnedRun.data?.status),
+          triggerError: run.isError,
+        }) && (
         <RunChip
           progress={editorRun.live}
           sending={sendSteps.sending}
@@ -1891,7 +1895,17 @@ export function FlowEditorPage() {
             onOpenChange={setTestsOpen}
           />
         )}
-        {canvasMode.kind !== 'draft' && canvasMode.kind !== 'case' && <ModeChip mode={canvasMode} />}
+        {canvasMode.kind !== 'draft' && canvasMode.kind !== 'case' && (
+          <ModeChip
+            mode={canvasMode}
+            run={
+              editorRun.live || pinnedRun.data
+                ? runChipStatus(editorRun.live ?? null, pinnedRun.data ?? null, Date.now())
+                : null
+            }
+            detailsTo={editorRun.runId ? `/runs/${editorRun.runId}` : null}
+          />
+        )}
         {/* TB6: on a run's data, how far the draft has moved since the run,
             one click from the list of what changed. */}
         {canvasMode.kind === 'run-data' && Boolean(runStepsDiffer) && (

@@ -69,8 +69,8 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- inspect: the run detail tells the story step by step -------------------
-  await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'Open run page' }).click();
+  // TB6: a settled run's chip is the mode chip, which links to the run page.
+  await page.getByTestId('mode-chip').click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('Step by step')).toBeVisible();
   await expect(page.getByText('1 · Manual Trigger', { exact: true })).toBeVisible();

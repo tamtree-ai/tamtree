@@ -36,8 +36,8 @@ test('crew step answer shape: the next step reads the crew’s fields', async ({
 
   await runDraft(page);
 
-  await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'Open run page' }).click();
+  // TB6: a settled run's chip is the mode chip, which links to the run page.
+  await page.getByTestId('mode-chip').click();
   await page.waitForURL('**/runs/*');
 
   // Set Fields could only build this sentence from the Crew step's fields.

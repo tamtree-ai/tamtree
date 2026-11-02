@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { liveStatus, toolbarLayout, type ToolbarState } from './toolbar-layout';
+import { liveStatus, showRunChip, toolbarLayout, type ToolbarState } from './toolbar-layout';
 
 /** One row of the design guide's per-mode table each. */
 const pipeline: ToolbarState = {
@@ -121,5 +121,24 @@ describe('liveStatus', () => {
     expect(liveStatus(2, true, false)).toBe('active');
     expect(liveStatus(2, false, true)).toBe('inactive-triggers');
     expect(liveStatus(2, false, false)).toBe('inactive');
+  });
+});
+
+describe('showRunChip', () => {
+  const settled = { inFlight: false, triggerError: false };
+
+  it('leaves a settled run to the mode chip on a run’s data or a run as it ran', () => {
+    expect(showRunChip('run-view', settled)).toBe(false);
+    expect(showRunChip('run-data', settled)).toBe(false);
+  });
+
+  it('shows a run in flight or a failed start in those modes', () => {
+    expect(showRunChip('run-data', { inFlight: true, triggerError: false })).toBe(true);
+    expect(showRunChip('run-view', { inFlight: false, triggerError: true })).toBe(true);
+  });
+
+  it('is unchanged in the other modes', () => {
+    expect(showRunChip('draft', settled)).toBe(true);
+    expect(showRunChip('case', settled)).toBe(true);
   });
 });

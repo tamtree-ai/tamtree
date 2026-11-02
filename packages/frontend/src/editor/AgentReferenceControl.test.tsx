@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentDrift } from '../lib/flows';
-import { AgentDriftContext, AgentEditContext, AgentReferenceControl } from './AgentReferenceControl';
+import { AgentDriftContext, AgentReferenceControl } from './AgentReferenceControl';
 
 const DRIFT: AgentDrift = {
   place: 'lead',
@@ -18,7 +18,7 @@ const DRIFT: AgentDrift = {
 
 function renderControl(
   value: string,
-  { drift = [], onEdit }: { drift?: AgentDrift[]; onEdit?: (id: string) => void } = {},
+  { drift = [] }: { drift?: AgentDrift[] } = {},
 ) {
   vi.stubGlobal(
     'fetch',
@@ -32,11 +32,9 @@ function renderControl(
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <AgentEditContext.Provider value={onEdit ?? null}>
-          <AgentDriftContext.Provider value={drift}>
-            <AgentReferenceControl value={value} onChange={vi.fn()} />
-          </AgentDriftContext.Provider>
-        </AgentEditContext.Provider>
+        <AgentDriftContext.Provider value={drift}>
+          <AgentReferenceControl value={value} onChange={vi.fn()} />
+        </AgentDriftContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -57,15 +55,7 @@ describe('AgentReferenceControl', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  /* CE18: on the canvas the pencil edits in place rather than leaving. */
-  it('edits the agent in place where the canvas offers it, else opens its page', () => {
-    const onEdit = vi.fn();
-    renderControl('ag-1', { onEdit });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit this agent' }));
-    expect(onEdit).toHaveBeenCalledWith('ag-1');
-  });
-
-  it('falls back to a link to the agent page', () => {
+  it('links to the agent page, in a new tab', () => {
     renderControl('ag-1');
     expect(screen.getByRole('link', { name: 'Edit this agent' })).toHaveAttribute(
       'href',

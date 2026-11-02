@@ -233,7 +233,7 @@ import {
 import { focusMemberFacet } from './inspector-focus';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
-import { AgentDriftContext, AgentEditContext } from './AgentReferenceControl';
+import { AgentDriftContext } from './AgentReferenceControl';
 import type { AgentDrift } from '../lib/flows';
 
 const NO_DRIFT: readonly AgentDrift[] = [];
@@ -2024,12 +2024,6 @@ function FlowCanvasInner({
     agentId: string;
     facet: AgentFacet | null;
   } | null>(null);
-  /* CE18: the pencil beside an agent picker. No facet: the drawer opens at
-     the top, and closing it gives the cell back to the panel it came from. */
-  const editAgentInPlace = useCallback(
-    (agentId: string) => setConfigFacet({ agentId, facet: null }),
-    [],
-  );
   /* Task 3.3: the member facet a strip tile asked the inspector to focus. The
      nonce (not the facet) is the effect key, so clicking the same tile twice
      re-focuses rather than looking like an unchanged prop. */
@@ -7742,8 +7736,6 @@ function FlowCanvasInner({
         stepId={selectedId ?? undefined}
         getViewport={getViewport}
       >
-      {/* CE18: every agent picker in the side panels edits in the agent drawer. */}
-      <AgentEditContext.Provider value={editAgentInPlace}>
       <AgentDriftContext.Provider value={agentDrift}>
       <EditorSidePanel
         overlayHost={overlayHost}
@@ -7884,7 +7876,6 @@ function FlowCanvasInner({
         onInspectorWidthChange={setInspectorWidth}
       />
       </AgentDriftContext.Provider>
-      </AgentEditContext.Provider>
       </DrillInProvider>
     </div>
   );

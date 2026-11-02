@@ -43,7 +43,7 @@ import {
   ScrollText,
   Wrench,
 } from 'lucide-react';
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 
 import { AttachmentRow } from '../components/attachments/AttachmentRow';
 import {
@@ -89,7 +89,7 @@ import {
 } from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
-import { AgentEditContext, useAgentName } from './AgentReferenceControl';
+import { useAgentName } from './AgentReferenceControl';
 import {
   agentFacetValue,
   attachPoliciesPatch,
@@ -393,8 +393,6 @@ export function AgentFacetCards({
   const [overridingFor, setOverridingFor] = useState<string | null>(null);
   const [confirmingBase, setConfirmingBase] = useState(false);
   const [comparing, setComparing] = useState(false);
-  /* CE18's in-place agent drawer, the same one the pencil opens. */
-  const editAgent = useContext(AgentEditContext);
 
   const hasBase = baseId !== null;
   const base = useQuery({
@@ -627,18 +625,14 @@ export function AgentFacetCards({
                 ) : (
                   <>
                     Follows {baseLabel} ·{' '}
-                    {editAgent && baseId ? (
-                      <TextAction onClick={() => editAgent(baseId)}>Edit {baseLabel}</TextAction>
-                    ) : (
-                      <a
-                        href={`/agents/${baseId}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-semibold text-brand hover:underline"
-                      >
-                        Edit {baseLabel}
-                      </a>
-                    )}
+                    <a
+                      href={`/agents/${baseId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-brand hover:underline"
+                    >
+                      Edit {baseLabel}
+                    </a>
                   </>
                 )}
               </span>

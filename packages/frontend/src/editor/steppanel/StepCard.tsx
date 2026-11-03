@@ -98,6 +98,10 @@ export interface StepCardProps {
   /** Draw no header at all — the body's own first row is the title (the Code
    *  step, whose field row already reads `CODE * · language · Run code`). */
   headless?: boolean;
+  /** Draw as one row of a joined list inside a card, not a card of its own:
+   *  title, its one-line `description` and a twisty, so closed it costs one
+   *  line (an agent's six sections, inside its agent card). */
+  row?: boolean;
   className?: string;
   /** Padding-free body, for a card whose content is its own frame (a table). */
   flush?: boolean;
@@ -115,6 +119,7 @@ function CardHead({
   accessory,
   twisty,
 }: Pick<StepCardProps, 'title' | 'icon' | 'description' | 'accessory'> & { twisty?: boolean }) {
+  const workbench = usePanelScale() === 'workbench';
   return (
     <>
       {Icon && (
@@ -135,9 +140,17 @@ function CardHead({
             default: the panel is a form, and a card title that announces itself
             as an `<h3>` in a list of eight is noise in a screen reader's
             outline. `title` carries the meaning; the fields carry the labels. */}
-        <span className="block truncate text-sm font-[650] text-ink">{title}</span>
+        <span
+          className={cn('block truncate font-[650] text-ink', workbench ? 'text-base' : 'text-sm')}
+        >
+          {title}
+        </span>
         {description && (
-          <span className="mt-0.5 block text-xs leading-snug text-ink-3">{description}</span>
+          <span
+            className={cn('mt-0.5 block leading-snug text-ink-3', workbench ? 'text-sm' : 'text-xs')}
+          >
+            {description}
+          </span>
         )}
       </span>
       {accessory && <span className="shrink-0">{accessory}</span>}
@@ -163,6 +176,7 @@ export function StepCard({
   defaultOpen = false,
   group,
   headless,
+  row,
   className,
   flush,
   id,
@@ -170,19 +184,9 @@ export function StepCard({
 }: StepCardProps) {
   const scale = usePanelScale();
   if (headless) {
-    return (
-      <section
-        className={cn(
-          BODY_CLASS,
-          scale === 'workbench' ? 'border-t border-line pt-5 first:border-t-0 first:pt-0' : '',
-          className,
-        )}
-      >
-        {children}
-      </section>
-    );
+    return <section className={cn(BODY_CLASS, className)}>{children}</section>;
   }
-  if (group && collapsible) {
+  if (row || (group && collapsible)) {
     return (
       <SettingsRow
         title={title}
@@ -190,26 +194,17 @@ export function StepCard({
         accessory={accessory}
         defaultOpen={defaultOpen}
         group={group}
+        id={id}
+        className={className}
       >
         {children}
       </SettingsRow>
     );
   }
-  if (scale === 'workbench') {
-    return (
-      <FlatSection
-        title={title}
-        description={description}
-        accessory={accessory}
-        collapsible={collapsible}
-        defaultOpen={defaultOpen}
-        className={className}
-        id={id}
-      >
-        {children}
-      </FlatSection>
-    );
-  }
+  /* Both scales draw the same framed card. The workbench used to draw flat
+     sections — a 16px heading over a divider — and a scroll of those read as
+     one long page with nothing standing out; a frame per card is what lets
+     the eye find a card. The workbench keeps its larger type and gutter. */
   const frame = 'rounded-md border border-line-2 bg-surface';
 
   if (collapsible) {
@@ -230,7 +225,13 @@ export function StepCard({
             twisty
           />
         </summary>
-        <div className={cn('border-t border-line', BODY_CLASS, !flush && 'px-3 py-3')}>
+        <div
+          className={cn(
+            'border-t border-line',
+            BODY_CLASS,
+            !flush && (scale === 'workbench' ? 'p-4' : 'px-3 py-3'),
+          )}
+        >
           {children}
         </div>
       </details>
@@ -242,16 +243,19 @@ export function StepCard({
       <div className={cn(HEAD_CLASS, 'border-b border-line')}>
         <CardHead title={title} icon={icon} description={description} accessory={accessory} />
       </div>
-      <div className={cn(BODY_CLASS, !flush && 'px-3 py-3')}>{children}</div>
+      <div className={cn(BODY_CLASS, !flush && (scale === 'workbench' ? 'p-4' : 'px-3 py-3'))}>
+        {children}
+      </div>
     </section>
   );
 }
 
 /**
  * One row of a joined settings list (the Code step's Output shape, Packages,
- * Limits & access). The parent draws the frame and the dividers; the row is
- * only a title, its one-line summary and a twisty, so closed it costs one
- * quiet line. `group` makes sibling rows an accordion (`<details name>`).
+ * Limits & access; an agent's six sections). The parent draws the frame and
+ * the dividers; the row is only a title, its one-line summary and a twisty,
+ * so closed it costs one quiet line. `group` makes sibling rows an accordion
+ * (`<details name>`).
  */
 function SettingsRow({
   title,
@@ -259,12 +263,20 @@ function SettingsRow({
   accessory,
   defaultOpen,
   group,
+  id,
+  className,
   children,
-}: Pick<StepCardProps, 'title' | 'description' | 'accessory' | 'defaultOpen' | 'children'> & {
-  group: string;
-}) {
+}: Pick<
+  StepCardProps,
+  'title' | 'description' | 'accessory' | 'defaultOpen' | 'group' | 'id' | 'className' | 'children'
+>) {
   return (
-    <details open={defaultOpen} name={group} className="group border-t border-line first:border-t-0">
+    <details
+      open={defaultOpen}
+      name={group}
+      id={id}
+      className={cn('group border-t border-line first:border-t-0', className)}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-3 px-3.5 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-[650] text-ink">{title}</span>
@@ -272,7 +284,13 @@ function SettingsRow({
             <span className="mt-0.5 block text-xs leading-snug text-ink-3">{description}</span>
           )}
         </span>
-        {accessory && <span className="shrink-0">{accessory}</span>}
+        {accessory && (
+          // A control in the summary (a mode switch) acts, it does not toggle
+          // the row: the click stops here before the `<summary>` sees it.
+          <span className="shrink-0" onClick={(event) => event.preventDefault()}>
+            {accessory}
+          </span>
+        )}
         <ChevronDown
           aria-hidden
           className="size-4 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
@@ -280,69 +298,6 @@ function SettingsRow({
       </summary>
       <div className={cn(BODY_CLASS, 'px-3.5 pb-4')}>{children}</div>
     </details>
-  );
-}
-
-/**
- * Workbench redesign S1: the same card, drawn as a flat section — a bold
- * 16px sentence-case title, its one line of description, and a divider above
- * it instead of a frame around it. One level of grouping: a section never
- * draws a box, so a field group inside it is never a card inside a card.
- *
- * The icon tile is dropped here, not hidden: at 16px the title carries the
- * section on its own, and a 22px tile beside every heading is the inner chrome
- * the redesign removes. A collapsible section keeps `<details>`, for the same
- * keyboard and find-in-page reasons as the card.
- */
-function FlatSection({
-  title,
-  description,
-  accessory,
-  collapsible,
-  defaultOpen,
-  className,
-  id,
-  children,
-}: Pick<
-  StepCardProps,
-  'title' | 'description' | 'accessory' | 'collapsible' | 'defaultOpen' | 'className' | 'id' | 'children'
->) {
-  const frame = 'border-t border-line pt-5 first:border-t-0 first:pt-0';
-  const head = (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="block text-lg font-semibold text-ink">{title}</span>
-        {description && (
-          <span className="mt-1 block text-sm leading-snug text-ink-3">{description}</span>
-        )}
-      </span>
-      {accessory && <span className="shrink-0">{accessory}</span>}
-    </>
-  );
-  if (collapsible) {
-    return (
-      <details open={defaultOpen} className={cn('group', frame, className)}>
-        <summary
-          className={cn(
-            'flex cursor-pointer list-none items-center gap-2 rounded-sm',
-            '[&::-webkit-details-marker]:hidden',
-          )}
-        >
-          {head}
-          <ChevronDown
-            aria-hidden
-            className="size-4 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
-          />
-        </summary>
-        <div className={cn(BODY_CLASS, 'pt-4')}>{children}</div>
-      </details>
-    );
-  }
-  return (
-    <section id={id} className={cn(frame, className)}>
-      <div className="mb-4 flex items-center gap-2">{head}</div>
-      <div className={BODY_CLASS}>{children}</div>
-    </section>
   );
 }
 

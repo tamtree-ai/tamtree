@@ -978,14 +978,16 @@ describe('display_options gating', () => {
 
       it("shows what the agent brings, and never the raw overrides JSON", async () => {
         withAgent({ agent_id: 'ag-1' });
-        expect(await screen.findByText('You lead research.')).toBeInTheDocument();
+        expect(await screen.findByLabelText("Research Lead's brief")).toHaveTextContent(
+          'You lead research.',
+        );
         expect(await screen.findByText('1 from Research Lead')).toBeInTheDocument();
         expect(screen.queryByText('Changes')).not.toBeInTheDocument();
       });
 
       it('writes a change to `overrides`, never to the agent', async () => {
         const { onChange } = withAgent({ agent_id: 'ag-1' });
-        await screen.findByText('You lead research.');
+        await screen.findByLabelText("Research Lead's brief");
         // Use base first: nothing to edit until the whole agent is on Override.
         expect(screen.queryByRole('group', { name: /^Instructions:/ })).not.toBeInTheDocument();
         fireEvent.click(

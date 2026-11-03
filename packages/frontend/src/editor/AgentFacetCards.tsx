@@ -123,6 +123,7 @@ import {
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
 import { ModelPickerControl } from './ModelPickerControl';
+import { usePanelScale } from './steppanel/panel-scale';
 import { StepCard } from './steppanel/StepCard';
 
 /* Radix Select has no empty-string value, so "no persona" needs a sentinel:
@@ -248,6 +249,8 @@ export function FacetCard({
   onOverride,
   disabled,
   showSwitch = true,
+  row,
+  summary,
   children,
 }: {
   title: string;
@@ -265,14 +268,24 @@ export function FacetCard({
   /** False while the whole agent is on *Use base* (CE23): the sections have
    *  nothing to choose until *Override* is picked above them. */
   showSwitch?: boolean;
+  /** One row of the agent card's joined list, not a card of its own: closed
+   *  while it follows the base, open once it is this crew's. */
+  row?: boolean;
+  /** The row's one line, closed: what it holds now ("3 from Researcher"). */
+  summary?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const switchable = showSwitch && origin && origin !== 'standalone' && onUseBase && onOverride;
   return (
     <StepCard
+      /* Re-mounted when the section changes hands, so *Override* opens the
+         row on its editor and *Use base* folds it back to one line. */
+      key={row ? origin : undefined}
       title={title}
       icon={icon}
-      description={hint}
+      description={row ? summary : hint}
+      row={row}
+      defaultOpen={row ? origin === 'own' : undefined}
       id={anchorId}
       className="scroll-mt-2"
       accessory={
@@ -293,6 +306,7 @@ export function FacetCard({
         ) : undefined
       }
     >
+      {row && <p className="text-xs leading-snug text-ink-3">{hint}</p>}
       {children}
     </StepCard>
   );
@@ -342,6 +356,27 @@ function Attached({
   );
 }
 
+/** "3 tools", "1 skill", "No tools": a closed row's count. */
+function countOf(count: number, noun: string, plural = `${noun}s`): string {
+  if (count === 0) return `No ${plural}`;
+  return `${count} ${count === 1 ? noun : plural}`;
+}
+
+/** A brief's first line, for a closed row. */
+function firstLine(text: string | null | undefined): string {
+  if (text === undefined) return '…';
+  const line = (text ?? '').trim().split('\n')[0]?.trim();
+  return line || 'No brief yet.';
+}
+
+/** The model this crew picked, in the same words as `baseModelLabel`. */
+function ownModelLabel(record: MemberRecord): string {
+  if (typeof record.model_profile === 'string' && record.model_profile) return record.model_profile;
+  if (typeof record.model_tier === 'string' && record.model_tier)
+    return `the ${record.model_tier} collection`;
+  return 'Not chosen yet';
+}
+
 /** The model a base agent thinks with, in words. */
 function baseModelLabel(agent: Agent | undefined): string {
   if (!agent) return '…';
@@ -382,6 +417,7 @@ export function AgentFacetCards({
   readOnly,
 }: AgentFacetCardsProps) {
   const { personas, policies, skills } = useAttachmentCatalogs();
+  const workbench = usePanelScale() === 'workbench';
   const [picking, setPicking] = useState<OpenPicker>(null);
   const [switching, setSwitching] = useState(false);
   /* Override on a base agent that uses the workspace default has no value to
@@ -498,6 +534,15 @@ export function AgentFacetCards({
     detail: `Optional guidance ${subject} follows`,
   }));
 
+  const personaName =
+    personaOrigin === 'base'
+      ? base
+        ? (base.persona_name ?? 'Its own voice')
+        : '…'
+      : (personaItems.find((persona) => persona.id === memberPersonaId(record))?.name ??
+        'Its own voice');
+  const voiceSummary = `${personaName} · ${countOf(policyRows.length, 'optional policy', 'optional policies')}`;
+
   const instructionsOrigin = origin('instructions');
   const modelOrigin = overridingModel && origin('model') === 'base' ? 'own' : origin('model');
 
@@ -569,9 +614,9 @@ export function AgentFacetCards({
 
   return (
     <>
-      {/* Headless and borderless: the choice belongs to *Based on* just
-         above it, not to a section of its own (design guide 03). */}
-      <StepCard title="How this crew uses the agent" headless className="border-t-0 pt-0">
+      {/* No card of its own: the choice belongs to *Based on* just above it,
+         inside the same agent card (design guide 03). */}
+      <div className="flex flex-col gap-3">
         {/* One compact row: the same Use base | Override switch each
             section carries, sized up, with the state in words beside it.
             What each choice means is its tooltip (design guide 03). */}
@@ -655,9 +700,20 @@ export function AgentFacetCards({
             {overriddenCount === 1 ? 'section' : 'sections'} will be discarded. You can undo this.
           </Notice>
         ) : null}
-      </StepCard>
+      </div>
+
+      {/* The six sections as one joined list, each one line until opened. The
+          list bleeds to the card's edges so its dividers meet the frame. */}
+      <div
+        className={cn(
+          'flex flex-col border-t border-line',
+          workbench ? '-mx-4 -mb-4' : '-mx-3 -mb-3',
+        )}
+      >
 
       <FacetCard
+        row
+        summary={firstLine(instructionsOrigin === 'base' ? base?.instructions : str(record.instructions))}
         title="Instructions"
         icon={FileText}
         hint={`The brief ${subject} reads before every reply.`}
@@ -707,6 +763,8 @@ export function AgentFacetCards({
       </FacetCard>
 
       <FacetCard
+        row
+        summary={modelOrigin === 'base' ? baseModelLabel(base) : ownModelLabel(record)}
         title="Model"
         icon={Cpu}
         hint={`Which model ${subject} thinks with.`}
@@ -750,6 +808,8 @@ export function AgentFacetCards({
       </FacetCard>
 
       <FacetCard
+        row
+        summary={countOf(builtinEntries.length, 'built-in tool')}
         title="Built-in tools"
         icon={Blocks}
         hint="Ready to use, with nothing to connect."
@@ -783,6 +843,8 @@ export function AgentFacetCards({
       </FacetCard>
 
       <FacetCard
+        row
+        summary={countOf(toolRows.length, 'tool')}
         title="Tools"
         icon={Wrench}
         hint={`What ${subject} is allowed to do.`}
@@ -857,6 +919,8 @@ export function AgentFacetCards({
       </FacetCard>
 
       <FacetCard
+        row
+        summary={countOf(skillRows.length, 'skill')}
         title="Skills"
         icon={BookOpen}
         hint="Written know-how it follows."
@@ -901,6 +965,8 @@ export function AgentFacetCards({
       </FacetCard>
 
       <FacetCard
+        row
+        summary={voiceSummary}
         title="Voice & rules"
         icon={Mic2}
         hint="How it sounds, and which rules apply."
@@ -987,6 +1053,7 @@ export function AgentFacetCards({
           </Note>
         </div>
       </FacetCard>
+      </div>
 
       <PickerDialog
         isOpen={picking === 'tools'}

@@ -201,11 +201,13 @@ export function CrewMembersField({
         </RowList>
       )}
       {onAddMember && <RowAddButton label="Add member" onClick={onAddMember} />}
-      <p className="text-xs leading-snug text-ink-3">
-        {members.length
-          ? 'Each member is a tile beside the lead on the canvas.'
-          : 'No members yet — the lead works alone until you add one.'}
-      </p>
+      {/* With members, nothing to add: the panel's header already says they
+          are the tiles beside the lead. */}
+      {members.length === 0 && (
+        <p className="text-xs leading-snug text-ink-3">
+          No members yet — the lead works alone until you add one.
+        </p>
+      )}
     </div>
   );
 }

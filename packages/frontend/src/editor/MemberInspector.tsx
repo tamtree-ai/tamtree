@@ -81,13 +81,14 @@
  * agent, name, description), the identity band, and the footer verbs.
  */
 
-import { Trash2, UserRound, X, MessagesSquare } from 'lucide-react';
+import { Bot, Trash2, UserRound, X, MessagesSquare } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button, Input, Label } from '../components/ui';
 import { docsUrl } from '../lib/docs';
 import { cn } from '../lib/utils';
 import { AgentFacetCards, FacetCard, Note } from './AgentFacetCards';
+import { StepCard } from './steppanel/StepCard';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
@@ -256,8 +257,7 @@ export function MemberInspector({
         >
           <FacetCard title="Role" icon={UserRound} hint="Who this member is in the crew.">
             {/* Name and description share a row once there is room: two short
-                fields need not cost two full-width rows. Based on comes last,
-                right above the Use base | Override switch it governs. */}
+                fields need not cost two full-width rows. */}
             <div className="@container/role">
               <div className="grid gap-3 @md/role:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <Field label="Name">
@@ -281,7 +281,11 @@ export function MemberInspector({
                 </Field>
               </div>
             </div>
+          </FacetCard>
 
+          {/* The agent card, the same as the lead's: Based on, then how this
+              crew uses it, then its six sections, one line each. */}
+          <StepCard title="Agent" icon={Bot}>
             <Field label="Based on">
               <AgentReferenceControl
                 value={basedOnId ?? ''}
@@ -298,21 +302,21 @@ export function MemberInspector({
                 <Note>Every member is based on an agent. Pick one, or create one.</Note>
               )}
             </Field>
-          </FacetCard>
 
-          {basedOnId && (
-            <AgentFacetCards
-              record={record}
-              baseId={basedOnId}
-              subject="this member"
-              onInput={onInput}
-              onCommit={onCommit}
-              commit={commit}
-              onModelChange={onChange}
-              anchors={MEMBER_FACET_ANCHORS}
-              readOnly={readOnly}
-            />
-          )}
+            {basedOnId && (
+              <AgentFacetCards
+                record={record}
+                baseId={basedOnId}
+                subject="this member"
+                onInput={onInput}
+                onCommit={onCommit}
+                commit={commit}
+                onModelChange={onChange}
+                anchors={MEMBER_FACET_ANCHORS}
+                readOnly={readOnly}
+              />
+            )}
+          </StepCard>
         </div>
 
 

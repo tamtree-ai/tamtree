@@ -201,6 +201,11 @@ class RunError(ErrorRecord):
     retryable: bool  # derived from category, materialized for the record
     ref: str = Field(default_factory=new_error_ref)  # resolves to error_reports (D-E7)
     attempt: int = 1  # the activity attempt this classification came from
+    # The model profile (its name, what the Router routes by) a provider
+    # refused, so the banner can link to the one place that reproduces and
+    # confirms the fix: the profile's Test connection. Additive and optional,
+    # like `field`; every other failure leaves it unset.
+    model_profile: str | None = None
 
     @classmethod
     def of(
@@ -212,6 +217,7 @@ class RunError(ErrorRecord):
         node_id: str | None = None,
         field: str | None = None,
         attempt: int = 1,
+        model_profile: str | None = None,
     ) -> RunError:
         """Build a `RunError` with category and retryability derived from the
         code — the only supported way to mint one, so the two can never
@@ -226,6 +232,7 @@ class RunError(ErrorRecord):
             node_id=node_id,
             field=field,
             attempt=attempt,
+            model_profile=model_profile,
         )
 
     @classmethod
@@ -275,8 +282,11 @@ class TamtreeRunError(Exception):
         *,
         node_id: str | None = None,
         field: str | None = None,
+        model_profile: str | None = None,
     ) -> TamtreeRunError:
-        return cls(RunError.of(code, message, node_id=node_id, field=field))
+        return cls(
+            RunError.of(code, message, node_id=node_id, field=field, model_profile=model_profile)
+        )
 
 
 #: The sentence an author reads when a flow names an agent the workspace does

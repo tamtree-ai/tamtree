@@ -41,6 +41,9 @@ export interface RunFailure {
   nodeId: string | null;
   /** How many attempts were made — 1 unless a transient fault was retried. */
   attempt: number;
+  /** The model profile a provider refused, by name — the place its Test
+   *  connection reproduces the failure and confirms the fix. */
+  modelProfile: string | null;
 }
 
 /**
@@ -76,6 +79,7 @@ export function parseRunFailure(error: Record<string, unknown> | null | undefine
     ref: str(error.ref),
     nodeId: str(error.node_id),
     attempt: Number.isFinite(attempt) && attempt > 0 ? attempt : 1,
+    modelProfile: str(error.model_profile),
   };
 }
 

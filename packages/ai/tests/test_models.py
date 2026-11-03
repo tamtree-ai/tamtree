@@ -511,6 +511,7 @@ def test_provider_failure_reads_the_incident_403_through_litellms_500() -> None:
     assert failure.error.code == "resource.model_access_denied"
     assert failure.error.category == "resource"
     assert failure.error.retryable is False
+    assert failure.error.model_profile == "Bedrock_Haiku"  # B1: the banner's link
     assert _INCIDENT_SENTENCE in failure.error.message
     assert "try again after 5 minutes" in failure.error.message
     for noise in ("litellm", "BedrockException", "Model Group", "Retried"):

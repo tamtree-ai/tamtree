@@ -146,7 +146,9 @@ class ProviderRefusedRunner(DriftingRunner):
         try:
             raise APIConnectionError("litellm.APIConnectionError: BedrockException - …")
         except APIConnectionError as cause:
-            raise TamtreeRunError.of(self.code, self.message) from cause
+            raise TamtreeRunError.of(
+                self.code, self.message, model_profile="Bedrock_Haiku"
+            ) from cause
 
 
 class ProviderBusyRunner(ProviderRefusedRunner):
@@ -603,6 +605,8 @@ async def test_a_provider_refusal_fails_the_crew_once_with_its_own_sentence(
     assert error["code"] == "resource.model_access_denied"
     assert error["category"] == "resource"
     assert "“Bedrock_Haiku”" in error["message"]
+    # B1: what the banner links to, carried through the boundary to the row.
+    assert error["model_profile"] == "Bedrock_Haiku"
 
 
 async def test_a_busy_provider_retries_the_segment_within_its_budget(client: Client) -> None:

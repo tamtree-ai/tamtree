@@ -422,7 +422,9 @@ def provider_failure(error: Exception, *, profile: str, provider: str) -> Tamtre
         return None
     name = _PROVIDER_NAMES.get(provider, provider) or "The model provider"
     subject = f"model profile “{profile}”" if profile else "a model profile"
-    return TamtreeRunError.of(code, f"{name} refused {subject}: {sentence}")
+    return TamtreeRunError.of(
+        code, f"{name} refused {subject}: {sentence}", model_profile=profile or None
+    )
 
 
 async def test_connection(profile: ModelProfile) -> TestConnectionResult:

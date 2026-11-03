@@ -31,6 +31,7 @@ __all__ = [
     "BEDROCK_DEFAULT_REGION",
     "FAKE_PROVIDER",
     "FAKE_RESPONSE",
+    "PROVIDER_FAILURE_CODES",
     "MissingCredentialError",
     "ModelProfile",
     "bedrock_call_params",
@@ -160,6 +161,19 @@ def build_router(profiles: list[ModelProfile]) -> "Router":
     from tamtree_ai import models
 
     return models.build_router(profiles)
+
+
+#: The codes `models.provider_failure` raises — a model provider's answer,
+#: as opposed to one of ours. A crew member's middleware names the member on
+#: exactly these (B2), so the reader knows whose profile to open.
+PROVIDER_FAILURE_CODES = frozenset(
+    {
+        "resource.model_access_denied",
+        "resource.model_not_found",
+        "workflow.model_request_rejected",
+        "transient.llm_provider",
+    }
+)
 
 
 @contextmanager

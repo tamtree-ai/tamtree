@@ -25,7 +25,9 @@ REPO = Path(__file__).resolve().parents[3]
 
 #: `\bRouter(` matches `Router(` and `router.Router(` but not `APIRouter(` —
 #: there is no word boundary inside `APIRouter`.
-_ROUTER_CALL = re.compile(r"\bRouter\(")
+#: `Router(` or the model layer's own subclass, `_Router(` (which also matches
+#: its `class _Router(Router)` line, in the same file).
+_ROUTER_CALL = re.compile(r"\b_?Router\(")
 
 
 def test_importing_the_model_layer_takes_the_catalog_snapshot() -> None:
@@ -73,6 +75,6 @@ def test_the_router_has_exactly_one_construction_site() -> None:
                 builders.append(f"{path.relative_to(REPO)}:{number}")
     # The file, not the line — asserting a line number would make every edit
     # above `build_router` look like a new Router.
-    assert [site.rsplit(":", 1)[0] for site in builders] == ["packages/ai/tamtree_ai/models.py"], (
-        f"the LiteLLM Router is built somewhere new — see this test's docstring; found {builders}"
-    )
+    assert sorted({site.rsplit(":", 1)[0] for site in builders}) == [
+        "packages/ai/tamtree_ai/models.py"
+    ], f"the LiteLLM Router is built somewhere new — see this test's docstring; found {builders}"

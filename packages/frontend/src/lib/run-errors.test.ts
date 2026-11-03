@@ -41,7 +41,15 @@ describe('parseRunFailure', () => {
       ref: 'ERR-abc',
       nodeId: 'greet',
       attempt: 1,
+      modelProfile: null,
     });
+  });
+
+  it('reads the model profile a provider refused', () => {
+    const failure = parseRunFailure(
+      bag({ code: 'resource.model_access_denied', model_profile: 'Bedrock_Haiku' }),
+    );
+    expect(failure?.modelProfile).toBe('Bedrock_Haiku');
   });
 
   it('is null for anything that is not a classified fault', () => {

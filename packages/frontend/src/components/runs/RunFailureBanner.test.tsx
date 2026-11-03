@@ -7,6 +7,7 @@
  * **there is never more than one way to reach the failed step.**
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,7 @@ const FAILURE: RunFailure = {
   ref: null,
   nodeId: 'fetch',
   attempt: 1,
+  modelProfile: null,
 };
 
 const FLOW_ID = '01980000-0000-7000-8000-0000000000f1';
@@ -133,5 +135,38 @@ describe('RunFailureBanner', () => {
     expect(screen.getByText(/model provider refused access/i)).toBeTruthy();
     expect(screen.getByText(sentence)).toBeTruthy();
     expect(screen.queryByText(/internal platform error/i)).toBeNull();
+  });
+
+  it('links a provider refusal to the profile that was refused, by its id', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // What the Models page has already loaded: the banner names the profile,
+    // the page is keyed by id.
+    client.setQueryData(['model-profiles'], {
+      items: [{ id: 'mp-1', name: 'Bedrock_Haiku' }],
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <RunFailureBanner
+            failure={{
+              ...FAILURE,
+              code: 'resource.model_access_denied',
+              category: 'resource',
+              message: 'Amazon Bedrock refused model profile “Bedrock_Haiku”: Model access is denied.',
+              modelProfile: 'Bedrock_Haiku',
+            }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const link = screen.getByTestId('run-failure-model-profile');
+    expect(link.textContent).toBe('Open model profile “Bedrock_Haiku”');
+    expect(link.getAttribute('href')).toBe('/models/mp-1');
+  });
+
+  it('offers no profile link when no profile was refused', () => {
+    draw();
+    expect(screen.queryByTestId('run-failure-model-profile')).toBeNull();
   });
 });

@@ -6,6 +6,7 @@
  */
 
 import { expect, type Page, test } from '@playwright/test';
+import { openTestsMenu } from './tests-menu';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -112,7 +113,7 @@ test('workbench UX shots', async ({ page }) => {
   expect(testCase.status(), await testCase.text()).toBe(201);
   await page.goto(`/flows/${flowId}/edit`);
 
-  await page.getByTestId('tests-menu').click();
+  await openTestsMenu(page);
   // A pick closes the menu.
   await page.getByTestId('case-chip').filter({ hasText: 'Ada, inbound' }).click();
   await expect(page.getByTestId('tests-menu')).toContainText('Ada');

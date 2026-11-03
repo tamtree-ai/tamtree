@@ -453,7 +453,7 @@ export function RunPlanPanel({
                   >
                     <span
                       className={cn(
-                        'grid size-[18px] place-items-center rounded-full text-[10.5px] tracking-normal',
+                        'grid size-[18px] place-items-center rounded-full text-xs tracking-normal',
                         isStart ? 'bg-brand text-white' : 'bg-surface text-ink-2 ring-1 ring-line',
                       )}
                       aria-hidden
@@ -1063,7 +1063,7 @@ function SourcePicker({
             {choice ? labelOf(choice) : before ? 'No saved output' : 'Choose…'}
           </span>
           {fixed ? (
-            <span className="text-[10.5px] font-semibold text-ink-3">{isStart ? 'start' : before ? 'before' : 'fixed'}</span>
+            <span className="text-xs font-semibold text-ink-3">{isStart ? 'start' : before ? 'before' : 'fixed'}</span>
           ) : (
             <ChevronDown className="size-3 opacity-60" aria-hidden />
           )}

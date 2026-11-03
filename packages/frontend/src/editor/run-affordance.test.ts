@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { runAffordance } from './run-affordance';
 
 describe('runAffordance', () => {
-  it('gives a pipeline a Run control', () => {
+  it('gives a pipeline a Plan run control — it opens the plan, the panel runs (TB4)', () => {
     const affordance = runAffordance('pipeline');
     expect(affordance.kind).toBe('test_run');
-    expect(affordance.label).toBe('Run draft');
+    expect(affordance.label).toBe('Plan run');
     expect(affordance.enabled).toBe(true);
+  });
+
+  it('says Plan re-run on a past run’s data', () => {
+    expect(runAffordance('pipeline', { onRunData: true }).label).toBe('Plan re-run');
   });
 
   it('gives a crew a Try your crew control instead — never a test run', () => {

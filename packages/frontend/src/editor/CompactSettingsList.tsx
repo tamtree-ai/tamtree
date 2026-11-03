@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { Label } from '../components/ui';
 import { cn } from '../lib/utils';
 import { usePanelScale } from './steppanel/panel-scale';
 
@@ -14,7 +15,10 @@ export function CompactSettingsList({
   return (
     <div
       className={cn(
-        'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
+        /* `shrink-0`: in a fixed-height flex column (the panel body) an
+           `overflow-hidden` item has no content minimum and is squeezed to a
+           sliver, rows and all. */
+        'shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
         className,
       )}
     >
@@ -23,19 +27,34 @@ export function CompactSettingsList({
   );
 }
 
+/** One param as a row of a settings card: label → hint → error on the left,
+ *  the control on the right. `stacked` drops the control under the text for
+ *  values that need the width (expressions, JSON, pickers) — same card, same
+ *  padding, same error slot, so every field in the panel reads one way. */
 export function CompactSettingRow({
   label,
+  htmlFor,
+  required,
   hint,
   error,
   errorId,
+  stacked,
+  accessory,
   children,
 }: {
   label: string;
+  /** The control's id, when it has one — clicking the label focuses it. */
+  htmlFor?: string;
+  required?: boolean;
   hint?: string | null;
   /** What is wrong with the value — the row tints and says so under the hint.
    *  `errorId` lets the control point at it (`aria-describedby`). */
   error?: string | null;
   errorId?: string;
+  stacked?: boolean;
+  /** Beside the label, at the right of the row (a mode switch, a status chip).
+   *  Stacked rows only — an inline row's right side is its control. */
+  accessory?: ReactNode;
   children: ReactNode;
 }) {
   // V1: 13px help in the workbench, where the panel reads as a form.
@@ -43,12 +62,20 @@ export function CompactSettingRow({
   return (
     <div
       className={cn(
-        'flex items-center justify-between gap-3.5 px-3.5 py-[11px]',
+        stacked
+          ? 'flex flex-col gap-2 px-3.5 py-[11px]'
+          : 'flex items-center justify-between gap-3.5 px-3.5 py-[11px]',
         error && 'bg-danger-soft',
       )}
     >
       <div className="min-w-0 flex flex-col gap-0.5">
-        <span className="text-sm font-bold text-ink">{label}</span>
+        <div className="flex items-center justify-between gap-2">
+          <Label variant="row" htmlFor={htmlFor} className="font-bold">
+            {label}
+            {required && <span className="ml-0.5 text-danger-ink">*</span>}
+          </Label>
+          {stacked && accessory}
+        </div>
         {hint && <span className={cn(hintSize, 'leading-snug text-ink-3')}>{hint}</span>}
         {error && (
           <span id={errorId} className={cn(hintSize, 'font-semibold leading-snug text-danger-ink')}>
@@ -56,7 +83,7 @@ export function CompactSettingRow({
           </span>
         )}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className={stacked ? 'min-w-0' : 'shrink-0'}>{children}</div>
     </div>
   );
 }

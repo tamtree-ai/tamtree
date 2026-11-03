@@ -2937,7 +2937,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).queryByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     ).toBeNull();
     unmount();
@@ -2947,7 +2947,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     ).toBeInTheDocument();
   });
@@ -2959,7 +2959,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     );
     expect(onTestRun).toHaveBeenCalled();

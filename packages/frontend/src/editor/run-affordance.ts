@@ -1,8 +1,9 @@
 /**
  * run-affordance — the editor header's run control, decided by flow type
- * (Task 1.1, DoD-2). A pipeline offers "Run draft" (POST …/test-run) — named
- * for what it runs, since the canvas is always the draft and never the live
- * version; a crew
+ * (Task 1.1, DoD-2). A pipeline offers "Plan run": the button opens the run
+ * plan panel, and the panel's own button is the one that runs the draft, so a
+ * label promising a run the click does not start was wrong (toolbar-modes TB4;
+ * it was "Run draft…"). On a run's data it is "Plan re-run". A crew
  * has no test run — the backend 409s (studio.py) because crews execute through
  * conversations — so its control is "Try your crew", which focuses the always-mounted
  * crew chat panel instead of firing a run. The label is plain text: the icon is the
@@ -29,6 +30,8 @@ export interface RunAffordanceState {
   running?: boolean;
   /** The test-run mutation is pending its 202 (pipeline only). */
   pending?: boolean;
+  /** The canvas is the draft on a past run's data (`run-data` mode). */
+  onRunData?: boolean;
 }
 
 /**
@@ -44,5 +47,5 @@ export function runAffordance(
     return { kind: 'test_chat', enabled: true, label: 'Try your crew' };
   }
   const busy = Boolean(state.running || state.pending);
-  return { kind: 'test_run', enabled: !busy, label: 'Run draft' };
+  return { kind: 'test_run', enabled: !busy, label: state.onRunData ? 'Plan re-run' : 'Plan run' };
 }

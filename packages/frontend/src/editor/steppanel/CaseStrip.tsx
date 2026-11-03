@@ -24,6 +24,13 @@
  * where the draft is run with it; Run all and Run against moved out with the
  * rest of suite running to the Evals page ("Run all tests"). The menu shows the
  * last results, so it still reads as the suite's state at a glance.
+ *
+ * **Out of the draft toolbar (toolbar-modes TB5).** Tests are reached a few
+ * times a session, not on every edit, and the flask took the bar's first slot.
+ * In the draft the menu now opens from ⋯ → Tests… (`anchorOnly`: no trigger of
+ * its own, anchored where the page puts it). In test case mode it *is* the
+ * bar's status chip — `Case: <name> ▾` in the case band's colour, with the
+ * suite's `x / y passed` beside it — because there the case is where you are.
  */
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -42,7 +49,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { ranOnLabel } from '../../components/evals/RunTargetSelect';
-import { Button, Popover, PopoverContent, PopoverTrigger } from '../../components/ui';
+import { Badge, Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../components/ui';
 import { getFlowSuites } from '../../lib/evals';
 import { cn } from '../../lib/utils';
 import { issuesBadge } from '../../lib/case-issues';
@@ -78,14 +85,28 @@ const rowClass = (on: boolean) =>
     on ? 'border-brand/30 bg-brand-soft' : 'border-transparent hover:bg-hover',
   );
 
-export function TestsMenu({ flowId }: { flowId: string }) {
+export interface TestsMenuProps {
+  flowId: string;
+  /** Controlled open state, for a caller that opens it from elsewhere (⋯). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** No trigger: an invisible anchor, opened only through `open`. */
+  anchorOnly?: boolean;
+}
+
+export function TestsMenu({ flowId, open: openProp, onOpenChange, anchorOnly = false }: TestsMenuProps) {
   const navigate = useNavigate();
   const { selection, chooseCase, clear } = useTestWith();
   // A picked case that no longer fits the workflow says so at once (K7).
   const [unfit, setUnfit] = useState<string | null>(null);
   /* Picking is the whole job: a pick closes the menu, so test case mode is
      what is on screen next. */
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onOpenChange?.(next);
+  };
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   /* A click on the canvas must close it too. Radix defers an outside click to
@@ -141,44 +162,47 @@ export function TestsMenu({ flowId }: { flowId: string }) {
   return (
     <>
     <Popover open={open} onOpenChange={setOpen}>
+      {anchorOnly ? (
+        <PopoverAnchor asChild>
+          <span aria-hidden className="block h-7 w-0" />
+        </PopoverAnchor>
+      ) : (
       <PopoverTrigger asChild>
         <Button
           ref={triggerRef}
-          variant="ghost"
+          variant="secondary"
           size="sm"
           data-testid="tests-menu"
+          /* The case band's colour: in test case mode this chip is where you
+             are, and the band below the bar wears the same. */
+          className="min-w-0 rounded-full border-transparent bg-mode-case px-2.5 font-semibold text-mode-case-on hover:border-transparent hover:bg-mode-case"
           aria-label={`Tests: ${ownCases.length} case${ownCases.length === 1 ? '' : 's'}${
             state === 'failed' ? `, ${failed} failing` : state === 'passed' ? ', all passing' : ''
           }${picked ? `, ${selection.kind === 'run' ? 'data from' : 'testing with'} ${picked}` : ''}`}
         >
-          <FlaskConical className="h-4 w-4" aria-hidden />
-          Tests
-          {picked && (
-            <span
-              className="inline-flex min-w-0 max-w-[10rem] items-center gap-1 rounded-full bg-surface-2 px-2 py-px text-xs font-[650] text-ink-2"
-              data-testid="tests-menu-picked"
-            >
-              {/* resume-plan D9: a run's data wears the run's icon, not a test's. */}
-              {selection.kind === 'run' && <History className="size-3 shrink-0" aria-hidden />}
-              <span className="truncate">{picked}</span>
+          {/* resume-plan D9: a run's data wears the run's icon, not a test's. */}
+          {selection.kind === 'run' ? (
+            <History className="h-4 w-4 shrink-0" aria-hidden />
+          ) : (
+            <FlaskConical className="h-4 w-4 shrink-0" aria-hidden />
+          )}
+          {picked ? (
+            <span className="inline-flex min-w-0 max-w-[12rem] items-center" data-testid="tests-menu-picked">
+              <span className="truncate">{selection.kind === 'case' ? `Case: ${picked}` : picked}</span>
             </span>
+          ) : (
+            'Tests'
           )}
           {(pickedCase?.issues?.length ?? 0) > 0 && (
             <AlertTriangle
-              className="h-3.5 w-3.5 text-danger-ink"
+              className="h-3.5 w-3.5"
               aria-label={issuesBadge(pickedCase?.issues ?? [])}
             />
           )}
-          <span
-            aria-hidden
-            className={cn(
-              'size-2 rounded-full',
-              state === 'failed' ? 'bg-danger' : state === 'passed' ? 'bg-good' : 'bg-line-2',
-            )}
-          />
-          <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
+          <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
         </Button>
       </PopoverTrigger>
+      )}
       <PopoverContent ref={contentRef} align="end" className="w-[360px]">
         <div data-testid="case-strip">
           {!own || ownCases.length === 0 ? (
@@ -318,6 +342,14 @@ export function TestsMenu({ flowId }: { flowId: string }) {
         </div>
       </PopoverContent>
     </Popover>
+    {/* The suite's last results at a glance, beside the chip (TB5). */}
+    {!anchorOnly && rows.length > 0 && (
+      <span data-testid="tests-passed" className="shrink-0">
+        <Badge tone={failed > 0 ? 'danger' : passedCount === rows.length ? 'good' : 'neutral'}>
+          {passedCount} / {rows.length} passed
+        </Badge>
+      </span>
+    )}
     {unfitCase && <CaseUnfitDialog testCase={unfitCase} onClose={() => setUnfit(null)} />}
     </>
   );

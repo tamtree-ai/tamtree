@@ -42,3 +42,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0021](0021-continue-requires-inputs.md) | Continue and Start at never run a step before their start | Accepted | 2026-10-30 |
 | [0022](0022-mcp-authoring-surface.md) | The MCP authoring surface is a facade over `/v1`: no authority of its own, a key never exceeds its owner, secrets never pass through the model | Accepted | 2026-10-30 |
 | [0023](0023-builtin-tools-are-native-specs.md) | Built-in tools are synthetic native specs bound by the harness, not catalog rows | Accepted | 2026-11-02 |
+| [0024](0024-crew-agents-are-workspace-agents.md) | Every agent in a crew is a workspace agent; enforced at publish, not at save | Accepted | 2026-11-04 |

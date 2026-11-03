@@ -489,10 +489,10 @@ def _convert_flow(
         if _is_blank(dmember) and dmember is not source:
             assert dmember is not None
             draft_keep = _divergent_overrides(dmember, source)
-        for key, value in kept.items():
+        for field, value in kept.items():
             # The draft changed that facet itself: its own value is the override.
-            if key not in draft_keep and not (key == "tools" and "tool_ids" in draft_keep):
-                draft_keep[key] = value
+            if field not in draft_keep and not (field == "tools" and "tool_ids" in draft_keep):
+                draft_keep[field] = value
 
         if _is_blank(pmember):
             assert pmember is not None

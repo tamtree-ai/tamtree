@@ -217,8 +217,11 @@ async def _create_member_agent(
         ),
     )
     await conn.execute(
-        text("UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"),
-        {"vid": version_id, "id": agent_id},
+        text(
+            "UPDATE agents SET active_version_id = :vid, updated_at = now()"
+            " WHERE id = :id AND workspace_id = :ws"
+        ),
+        {"vid": version_id, "id": agent_id, "ws": workspace_id},
     )
     return agent_id, keep
 

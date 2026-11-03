@@ -261,14 +261,12 @@ async def test_a_finished_run_reports_its_rollup_and_output(api: httpx.AsyncClie
     assert seqs == sorted(seqs) and len(seqs) == len(set(seqs))
 
 
-async def test_run_endpoint_rejects_crew_flow(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str
-) -> None:
-    """Crews run through conversations; the pipeline run path refuses them with
-    a clear 409 instead of dispatching the crew root down the pipeline (which
-    raises deep in an activity)."""
-    # Publish wants the lead's agent (LA2); the run is refused before it is read.
-    agent_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
+async def seed_lead_agent(
+    admin_engine: AsyncEngine, workspace_id: str, *, agent_id: str | None = None
+) -> str:
+    """A workspace agent with an active version, for a crew lead to name:
+    publish refuses a crew whose lead has none (LA2)."""
+    agent_id, version_id = agent_id or str(uuid.uuid4()), str(uuid.uuid4())
     async with admin_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, 'Lead')"),
@@ -285,6 +283,17 @@ async def test_run_endpoint_rejects_crew_flow(
             text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
             {"vid": version_id, "id": agent_id},
         )
+    return agent_id
+
+
+async def test_run_endpoint_rejects_crew_flow(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str
+) -> None:
+    """Crews run through conversations; the pipeline run path refuses them with
+    a clear 409 instead of dispatching the crew root down the pipeline (which
+    raises deep in an activity)."""
+    # Publish wants the lead's agent (LA2); the run is refused before it is read.
+    agent_id = await seed_lead_agent(admin_engine, workspace_id)
     crew = {
         "flow_type": "crew",
         "nodes": [

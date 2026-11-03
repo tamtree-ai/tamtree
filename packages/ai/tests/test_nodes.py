@@ -75,12 +75,14 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     param_names = [field.name for field in manifest.params]
     # P-AGENTS: the lead's config lives on the referenced agent (agent_id);
     # crew composition (members), this crew's changes to the agent (CE16
-    # `overrides`) and the loop knobs stay on the node.
+    # `overrides`) and the loop knobs stay on the node. `new_agent` is the
+    # Composer's ask for an agent to create on Apply (LA7), hidden in the panel.
     assert param_names == [
         "agent_id",
         "agent_version_id",
         "members",
         "overrides",
+        "new_agent",
         "max_iterations",
         "on_max_iterations",
         "max_cost_usd",

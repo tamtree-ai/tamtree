@@ -117,6 +117,7 @@ from tamtree_server.code_run import (
     strip_control,
     variable_defaults,
 )
+from tamtree_server.crew_member_agents import materialize_blank_members
 from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.deps import workspace_tx
 from tamtree_server.digests import (
@@ -2291,7 +2292,7 @@ async def rollback_flow_version(
     applies exactly as on publish, and the old row itself never mutates. Only
     a `published` (gate-passed), non-active version is a valid target."""
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         target = (
             await conn.execute(
                 text(
@@ -2319,6 +2320,9 @@ async def rollback_flow_version(
         # keeps the target's, so it runs the agent versions it ran before.
         target_definition = FlowDefinition.model_validate(target.definition)
         draft = strip_agent_pins(target_definition).model_dump(mode="json", by_alias=True)
+        # D10: a version from before LA1 comes back with its blank members
+        # made agents, so it passes the publish gate like the draft would.
+        await materialize_blank_members(conn, ctx.workspace_id, draft, flow.name)
         await record_draft_revision(
             conn,
             workspace_id=ctx.workspace_id,
@@ -2801,6 +2805,11 @@ async def _restore_draft(
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
         await _guard_draft_write(conn, current, definition, body.override_managed, deps)
+        # D10: an older version or draft revision with blank members is
+        # restored with them made agents (LA8's legacy conversion).
+        raw = definition.model_dump(mode="json", by_alias=True)
+        if await materialize_blank_members(conn, ctx.workspace_id, raw, current.name):
+            definition = FlowDefinition.model_validate(raw)
         await _write_draft(
             conn, ctx, deps, flow_id, definition, source="restore", restored_from=restored_from
         )

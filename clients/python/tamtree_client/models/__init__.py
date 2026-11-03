@@ -104,6 +104,8 @@ from .code_test_out_variables import CodeTestOutVariables
 from .collision_out import CollisionOut
 from .command_block import CommandBlock
 from .component_state_out import ComponentStateOut
+from .composer_agents_in import ComposerAgentsIn
+from .composer_agents_out import ComposerAgentsOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
 from .composer_message_in import ComposerMessageIn
@@ -914,6 +916,8 @@ __all__ = (
     "CollisionOut",
     "CommandBlock",
     "ComponentStateOut",
+    "ComposerAgentsIn",
+    "ComposerAgentsOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
     "ComposerMessageIn",

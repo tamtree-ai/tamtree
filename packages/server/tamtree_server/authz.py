@@ -148,6 +148,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # session — it delivers a definition the client applies to the draft — so
     # tailing one is not the read-only act that `viewer` covers.
     ("POST", "/api/flows/{flow_id}/composer/message"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/composer/agents"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/composer/turns/{turn_id}/stream"): _EDITOR,
     # -- credentials (P5.2/P5.3) — listings are redacted (SEC-B3) -------------
     ("GET", "/api/credentials"): _VIEWER,

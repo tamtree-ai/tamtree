@@ -140,7 +140,8 @@ _MANIFESTS: list[dict[str, Any]] = [
         "params": [
             {"name": "instructions", "label": "Instructions", "type": "string", "required": True},
             # How a crew reaches the rest of the workspace: `agent_id` points at
-            # a registry agent, `members` holds the delegates inline.
+            # a registry agent, `members` holds the delegates, each based on an
+            # agent (an existing `agent_id`, or a `new_agent` to create, LA7).
             {"name": "agent_id", "label": "Agent", "type": "agent_reference"},
             {"name": "members", "label": "Members", "type": "collection", "default": []},
         ],
@@ -432,7 +433,8 @@ OP_SEQUENCES: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
     ),
     (
         # P5.2: the two ways a crew reaches the workspace — a registry agent by
-        # id, and delegates inline on the lead. Both are ordinary params, so
+        # id, and delegates on the lead (LA7: a member the Composer asks a new
+        # agent for carries a `new_agent` record). Both are ordinary params, so
         # the engine has to accept them as readily as it accepts a URL.
         "crew referencing a workspace agent",
         "crew",
@@ -452,7 +454,13 @@ OP_SEQUENCES: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
                 {
                     "node_id": "agent_1",
                     "params": {
-                        "members": [{"name": "Researcher", "description": "Looks things up."}]
+                        "members": [
+                            {
+                                "name": "Researcher",
+                                "description": "Looks things up.",
+                                "new_agent": {"instructions": "Find sources."},
+                            }
+                        ]
                     },
                 },
             ),

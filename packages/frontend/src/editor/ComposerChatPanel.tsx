@@ -39,6 +39,8 @@ import { useRunStream } from '../hooks/useRunStream';
 import {
   composerErrorMessage,
   composerStreamUrl,
+  createComposerAgents,
+  hasNewAgents,
   postComposerMessage,
   type ComposerChatTurn,
 } from '../lib/composer';
@@ -272,6 +274,34 @@ export function ComposerChatPanel({
      reaches for a proposal the canvas stopped holding the moment it was
      discarded. A ref, not state: nothing renders from it. */
   const proposalDefs = useRef(new Map<string, FlowDefinition>());
+  /* Proposals whose Apply is waiting on `withAgents`, so a second click
+     doesn't create the agents twice. */
+  const applying = useRef(new Set<string>());
+
+  /* LA7: a turn that asked for new agents (`new_agent` records) gets them
+     created as its change is applied, never before, so a discarded proposal
+     leaves nothing behind. `apply` gets the definition pointing at the
+     agents. A turn that asked for none applies synchronously, as before; a
+     failed request applies nothing: the error line says why and the
+     proposal stays open. */
+  const withAgents = useCallback(
+    (
+      definition: FlowDefinition,
+      apply: (definition: FlowDefinition) => void,
+    ): Promise<void> | undefined => {
+      if (!hasNewAgents(definition)) {
+        apply(definition);
+        return undefined;
+      }
+      return createComposerAgents(flowId, definition).then(
+        (created) => apply(created.definition),
+        (cause: unknown) => setError(composerErrorMessage(cause)),
+      );
+    },
+    [flowId],
+  );
+  const withAgentsRef = useRef(withAgents);
+  withAgentsRef.current = withAgents;
   const onTurnActiveRef = useRef(onTurnActive);
   onTurnActiveRef.current = onTurnActive;
   const selectedIdRef = useRef(selectedId);
@@ -394,8 +424,9 @@ export function ComposerChatPanel({
         proposalDefs.current.set(proposalId, proposed);
         onProposeRef.current?.(proposed);
       } else {
-        // Nothing to decide (or nowhere to propose to): the old path exactly.
-        onApplyEditRef.current(proposed);
+        // Nothing to decide (or nowhere to propose to): the old path, once
+        // any agents the turn asked for exist (LA7).
+        void withAgentsRef.current(proposed, (definition) => onApplyEditRef.current(definition));
       }
     }
 
@@ -466,12 +497,19 @@ export function ComposerChatPanel({
 
   const applyProposal = useCallback(
     (id: string) => {
-      const definition = proposalDefs.current.get(id);
-      if (!definition) return;
-      onApplyProposalRef.current?.(definition);
-      setProposalStatus(id, 'applied');
+      const proposed = proposalDefs.current.get(id);
+      if (!proposed || applying.current.has(id)) return;
+      applying.current.add(id);
+      void Promise.resolve(
+        withAgents(proposed, (definition) => {
+          // Applying again after an undo reuses the agents just created.
+          proposalDefs.current.set(id, definition);
+          onApplyProposalRef.current?.(definition);
+          setProposalStatus(id, 'applied');
+        }),
+      ).finally(() => applying.current.delete(id));
     },
-    [setProposalStatus],
+    [setProposalStatus, withAgents],
   );
 
   const discardProposal = useCallback(

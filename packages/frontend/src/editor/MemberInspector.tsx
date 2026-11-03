@@ -89,6 +89,7 @@ import { docsUrl } from '../lib/docs';
 import { cn } from '../lib/utils';
 import { AgentFacetCards, FacetCard, Note } from './AgentFacetCards';
 import { AgentReferenceControl } from './AgentReferenceControl';
+import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import { FLOAT_INSET_CLASS } from './inspector-layout';
 import type { MemberFacet } from './member-readthrough';
@@ -286,24 +287,32 @@ export function MemberInspector({
                 value={basedOnId ?? ''}
                 label="Based on agent"
                 onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
+                newAgentName={str(record.name) || 'New agent'}
+                defaultInstructions={NEUTRAL_AGENT_INSTRUCTIONS}
               />
               {/* With a base agent, the switch below says how it is used
-                  (Use base or Override, CE23). */}
-              {!basedOnId && <Note>Optional — reuse a published agent, or configure below.</Note>}
+                  (Use base or Override, CE23). Without one — only a
+                  hand-edited flow can get here since LA1 — there is nothing
+                  to configure until an agent is picked (LA4). */}
+              {!basedOnId && (
+                <Note>Every member is based on an agent. Pick one, or create one.</Note>
+              )}
             </Field>
           </FacetCard>
 
-          <AgentFacetCards
-            record={record}
-            baseId={basedOnId}
-            subject="this member"
-            onInput={onInput}
-            onCommit={onCommit}
-            commit={commit}
-            onModelChange={onChange}
-            anchors={MEMBER_FACET_ANCHORS}
-            readOnly={readOnly}
-          />
+          {basedOnId && (
+            <AgentFacetCards
+              record={record}
+              baseId={basedOnId}
+              subject="this member"
+              onInput={onInput}
+              onCommit={onCommit}
+              commit={commit}
+              onModelChange={onChange}
+              anchors={MEMBER_FACET_ANCHORS}
+              readOnly={readOnly}
+            />
+          )}
         </div>
 
 

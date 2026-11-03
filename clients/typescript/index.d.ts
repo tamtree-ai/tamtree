@@ -2993,6 +2993,23 @@ export interface components {
             /** Set Hash */
             set_hash: string | null;
         };
+        /**
+         * ComposerAgentsIn
+         * @description A turn's proposed definition, about to be applied (LA7).
+         */
+        ComposerAgentsIn: {
+            definition: components["schemas"]["FlowDefinition"];
+        };
+        /**
+         * ComposerAgentsOut
+         * @description The same definition with every `new_agent` record replaced by the
+         *     `agent_id` of the agent created for it.
+         */
+        ComposerAgentsOut: {
+            /** Agent Ids */
+            agent_ids: string[];
+            definition: components["schemas"]["FlowDefinition"];
+        };
         /** ComposerChatTurn */
         ComposerChatTurn: {
             /** Content */

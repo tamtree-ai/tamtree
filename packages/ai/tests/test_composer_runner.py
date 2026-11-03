@@ -46,6 +46,9 @@ HTTP = "tamtree-nodes.http"
 CODE = "tamtree.code"
 SLACK = "tamtree-nodes.slack"
 AGENT = "tamtree.agent"
+#: A member the Composer asks a new agent for (LA7): no agent fits, so the
+#: entry carries a `new_agent` record that Apply turns into an `agent_id`.
+RESEARCHER = {"name": "Researcher", "description": "Looks", "new_agent": {"instructions": "Find."}}
 TOOL = "tamtree-nodes.calculator_tool"
 MODEL = "tamtree-nodes.openai_model"
 
@@ -696,7 +699,7 @@ async def test_a_crew_turn_reuses_a_listed_agent_and_invents_no_id() -> None:
     assert definition.nodes[0].params["agent_id"] == "ag_7"
     system = str(model.calls[0][0].content)
     assert "ag_7 — Support" in system
-    assert "rather than inventing an id" in system
+    assert "never invent one" in system
 
 
 async def test_a_crew_turn_adds_a_delegate_as_a_member_not_a_second_lead() -> None:
@@ -715,7 +718,7 @@ async def test_a_crew_turn_adds_a_delegate_as_a_member_not_a_second_lead() -> No
                         "update_node",
                         {
                             "node_id": "agent_1",
-                            "params": {"members": [{"name": "Researcher", "description": "Looks"}]},
+                            "params": {"members": [RESEARCHER]},
                         },
                     )
                 ],
@@ -729,7 +732,7 @@ async def test_a_crew_turn_adds_a_delegate_as_a_member_not_a_second_lead() -> No
 
     definition = FlowDefinition.model_validate(events.of("composer_done")[0].definition)
     assert [node.type for node in definition.nodes] == [AGENT]
-    assert definition.nodes[0].params["members"] == [{"name": "Researcher", "description": "Looks"}]
+    assert definition.nodes[0].params["members"] == [RESEARCHER]
 
 
 async def test_the_turn_starts_from_the_definition_in_the_input_document() -> None:
@@ -947,7 +950,12 @@ def test_a_crew_prompt_adds_the_crew_rules() -> None:
     # P5.2: the two structural rules a crew turn gets wrong without them —
     # delegates as extra Agent nodes, and made-up agent ids.
     assert "live in the lead Agent's `members` param" in prompt
-    assert "set the lead's `agent_id` to an" in prompt
+    assert "never invent one" in prompt
+    # LA7: no agent fits → a `new_agent` record, created on Apply; never a
+    # member built inline.
+    assert "give the lead a `new_agent`" in prompt
+    assert "the member entry a `new_agent` key" in prompt
+    assert "build the crew inline" not in prompt
     assert "exactly one lead Agent" not in _prompt()
 
 

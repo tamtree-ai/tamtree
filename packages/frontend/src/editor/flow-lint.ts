@@ -15,7 +15,7 @@ import {
   memberSkillIds,
   memberToolIds,
 } from './member-capabilities';
-import type { MemberRecord } from './members-projection';
+import { memberNodeId, type MemberRecord } from './members-projection';
 import { inputArgs } from './steppanel/code-input-rows';
 import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
@@ -447,6 +447,56 @@ export const MEMBER_LINT_COPY = {
   lead: 'this crew is led by an agent that is no longer published',
 } as const;
 
+/** LA2 copy, held byte-for-byte to `graph.py`'s `check_crew_agents`, which
+ *  says the same thing when Publish refuses the crew. */
+export const CREW_AGENT_LINT_COPY = {
+  lead: 'pick the agent that leads this crew — or create one with ＋ New agent',
+  member: (member: string) => `${member} needs an agent — pick one or create one`,
+} as const;
+
+/**
+ * LA2: every agent in a crew is a workspace agent, so a lead with no
+ * `agent_id` and a member with no `agent_id` are both errors — Publish refuses
+ * them (`check_crew_agents`). Save and test-run do not, which is why this is a
+ * rule of its own and not part of `crewLint`: that one mirrors `_check_crew`,
+ * which gates every save.
+ *
+ * A member's issue anchors to its own tile (`memberNodeId`), not to the lead
+ * the way `memberCapabilityLint`'s do: the fix is on that member, and the
+ * canvas passes the message to the member tile itself.
+ */
+export function crewAgentLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'crew') return [];
+  const blank = (value: unknown) => typeof value !== 'string' || value.trim() === '';
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!leadTypes.has(node.type)) continue;
+    if (blank(node.params?.agent_id)) {
+      issues.push({ nodeId: node.id, message: CREW_AGENT_LINT_COPY.lead });
+    }
+    const members = node.params?.members;
+    if (!Array.isArray(members)) continue;
+    members.forEach((member: unknown, index) => {
+      if (member === null || typeof member !== 'object') return;
+      const record = member as MemberRecord;
+      if (!blank(record.agent_id)) return;
+      const label =
+        typeof record.name === 'string' && record.name.trim()
+          ? record.name.trim()
+          : `Member ${index + 1}`;
+      issues.push({
+        nodeId: memberNodeId(node.id, index),
+        message: CREW_AGENT_LINT_COPY.member(label),
+      });
+    });
+  }
+  return issues;
+}
+
 /** The workspace catalogs the member lint checks against. `null` means "not
  *  loaded yet" — and that distinction is the whole point: an empty catalog and
  *  an unfetched one look identical from an id list, so linting during the first
@@ -562,8 +612,7 @@ export function crewLeadAgentLint(
   for (const node of nodes) {
     if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
     const agentId = node.params?.agent_id;
-    // Unset is legal on a lead, unlike on the Agent step: a crew may configure
-    // its lead inline instead of referencing a reusable agent.
+    // Unset is `crewAgentLint`'s (LA2); this rule is about a dangling one.
     if (typeof agentId !== 'string' || !agentId.trim()) continue;
     if (!published.has(agentId.toLowerCase())) {
       issues.push({ nodeId: node.id, message: MEMBER_LINT_COPY.lead });

@@ -1327,6 +1327,15 @@ describe('the Composer on the canvas (§20.3)', () => {
             ),
           );
         }
+        // LA4: the Add member dialog's New agent card creates one.
+        if (url.endsWith('/api/agents') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ id: 'ag-new', name: 'Helper' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
         // Empty listings for everything else — a crew canvas also pulls the
         // tool/skill/persona catalogs for its member lint.
         return Promise.resolve(
@@ -1788,11 +1797,13 @@ describe('the Composer on the canvas (§20.3)', () => {
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     // Thawed: the same gesture now lands — the pill opens the catalogue and a
-    // card in it creates the member.
+    // card in it creates the member (LA4: New agent, named in its dialog).
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
     /* `findAll`, not `find`: once a crew pick is remembered the catalogue
        leads "All" with a recents row, so the same card is on screen twice. */
-    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^New agent/ }))[0]);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Helper' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and add' }));
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes[0].params.members as unknown[]).toHaveLength(1),
     );
@@ -1847,9 +1858,18 @@ describe('crew members on the canvas (Task 2.2)', () => {
     } as unknown as FlowDefinition;
   }
 
-  it('"Blank member" appends a member to the lead and emits the draft', async () => {
+  it('"New agent" creates an agent and appends a member based on it', async () => {
     stubResizeObserver();
-    stubChatApi();
+    stubChatApi((url, init) =>
+      url.endsWith('/api/agents') && init?.method === 'POST'
+        ? Promise.resolve(
+            new Response(JSON.stringify({ id: 'ag-new', name: 'Researcher' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : null,
+    );
     const drafts: FlowDefinition[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -1873,12 +1893,13 @@ describe('crew members on the canvas (Task 2.2)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
     /* `findAll`, not `find`: once a crew pick is remembered the catalogue
        leads "All" with a recents row, so the same card is on screen twice. */
-    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^New agent/ }))[0]);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Researcher' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and add' }));
 
     await waitFor(() => {
-      const members = drafts.at(-1)!.nodes[0].params.members as { name: string }[];
-      expect(members).toHaveLength(1);
-      expect(members[0].name).toBe('Member 1');
+      const members = drafts.at(-1)!.nodes[0].params.members as Record<string, unknown>[];
+      expect(members).toEqual([{ name: 'Researcher', description: '', agent_id: 'ag-new' }]);
     });
     // The synthetic member node never leaks into the serialized graph (IC1).
     expect(drafts.at(-1)!.nodes).toHaveLength(1);

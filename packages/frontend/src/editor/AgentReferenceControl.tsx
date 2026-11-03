@@ -6,6 +6,11 @@
  * inspector can offer the same control for a member's `agent_id` — building
  * "Billing Specialist" once and dropping it into any crew is the same gesture
  * whether the target is the lead or a member.
+ *
+ * LA3: "＋ New agent…" at the end of the list creates one in place, named for
+ * the role it fills, selects it, and opens it in a new tab to configure —
+ * every agent in a crew is a workspace agent, so the picker that needs one is
+ * where it gets made (the CE9 "＋ New crew…" pattern).
  */
 
 import { createContext, useContext, useId } from 'react';
@@ -16,6 +21,8 @@ import { listAgents } from '../lib/agents';
 import type { AgentDrift } from '../lib/flows';
 import { buttonClass, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
+import { useCreateAgentInPlace } from './create-agent-in-place';
+import { useReadOnly } from './steppanel/read-only';
 
 /**
  * CE20: the agents the live version pinned that have a newer version, from the
@@ -45,11 +52,25 @@ const EDIT_CLASS = buttonClass(
   ),
 );
 
+/**
+ * LA3: what "＋ New agent…" names a new agent and starts it with, set by the
+ * panel around the picker — it knows the role (the crew lead, the step), the
+ * field layers in between don't. Props on the control win.
+ */
+export const NewAgentDefaultsContext = createContext<{
+  name?: string;
+  instructions?: string;
+}>({});
+
+const NEW_AGENT = '__new_agent__';
+
 export function AgentReferenceControl({
   value,
   onChange,
   label = 'Agent',
   description,
+  newAgentName,
+  defaultInstructions,
 }: {
   value: unknown;
   onChange: (value: unknown) => void;
@@ -57,11 +78,20 @@ export function AgentReferenceControl({
   label?: string;
   /** One-line helper — shown to screen readers, not as a second row. */
   description?: string | null;
+  /** What "＋ New agent…" names the agent: the role it fills ("<crew> lead",
+   *  the member's name, the step's name), made unique. */
+  newAgentName?: string;
+  /** The new agent's instructions. Omitted: the server default, which is the
+   *  lead's sentence — so only the lead may omit it. */
+  defaultInstructions?: string;
 }) {
   const descriptionId = useId();
+  const readOnly = useReadOnly();
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
   const items = agents.data?.items ?? [];
   const selectedId = value == null ? '' : String(value);
+  const defaults = useContext(NewAgentDefaultsContext);
+  const create = useCreateAgentInPlace({ onCreated: (agent) => onChange(agent.id) });
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -72,7 +102,20 @@ export function AgentReferenceControl({
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <Select value={selectedId || undefined} onValueChange={onChange}>
+        <Select
+          value={selectedId || undefined}
+          onValueChange={(next) => {
+            if (next === NEW_AGENT) {
+              create.mutate({
+                name: newAgentName ?? defaults.name ?? 'New agent',
+                instructions: defaultInstructions ?? defaults.instructions,
+                tab: window.open('', '_blank'),
+              });
+              return;
+            }
+            onChange(next);
+          }}
+        >
           <SelectTrigger
             aria-label={label}
             aria-describedby={description ? descriptionId : undefined}
@@ -86,6 +129,11 @@ export function AgentReferenceControl({
                 {agent.name}
               </SelectItem>
             ))}
+            {!readOnly && (
+              <SelectItem value={NEW_AGENT} disabled={create.isPending || agents.isPending}>
+                ＋ New agent…
+              </SelectItem>
+            )}
           </SelectContent>
         </Select>
       </div>
@@ -108,6 +156,9 @@ export function AgentReferenceControl({
         </a>
       )}
     </div>
+      {create.isError && (
+        <p className="text-xs text-danger-ink">Couldn’t create the agent. Try again.</p>
+      )}
       {selectedId && <DriftNote agentId={selectedId} />}
     </div>
   );

@@ -93,6 +93,7 @@ import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
 import { AddMemberDialog, type CrewPick, type MemberSeed } from './AddMemberDialog';
+import { NewMemberAgentDialog } from './NewMemberAgentDialog';
 import { CanvasActionsProvider } from './canvas-actions';
 import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
@@ -176,6 +177,7 @@ import {
   crewLeadAgentLint,
   crewReferenceLint,
   subflowReferenceLint,
+  crewAgentLint,
   crewLint,
   ifBranchLint,
   loopLint,
@@ -1342,6 +1344,7 @@ export function EditorSidePanel({
   const ignoreEdit = () => {};
   const inspector = (
     <ParamPanel
+      flowName={flowName}
       readOnly={composerBusy || Boolean(casePin)}
       readOnlyNote={(!composerBusy && casePin?.note) || readOnlyNote}
       /* K9 / H3: in the workbench the case chip in its bar says when the case
@@ -2878,6 +2881,9 @@ function FlowCanvasInner({
      the single "some catalogue is open" predicate every guard reads, so no
      shortcut has to know which flow type it is on. */
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  // LA4: the Add member dialog's New agent card asks for the agent's name and
+  // job in a dialog of its own, then adds the member based on it.
+  const [newMemberAgentOpen, setNewMemberAgentOpen] = useState(false);
   /* What `flow_type` is allowed to decide (DoD 1): the *vocabulary* — which
      catalogue the one add gesture opens. Never where a control sits. */
   const isCrew = definition.flow_type === 'crew';
@@ -3623,6 +3629,9 @@ function FlowCanvasInner({
     return [
       ...crewLint(definition.flow_type, lintNodes),
       ...pipelineLint(definition.flow_type, lintNodes),
+      /* LA2: after topology, so a missing lead agent chips the lead ahead of
+         the generic required-param warning on the same field. */
+      ...crewAgentLint(definition.flow_type, lintNodes),
     ];
   }, [definition.flow_type, lintNodes]);
 
@@ -5475,11 +5484,17 @@ function FlowCanvasInner({
       // ResizeObserver (member-dims) so the node has dimensions and paints.
       ...memberGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
-        return {
+        /* LA2: a member's own issue (`crewAgentLint`). The stamping effect
+           only reaches `nodes` state, which a member is never in. */
+        const lintMessage = lintByNode.get(node.id);
+        const shown = {
           ...node,
           selected: node.id === selectedId,
           ...(dims ? { measured: dims } : {}),
         };
+        return lintMessage && node.type === MEMBER_NODE_TYPE
+          ? { ...shown, data: { ...node.data, lintMessage } }
+          : shown;
       }),
     ];
   }, [
@@ -5489,6 +5504,7 @@ function FlowCanvasInner({
     selectedId,
     selectedIds,
     memberDims,
+    lintByNode,
     liveChildPositions,
     subflowGraph,
     docRegistry,
@@ -5681,10 +5697,11 @@ function FlowCanvasInner({
 
   /* Append a member to the crew lead — the one place a member is created, from
      any card in the crew catalogue. The seed is the card's whole contribution:
-     "Blank member" brings nothing and falls back to `Member N`, an agent card
-     brings that agent's name, its description and the reference that makes the
+     the member's name, its description and the agent reference that makes the
      rest of it resolve at run time (`addMember`'s own doc explains why seeding
-     the reference is safe where seeding `instructions` would not be). */
+     the reference is safe where seeding `instructions` would not be). An agent
+     card brings an existing agent; New agent brings the one it just created
+     (LA4). Every member is based on an agent. */
   const addCrewMember = useCallback(
     (seed: MemberSeed) => {
       if (frozen) return; // soft freeze (§20.3), as for the catalogue's steps
@@ -5724,6 +5741,7 @@ function FlowCanvasInner({
   const onCrewPick = useCallback(
     (pick: CrewPick) => {
       if (pick.kind === 'lead') onPaletteAdd(pick.manifest);
+      else if (pick.kind === 'new-agent') setNewMemberAgentOpen(true);
       else addCrewMember(pick.seed);
     },
     [addCrewMember, onPaletteAdd],
@@ -7522,6 +7540,11 @@ function FlowCanvasInner({
         manifests={manifests}
         onPick={onCrewPick}
         initialQuery={pickerQuery}
+      />
+      <NewMemberAgentDialog
+        open={newMemberAgentOpen}
+        onClose={() => setNewMemberAgentOpen(false)}
+        onCreated={addCrewMember}
       />
       {settingsHistoryFor && onRestoreStep && (
         <StepSettingsHistory

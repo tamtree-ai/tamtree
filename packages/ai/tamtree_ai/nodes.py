@@ -354,6 +354,8 @@ class AgentNode:
                 "name": "agent_id",
                 "label": "Agent",
                 "type": "agent_reference",
+                # LA2: Publish refuses a lead without one (`check_crew_agents`).
+                "required": True,
                 "description": (
                     "Reference a reusable agent; its instructions, model, persona,"
                     " policies, skills, tools, and knowledge define the lead."
@@ -399,6 +401,21 @@ class AgentNode:
                     " tools: [] for none), builtin_tools, skills, persona_id, and"
                     " policy_ids, which add to the agent's policies. A field left out"
                     " follows the agent."
+                ),
+            },
+            {
+                # LA7: the Composer's "create this agent" record, used when no
+                # listed agent fits. Applying its change creates the agent and
+                # swaps this for `agent_id` (`materialize_new_agents`), so a
+                # saved draft never holds it. Never shown in the panel.
+                "name": "new_agent",
+                "label": "New agent",
+                "type": "json",
+                "description": (
+                    "Written by the Workflow Composer when no agent in the workspace fits:"
+                    " the description, instructions, builtin_tools and model_profile of an"
+                    ' agent to create. Applying the change creates it as "<crew> lead"'
+                    " and sets agent_id in its place."
                 ),
             },
             {

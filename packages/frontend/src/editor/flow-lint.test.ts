@@ -34,6 +34,7 @@ import {
   VARIABLE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
+import { CREW_AGENT_LINT_COPY, crewAgentLint } from './flow-lint';
 import type { MemberRecord } from './members-projection';
 
 /* Ported from the pytest crew matrix (test_graph.py) — the two must agree, so
@@ -1291,6 +1292,43 @@ describe('crew lead limits', () => {
     ]);
     expect(issues.map((issue) => issue.nodeId)).toEqual(['lead', 'lead']);
     expect(issues.every((issue) => issue.severity === undefined)).toBe(true);
+  });
+});
+
+describe('crewAgentLint (LA2)', () => {
+  const lead = (params: Record<string, unknown>) => ({
+    id: 'lead',
+    type: 'tamtree.agent',
+    kind: 'ai_root' as const,
+    params,
+  });
+
+  it('passes a crew whose lead and members all name an agent', () => {
+    expect(
+      crewAgentLint('crew', [lead({ agent_id: 'a-1', members: [{ name: 'R', agent_id: 'a-2' }] })]),
+    ).toEqual([]);
+  });
+
+  it('chips a lead with no agent as an error', () => {
+    expect(crewAgentLint('crew', [lead({ agent_id: ' ' })])).toEqual([
+      { nodeId: 'lead', message: CREW_AGENT_LINT_COPY.lead },
+    ]);
+  });
+
+  it("anchors each agent-less member to its own tile, in graph.py's words", () => {
+    const members = [
+      { name: 'Researcher', agent_id: 'a-2' },
+      { name: 'Writer', instructions: 'Write.' },
+      { instructions: 'No name.' },
+    ];
+    expect(crewAgentLint('crew', [lead({ agent_id: 'a-1', members })])).toEqual([
+      { nodeId: 'member:lead:1', message: 'Writer needs an agent — pick one or create one' },
+      { nodeId: 'member:lead:2', message: 'Member 3 needs an agent — pick one or create one' },
+    ]);
+  });
+
+  it('says nothing about a pipeline', () => {
+    expect(crewAgentLint('pipeline', [lead({})])).toEqual([]);
   });
 });
 

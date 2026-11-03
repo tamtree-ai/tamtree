@@ -46,7 +46,8 @@ import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
-import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
+import { AgentReferenceControl, NewAgentDefaultsContext, useAgentName } from './AgentReferenceControl';
+import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
 import {
   AnswerShapeField,
@@ -149,7 +150,12 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
-import { AGENT_PIN_PARAM, LEAD_OVERRIDES_PARAM, MEMBERS_PARAM } from './members-projection';
+import {
+  AGENT_PIN_PARAM,
+  LEAD_OVERRIDES_PARAM,
+  MEMBERS_PARAM,
+  NEW_AGENT_PARAM,
+} from './members-projection';
 import { groupParams, orderSetup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
@@ -1865,11 +1871,15 @@ export interface ParamPanelProps {
   /** B2: a pending composer proposal would change *this* step. Undefined
    *  otherwise, which is almost always. */
   proposedEdit?: NodeEdit;
+  /** LA3: the workflow's name, so "＋ New agent…" on a crew lead names the
+   *  agent "<crew> lead". */
+  flowName?: string;
 }
 
 export function ParamPanel({
   instance,
   proposedEdit,
+  flowName,
   manifest,
   health,
   flowId,
@@ -2325,6 +2335,11 @@ export function ParamPanel({
      you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
   const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
+  // LA3: a lead's new agent is "<crew> lead" on the server's lead sentence;
+  // an Agent step's is named after the step, on a neutral one.
+  const newAgentDefaults = isCrewLead
+    ? { name: `${flowName?.trim() || 'Crew'} lead` }
+    : { name: instance.id, instructions: NEUTRAL_AGENT_INSTRUCTIONS };
   // The same bounds the engine refuses at load, shown at the field.
   const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
   // Likewise the cron and time zone activation would refuse.
@@ -2366,7 +2381,9 @@ export function ParamPanel({
     // CE16: the agent cards edit the lead's `overrides`; no raw JSON field.
     .filter((field) => !(isCrewLead && field.name === LEAD_OVERRIDES_PARAM))
     // CE19: Publish stamps the pinned agent version; nobody edits it.
-    .filter((field) => field.name !== AGENT_PIN_PARAM);
+    .filter((field) => field.name !== AGENT_PIN_PARAM)
+    // LA7: the Composer's record, gone by the time the change is applied.
+    .filter((field) => field.name !== NEW_AGENT_PARAM);
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */
@@ -2912,6 +2929,7 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <ReadOnlyProvider readOnly={!!readOnly}>
+      <NewAgentDefaultsContext.Provider value={newAgentDefaults}>
       <InsertTargetProvider resetKey={instance.id}>
       {/* One dock at a time. A Set card has an Insert data per row, so
           without this a second open picker stacks a second identical column on
@@ -3343,6 +3361,7 @@ export function ParamPanel({
         </div>
       </InsertDockSlotProvider>
       </InsertTargetProvider>
+      </NewAgentDefaultsContext.Provider>
       </ReadOnlyProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a

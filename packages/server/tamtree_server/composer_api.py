@@ -1,8 +1,9 @@
 """§20.3 workflow-composer surface: `/api/flows/{flow_id}/composer/*`.
 
-Two routes — post a message, tail the turn's SSE stream — behind session auth
-and the studio role matrix (`_EDITOR`: a composer turn produces a definition
-the client applies to the draft, so it is an editing action).
+Three routes — post a message, tail the turn's SSE stream, create the agents a
+turn asked for as its change is applied — behind session auth and the studio
+role matrix (`_EDITOR`: a composer turn produces a definition the client
+applies to the draft, so it is an editing action).
 
 A composer turn is deliberately *not* a run (D-CO5). It writes no `runs` row,
 takes no concurrency slot, and appears in no run history: it is an editing
@@ -29,6 +30,7 @@ from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.crew_member_agents import materialize_new_agents
 from tamtree_server.events import run_sse_frames
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
@@ -127,6 +129,20 @@ class ComposerMessageIn(BaseModel):
 
 class ComposerTurnAccepted(BaseModel):
     turn_id: str
+
+
+class ComposerAgentsIn(BaseModel):
+    """A turn's proposed definition, about to be applied (LA7)."""
+
+    definition: FlowDefinition
+
+
+class ComposerAgentsOut(BaseModel):
+    """The same definition with every `new_agent` record replaced by the
+    `agent_id` of the agent created for it."""
+
+    definition: FlowDefinition
+    agent_ids: list[str]
 
 
 async def _resolve_profile_name(
@@ -303,6 +319,32 @@ async def post_composer_message(
             503, "unavailable", "the composer is unavailable — is a worker running?"
         ) from error
     return ComposerTurnAccepted(turn_id=turn_id)
+
+
+@composer_router.post("/{flow_id}/composer/agents", dependencies=[Depends(_check_body_size)])
+async def create_composer_agents(
+    flow_id: str, body: ComposerAgentsIn, ctx: WorkspaceDep, deps: DepsDep
+) -> ComposerAgentsOut:
+    """Create the agents a composer turn asked for, as its change is applied
+    (LA7, D11). The worker can't write rows, so the turn leaves a `new_agent`
+    record where an `agent_id` belongs; the editor sends the proposal here on
+    Apply and puts the returned definition on the canvas. A discarded proposal
+    never gets here, so it leaves no agent behind. The draft itself isn't
+    written: the editor saves it the usual way."""
+    definition = body.definition.model_dump(mode="json", by_alias=True)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = (
+            await conn.execute(
+                text("SELECT name FROM flows WHERE id = :id AND workspace_id = :ws"),
+                {"id": flow_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+        if flow is None:
+            raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        agent_ids = await materialize_new_agents(conn, ctx.workspace_id, definition, flow.name)
+    return ComposerAgentsOut(
+        definition=FlowDefinition.model_validate(definition), agent_ids=agent_ids
+    )
 
 
 @composer_router.get("/{flow_id}/composer/turns/{turn_id}/stream")

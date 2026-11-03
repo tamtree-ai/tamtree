@@ -7,7 +7,11 @@ import { MEMBER_GHOST_NODE_TYPE, MEMBER_NODE_TYPE, type MemberCanvasNode } from 
 import { MemberGhostNode, MemberNode } from './MemberNode';
 import type { SyntheticMemberNode } from './members-projection';
 
-function renderMember(member: Partial<SyntheticMemberNode>, selected = false) {
+function renderMember(
+  member: Partial<SyntheticMemberNode>,
+  selected = false,
+  lintMessage?: string,
+) {
   const full: SyntheticMemberNode = {
     id: 'member:agent_1:0',
     agentNodeId: 'agent_1',
@@ -24,7 +28,7 @@ function renderMember(member: Partial<SyntheticMemberNode>, selected = false) {
     id: full.id,
     type: MEMBER_NODE_TYPE,
     position: full.position,
-    data: { member: full },
+    data: { member: full, ...(lintMessage ? { lintMessage } : {}) },
   };
   return render(
     <ReactFlowProvider>
@@ -51,6 +55,18 @@ describe('MemberNode', () => {
     renderMember({ name: 'Researcher', description: 'finds sources' });
     expect(screen.getByText('Researcher')).toBeInTheDocument();
     expect(screen.getByText('finds sources')).toBeInTheDocument();
+  });
+
+  it('carries the canvas lint mark for a member with no agent (LA2)', () => {
+    renderMember({ name: 'Writer' }, false, 'Writer needs an agent — pick one or create one');
+    expect(
+      screen.getByRole('alert', { name: 'Writer needs an agent — pick one or create one' }),
+    ).toBeInTheDocument();
+  });
+
+  it('has no lint mark when the canvas gives it none', () => {
+    renderMember({ name: 'Writer' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('falls back to a placeholder for an unnamed member', () => {

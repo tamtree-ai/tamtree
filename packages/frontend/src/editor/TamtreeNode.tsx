@@ -148,6 +148,23 @@ const PROPOSAL_TAG: Record<NonNullable<TamtreeNodeData['proposed']>, { text: str
  *
  *  `chrome` (default true) is the knockout circle pin/note still use. Lint
  *  passes false so only the glyph shows. */
+/** The tile's lint glyph, bottom-right. Exported so a crew member's tile
+ *  (`MemberNode`, LA2) carries the same mark a step does. */
+export function LintBadge({ message }: { message: string }) {
+  return (
+    <Badge
+      placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"
+      role="alert"
+      ariaLabel={message}
+      tooltip={message}
+      chrome={false}
+      className="text-warn"
+    >
+      <TriangleAlert size={14} strokeWidth={2.2} aria-hidden />
+    </Badge>
+  );
+}
+
 function Badge({
   placement,
   className,
@@ -686,18 +703,7 @@ export const TamtreeNode = memo(function TamtreeNode({
             : runState === 'idle' && data.buildState === 'failed'
               ? badgeFor('failed', { label: 'Test failed' })
               : badgeFor(runState))}
-        {lintMessage && (
-          <Badge
-            placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"
-            role="alert"
-            ariaLabel={lintMessage}
-            tooltip={lintMessage}
-            chrome={false}
-            className="text-warn"
-          >
-            <TriangleAlert size={14} strokeWidth={2.2} aria-hidden />
-          </Badge>
-        )}
+        {lintMessage && <LintBadge message={lintMessage} />}
         {/* W4: the note affordance the header long reserved this corner for. */}
         {instance.note && (
           <Badge

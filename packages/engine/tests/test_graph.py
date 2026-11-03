@@ -11,6 +11,7 @@ from tamtree_engine import (
     FlowValidationError,
     StepOutcome,
     ValidationIssue,
+    check_crew_agents,
     check_step_timeouts,
     compute_execution_order,
     node_refs,
@@ -929,3 +930,52 @@ def test_step_timeouts_outside_the_ceiling_are_refused(timeout_s: int) -> None:
     assert issue.node_id == "t"
     assert issue.field == "timeout_s"
     assert "900" in issue.message
+
+
+# -- LA2: every agent in a crew is a workspace agent (publish only) --------------
+
+
+def _lead(**params: Any) -> dict[str, Any]:
+    return {"id": "lead", "type": "test.agent", "position": [0.0, 0.0], "params": params}
+
+
+def test_crew_agents_a_lead_and_members_with_agents_pass() -> None:
+    definition = _crew(_lead(agent_id="a-1", members=[{"name": "Researcher", "agent_id": "a-2"}]))
+    assert check_crew_agents(definition, CREW_LEAD_TYPES) == []
+
+
+def test_crew_agents_a_lead_without_an_agent_points_at_its_field() -> None:
+    [issue] = check_crew_agents(_crew(_lead(agent_id="  ")), CREW_LEAD_TYPES)
+    assert (issue.code, issue.node_id, issue.field) == (
+        "workflow.crew_agent_missing",
+        "lead",
+        "agent_id",
+    )
+    assert "＋ New agent" in issue.message  # noqa: RUF001
+    assert issue.to_error_record().category is ErrorCategory.WORKFLOW
+
+
+def test_crew_agents_each_member_without_an_agent_is_named_and_pointed_at() -> None:
+    members = [
+        {"name": "Researcher", "agent_id": "a-2"},
+        {"name": "Writer", "instructions": "Write."},
+        {"instructions": "No name."},
+    ]
+    issues = check_crew_agents(_crew(_lead(agent_id="a-1", members=members)), CREW_LEAD_TYPES)
+    assert [(i.node_id, i.field, i.message) for i in issues] == [
+        ("lead", "members[1]", "Writer needs an agent — pick one or create one"),
+        ("lead", "members[2]", "Member 3 needs an agent — pick one or create one"),
+    ]
+    assert {issue.code for issue in issues} == {"workflow.crew_agent_missing"}
+
+
+def test_crew_agents_is_not_part_of_validate_flow() -> None:
+    # A crew is saved halfway built, and a version pinned before LA1 still runs
+    # (D12): only Publish refuses it.
+    definition = _crew(_lead(members=[{"name": "Writer", "instructions": "Write."}]))
+    validate_flow(definition, MANIFESTS, crew_lead_types=CREW_LEAD_TYPES)
+    assert len(check_crew_agents(definition, CREW_LEAD_TYPES)) == 2
+
+
+def test_crew_agents_says_nothing_about_a_pipeline() -> None:
+    assert check_crew_agents(_crew(_lead(), flow_type="pipeline"), CREW_LEAD_TYPES) == []

@@ -1005,3 +1005,95 @@ async def test_deleting_versions_works_on_the_deployed_app_role(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["deleted"] == [1] and resp.json()["runs"] == 1
+
+
+# -- LA2: a crew publishes only with every agent set; D10 for older versions ----
+
+
+def _crew_flow(lead_agent_id: str | None, members: list[dict[str, Any]]) -> dict[str, Any]:
+    params: dict[str, Any] = {"members": members}
+    if lead_agent_id is not None:
+        params["agent_id"] = lead_agent_id
+    return {
+        "flow_type": "crew",
+        "nodes": [
+            {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": params}
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
+
+
+def _members(definition: dict[str, Any]) -> list[dict[str, Any]]:
+    (lead,) = [n for n in definition["nodes"] if n["id"] == "lead"]
+    return cast("list[dict[str, Any]]", lead["params"]["members"])
+
+
+async def test_publish_refuses_a_crew_lead_or_member_without_an_agent(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """LA2: save takes a half-built crew; Publish names each missing agent."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    ws = await _workspace_id(admin_engine, flow_id)
+    agent_id = str(uuid.uuid4())
+    await _seed_agent_version(admin_engine, ws, agent_id, 1, "Lead.")
+    await _save_draft(api, flow_id, _crew_flow(None, [{"name": "Writer", "instructions": "W."}]))
+
+    refused = await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    assert refused.status_code == 422, refused.text
+    issues = refused.json()["error"]["issues"]
+    assert [(i["title"], i["node_id"], i["field"]) for i in issues] == [
+        ("workflow.crew_agent_missing", "lead", "agent_id"),
+        ("workflow.crew_agent_missing", "lead", "members[0]"),
+    ]
+
+    await _save_draft(
+        api, flow_id, _crew_flow(agent_id, [{"name": "Writer", "agent_id": agent_id}])
+    )
+    await _publish(api, flow_id)
+
+
+async def test_rollback_and_restore_turn_blank_members_into_agents(
+    app_role_api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """D10: a version from before LA1 comes back with its blank members made
+    agents, so a rollback passes the publish gate in one click."""
+    api = app_role_api
+    flow_id = await _create_flow(api, DRAFT_A)
+    ws = await _workspace_id(admin_engine, flow_id)
+    agent_id = str(uuid.uuid4())
+    await _seed_agent_version(admin_engine, ws, agent_id, 1, "Lead.")
+    await _save_draft(
+        api, flow_id, _crew_flow(agent_id, [{"name": "Writer", "agent_id": agent_id}])
+    )
+    await _publish(api, flow_id)  # v1, live
+    legacy = _crew_flow(agent_id, [{"name": "Writer", "instructions": "Write it up."}])
+    async with admin_engine.begin() as conn:  # v2: published before LA1, not live
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 2, CAST(:definition AS jsonb), 'published')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "fid": flow_id, "definition": json.dumps(legacy)},
+        )
+
+    restored = await api.post(f"/api/flows/{flow_id}/versions/2/restore", json={}, headers=CSRF)
+    assert restored.status_code == 200, restored.text
+    [member] = _members(restored.json()["definition"])
+    assert member["agent_id"] and "instructions" not in member
+
+    rolled = await api.post(f"/api/flows/{flow_id}/versions/2/rollback", headers=CSRF)
+    assert rolled.status_code == 200, rolled.text
+    [member] = _members((await api.get(f"/api/flows/{flow_id}/versions/3")).json()["definition"])
+    async with admin_engine.begin() as conn:
+        name, instructions = (
+            await conn.execute(
+                text(
+                    "SELECT a.name, v.instructions FROM agents a"
+                    " JOIN agent_versions v ON v.id = a.active_version_id WHERE a.id = :id"
+                ),
+                {"id": member["agent_id"]},
+            )
+        ).one()
+    assert "· Writer" in name and instructions == "Write it up."  # restore made one too
+    assert member.get("agent_version_id")  # pinned like any other agent

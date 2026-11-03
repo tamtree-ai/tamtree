@@ -332,6 +332,8 @@ export type MemberGhostCanvasNode = Node<Record<string, unknown>, typeof MEMBER_
  *  Agent node. */
 export interface MemberNodeData {
   member: SyntheticMemberNode;
+  /** LA2: this member's lint issue, set by the canvas (`crewAgentLint`). */
+  lintMessage?: string;
   [key: string]: unknown;
 }
 

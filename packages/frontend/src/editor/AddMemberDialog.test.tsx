@@ -78,7 +78,7 @@ beforeEach(() => {
 });
 
 describe('AddMemberDialog', () => {
-  it('offers the lead, a blank member and your agents', async () => {
+  it('offers the lead, a new agent and your agents', async () => {
     setup();
     expect(within(dialog()).getByRole('heading', { name: 'Lead agent' })).toBeInTheDocument();
     expect(within(dialog()).getByRole('heading', { name: 'Members' })).toBeInTheDocument();
@@ -101,9 +101,9 @@ describe('AddMemberDialog', () => {
   it('refuses members until there is a lead to delegate from, and says why', async () => {
     setup(false);
     expect(card(/^Agent/)).toBeEnabled();
-    const blank = card(/Blank member/);
-    expect(blank).toBeDisabled();
-    expect(blank).toHaveAttribute('title', CREW_ADD_LEAD_FIRST);
+    const fresh = card(/^New agent/);
+    expect(fresh).toBeDisabled();
+    expect(fresh).toHaveAttribute('title', CREW_ADD_LEAD_FIRST);
     await waitFor(() => expect(card(/Billing Specialist/)).toBeDisabled());
   });
 
@@ -114,13 +114,13 @@ describe('AddMemberDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('adds a blank member with nothing seeded', () => {
+  /* LA4: every member is based on an agent, so there is no blank member to
+     offer. New agent asks the canvas to create one first. */
+  it('offers no blank member; New agent asks for an agent to be created', () => {
     const { onPick } = setup();
-    fireEvent.click(card(/Blank member/));
-    expect(onPick).toHaveBeenCalledWith({
-      kind: 'member',
-      seed: { name: '', description: '', agentId: null },
-    });
+    expect(within(dialog()).queryByRole('button', { name: /Blank member/ })).toBeNull();
+    fireEvent.click(card(/^New agent/));
+    expect(onPick).toHaveBeenCalledWith({ kind: 'new-agent' });
   });
 
   /* The whole point of the "From your agents" section: build "Billing
@@ -151,7 +151,7 @@ describe('AddMemberDialog', () => {
     fireEvent.change(screen.getByLabelText('Search agents and members'), {
       target: { value: 'billing' },
     });
-    expect(within(dialog()).queryByRole('button', { name: /Blank member/ })).toBeNull();
+    expect(within(dialog()).queryByRole('button', { name: /^New agent/ })).toBeNull();
     expect(within(dialog()).queryByRole('button', { name: /^Agent/ })).toBeNull();
     expect(card(/Billing Specialist/)).toBeInTheDocument();
   });
@@ -168,14 +168,14 @@ describe('AddMemberDialog', () => {
      top of the step catalogue would be six rows of noise. */
   it('remembers picks under its own key, not the step catalogue’s', () => {
     setup();
-    fireEvent.click(card(/Blank member/));
+    fireEvent.click(card(/^New agent/));
     expect(localStorage.getItem('tamtree.editor.recent-steps')).toBeNull();
-    expect(localStorage.getItem('tamtree.editor.recent-crew')).toContain('member:blank');
+    expect(localStorage.getItem('tamtree.editor.recent-crew')).toContain('member:new-agent');
   });
 
   it('does not remember a refused pick', () => {
     setup(false);
-    fireEvent.click(card(/Blank member/));
+    fireEvent.click(card(/^New agent/));
     expect(localStorage.getItem('tamtree.editor.recent-crew')).toBeNull();
   });
 });

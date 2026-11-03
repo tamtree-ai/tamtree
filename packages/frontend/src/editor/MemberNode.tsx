@@ -48,6 +48,7 @@ import {
   NodeMetaLine,
 } from './node-label';
 import { MemberIcon } from './node-icons';
+import { LintBadge } from './TamtreeNode';
 import {
   LABEL_COLLAPSE_ZOOM,
   MEMBER_TILE,
@@ -160,6 +161,8 @@ export const MemberNode = memo(function MemberNode({
         style={{ borderRadius: TILE_RADIUS, ...tileStyle(tile) }}
       >
         <MemberIcon size={ICON_SIZE} />
+        {/* LA2: a member with no agent (`crewAgentLint`). */}
+        {data.lintMessage && <LintBadge message={data.lintMessage} />}
       </div>
 
       <NodeLabelStack>

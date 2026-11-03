@@ -11,6 +11,7 @@
  * contract (`packages/server/tamtree_server/composer_api.py`).
  */
 
+import { MEMBERS_PARAM, NEW_AGENT_PARAM } from '../editor/members-projection';
 import type { FlowDefinition } from '../editor/types';
 import { api } from './api';
 
@@ -72,6 +73,32 @@ export const postComposerMessage = (flowId: string, body: ComposerMessageBody) =
   api<ComposerTurnAccepted>(`/api/flows/${flowId}/composer/message`, {
     method: 'POST',
     body,
+  });
+
+export interface ComposerAgentsCreated {
+  definition: FlowDefinition;
+  agent_ids: string[];
+}
+
+/** LA7: whether a turn's definition asks for new agents — a `new_agent`
+ *  record on a crew lead or on one of its members. */
+export function hasNewAgents(definition: FlowDefinition): boolean {
+  const marked = (value: unknown) =>
+    typeof value === 'object' && value !== null && NEW_AGENT_PARAM in value;
+  return definition.nodes.some((node) => {
+    const members = node.params[MEMBERS_PARAM];
+    return marked(node.params) || (Array.isArray(members) && members.some(marked));
+  });
+}
+
+/** LA7: create the agents a turn asked for, as its change is applied. The
+ *  worker can't write rows, so the turn leaves `new_agent` records; the
+ *  server creates the agents and returns the definition pointing at them.
+ *  Called only on Apply, so a discarded proposal leaves no agent behind. */
+export const createComposerAgents = (flowId: string, definition: FlowDefinition) =>
+  api<ComposerAgentsCreated>(`/api/flows/${flowId}/composer/agents`, {
+    method: 'POST',
+    body: { definition },
   });
 
 export const composerStreamUrl = (flowId: string, turnId: string, after?: string) => {

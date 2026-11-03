@@ -173,13 +173,24 @@ to a port of the same type. A plain action step in a crew never runs.
 - Delegate agents are not nodes. They live in the lead Agent's `members` param,
   one entry each — add a member by updating that param, never by adding a
   second Agent node.
-- To reuse an agent the workspace already has, set the lead's `agent_id` to an
-  id from the "agents in this workspace" list below. Those are the only ids
-  that exist; if the agent the user names is not listed, build the crew inline
-  and say so rather than inventing an id.
-- Built-in tools need no MCP server and nothing to connect. Switch one on for a
-  member by giving its entry `builtin_tools`, a list like
-  `[{"id": "web_fetch"}, {"id": "current_datetime"}]`. The ids: `web_fetch`
+- Every agent in a crew, the lead and each member, is an agent from the
+  workspace. Where one in the "agents in this workspace" list fits, use it:
+  set the lead's `agent_id`, or give the member entry an `agent_id`, to its id.
+  Those are the only ids that exist; never invent one.
+- Where none fits, ask for a new agent instead: give the lead a `new_agent`
+  param, or the member entry a `new_agent` key, holding the agent's
+  `instructions` and, if it needs them, `builtin_tools` and `model_profile`
+  (the lead's also takes a `description`). For example, a member:
+  `{"name": "Researcher", "description": "Finds sources.", "new_agent":
+  {"instructions": "Find three sources and quote them.", "builtin_tools":
+  [{"id": "web_search"}]}}`. The agent is created, named for the crew and the
+  role, when the user applies your change. Say in your reply which agents will
+  be new. Put the agent's own fields inside `new_agent`: a field written on the
+  member entry itself changes the agent for this crew only.
+- Built-in tools need no MCP server and nothing to connect. Switch one on in a
+  `new_agent`'s `builtin_tools`, a list like
+  `[{"id": "web_fetch"}, {"id": "current_datetime"}]`; left out, a new agent
+  gets `web_fetch` and `current_datetime`. The ids: `web_fetch`
   (read a web page by URL), `web_search` (search the web; only works once the
   workspace has a search key), `current_datetime` (today's date and time), and
   `http_request` (call any HTTP API; it asks for approval before each call

@@ -353,8 +353,9 @@ function baseModelLabel(agent: Agent | undefined): string {
 export interface AgentFacetCardsProps {
   /** What this crew changes: a member record, or the lead's `overrides`. */
   record: MemberRecord;
-  /** The agent the record is read over, or null for a member built here. */
-  baseId: string | null;
+  /** The agent the record is read over. Every crew agent has one (LA2), so
+   *  both callers render these cards only once it is set. */
+  baseId: string;
   /** Whose cards these are, in the copy: "this member", "the lead". */
   subject: string;
   /** Live (per-keystroke) text edit — no history entry. */
@@ -394,25 +395,23 @@ export function AgentFacetCards({
   const [confirmingBase, setConfirmingBase] = useState(false);
   const [comparing, setComparing] = useState(false);
 
-  const hasBase = baseId !== null;
   const base = useQuery({
     queryKey: ['agent', baseId],
-    queryFn: () => getAgent(baseId!),
-    enabled: hasBase,
+    queryFn: () => getAgent(baseId),
   }).data;
   const baseName = useAgentName(baseId);
   /* Every inherited-state sentence is about the agent, so it needs a stand-in
      before the lookup lands — "the base agent" is true, unlike a blank. */
   const baseLabel = baseName ?? 'the base agent';
 
-  const origin = (facet: InheritableFacet) => facetOrigin(record, facet, hasBase);
+  const origin = (facet: InheritableFacet) => facetOrigin(record, facet, true);
   /* Every *Override* records the base version it started from (CE24), and
      every *Use base* forgets it — so the two can never disagree. */
   const overrideFacet = (facet: CrewFacet, patch: Partial<MemberRecord>) =>
     commit({ ...patch, ...stampBaseVersionPatch(record, facet, base?.version) });
   const followBase = (facet: CrewFacet) => commit(followBasePatch(record, facet));
   /* Nothing to start an override from until the base agent has loaded. */
-  const switchDisabled = readOnly || (hasBase && !base);
+  const switchDisabled = readOnly || !base;
 
   const skillItems = skills.data?.items ?? [];
   const personaItems = personas.data?.items ?? [];
@@ -454,7 +453,7 @@ export function AgentFacetCards({
     : buildAttachmentItems(usingSkillIds, itemLookup(skillItems.map(skillItem)));
 
   // -- built-ins --------------------------------------------------------------
-  const builtinOrigin = builtinsOrigin(record, hasBase);
+  const builtinOrigin = builtinsOrigin(record, true);
   const builtinEntries =
     builtinOrigin === 'base'
       ? memberBuiltinEntries(base?.builtin_tools ?? [])
@@ -512,7 +511,7 @@ export function AgentFacetCards({
     persona: personaOrigin,
   };
   const overriddenCount = CREW_FACETS.filter((facet) => origins[facet] === 'own').length;
-  const overrideMode = hasBase && (overriddenCount > 0 || overridingFor === baseId);
+  const overrideMode = overriddenCount > 0 || overridingFor === baseId;
   const chooseMode = (mode: 'base' | 'own') => {
     if (mode === 'own') {
       setOverridingFor(baseId);
@@ -546,7 +545,7 @@ export function AgentFacetCards({
   const earlier = useQueries({
     queries: staleVersions.map((version) => ({
       queryKey: ['agent-version', baseId, version],
-      queryFn: () => getAgentVersion(baseId!, version),
+      queryFn: () => getAgentVersion(baseId, version),
     })),
   });
   const driftNote = (facet: CrewFacet, onCompare?: () => void) => {
@@ -570,95 +569,93 @@ export function AgentFacetCards({
 
   return (
     <>
-      {hasBase && (
-        /* Headless and borderless: the choice belongs to *Based on* just
-           above it, not to a section of its own (design guide 03). */
-        <StepCard title="How this crew uses the agent" headless className="border-t-0 pt-0">
-          {/* One compact row: the same Use base | Override switch each
-              section carries, sized up, with the state in words beside it.
-              What each choice means is its tooltip (design guide 03). */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <fieldset disabled={readOnly} className="contents">
-              <SegmentedTabs<'base' | 'own'>
-                aria-label={`How this crew uses ${baseLabel}`}
-                value={overrideMode ? 'own' : 'base'}
-                onChange={chooseMode}
-                options={[
-                  {
-                    value: 'base',
-                    label: (
-                      <span
-                        className="inline-flex items-center gap-1.5"
-                        title={`Run ${baseLabel} as it is. When the agent is updated, this crew gets the update.`}
-                      >
-                        <Link2 aria-hidden size={15} />
-                        Use base
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'own',
-                    tone: 'brand',
-                    label: (
-                      <span
-                        className="inline-flex items-center gap-1.5"
-                        title="Choose, section by section, what to change for this crew."
-                      >
-                        <PencilLine aria-hidden size={15} />
-                        Override
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </fieldset>
-            {!confirmingBase && (
-              <span className="text-sm text-ink-3">
-                {overrideMode ? (
-                  <>
-                    <span className="font-medium text-ink-2">
-                      {CREW_FACETS.length - overriddenCount}
-                    </span>{' '}
-                    follow {baseLabel} ·{' '}
-                    <span className="font-medium text-ink-2">{overriddenCount}</span> overridden
-                  </>
-                ) : (
-                  <>
-                    Follows {baseLabel} ·{' '}
-                    <a
-                      href={`/agents/${baseId}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-semibold text-brand hover:underline"
+      {/* Headless and borderless: the choice belongs to *Based on* just
+         above it, not to a section of its own (design guide 03). */}
+      <StepCard title="How this crew uses the agent" headless className="border-t-0 pt-0">
+        {/* One compact row: the same Use base | Override switch each
+            section carries, sized up, with the state in words beside it.
+            What each choice means is its tooltip (design guide 03). */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <fieldset disabled={readOnly} className="contents">
+            <SegmentedTabs<'base' | 'own'>
+              aria-label={`How this crew uses ${baseLabel}`}
+              value={overrideMode ? 'own' : 'base'}
+              onChange={chooseMode}
+              options={[
+                {
+                  value: 'base',
+                  label: (
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title={`Run ${baseLabel} as it is. When the agent is updated, this crew gets the update.`}
                     >
-                      Edit {baseLabel}
-                    </a>
-                  </>
-                )}
-              </span>
-            )}
-          </div>
-          {confirmingBase ? (
-            <Notice
-              tone="warn"
-              title={`Go back to ${baseLabel}?`}
-              actions={
+                      <Link2 aria-hidden size={15} />
+                      Use base
+                    </span>
+                  ),
+                },
+                {
+                  value: 'own',
+                  tone: 'brand',
+                  label: (
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title="Choose, section by section, what to change for this crew."
+                    >
+                      <PencilLine aria-hidden size={15} />
+                      Override
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </fieldset>
+          {!confirmingBase && (
+            <span className="text-sm text-ink-3">
+              {overrideMode ? (
                 <>
-                  <Button size="sm" onClick={confirmFollowBase}>
-                    Discard changes and use base
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setConfirmingBase(false)}>
-                    Keep changes
-                  </Button>
+                  <span className="font-medium text-ink-2">
+                    {CREW_FACETS.length - overriddenCount}
+                  </span>{' '}
+                  follow {baseLabel} ·{' '}
+                  <span className="font-medium text-ink-2">{overriddenCount}</span> overridden
                 </>
-              }
-            >
-              This crew's changes to {overriddenCount}{' '}
-              {overriddenCount === 1 ? 'section' : 'sections'} will be discarded. You can undo this.
-            </Notice>
-          ) : null}
-        </StepCard>
-      )}
+              ) : (
+                <>
+                  Follows {baseLabel} ·{' '}
+                  <a
+                    href={`/agents/${baseId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    Edit {baseLabel}
+                  </a>
+                </>
+              )}
+            </span>
+          )}
+        </div>
+        {confirmingBase ? (
+          <Notice
+            tone="warn"
+            title={`Go back to ${baseLabel}?`}
+            actions={
+              <>
+                <Button size="sm" onClick={confirmFollowBase}>
+                  Discard changes and use base
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirmingBase(false)}>
+                  Keep changes
+                </Button>
+              </>
+            }
+          >
+            This crew's changes to {overriddenCount}{' '}
+            {overriddenCount === 1 ? 'section' : 'sections'} will be discarded. You can undo this.
+          </Notice>
+        ) : null}
+      </StepCard>
 
       <FacetCard
         title="Instructions"
@@ -691,7 +688,7 @@ export function AgentFacetCards({
             onBlur={onCommit}
           />
         )}
-        {instructionsOrigin === 'own' && hasBase && (
+        {instructionsOrigin === 'own' && (
           <>
             <TextAction className="self-start" onClick={() => setComparing(!comparing)}>
               {comparing ? `Hide ${baseLabel}'s brief` : `Compare with ${baseLabel}`}
@@ -744,7 +741,7 @@ export function AgentFacetCards({
             onChange={onModelChange}
           />
         )}
-        {modelOrigin === 'own' && hasBase && (
+        {modelOrigin === 'own' && (
           <Note>
             {baseLabel} uses{' '}
             <span className="font-medium text-ink-2">{baseModelLabel(base)}</span>.
@@ -985,7 +982,7 @@ export function AgentFacetCards({
           {/* Policies never override — see `POLICIES_ARE_ADDITIVE`: this list
               adds to what already binds, and must never read as the whole set. */}
           <Note>
-            Policies stack: the crew's{hasBase ? `, ${baseLabel}'s,` : ''} and anything added here
+            Policies stack: the crew's, {baseLabel}'s, and anything added here
             all apply.
           </Note>
         </div>

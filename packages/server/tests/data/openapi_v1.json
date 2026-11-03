@@ -4475,6 +4475,40 @@
         "title": "ComponentStateOut",
         "type": "object"
       },
+      "ComposerAgentsIn": {
+        "description": "A turn's proposed definition, about to be applied (LA7).",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "ComposerAgentsIn",
+        "type": "object"
+      },
+      "ComposerAgentsOut": {
+        "description": "The same definition with every `new_agent` record replaced by the\n`agent_id` of the agent created for it.",
+        "properties": {
+          "agent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agent Ids",
+            "type": "array"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          }
+        },
+        "required": [
+          "definition",
+          "agent_ids"
+        ],
+        "title": "ComposerAgentsOut",
+        "type": "object"
+      },
       "ComposerChatTurn": {
         "properties": {
           "content": {

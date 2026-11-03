@@ -172,6 +172,8 @@ You can keep editing the draft after you publish. Changes reach the running work
 
 **Version history…**, in the chip's menu, lists every published version and what changed between them. **Compare** shows the differences with another version or with the current draft. **Roll back to this version** publishes an older version again, through the same evaluation check.
 
+Crew versions from before every crew member had to be based on an agent come back ready to publish. When you roll back to one, or restore it to the draft, Tamtree creates an agent for each member that had its own setup, named *{crew} · {member}*, and bases the member on it.
+
 ## The Workflows list
 
 The Workflows page lists every workflow as cards or as a table. The tabs at the top are *All*, *Recently run*, *Recently updated* and *Not run in 30 days*. Use the search box, the **Folder**, **Tag**, **Type** and **Status** filters, and **Sort** to find one.

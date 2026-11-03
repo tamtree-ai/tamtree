@@ -21,7 +21,7 @@ flowchart LR
 
 ## Built-in tools
 
-Some tools come with Tamtree and need no server. Turn them on for an agent under *Built-in tools* on the agent's page. For a crew member that is not based on an agent, they are in the member's panel.
+Some tools come with Tamtree and need no server. Turn them on for an agent under *Built-in tools* on the agent's page. To change them for one crew member only, override the card in the member's panel.
 
 | Tool | What it does | Asks a person first |
 |---|---|---|

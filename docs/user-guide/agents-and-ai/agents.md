@@ -40,7 +40,7 @@ flowchart LR
 | Tools | What the agent is allowed to do. Click **Add tool**. With no tools, the agent can only read and write text. Each tool has a switch, *Let this agent use {tool} without asking*. It starts off, and while it is off every call waits for a person to approve it. Tools come from [MCP servers](tools-and-mcp.md) your admin connected, or are built in. |
 | Skills | Written know-how it follows. Click **Add skill**. The agent keeps the version of the skill you attached. To use a newer version, remove the skill and add it again; see [Skills](skills.md). |
 | Knowledge | Documents it can search before answering. Click **Add knowledge**; see [Knowledge bases](knowledge-bases.md). |
-| Voice & rules | *Persona — how it sounds*: *Its own voice*, or a [persona](personas-and-policies.md). *Always applied* lists the mandatory trust rules, which every agent follows. *Optional policies* holds the extra rules you add with **Add policy**. |
+| Voice & rules | *Persona — how it sounds*: *Its own voice*, or a [persona](personas-and-policies.md). *Always applied* lists the mandatory trust rules, which every agent follows. *Optional policies* holds the extra rules you add with **Add policy**. | <!-- docs-lint: quote -->
 | Advanced settings | *How much this agent remembers*, from *No memory* through *This conversation only* and *Summary + long-term* to *Full long-term memory*, which keeps [facts about the people it talks to](../../get-started/key-ideas.md#memory) between conversations. And *Let it create helpers on the fly*. |
 
 Only approved tools appear in the tool picker. A workspace admin approves tools from [MCP servers](tools-and-mcp.md) and the built-in ones. Only skills that passed their safety check can be attached.
@@ -56,6 +56,12 @@ The agent's page shows its current version (such as `v4`) and a *Version history
 **Restore this version** saves that version's setup as a new version; nothing is deleted. Tamtree checks that everything that version used can still be attached. If a tool or knowledge base was removed or suspended since, or a skill was [quarantined](skills.md#how-a-skill-gets-to-an-agent), restoring fails and the message names the missing item.
 
 ## Where agents are used
+
+### The pattern in a crew
+
+Every agent in a crew, the lead and each member, is an agent from this page. Pick one, or create one where you need it: every agent list in the crew editor ends with **＋ New agent…**, which opens the new agent's page in a new tab, and **Add member** offers **New agent**, which asks for a name, a description and instructions and adds a member based on it. To change an agent for one crew only, use *Override* on its panel, described below. The crew keeps those changes; the agent stays as it is.
+
+A crew can't be published until the lead and every member are based on an agent. The editor marks each one that isn't, and **Publish** names it.
 
 In a crew, an agent is the lead or a member, and can do everything: call tools in a loop, hand work to members, remember, search knowledge and stop to ask a person. In the crew editor, **Add member** adds one. The lead and each member are *Based on* an agent. Their panels show the same cards: instructions, model, built-in tools, tools, skills, and voice & rules. Under *Based on*, choose **Use base** to run the agent as it is, read-only, so this crew gets the agent's updates; or **Override** to change it section by section. Under Override, each card has its own *Use base* / *Override* switch: overriding a card starts from the agent's value, and the change applies in this crew only, leaving the agent itself as it is. If the agent later changes a card you overrode, the card says so and offers to compare, go back to the agent's, or keep yours. Going back to *Use base* for the whole agent discards the crew's changes, after asking. Policies you add here are added to the agent's, never instead of them. To change the agent everywhere it's used, use the pencil beside *Based on*, which opens the agent's page in a new tab. A published workflow keeps running the agent version it was published with: saving the agent changes every draft and *Try it* straight away, and a live workflow when you next publish it. Until then, the editor says the agent has a newer version and counts it as a change to publish.
 

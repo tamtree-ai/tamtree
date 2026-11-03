@@ -22,7 +22,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.temporal import create_worker
 from tamtree_kernel import FlowDefinition, PluginRegistry
-from tamtree_kernel.errors import ErrorCategory
+from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
 from tamtree_kernel.events import RunEvent, TokenEvent
 from tamtree_kernel.run_context import as_run_context
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
@@ -126,6 +126,37 @@ class MisconfiguredNode:
         raise NodeConfigurationError(
             "pick a crew for this step — it has nothing to run without one"
         )
+
+
+#: What `tamtree_ai.models.provider_failure` raises for the Bedrock
+#: Marketplace denial that prompted it. Built here rather than imported:
+#: the engine's tests cannot import `tamtree_ai` (§20.2). The translation
+#: itself is pinned in `packages/ai/tests/test_models.py`.
+_DENIAL = (
+    "Amazon Bedrock refused model profile “Bedrock_Haiku”: Model access is denied due to"
+    " IAM user or service role is not authorized to perform the required AWS Marketplace"
+    " actions (aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe) to enable"
+    " access to this model."
+)
+#: LiteLLM's wrapper for it, matched by module like every driver error.
+APIConnectionError: type[Exception] = type(
+    "APIConnectionError", (Exception,), {"__module__": "litellm.exceptions"}
+)
+
+
+class ProviderDeniedNode:
+    """An LLM step whose model call the provider refused, as the AI nodes raise
+    it after translation. Counts attempts: a refusal must not be retried."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.ai_denied", kind="ai_root")
+    attempts: ClassVar[int] = 0
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        ProviderDeniedNode.attempts += 1
+        try:
+            raise APIConnectionError("litellm.APIConnectionError: BedrockException - …")
+        except APIConnectionError as cause:
+            raise TamtreeRunError.of("resource.model_access_denied", _DENIAL) from cause
 
 
 class SpyAgentSource:
@@ -290,6 +321,18 @@ MISCONFIGURED_FLOW = FlowDefinition.model_validate(
     }
 )
 
+DENIED_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "test.start", "position": (0.0, 0.0)},
+            {"id": "chat", "type": "test.ai_denied", "position": (1.0, 0.0)},
+        ],
+        "connections": [{"from_node": "start", "to_node": "chat"}],
+        "nodes_in_order": ["start", "chat"],
+    }
+)
+
 
 class StaticFlowProvider:
     def __init__(self, flow: FlowDefinition = AI_FLOW) -> None:
@@ -310,7 +353,13 @@ def _runtime(
     tool_runtime: Any = None,
 ) -> tuple[RuntimeContext, InMemoryObjectStore, SpyEvents]:
     registry = PluginRegistry()
-    for impl in (StartNode(), AiEchoNode(), AiAgentReaderNode(), MisconfiguredNode()):
+    for impl in (
+        StartNode(),
+        AiEchoNode(),
+        AiAgentReaderNode(),
+        MisconfiguredNode(),
+        ProviderDeniedNode(),
+    ):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     store = InMemoryObjectStore()
     events = SpyEvents()
@@ -583,6 +632,33 @@ async def test_a_misconfigured_node_fails_non_retryably(client: Client) -> None:
     assert failure.category is ErrorCategory.WORKFLOW
     assert failure.retryable is False
     assert "pick a crew for this step" in failure.message
+
+
+async def test_a_provider_refusal_fails_the_step_once_with_its_own_sentence(
+    client: Client,
+) -> None:
+    """The provider-error incident on the pipeline path: an LLM step whose
+    provider refused the profile. The step fails on its first attempt, the
+    run error carries the step's `node_id`, and the banner gets the provider's
+    sentence under `resource.model_access_denied`, not the platform apology."""
+    ProviderDeniedNode.attempts = 0
+    ctx, _, _ = _runtime(DENIED_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        out = await client.execute_workflow(
+            PipelineWorkflow.run, RUN, id="wf-run-ai-denied-1", task_queue=TQ_DEFAULT
+        )
+
+    assert ProviderDeniedNode.attempts == 1
+    assert out.status == "failed"
+    assert out.failed_node_id == "chat"
+    failure = out.run_error
+    assert failure is not None
+    assert failure.code == "resource.model_access_denied"
+    assert failure.category is ErrorCategory.RESOURCE
+    assert failure.retryable is False
+    assert failure.node_id == "chat"
+    assert "Model access is denied" in failure.message
+    assert "“Bedrock_Haiku”" in failure.message
 
 
 def test_node_configuration_error_is_a_value_error() -> None:

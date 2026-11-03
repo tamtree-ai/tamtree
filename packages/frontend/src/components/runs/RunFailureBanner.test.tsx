@@ -112,4 +112,26 @@ describe('RunFailureBanner', () => {
       /Move into a loop/,
     );
   });
+
+  /* The provider-error incident: the banner used to apologise for a platform
+     fault and hide the one sentence that named the fix. */
+  it('shows a provider refusal’s own sentence under the provider copy', () => {
+    const sentence =
+      'Amazon Bedrock refused model profile “Bedrock_Haiku”: Model access is denied due to' +
+      ' IAM user or service role is not authorized to perform the required AWS Marketplace' +
+      ' actions.';
+    draw({
+      failure: {
+        ...FAILURE,
+        code: 'resource.model_access_denied',
+        category: 'resource',
+        message: sentence,
+        nodeId: null,
+      },
+    });
+
+    expect(screen.getByText(/model provider refused access/i)).toBeTruthy();
+    expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.queryByText(/internal platform error/i)).toBeNull();
+  });
 });

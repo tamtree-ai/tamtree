@@ -23,7 +23,7 @@ import httpx
 import jsonschema
 from tamtree_kernel import AuditEntry, FlowDefinition, NodeInstance
 from tamtree_kernel.contract import output_schema
-from tamtree_kernel.errors import RunError, TamtreeRunError
+from tamtree_kernel.errors import RunError, TamtreeRunError, classify
 from tamtree_kernel.events import (
     AwaitingHumanEvent,
     RunCompleteEvent,
@@ -786,6 +786,11 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     when the node raised it with `retryable=False` (2.8.0). Blame and
     retryability are separate questions, and a step that failed on its own
     terms can still succeed on attempt two.
+
+    A fourth shape, a `TamtreeRunError`, is a node that classified its own
+    failure, and it is passed through as it was classified rather than
+    second-guessed here. Its own code decides whether a retry happens: only
+    `transient.*` gets one.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -808,6 +813,14 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
         # banner over their own `KeyError` apologised for an outage that never
         # happened while hiding the traceback's last line.
         return (RunError.of("workflow.step_failed", str(error), node_id=node_id),)
+    if isinstance(error, TamtreeRunError):
+        # A node that already knows its classification: a model provider
+        # refusing the step's profile (`resource.model_access_denied`, raised
+        # by `tamtree_ai`'s `translating`), an Agent step's answer missing its
+        # schema. Unread, it was retried as an anonymous node error and ended
+        # `platform.unexpected`. `classify` keeps the code, anchors it to this
+        # step, and still sanitizes a `platform`/`transient` sentence (D-E3).
+        return (classify(error, node_id=node_id),)
     return ()
 
 
@@ -2539,9 +2552,14 @@ class PipelineActivities:
                 # is the node passing on the other side's word that the answer
                 # will not change — a Cloud Function that rejected its input
                 # would otherwise be re-run, minutes each time, to say so again.
+                #
+                # A `TamtreeRunError` carries its own answer: only a
+                # `transient.*` code (a provider that was busy) is worth
+                # another attempt.
                 non_retryable=(
                     isinstance(error, NodeConfigurationError | ExpressionError)
                     or (isinstance(error, StepExecutionError) and not error.retryable)
+                    or (isinstance(error, TamtreeRunError) and not error.error.retryable)
                     or phase == "callback"
                 ),
             ) from error

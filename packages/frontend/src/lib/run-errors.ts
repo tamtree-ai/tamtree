@@ -213,6 +213,28 @@ const CODE_COPY: Record<string, Partial<FailureCopy>> = {
       'A step waited for a callback or a job to finish, and it did not arrive in time. Check' +
       ' that the function calls back, or give the step a longer wait.',
   },
+  // A model provider refused a profile. Nothing was deleted or unpublished, so
+  // the `resource` lead ("re-publish to re-check its references") is the wrong
+  // move: the fix is in the provider account or the profile's credential, and
+  // the provider's own sentence below says which.
+  'resource.model_access_denied': {
+    title: 'This run failed because the model provider refused access',
+    lead: () =>
+      'The provider rejected the credentials or permissions on a model profile. Its reason is' +
+      ' below. Fix it in your provider account or the profile’s credential, then run again.',
+    chip: 'Model access',
+  },
+  'resource.model_not_found': {
+    title: 'This run failed because a model is not available',
+    lead: () =>
+      'The model profile names a model the provider does not offer to this account or region.',
+    chip: 'Model missing',
+  },
+  // The transient lead (with its attempt count) still fits; only the title
+  // names what was unavailable. D-E3 still hides the message.
+  'transient.llm_provider': {
+    title: 'This run failed because the model provider was unavailable',
+  },
 };
 
 export interface ResolvedFailureCopy extends Omit<FailureCopy, 'lead'> {

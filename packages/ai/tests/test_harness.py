@@ -10,6 +10,7 @@ LLM calls."""
 import logging
 import uuid
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -21,9 +22,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.models import ModelProfile, build_router
+from tamtree_ai.providers import TamtreeChatModel
+from tamtree_ai.testing import provider_errors
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
 from tamtree_kernel import FlowDefinition, PluginRegistry
-from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
+from tamtree_kernel.errors import ErrorCategory, TamtreeRunError, classify
 from tamtree_kernel.events import RunEvent, TokenEvent
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.extensions import MemoryRecord
@@ -4064,3 +4068,32 @@ async def test_no_message_guard_leaves_a_run_without_a_trigger_doc_alone() -> No
     runner, _ = _runner(model, crew_flow())
     await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert "Begin the task." in str(model.calls[0][-1].content)
+
+
+# -- a provider refusal through the crew harness -------------------------------
+
+
+async def test_a_lead_whose_provider_refuses_fails_the_segment_as_access_denied() -> None:
+    """The provider-error incident, through the real harness: the lead's model
+    is a `TamtreeChatModel` whose Bedrock call LiteLLM fails with the 403-as-
+    `APIConnectionError` chain. Whatever LangGraph and deepagents wrap it in,
+    `classify` must find the translated failure, which is what the activity
+    boundary runs."""
+    profile = ModelProfile.model_validate({**PROFILE, "name": "Bedrock_Haiku"})
+    lead = TamtreeChatModel(
+        router=build_router([profile]), model="Bedrock_Haiku", provider="bedrock"
+    )
+
+    async def denied(**_: Any) -> Any:
+        raise provider_errors.bedrock_marketplace_denial()
+
+    runner, _ = _runner(lead, crew_flow())
+    with patch("litellm.acompletion", denied), pytest.raises(Exception) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    error = classify(raised.value)
+    assert error.code == "resource.model_access_denied"
+    assert error.category is ErrorCategory.RESOURCE
+    assert error.retryable is False
+    assert "Model access is denied" in error.message
+    assert "“Bedrock_Haiku”" in error.message

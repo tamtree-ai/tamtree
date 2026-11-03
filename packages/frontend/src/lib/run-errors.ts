@@ -224,8 +224,9 @@ const CODE_COPY: Record<string, Partial<FailureCopy>> = {
   'resource.model_access_denied': {
     title: 'This run failed because the model provider refused access',
     lead: () =>
-      'The provider rejected the credentials or permissions on a model profile. Its reason is' +
-      ' below. Fix it in your provider account or the profile’s credential, then run again.',
+      'The provider rejected the credentials, permissions or billing on a model profile. Its' +
+      ' reason is below. Fix it in your provider account or the profile’s credential, then run' +
+      ' again.',
     chip: 'Model access',
   },
   'resource.model_not_found': {

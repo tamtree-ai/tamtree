@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Label } from '../components/ui';
 import { cn } from '../lib/utils';
 import { usePanelScale } from './steppanel/panel-scale';
+import { useInCard } from './steppanel/StepCard';
 
 /** Tight key/value rows — toggles, counts, selects — in one bordered card. */
 export function CompactSettingsList({
@@ -12,13 +13,27 @@ export function CompactSettingsList({
   className?: string;
   children: ReactNode;
 }) {
+  const inCard = useInCard();
+  const workbench = usePanelScale() === 'workbench';
   return (
     <div
       className={cn(
         /* `shrink-0`: in a fixed-height flex column (the panel body) an
            `overflow-hidden` item has no content minimum and is squeezed to a
            sliver, rows and all. */
-        'shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
+        'shrink-0 divide-y divide-line overflow-hidden',
+        inCard
+          ? /* Inside a card the card is the frame: the rows run to its edges,
+               hairlines between them and between the list and its neighbours,
+               none against the card's own header or foot. */
+            cn(
+              'border-y border-line first:border-t-0 last:border-b-0',
+              workbench
+                ? '-mx-4 first:-mt-4 last:-mb-4'
+                : '-mx-3 first:-mt-3 last:-mb-3',
+            )
+          : // Outside one it is a card itself, framed as `StepCard` is.
+            'rounded-md border border-line-2 bg-surface',
         className,
       )}
     >

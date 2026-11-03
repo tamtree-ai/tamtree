@@ -3066,17 +3066,21 @@ export function ParamPanel({
           {(() => {
           const renderCard = ({ spec, fields }: (typeof plan.cards)[number]) => {
             if (spec.extra === 'agent-facets') {
-              // CE17: several cards, the member panel's, over `overrides`.
+              // CE17: one agent card, the member panel's — Based on, then the
+              // six sections a line each, over `overrides`.
+              const held = partitionSettingsFields(fields, manifest.name);
               return (
-                <CrewLeadFacetCards
-                  key={`${instance.id}:agent-facets`}
-                  agentId={values.agent_id ?? null}
-                  value={values[LEAD_OVERRIDES_PARAM]}
-                  onInput={(next) => (onInput ?? onChange)(LEAD_OVERRIDES_PARAM, next)}
-                  onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
-                  onCommit={onCommit ?? (() => {})}
-                  readOnly={readOnly}
-                />
+                <StepCard key={`${instance.id}:agent-facets`} title={spec.title} icon={spec.icon}>
+                  {renderSection(held.primary, held.settings)}
+                  <CrewLeadFacetCards
+                    agentId={values.agent_id ?? null}
+                    value={values[LEAD_OVERRIDES_PARAM]}
+                    onInput={(next) => (onInput ?? onChange)(LEAD_OVERRIDES_PARAM, next)}
+                    onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
+                    onCommit={onCommit ?? (() => {})}
+                    readOnly={readOnly}
+                  />
+                </StepCard>
               );
             }
             if (spec.extra === 'crew-members') {

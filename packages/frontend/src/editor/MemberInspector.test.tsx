@@ -67,12 +67,13 @@ const BASE_AGENT = {
 };
 
 /** The card titled `title` — `StepCard` titles are spans, not headings. */
+/** A card, or one of the agent card's section rows (a `<details>`). */
 function card(title: string): HTMLElement {
   const label = screen
     .getAllByText(title)
-    .find((element) => element.tagName === 'SPAN' && element.closest('section'));
+    .find((element) => element.tagName === 'SPAN' && element.closest('section, details'));
   if (!label) throw new Error(`no card titled ${title}`);
-  return label.closest('section')!;
+  return label.closest<HTMLElement>('section, details')!;
 }
 
 function memberNode(member: MemberRecord): SyntheticMemberNode {

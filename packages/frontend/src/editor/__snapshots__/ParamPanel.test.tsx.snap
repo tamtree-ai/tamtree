@@ -58,7 +58,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -427,7 +427,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"
@@ -529,7 +529,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"
@@ -670,7 +670,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"
@@ -772,7 +772,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -898,7 +898,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"
@@ -1085,7 +1085,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -1181,7 +1181,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
@@ -1307,7 +1307,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"
@@ -1469,7 +1469,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
       <div
-        class="shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
+        class="shrink-0 divide-y divide-line overflow-hidden rounded-md border border-line-2 bg-surface"
       >
         <div
           class="flex flex-col gap-2 px-3.5 py-[11px]"

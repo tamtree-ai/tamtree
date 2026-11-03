@@ -15,6 +15,8 @@ OpenAPI names its schema after the defining module, and only the probe uses it.
 the host's provider environment before the first Router exists.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +40,7 @@ __all__ = [
     "build_router",
     "is_role_backed",
     "missing_credential",
+    "translating",
 ]
 
 FAKE_PROVIDER = "fake"
@@ -157,6 +160,28 @@ def build_router(profiles: list[ModelProfile]) -> "Router":
     from tamtree_ai import models
 
     return models.build_router(profiles)
+
+
+@contextmanager
+def translating(profile: str, provider: str) -> Iterator[None]:
+    """Raise `models.provider_failure` in place of a provider error from the body.
+
+    Wrap every model call that can fail a run — and the iteration of a streamed
+    one, which raises on iteration rather than on the call — so a provider's
+    refusal reaches the run banner as its own sentence under a code that says
+    whose move it is. `test_every_model_call_translates_provider_errors` fails
+    on a call site left outside it. Lives here, not in `models.py`, so a node
+    can wrap its calls without importing litellm; like `build_router`, it
+    reaches `models.py` only when there is something to translate."""
+    try:
+        yield
+    except Exception as error:
+        from tamtree_ai import models
+
+        failure = models.provider_failure(error, profile=profile, provider=provider)
+        if failure is None:
+            raise
+        raise failure from error
 
 
 def billed_cost(value: Any) -> Decimal | None:

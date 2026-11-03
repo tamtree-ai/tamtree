@@ -5,12 +5,17 @@ all through LiteLLM's `mock_response` so nothing touches the network."""
 # `test_connection` / `TestConnectionResult` are aliased so pytest does not
 # collect the imported names as tests.
 import os
+import re
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import httpx
 import pytest
+from litellm import exceptions as litellm_exceptions
 from litellm.llms.bedrock.base_aws_llm import BaseAWSLLM
+from tamtree_ai.aws_role_credentials import AwsRoleCredentialError
 from tamtree_ai.models import (
     BEDROCK_DEFAULT_REGION,
     FAKE_PROVIDER,
@@ -23,9 +28,13 @@ from tamtree_ai.models import (
     forget_host_model_env,
     missing_credential,
     model_list,
+    provider_failure,
+    translating,
 )
 from tamtree_ai.models import TestConnectionResult as ProbeResult
 from tamtree_ai.models import test_connection as probe_connection
+from tamtree_ai.testing import provider_errors
+from tamtree_kernel.errors import TamtreeRunError
 
 
 def _profile(**overrides: object) -> ModelProfile:
@@ -458,3 +467,154 @@ async def test_keyed_bedrock_call_signs_with_its_own_keys_whatever_the_host_sets
     headers = {name.lower() for name in seen["headers"]}
     assert "authorization" in headers
     assert "x-amz-security-token" not in headers
+
+
+# -- provider errors reach the run as their own sentence (provider_failure) ----
+
+_INCIDENT_SENTENCE = "Model access is denied due to IAM user or service role is not authorized"
+_ACCOUNT_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
+
+
+@pytest.mark.parametrize(
+    ("raise_it", "code"),
+    [
+        (provider_errors.bedrock_marketplace_denial, "resource.model_access_denied"),
+        (provider_errors.invalid_api_key, "resource.model_access_denied"),
+        (provider_errors.model_not_found, "resource.model_not_found"),
+        (provider_errors.context_window_exceeded, "workflow.model_request_rejected"),
+        (provider_errors.rate_limited, "transient.llm_provider"),
+    ],
+)
+def test_provider_failure_codes_each_kind_of_refusal(
+    raise_it: Callable[[], Exception], code: str
+) -> None:
+    failure = provider_failure(raise_it(), profile="Bedrock_Haiku", provider="bedrock")
+    assert failure is not None
+    assert failure.error.code == code
+    assert failure.error.message.startswith(
+        "Amazon Bedrock refused model profile “Bedrock_Haiku”: "
+    )
+    assert "https://" not in failure.error.message
+    assert "[endpoint]" not in failure.error.message  # the sentence never carried one
+    assert not _ACCOUNT_RE.search(failure.error.message)
+
+
+def test_provider_failure_reads_the_incident_403_through_litellms_500() -> None:
+    """The run that prompted this: LiteLLM files a Bedrock 403 under
+    `APIConnectionError` (status 500), so only the innermost HTTP response
+    says what happened. Read from the outside it is a network blip; read from
+    the inside it is a denial the workspace has to fix."""
+    error = provider_errors.bedrock_marketplace_denial()
+    assert getattr(error, "status_code", None) == 500  # what the outside claims
+    failure = provider_failure(error, profile="Bedrock_Haiku", provider="bedrock")
+    assert failure is not None
+    assert failure.error.code == "resource.model_access_denied"
+    assert failure.error.category == "resource"
+    assert failure.error.retryable is False
+    assert _INCIDENT_SENTENCE in failure.error.message
+    assert "try again after 5 minutes" in failure.error.message
+    for noise in ("litellm", "BedrockException", "Model Group", "Retried"):
+        assert noise not in failure.error.message
+
+
+def test_provider_failure_uses_body_markers_when_no_status_survives() -> None:
+    """An `APIConnectionError` with nothing under it has only its words."""
+    error = litellm_exceptions.APIConnectionError(
+        message='BedrockException - {"Message":"User: arn:aws:iam::436826771266:user/x is'
+        ' not authorized to perform: bedrock:InvokeModel"}',
+        llm_provider="bedrock",
+        model="Bedrock_Haiku",
+    )
+    failure = provider_failure(error, profile="Bedrock_Haiku", provider="bedrock")
+    assert failure is not None
+    assert failure.error.code == "resource.model_access_denied"
+    assert "arn:aws:iam::[account]:user/x" in failure.error.message
+    assert not _ACCOUNT_RE.search(failure.error.message)
+
+
+def test_provider_failure_masks_a_bare_account_id() -> None:
+    error = litellm_exceptions.PermissionDeniedError(
+        message="BedrockException - account 436826771266 has no access to this model",
+        llm_provider="bedrock",
+        model="Bedrock_Haiku",
+        response=httpx.Response(403, request=httpx.Request("POST", "https://x.invalid")),
+    )
+    failure = provider_failure(error, profile="Bedrock_Haiku", provider="bedrock")
+    assert failure is not None
+    assert "account [account] has no access" in failure.error.message
+
+
+def test_provider_failure_names_an_unknown_provider_as_stored() -> None:
+    failure = provider_failure(
+        provider_errors.invalid_api_key(), profile="mine", provider="someprovider"
+    )
+    assert failure is not None
+    assert failure.error.message.startswith("someprovider refused model profile “mine”: ")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("reply is not valid JSON"),
+        MissingCredentialError("this Bedrock profile has no AWS key of its own"),
+        AwsRoleCredentialError("this Bedrock call has no region to assume its role in"),
+        httpx.HTTPStatusError(
+            "403",
+            request=httpx.Request("GET", "https://x.invalid"),
+            response=httpx.Response(403, request=httpx.Request("GET", "https://x.invalid")),
+        ),
+    ],
+)
+def test_provider_failure_leaves_everything_else_alone(error: Exception) -> None:
+    """Our own exceptions, the credential refusals that already say what they
+    mean, and an HTTP error that never went through LiteLLM classify as before."""
+    assert provider_failure(error, profile="p", provider="bedrock") is None
+
+
+def test_provider_failure_leaves_an_already_classified_error_alone() -> None:
+    deliberate = TamtreeRunError.of("workflow.cost_limit", "over budget")
+    deliberate.__cause__ = provider_errors.rate_limited()
+    assert provider_failure(deliberate, profile="p", provider="openrouter") is None
+
+
+def test_translating_raises_the_coded_failure_from_the_original() -> None:
+    original = provider_errors.bedrock_marketplace_denial()
+    with pytest.raises(TamtreeRunError) as raised, translating("Bedrock_Haiku", "bedrock"):
+        raise original
+    assert raised.value.error.code == "resource.model_access_denied"
+    assert raised.value.__cause__ is original  # the report keeps the whole chain
+    with pytest.raises(ValueError, match="ours"), translating("Bedrock_Haiku", "bedrock"):
+        raise ValueError("ours")
+
+
+# -- LiteLLM does not retry a refusal (A4) -------------------------------------
+
+
+async def test_router_calls_a_denied_profile_once() -> None:
+    """The incident's 403 went out three times (`LiteLLM Retried: 2 times`):
+    the same answer, three times the wait. A refusal is now final."""
+    router = build_router([_profile(name="Bedrock_Haiku", provider=FAKE_PROVIDER, model="m")])
+    calls = 0
+
+    async def denied(**_: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise provider_errors.bedrock_marketplace_denial()
+
+    with patch("litellm.acompletion", denied), pytest.raises(Exception, match="Model access"):
+        await router.acompletion(
+            model="Bedrock_Haiku", messages=[{"role": "user", "content": "hi"}], num_retries=2
+        )
+    assert calls == 1
+
+
+def test_router_still_leaves_a_rate_limit_to_litellms_retries() -> None:
+    router = build_router([_profile(name="p1", provider=FAKE_PROVIDER, model="m")])
+    one = [{"model_name": "p1"}]
+    assert router.should_retry_this_error(
+        provider_errors.rate_limited(), healthy_deployments=one, all_deployments=one
+    )
+    with pytest.raises(litellm_exceptions.NotFoundError):
+        router.should_retry_this_error(
+            provider_errors.model_not_found(), healthy_deployments=one, all_deployments=one
+        )

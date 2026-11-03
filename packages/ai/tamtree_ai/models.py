@@ -22,10 +22,14 @@ import re
 import time
 from typing import Any
 
+import httpx
+from litellm import exceptions as litellm_exceptions
 from litellm.router import Router
 from pydantic import BaseModel
+from tamtree_kernel.errors import TamtreeRunError, exception_chain
 from tamtree_kernel.pricing import snapshot_catalog
 
+from tamtree_ai.aws_role_credentials import AwsRoleCredentialError
 from tamtree_ai.aws_role_credentials import install as install_aws_role_credentials
 from tamtree_ai.model_types import (
     BEDROCK_DEFAULT_REGION,
@@ -39,6 +43,7 @@ from tamtree_ai.model_types import (
     billed_cost_of_response,
     is_role_backed,
     missing_credential,
+    translating,
 )
 from tamtree_ai.openrouter_cost import install as install_openrouter_cost_capture
 
@@ -139,7 +144,10 @@ __all__ = [
     "forget_host_model_env",
     "is_role_backed",
     "missing_credential",
+    "provider_failure",
+    "provider_sentence",
     "test_connection",
+    "translating",
 ]
 
 
@@ -212,7 +220,26 @@ def build_router(profiles: list[ModelProfile]) -> Router:
     1.91.0 (pinned by `test_router_single_deployment_never_black_holes`);
     `disable_cooldowns=True` makes that guarantee explicit and bump-proof —
     every call reaches the provider, and the cascade decides fallover."""
-    return Router(model_list=model_list(profiles), disable_cooldowns=True)
+    return _Router(model_list=model_list(profiles), disable_cooldowns=True)
+
+
+class _Router(Router):
+    """A `Router` that does not retry a refusal.
+
+    LiteLLM retried the incident's Bedrock 403 twice: it files that denial
+    under `APIConnectionError` (status 500), which its own check reads as
+    retryable, so one answer that could not change cost three calls and three
+    times the wait. `RetryPolicy` cannot help — it matches by class, so it
+    never sees a 403 wearing that class, and setting one skips LiteLLM's own
+    check altogether. This asks `provider_failure` instead, the same reading
+    the run banner gets, and leaves everything it does not call final
+    (throttling, 5xx, timeouts) to LiteLLM."""
+
+    def should_retry_this_error(self, error: Exception, *args: Any, **kwargs: Any) -> Any:
+        failure = provider_failure(error, profile="", provider="")
+        if failure is not None and not failure.error.retryable:
+            raise error
+        return super().should_retry_this_error(error, *args, **kwargs)
 
 
 _URL_RE = re.compile(r"https?://\S+")
@@ -228,14 +255,19 @@ _LITELLM_SUFFIX_RE = re.compile(
 )
 #: The account field of an AWS ARN (`arn:aws:iam::123456789012:user/x`).
 _ARN_ACCOUNT_RE = re.compile(r"\b(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{12}(?=:)")
+#: …and an AWS account id standing on its own ("account 123456789012").
+_BARE_ACCOUNT_RE = re.compile(r"(?<![\w.-])\d{12}(?![\w.-])")
+#: A provider sentence is shown on a banner, not a log; one this long is a
+#: dump, and the cut keeps the part that says what happened.
+_MAX_SENTENCE_CHARS = 600
 
 
-def _sanitize_error(error: Exception) -> str:
-    """LL6: a provider error is shown on the models UI to the workspace, so it
-    keeps the provider's human-readable sentence and drops the plumbing — the
-    request URL (`api_base`), LiteLLM's exception wrapping and retry
-    bookkeeping, and the account id in any AWS ARN. The resource and action
-    stay: they are what the user's IAM policy has to name."""
+def provider_sentence(error: Exception) -> str:
+    """LL6: a provider error is shown to the workspace — on the models UI and
+    on a failed run's banner — so it keeps the provider's human-readable
+    sentence and drops the plumbing: the request URL (`api_base`), LiteLLM's
+    exception wrapping and retry bookkeeping, and any AWS account id. The
+    resource and action stay: they are what the user's IAM policy has to name."""
     text = str(error)
     match = _PROVIDER_MESSAGE_RE.search(text)
     if match is not None:
@@ -246,8 +278,151 @@ def _sanitize_error(error: Exception) -> str:
     else:
         text = _LITELLM_SUFFIX_RE.sub("", _LITELLM_PREFIX_RE.sub("", text.strip()))
     text = _ARN_ACCOUNT_RE.sub(r"\1[account]", _URL_RE.sub("[endpoint]", text))
+    text = _BARE_ACCOUNT_RE.sub("[account]", text)
     # Collapse the whitespace an excised URL can leave behind.
-    return re.sub(r"\s{2,}", " ", text).strip() or type(error).__name__
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if len(text) > _MAX_SENTENCE_CHARS:
+        text = text[: _MAX_SENTENCE_CHARS - 1].rstrip() + "…"
+    return text or type(error).__name__
+
+
+#: The name "Test connection" has always called it by.
+_sanitize_error = provider_sentence
+
+#: How a stored provider reads in a sentence; anything else reads as stored.
+#: Mirrors the frontend's `model-providers.ts` labels, in prose form.
+_PROVIDER_NAMES = {
+    "anthropic": "Anthropic",
+    "bedrock": "Amazon Bedrock",
+    "ollama": "Ollama",
+    "openai": "OpenAI",
+    "openrouter": "OpenRouter",
+}
+
+#: Statuses a provider sends when the request itself is the problem: the
+#: context window, a content filter, a param the model does not take.
+_REJECTED_STATUSES = frozenset({400, 413, 422})
+#: Statuses where the provider was busy or away and asking again can work.
+_TRANSIENT_STATUSES = frozenset({408, 429})
+
+#: Body markers that break a tie when the status says nothing (missing, or
+#: the 500 LiteLLM stamps on everything it files as `APIConnectionError`).
+#: Short on purpose: they exist for that wrapping, which the incident hit.
+_ACCESS_DENIED_MARKERS = (
+    "accessdenied",
+    "access denied",
+    "access is denied",
+    "not authorized",
+    "invalid api key",
+    "incorrect api key",
+)
+_NOT_FOUND_MARKERS = (
+    "model identifier is invalid",
+    "model not found",
+    "no such model",
+    "does not exist",
+)
+
+
+#: Our own refusals, raised before or instead of a provider call. Their
+#: sentences were written for the reader already.
+_OWN_REFUSALS = (MissingCredentialError, AwsRoleCredentialError)
+
+
+def _status_code(chain: list[BaseException]) -> int | None:
+    """The provider's HTTP status, read from the inside out.
+
+    The innermost HTTP response is the only one that cannot lie: LiteLLM
+    files a Bedrock 403 as `APIConnectionError`, whose `status_code` is a
+    constant 500 whatever the provider said, so that class's figure is never
+    taken."""
+    for link in reversed(chain):
+        if isinstance(link, httpx.HTTPStatusError):
+            return link.response.status_code
+    for link in reversed(chain):
+        if isinstance(link, litellm_exceptions.APIConnectionError):
+            continue
+        status = getattr(link, "status_code", None)
+        if isinstance(status, int):
+            return status
+    return None
+
+
+def _code_for_status(status: int) -> str | None:
+    # 402 is a provider out of credits (OpenRouter): not transient — asking
+    # again cannot top the account up — and the workspace's move (O3).
+    if status in (401, 402, 403):
+        return "resource.model_access_denied"
+    if status == 404:
+        return "resource.model_not_found"
+    if status in _REJECTED_STATUSES:
+        return "workflow.model_request_rejected"
+    if status in _TRANSIENT_STATUSES or status >= 500:
+        return "transient.llm_provider"
+    return None
+
+
+def _code_for_class(error: BaseException) -> str | None:
+    """The last resort, when no link carries a status at all."""
+    if isinstance(
+        error, litellm_exceptions.AuthenticationError | litellm_exceptions.PermissionDeniedError
+    ):
+        return "resource.model_access_denied"
+    if isinstance(error, litellm_exceptions.NotFoundError):
+        return "resource.model_not_found"
+    if isinstance(error, litellm_exceptions.BadRequestError):  # context window, content policy
+        return "workflow.model_request_rejected"
+    if isinstance(
+        error,
+        litellm_exceptions.RateLimitError
+        | litellm_exceptions.Timeout
+        | litellm_exceptions.ServiceUnavailableError
+        | litellm_exceptions.InternalServerError,
+    ):
+        return "transient.llm_provider"
+    return None
+
+
+def _code_for_body(sentence: str) -> str | None:
+    lowered = sentence.lower()
+    if any(marker in lowered for marker in _ACCESS_DENIED_MARKERS):
+        return "resource.model_access_denied"
+    if any(marker in lowered for marker in _NOT_FOUND_MARKERS):
+        return "resource.model_not_found"
+    return None
+
+
+def provider_failure(error: Exception, *, profile: str, provider: str) -> TamtreeRunError | None:
+    """The coded, tenant-readable failure for a provider error, or None to leave it alone.
+
+    A provider refusing a call — a bad key, an IAM or Marketplace denial, a
+    model the account cannot use, a prompt too long — is the workspace's to
+    fix, and the provider's own sentence says how. Left alone it reaches the
+    kernel's classifier as an `httpx` error it has no reading for, and the
+    banner apologises for a platform fault (`platform.unexpected`) while
+    hiding the one sentence that names the fix. The kernel cannot do this
+    itself: it never imports LiteLLM (§20.2), so the translation happens here,
+    at the model boundary, and the classifier lets the `TamtreeRunError` win.
+
+    Anything that is not a provider error comes back `None` — our own
+    exceptions, and the credential refusals that already say what they mean
+    (`MissingCredentialError`, `AwsRoleCredentialError`) — so it classifies
+    exactly as before."""
+    chain = exception_chain(error)
+    if any(isinstance(link, (TamtreeRunError, *_OWN_REFUSALS)) for link in chain):
+        return None
+    if not any(type(link).__module__.split(".", 1)[0] in ("litellm", "openai") for link in chain):
+        return None
+    sentence = provider_sentence(error)
+    status = _status_code(chain)
+    code = _code_for_status(status) if status is not None else _code_for_class(error)
+    if status is None or status == 500:
+        code = _code_for_body(sentence) or code
+    if code is None:
+        return None
+    name = _PROVIDER_NAMES.get(provider, provider) or "The model provider"
+    subject = f"model profile “{profile}”" if profile else "a model profile"
+    return TamtreeRunError.of(code, f"{name} refused {subject}: {sentence}")
 
 
 async def test_connection(profile: ModelProfile) -> TestConnectionResult:
@@ -285,6 +460,8 @@ async def test_connection(profile: ModelProfile) -> TestConnectionResult:
             )
     except Exception as error:  # provider errors are the expected failure mode
         latency_ms = int((time.monotonic() - started) * 1000)
-        return TestConnectionResult(ok=False, message=_sanitize_error(error), latency_ms=latency_ms)
+        return TestConnectionResult(
+            ok=False, message=provider_sentence(error), latency_ms=latency_ms
+        )
     latency_ms = int((time.monotonic() - started) * 1000)
     return TestConnectionResult(ok=True, message="connected", latency_ms=latency_ms, dim=dim)

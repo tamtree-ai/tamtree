@@ -91,10 +91,22 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # Nobody answered a crew's question in time, and its lead's "If nobody
     # replies" says fail (approval timeouts reject instead, §6.8)
     "workflow.human_timeout": ErrorCategory.WORKFLOW,
+    # A model provider refused the request itself (HTTP 400/413/422): the
+    # context window, its content filter, or a param it does not take — the
+    # author's prompt or settings, so theirs to read. Raised by `tamtree_ai`'s
+    # `provider_failure`, never matched here: the kernel cannot see LiteLLM
+    "workflow.model_request_rejected": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,
     "resource.missing": ErrorCategory.RESOURCE,
+    # A model provider refused a profile's credential or permissions (401/403,
+    # an IAM or Marketplace denial, a bad key) — the workspace's provider
+    # account to fix, and the provider's own sentence says how
+    "resource.model_access_denied": ErrorCategory.RESOURCE,
+    # The profile names a model the provider does not offer to this account or
+    # region (404, an unknown or not-enabled model id or inference profile)
+    "resource.model_not_found": ErrorCategory.RESOURCE,
     # our faults
     "platform.schema_drift": ErrorCategory.PLATFORM,
     "platform.worker_misconfigured": ErrorCategory.PLATFORM,

@@ -42,6 +42,7 @@ from tamtree_ai.model_types import (
     billed_cost,
     billed_cost_of_response,
     build_router,
+    translating,
 )
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
@@ -281,7 +282,9 @@ async def _stream_turn(
         cost_usd: Decimal | None = None
         emitted = False
         try:
-            with capture_streamed_cost() as billed:
+            # The call and the stream it returns both raise provider errors;
+            # a translated one still fails over below (it is an `Exception`).
+            with translating(profile.name, profile.provider), capture_streamed_cost() as billed:
                 response = await _agent_completion(
                     routers.get(profile), profile=profile, messages=messages, tools=tools or []
                 )
@@ -1151,7 +1154,10 @@ class EmbedNode:
             if profile.provider == FAKE_PROVIDER:
                 embedding = fake_embedding(text)
             else:
-                response = await routers.get(profile).aembedding(model=profile.name, input=[text])
+                with translating(profile.name, profile.provider):
+                    response = await routers.get(profile).aembedding(
+                        model=profile.name, input=[text]
+                    )
                 embedding = [float(value) for value in response.data[0]["embedding"]]
                 usage = getattr(response, "usage", None)
                 if usage is not None:
@@ -1203,7 +1209,8 @@ async def _structured_completion(
     messages = _structured_messages(instruction, text, schema)
     last_error: Exception | None = None
     for _ in range(_MAX_SCHEMA_ATTEMPTS):
-        response = await router.acompletion(model=profile.name, messages=messages)
+        with translating(profile.name, profile.provider):
+            response = await router.acompletion(model=profile.name, messages=messages)
         raw = response.choices[0].message.content or ""
         try:
             data = _parse_json_reply(raw)

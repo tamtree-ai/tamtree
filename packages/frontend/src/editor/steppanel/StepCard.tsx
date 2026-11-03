@@ -20,7 +20,7 @@
  */
 
 import { ChevronDown, type LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 import type { CardSummary } from './card-inventory';
@@ -164,6 +164,15 @@ function CardHead({
   );
 }
 
+/** True inside a framed card's body. A field group there (`CompactSettingsList`)
+ *  draws no frame of its own: a box inside a box, one hairline lighter, is
+ *  what made two borders read as two kinds of section. */
+const InCardContext = createContext(false);
+
+export function useInCard(): boolean {
+  return useContext(InCardContext);
+}
+
 const HEAD_CLASS = 'flex items-center gap-2 px-3 py-2.5';
 const BODY_CLASS = 'flex flex-col gap-3.5';
 
@@ -232,7 +241,7 @@ export function StepCard({
             !flush && (scale === 'workbench' ? 'p-4' : 'px-3 py-3'),
           )}
         >
-          {children}
+          <InCardContext.Provider value={!flush}>{children}</InCardContext.Provider>
         </div>
       </details>
     );
@@ -244,7 +253,7 @@ export function StepCard({
         <CardHead title={title} icon={icon} description={description} accessory={accessory} />
       </div>
       <div className={cn(BODY_CLASS, !flush && (scale === 'workbench' ? 'p-4' : 'px-3 py-3'))}>
-        {children}
+        <InCardContext.Provider value={!flush}>{children}</InCardContext.Provider>
       </div>
     </section>
   );

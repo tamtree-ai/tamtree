@@ -10,6 +10,7 @@ LLM calls."""
 import logging
 import uuid
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -21,9 +22,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.models import ModelProfile, build_router
+from tamtree_ai.providers import TamtreeChatModel
+from tamtree_ai.testing import provider_errors
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
 from tamtree_kernel import FlowDefinition, PluginRegistry
-from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
+from tamtree_kernel.errors import ErrorCategory, TamtreeRunError, classify
 from tamtree_kernel.events import RunEvent, TokenEvent
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.extensions import MemoryRecord
@@ -4064,3 +4068,105 @@ async def test_no_message_guard_leaves_a_run_without_a_trigger_doc_alone() -> No
     runner, _ = _runner(model, crew_flow())
     await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert "Begin the task." in str(model.calls[0][-1].content)
+
+
+# -- a provider refusal through the crew harness -------------------------------
+
+
+async def test_a_lead_whose_provider_refuses_fails_the_segment_as_access_denied() -> None:
+    """The provider-error incident, through the real harness: the lead's model
+    is a `TamtreeChatModel` whose Bedrock call LiteLLM fails with the 403-as-
+    `APIConnectionError` chain. Whatever LangGraph and deepagents wrap it in,
+    `classify` must find the translated failure, which is what the activity
+    boundary runs."""
+    profile = ModelProfile.model_validate({**PROFILE, "name": "Bedrock_Haiku"})
+    lead = TamtreeChatModel(
+        router=build_router([profile]), model="Bedrock_Haiku", provider="bedrock"
+    )
+
+    async def denied(**_: Any) -> Any:
+        raise provider_errors.bedrock_marketplace_denial()
+
+    runner, _ = _runner(lead, crew_flow())
+    with patch("litellm.acompletion", denied), pytest.raises(Exception) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    error = classify(raised.value)
+    assert error.code == "resource.model_access_denied"
+    assert error.category is ErrorCategory.RESOURCE
+    assert error.retryable is False
+    assert "Model access is denied" in error.message
+    assert "“Bedrock_Haiku”" in error.message
+
+
+class DeniedMemberModel(FanOutModel):
+    """`FanOutModel` whose `deny` roles fail the way a refused profile does
+    once `translating` has read it: a provider-coded `TamtreeRunError`."""
+
+    deny: set[str] = Field(default_factory=set)
+
+    async def _agenerate(self, messages: list[Any], *a: Any, **k: Any) -> Any:
+        role = self._role(messages)
+        if role in self.deny:
+            raise TamtreeRunError.of(
+                "resource.model_access_denied",
+                "Amazon Bedrock refused model profile “Bedrock_Haiku”: Model access is denied.",
+                model_profile="Bedrock_Haiku",
+            )
+        return await super()._agenerate(messages, *a, **k)
+
+
+def _delegating_to_alpha() -> list[AIMessage]:
+    return [
+        AIMessage(
+            content="Asking alpha.",
+            tool_calls=[
+                {
+                    "name": "task",
+                    "args": {"description": "research", "subagent_type": "alpha"},
+                    "id": "call-a",
+                }
+            ],
+        ),
+        AIMessage(content="unreachable"),
+    ]
+
+
+_ALPHA_FLOW_MEMBERS = [
+    {"name": "alpha", "description": "Research.", "instructions": "You are MEMBER-ALPHA."}
+]
+
+
+async def test_a_member_and_provider_refusal_names_the_member() -> None:
+    """B2: two members on two profiles is how a crew fails partway. The member
+    whose call was refused is named, and the profile link survives the rename."""
+    model = DeniedMemberModel(member_delay=0.0, deny={"alpha"}, lead_script=_delegating_to_alpha())
+    runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
+    with pytest.raises(Exception) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    error = classify(raised.value)
+    assert error.code == "resource.model_access_denied"
+    assert error.message.startswith("“alpha” (crew member): Amazon Bedrock refused")
+    assert error.model_profile == "Bedrock_Haiku"
+
+
+async def test_a_lead_provider_refusal_is_not_attributed_to_a_member() -> None:
+    model = DeniedMemberModel(member_delay=0.0, deny={"lead"}, lead_script=_delegating_to_alpha())
+    runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
+    with pytest.raises(Exception) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    error = classify(raised.value)
+    assert error.code == "resource.model_access_denied"
+    assert error.message.startswith("Amazon Bedrock refused")
+
+
+async def test_a_member_s_own_failure_is_not_renamed() -> None:
+    """Only provider codes are attributed; anything else passes untouched."""
+    model = FanOutModel(
+        member_delay=0.0, fail_members={"alpha"}, lead_script=_delegating_to_alpha()
+    )
+    runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
+    with pytest.raises(RuntimeError, match=r"^alpha blew up"):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)

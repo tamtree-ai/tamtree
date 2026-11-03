@@ -4,12 +4,16 @@ Router with `mock_response` (the fake-provider seam), so the whole call
 path is exercised with no key and no network; the OpenAI-shape translation
 helpers are tested against constructed payloads."""
 
+import ast
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+import tamtree_ai
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -39,6 +43,8 @@ from tamtree_ai.providers import (
     get_cascading_chat_model,
     get_chat_model,
 )
+from tamtree_ai.testing import provider_errors
+from tamtree_kernel.errors import TamtreeRunError, classify
 
 
 def _fake_profile(name: str = "dev") -> ModelProfile:
@@ -694,3 +700,116 @@ async def test_cascade_fails_over_past_a_keyless_bedrock_profile() -> None:
         outcome = cascading.last_outcome
         assert outcome is not None
         assert [record.outcome for record in outcome.attempts] == ["error", "accepted"]
+
+
+# -- provider errors are translated at the call (provider_failure) -------------
+
+
+def _profile_on(name: str, model: str, provider: str = FAKE_PROVIDER) -> ModelProfile:
+    return ModelProfile(id=f"id-{name}", name=name, provider=provider, model=model)
+
+
+def _raising_per_model(errors: dict[str, Callable[[], Exception]]) -> Callable[..., Any]:
+    """A stand-in for `litellm.acompletion` (what the Router calls) that raises
+    the scripted error for the deployment's model."""
+
+    async def call(**kwargs: Any) -> Any:
+        raise errors[kwargs["model"].split("/", 1)[-1]]()
+
+    return call
+
+
+async def test_chat_model_raises_the_provider_failure_on_ainvoke_and_astream() -> None:
+    model = get_chat_model(_profile_on("Bedrock_Haiku", "haiku", provider=FAKE_PROVIDER))
+    assert isinstance(model, TamtreeChatModel)
+    model.provider = "bedrock"
+    denied = _raising_per_model({"haiku": provider_errors.bedrock_marketplace_denial})
+    with patch("litellm.acompletion", denied):
+        with pytest.raises(TamtreeRunError) as raised:
+            await model.ainvoke(_ping())
+        assert raised.value.error.code == "resource.model_access_denied"
+        assert "Amazon Bedrock refused model profile “Bedrock_Haiku”" in str(raised.value)
+        with pytest.raises(TamtreeRunError, match="Model access is denied"):
+            async for _ in model.astream(_ping()):
+                pass
+
+
+async def test_cascade_surfaces_the_denial_of_the_profile_it_ended_on() -> None:
+    """Failover still works on a translated error (it is an `Exception`), and
+    the error that surfaces names the profile that refused last — not the
+    first one, and not "the model provider"."""
+    cascading = get_cascading_chat_model(
+        [_profile_on("Small", "small"), _profile_on("Bedrock_Haiku", "haiku")]
+    )
+    for inner in cascading.models:
+        assert isinstance(inner, TamtreeChatModel)
+        inner.provider = "bedrock"
+    errors = {
+        "small": provider_errors.model_not_found,
+        "haiku": provider_errors.bedrock_marketplace_denial,
+    }
+    with (
+        patch("litellm.acompletion", _raising_per_model(errors)),
+        pytest.raises(TamtreeRunError) as raised,
+    ):
+        await cascading.ainvoke(_ping())
+    assert raised.value.error.code == "resource.model_access_denied"
+    assert "“Bedrock_Haiku”" in raised.value.error.message
+    assert classify(raised.value).code == "resource.model_access_denied"
+
+
+# -- every model call that can fail a run goes through `translating` -----------
+
+_MODEL_CALLS = frozenset({"acompletion", "completion", "aembedding", "embedding"})
+
+#: Call sites that deliberately sit outside `translating`, and why.
+_UNTRANSLATED = {
+    # "Test connection" returns the provider's sentence as a result; it never raises.
+    ("models.py", "test_connection"),
+    # Its only caller, `_stream_turn`, wraps both the call and the stream it returns.
+    ("nodes.py", "_agent_completion"),
+    # A failed rerank keeps the original order; a failed extraction contributes nothing.
+    ("rerankers.py", "rerank"),
+    ("graph_extract.py", "extract_graph"),
+}
+
+
+def _untranslated_calls(path: Path) -> list[tuple[str, str, int]]:
+    tree = ast.parse(path.read_text())
+    covered: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.With | ast.AsyncWith) and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Name)
+            and item.context_expr.func.id == "translating"
+            for item in node.items
+        ):
+            covered.update(id(inner) for inner in ast.walk(node))
+    found: list[tuple[str, str, int]] = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _MODEL_CALLS
+                and id(node) not in covered
+            ):
+                found.append((path.name, function.name, node.lineno))
+    return found
+
+
+def test_every_model_call_translates_provider_errors() -> None:
+    """A model call outside `translating` fails a run as `platform.unexpected`
+    with the provider's sentence hidden — the incident this exists for. Wrap
+    the new call site, or add it above with the reason it may not raise."""
+    package = Path(tamtree_ai.__file__).parent
+    offenders = [
+        (name, function, line)
+        for path in sorted(package.rglob("*.py"))
+        if "testing" not in path.parts
+        for name, function, line in _untranslated_calls(path)
+        if (name, function) not in _UNTRANSLATED
+    ]
+    assert offenders == []

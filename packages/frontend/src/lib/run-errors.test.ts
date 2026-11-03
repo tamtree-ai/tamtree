@@ -41,7 +41,15 @@ describe('parseRunFailure', () => {
       ref: 'ERR-abc',
       nodeId: 'greet',
       attempt: 1,
+      modelProfile: null,
     });
+  });
+
+  it('reads the model profile a provider refused', () => {
+    const failure = parseRunFailure(
+      bag({ code: 'resource.model_access_denied', model_profile: 'Bedrock_Haiku' }),
+    );
+    expect(failure?.modelProfile).toBe('Bedrock_Haiku');
   });
 
   it('is null for anything that is not a classified fault', () => {
@@ -103,6 +111,25 @@ describe('failureCopy', () => {
     expect(copy.tone).toBe('warn'); // theirs to resolve, not our outage
     expect(copy.showMessage).toBe(true); // the sentence names the host
     expect(copy.lead).toMatch(/ask an administrator/i);
+  });
+
+  it('sends a provider refusal to the provider account, with its reason shown', () => {
+    // The `resource` lead says "re-publish", which cannot fix a denied model.
+    const copy = copyFor('resource.model_access_denied');
+    expect(copy.title).toMatch(/model provider refused access/i);
+    expect(copy.lead).toMatch(/provider account/i);
+    expect(copy.lead).not.toMatch(/re-publish/i);
+    expect(copy.showMessage).toBe(true); // the provider's own sentence
+    expect(copy.tone).toBe('warn');
+    expect(copy.chip).toBe('Model access');
+    expect(copyFor('resource.model_not_found').chip).toBe('Model missing');
+  });
+
+  it('names an unavailable model provider but keeps the transient lead', () => {
+    const copy = copyFor('transient.llm_provider', { attempt: '3' });
+    expect(copy.title).toMatch(/model provider was unavailable/i);
+    expect(copy.lead).toMatch(/tried 3 times/i);
+    expect(copy.showMessage).toBe(false);
   });
 
   it('degrades an unknown code to its category rather than rendering nothing', () => {

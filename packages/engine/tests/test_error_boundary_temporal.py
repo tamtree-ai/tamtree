@@ -118,6 +118,44 @@ class HealthyRunner(DriftingRunner):
         return {"kind": "final_answer", "turns_used": 1, "answer": "fine"}
 
 
+#: LiteLLM's wrapper, matched by module like every driver error (the engine's
+#: tests cannot import `tamtree_ai`, §20.2).
+APIConnectionError: type[Exception] = type(
+    "APIConnectionError", (Exception,), {"__module__": "litellm.exceptions"}
+)
+
+#: What `tamtree_ai.models.provider_failure` raises for the incident.
+_DENIAL = (
+    "Amazon Bedrock refused model profile “Bedrock_Haiku”: Model access is denied due to"
+    " IAM user or service role is not authorized to perform the required AWS Marketplace"
+    " actions (aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe)."
+)
+
+
+class ProviderRefusedRunner(DriftingRunner):
+    """The lead's model call refused by its provider, as `translating` raises
+    it from inside the harness."""
+
+    code = "resource.model_access_denied"
+    message = _DENIAL
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        self.attempts += 1
+        try:
+            raise APIConnectionError("litellm.APIConnectionError: BedrockException - …")
+        except APIConnectionError as cause:
+            raise TamtreeRunError.of(
+                self.code, self.message, model_profile="Bedrock_Haiku"
+            ) from cause
+
+
+class ProviderBusyRunner(ProviderRefusedRunner):
+    code = "transient.llm_provider"
+    message = "OpenRouter refused model profile “Free”: Rate limit exceeded: free-models-per-min."
+
+
 class SpyRunStore(PollStoreStubs):
     def __init__(self) -> None:
         self.transitions: list[tuple[str, RunLifecycleStatus, dict[str, str] | None]] = []
@@ -539,3 +577,47 @@ async def test_a_failed_run_is_one_warning_line_not_three_tracebacks(
     for record in warnings:
         assert "allow_autonomous" not in record.getMessage()
         assert record.exc_info is None or record.levelno < logging.WARNING
+
+
+# -- provider errors (changes/2026-11-04-provider-error-reporting) ------------
+
+
+async def test_a_provider_refusal_fails_the_crew_once_with_its_own_sentence(
+    client: Client,
+) -> None:
+    """The incident: a crew whose lead's Bedrock profile was refused. It used
+    to end `platform.unexpected` behind the apology. Translated, it is the
+    workspace's to fix: the workflow completes, the run fails on the first
+    attempt, and the provider's sentence reaches the run row."""
+    runner = ProviderRefusedRunner()
+    ctx = _runtime(runner)
+    output = await _execute(client, ctx, _run("run-denied-1"))
+
+    assert runner.attempts == 1
+    assert output.status == "failed"
+    assert "Model access is denied" in str(output.error)
+    store = ctx.runs
+    assert isinstance(store, SpyRunStore)
+    terminal = [t for t in store.transitions if t[1] == "failed"]
+    assert terminal, store.transitions
+    error = terminal[-1][2]
+    assert error is not None
+    assert error["code"] == "resource.model_access_denied"
+    assert error["category"] == "resource"
+    assert "“Bedrock_Haiku”" in error["message"]
+    # B1: what the banner links to, carried through the boundary to the row.
+    assert error["model_profile"] == "Bedrock_Haiku"
+
+
+async def test_a_busy_provider_retries_the_segment_within_its_budget(client: Client) -> None:
+    """`transient.llm_provider` is the one provider code that retries. A crew
+    segment resumes from its last checkpoint, so a retry repeats the failing
+    call, not the turns already paid for, and `_SEGMENT_RETRY` bounds it at
+    three attempts. The tenant still gets the transient sentence (D-E3)."""
+    runner = ProviderBusyRunner()
+    with pytest.raises(WorkflowFailureError) as raised:
+        await _execute(client, _runtime(runner), _run("run-busy-1"))
+
+    assert runner.attempts == 3
+    assert _application_cause(raised.value).type == "transient.llm_provider"
+    assert "free-models-per-min" not in repr(raised.value)

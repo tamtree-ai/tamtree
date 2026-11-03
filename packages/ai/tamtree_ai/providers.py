@@ -45,6 +45,7 @@ from tamtree_ai.models import (
     build_router,
     is_role_backed,
     missing_credential,
+    translating,
 )
 
 __all__ = [
@@ -188,6 +189,10 @@ class TamtreeChatModel(BaseChatModel):
 
     router: Router
     model: str
+    #: The profile's stored provider, for the sentence a refusal is reported
+    #: in ("Amazon Bedrock refused model profile …"). Blank reads as "The
+    #: model provider".
+    provider: str = ""
 
     @property
     def _llm_type(self) -> str:
@@ -242,7 +247,8 @@ class TamtreeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         self._refuse_sync_if_role_backed()
-        response = self.router.completion(**self._request(messages, stop, **kwargs))
+        with translating(self.model, self.provider):
+            response = self.router.completion(**self._request(messages, stop, **kwargs))
         return _to_result(response)
 
     async def _agenerate(
@@ -253,7 +259,8 @@ class TamtreeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         started = time.monotonic()
-        response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
+        with translating(self.model, self.provider):
+            response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
         result = _to_result(response)
         reply = _reply_message(result)
         if reply is not None:
@@ -271,15 +278,20 @@ class TamtreeChatModel(BaseChatModel):
         # LL1: ask OpenAI-style providers for a final usage frame; LiteLLM
         # normalizes/strips it per provider.
         kwargs.setdefault("stream_options", {"include_usage": True})
-        response = self.router.completion(**self._request(messages, stop, stream=True, **kwargs))
         last_usage: UsageMetadata | None = None
-        for raw in response:
-            usage = _usage_metadata(getattr(raw, "usage", None))
-            if usage is not None:
-                last_usage = usage  # last-wins: at most one usage frame counted
-            chunk = _to_chunk(raw)
-            if chunk is not None:
-                yield chunk
+        # A stream raises on iteration as well as on the call, so both sit
+        # inside the translation.
+        with translating(self.model, self.provider):
+            response = self.router.completion(
+                **self._request(messages, stop, stream=True, **kwargs)
+            )
+            for raw in response:
+                usage = _usage_metadata(getattr(raw, "usage", None))
+                if usage is not None:
+                    last_usage = usage  # last-wins: at most one usage frame counted
+                chunk = _to_chunk(raw)
+                if chunk is not None:
+                    yield chunk
         if last_usage is not None:
             yield _usage_chunk(last_usage)
 
@@ -292,24 +304,25 @@ class TamtreeChatModel(BaseChatModel):
     ) -> AsyncIterator[ChatGenerationChunk]:
         kwargs.setdefault("stream_options", {"include_usage": True})
         started = time.monotonic()
-        response = await self.router.acompletion(
-            **self._request(messages, stop, stream=True, **kwargs)
-        )
         last_usage: UsageMetadata | None = None
         streamed: list[str] = []
-        async for raw in response:
-            usage = _usage_metadata(getattr(raw, "usage", None))
-            if usage is not None:
-                last_usage = usage
-            chunk = _to_chunk(raw)
-            if chunk is not None:
-                content = chunk.message.content
-                if isinstance(content, str) and content:
-                    from tamtree_ai.events import emit_token_delta
+        with translating(self.model, self.provider):
+            response = await self.router.acompletion(
+                **self._request(messages, stop, stream=True, **kwargs)
+            )
+            async for raw in response:
+                usage = _usage_metadata(getattr(raw, "usage", None))
+                if usage is not None:
+                    last_usage = usage
+                chunk = _to_chunk(raw)
+                if chunk is not None:
+                    content = chunk.message.content
+                    if isinstance(content, str) and content:
+                        from tamtree_ai.events import emit_token_delta
 
-                    streamed.append(content)
-                    await emit_token_delta(content)
-                yield chunk
+                        streamed.append(content)
+                        await emit_token_delta(content)
+                    yield chunk
         if last_usage is not None:
             yield _usage_chunk(last_usage)
         # OB-T2: the streamed reply reassembled — a capture consumer needs the
@@ -347,7 +360,9 @@ def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseC
             return ScriptedToolModel.from_script(script)
     if (reason := missing_credential(profile)) is not None:
         return MissingCredentialChatModel(model=profile.name, reason=reason)
-    return TamtreeChatModel(router=router or build_router([profile]), model=profile.name)
+    return TamtreeChatModel(
+        router=router or build_router([profile]), model=profile.name, provider=profile.provider
+    )
 
 
 class MissingCredentialChatModel(BaseChatModel):
@@ -606,7 +621,9 @@ def get_cascading_chat_model(
         if reason is not None or shared is None:
             models.append(MissingCredentialChatModel(model=profile.name, reason=reason or ""))
         else:
-            models.append(TamtreeChatModel(router=shared, model=profile.name))
+            models.append(
+                TamtreeChatModel(router=shared, model=profile.name, provider=profile.provider)
+            )
     return CascadingChatModel(models=models, should_escalate=should_escalate)
 
 

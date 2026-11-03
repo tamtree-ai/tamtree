@@ -37,8 +37,10 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
+from tamtree_kernel.errors import TamtreeRunError
 
 from tamtree_ai.events import Delegation, reset_delegation, set_delegation
+from tamtree_ai.model_types import PROVIDER_FAILURE_CODES
 
 __all__ = ["DelegationScopeMiddleware", "MemberEventMiddleware", "MemberEventSink"]
 
@@ -89,7 +91,17 @@ class MemberEventMiddleware(AgentMiddleware[Any, Any, Any]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        response = await handler(request)
+        try:
+            response = await handler(request)
+        except TamtreeRunError as error:
+            # B2: a provider refusing a member's profile surfaces on the run as
+            # the lead's failure; without the member's name, a crew whose
+            # members use different profiles leaves the reader guessing whose
+            # call it was. The lead's own call reads as it always did.
+            if error.error.code not in PROVIDER_FAILURE_CODES:
+                raise
+            named = f"“{self._member}” (crew member): {error.error.message}"
+            raise TamtreeRunError(error.error.model_copy(update={"message": named})) from error
         for message in response.result:
             if not isinstance(message, AIMessage) or not message.tool_calls:
                 continue  # a reply without tool calls is the member's answer

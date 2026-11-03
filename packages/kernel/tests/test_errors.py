@@ -14,6 +14,7 @@ from tamtree_kernel.errors import (
     RunError,
     TamtreeRunError,
     category_of,
+    classify,
     new_error_ref,
     sanitized_message,
 )
@@ -127,3 +128,21 @@ def test_tamtree_run_error_carries_its_classification() -> None:
     assert exc.error.retryable is False
     assert str(exc) == "agent 'writer' has no published version"
     assert exc.error.node_id == "n3"
+
+
+def test_classify_keeps_the_refused_model_profile_through_the_chain() -> None:
+    """B1: the banner links to the profile a provider refused, so the name has
+    to survive the wrapping between the model call and the boundary."""
+    deliberate = TamtreeRunError.of(
+        "resource.model_access_denied", "refused", model_profile="Bedrock_Haiku"
+    )
+    try:
+        try:
+            raise deliberate
+        except TamtreeRunError as cause:
+            raise RuntimeError("graph wrapper") from cause
+    except RuntimeError as wrapped:
+        error = classify(wrapped, node_id="chat")
+    assert error.model_profile == "Bedrock_Haiku"
+    assert error.node_id == "chat"
+    assert RunError.of("workflow.step_failed", "x").model_profile is None

@@ -761,6 +761,25 @@ describe('display_options gating', () => {
       expect(screen.getAllByText('Members')).toHaveLength(1);
     });
 
+    it('puts Members and Answer above the lead agent, the cards people come to change', () => {
+      panel(
+        [...lead, { name: 'output_schema', label: 'Answer shape', type: 'json' }],
+        {},
+        [],
+        { name: 'tamtree.agent', props: { membersOnCanvas: true } },
+      );
+      const order = [
+        screen.getByTestId('crew-lead-members'),
+        screen.getByText('Answer'),
+        screen.getByText('Lead agent'),
+      ];
+      for (let index = 1; index < order.length; index += 1) {
+        expect(
+          order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+    });
+
     it('keeps it on a pipeline Agent step, which has no tiles', () => {
       panel(lead, {}, [], { name: 'tamtree.agent' });
       expect(screen.getByText('Members')).toBeInTheDocument();

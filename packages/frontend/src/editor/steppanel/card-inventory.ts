@@ -429,16 +429,18 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
     { title: 'Config', icon: Mail, fields: ['to', 'subject'] },
     { title: 'Body', icon: FileText, fields: ['body'] },
   ],
-  /* Crew lead: who leads, what the crew answers with, how far a run may go,
-     and what happens while it waits on a person. `on_max_iterations` and
-     `on_human_timeout` are named ahead of the engine params they render, so
-     each lands in its card the day the manifest grows it. */
+  /* Crew lead: who is in the crew and what it answers with first — the cards
+     people come to the lead to change — then who leads and its settings, how
+     far a run may go, and what happens while it waits on a person.
+     `on_max_iterations` and `on_human_timeout` are named ahead of the engine
+     params they render, so each lands in its card the day the manifest grows
+     it. */
   'tamtree.agent': [
+    { title: 'Members', icon: Users, extra: 'crew-members' },
+    { title: 'Answer', icon: Braces, fields: ['output_schema'] },
     { title: 'Lead agent', icon: Bot, fields: ['agent_id'] },
     // CE17: the member panel's cards, over the lead's `overrides` param.
     { title: 'Agent settings', icon: Bot, extra: 'agent-facets' },
-    { title: 'Members', icon: Users, extra: 'crew-members' },
-    { title: 'Answer', icon: Braces, fields: ['output_schema'] },
     {
       title: 'Limits',
       icon: Gauge,

@@ -1059,7 +1059,12 @@ export function EditorChatDock({
      (`tabbed` is exactly "both"), so they are one cell with one occupant — and
      one place for T4.4's collapse affordance rather than three. */
   const chatCell = tabbed ? (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+    /* `grid-cols-[minmax(0,1fr)]`: the implicit column is `auto`, which
+       refuses to shrink below its content's min-content width — and the
+       Composer's footer (a `<select>` as wide as its longest model name, plus
+       the usage figures) is wider than the dock, so the column outgrew its
+       track and the canvas painted over its right edge. */
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
       {/* Configure / Try it rather than Build / Test: the first tab is where
           the crew is set up, the second is a conversation — "Test" read as CI. */}
       <div className="border-b border-r border-line bg-surface px-3 py-2.5">

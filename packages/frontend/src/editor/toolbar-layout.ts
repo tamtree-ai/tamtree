@@ -139,7 +139,9 @@ export function toolbarLayout(mode: CanvasMode['kind'], state: ToolbarState): To
         saveReceipt: false,
         status: { kind: 'run-view' },
         secondary: state.canSaveRunAsCase ? 'save-as-case' : null,
-        primary: 'edit-with-data',
+        /* C2: a crew run has no data to edit the draft with — its one face
+           is this view, left by the band's Exit. */
+        primary: state.flowType === 'crew' ? null : 'edit-with-data',
         overflow: false,
         overflowAdds: [],
       };

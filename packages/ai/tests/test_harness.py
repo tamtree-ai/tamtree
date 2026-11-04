@@ -1668,6 +1668,62 @@ async def test_reject_skips_execution_and_tells_the_model() -> None:
     assert "not today" in str(rejection.content)
 
 
+async def test_malformed_tool_arguments_go_back_to_the_model_not_fail_the_run() -> None:
+    """Run 01a1a43a: a model wrote `{"input": https://…}` for `web_fetch` and
+    the segment failed as `platform.unexpected`. The unparseable call is now
+    answered with a tool error and never runs; the model's next attempt, a
+    bare string for the tool's only field, is repaired and runs."""
+    from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
+
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "fetch",
+                        "args": {INVALID_ARGUMENTS: '{"input": https://x}', TRUNCATED: False},
+                        "id": "call-bad",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "fetch", "args": {"input": "https://x"}, "id": "call-ok"}],
+            ),
+            AIMessage(content="Fetched."),
+        ]
+    )
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(
+        tools=[
+            {
+                "id": "fetch",
+                "kind": "native",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"url": {"type": "string"}},
+                    "required": ["url"],
+                },
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Fetched."
+    assert runtime.executions == [("fetch", {"url": "https://x"})]
+    rejection = next(
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-bad"
+    )
+    assert "not a valid JSON object" in str(rejection.content)
+
+
 async def test_timeout_style_plain_text_on_approval_rejects() -> None:
     """SEC-F3: anything that is not an explicit decision — the park-timeout
     default, a bare chat reply — must NOT approve the tool."""
@@ -4170,3 +4226,32 @@ async def test_a_member_s_own_failure_is_not_renamed() -> None:
     runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
     with pytest.raises(RuntimeError, match=r"^alpha blew up"):
         await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+
+async def test_a_guardrail_decision_carries_the_member_it_was_made_for() -> None:
+    """Members share the lead's guardrail middleware, so before this every
+    decision reached the run page unattributed and piled up after the
+    delegations (run 01a1a43a). Inside a delegation it now names the member
+    and its delegation, which nests it under that member's steps."""
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import GuardrailEvent
+
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    await emitter.on_guardrail(rule="pii", action="redact", detail="lead", direction="out")
+    scope = set_delegation(Delegation(delegation_id="call-task", member="Market Researcher"))
+    try:
+        await emitter.on_guardrail(rule="pii", action="redact", detail="member", direction="in")
+    finally:
+        reset_delegation(scope)
+
+    events = [e for e in recorder.lifecycle if isinstance(e, GuardrailEvent)]
+    assert [(e.member, e.delegation_id, e.direction) for e in events] == [
+        (None, None, "out"),
+        ("Market Researcher", "call-task", "in"),
+    ]

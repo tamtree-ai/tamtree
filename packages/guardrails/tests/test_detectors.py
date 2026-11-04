@@ -6,6 +6,7 @@ latency budget (accept criterion)."""
 import json
 import time
 
+import pytest
 from tamtree_guardrails import (
     DETECTORS,
     InjectionHeuristicsDetector,
@@ -44,6 +45,32 @@ async def test_pii_credit_card_requires_luhn() -> None:
     # phone pattern — which needs separator groups — stays out of the way).
     invalid = await PiiDetector().check("ref 4111111111111112 ok", _ctx())
     assert invalid.action == "allow"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.foodstandards.gov.au/food-standards-code/standards/1.5.2-food-labels-and-information",
+        "https://duckduckgo.com/html/?q=halal+high+protein+meal+kit+Australia+subscription",
+        "www.bing.com/search?q=Australia+halal+food+market+size+2025+billion",
+        "foodstandards.gov.au/food-standards-code/standards/1.5.2-food-labels-and-information",
+    ],
+)
+async def test_pii_leaves_urls_alone(url: str) -> None:
+    """Run 01a1a43a: search-result URLs read as high-entropy secrets and were
+    redacted, so a research crew could not fetch what it had found."""
+    verdict = await PiiDetector().check(f"Source: {url} (2025)", _ctx())
+    assert verdict.action == "allow"
+
+
+async def test_pii_still_redacts_a_key_inside_a_url() -> None:
+    secret = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zA7bC0dE3f"
+    url = f"https://api.example.com/v1/items?api_key=sk-{secret}&page=2"
+    verdict = await PiiDetector().check(f"call {url}", _ctx())
+    assert verdict.action == "redact"
+    assert verdict.redacted_text is not None
+    assert secret not in verdict.redacted_text
+    assert "https://api.example.com/v1/items?api_key=sk-" in verdict.redacted_text
 
 
 async def test_pii_high_entropy_secret_redacts_but_prose_survives() -> None:

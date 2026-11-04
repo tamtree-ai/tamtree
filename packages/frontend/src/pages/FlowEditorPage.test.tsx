@@ -1024,6 +1024,30 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     // Never refused: the link still names the run.
     expect(search()).toBe('?run=run-unrecorded');
   });
+
+  /* Crew run view (C2): a crew run has one face. Its run button is always a
+     new chat, so "Edit with this data" has nothing to re-run — the link is
+     read as the view, and neither switch nor toolbar offers the other face. */
+  it('reads a crew run’s edit link as the view, with no Edit with this data', async () => {
+    stubApi(flow('crew'));
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    await waitFor(() => expect(search()).toBe('?run=run-1'));
+    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit with this data' })).toBeNull();
+    expect(screen.queryByTestId('toolbar-edit-with-data')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'As it ran' })).toBeNull();
+  });
+
+  /* C3: what changed since this crew ran is said from the view. A draft run
+     has no version to restore, so only the differences are offered. */
+  it('says what changed since a crew run, from its one view', async () => {
+    stubApi(flow('crew'));
+    renderAt('/flows/flow-1/edit?run=run-older');
+    expect(await screen.findByText('1 change since this run')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show differences' }));
+    expect(await screen.findByRole('dialog', { name: 'Differences from the run' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restore this crew' })).toBeNull();
+  });
 });
 
 describe('FlowEditorPage stopping a pinned run', () => {

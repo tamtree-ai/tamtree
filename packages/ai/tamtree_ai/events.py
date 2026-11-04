@@ -670,9 +670,19 @@ class CrewEventEmitter:
             )
         )
 
-    async def on_guardrail(self, *, rule: str, action: str, detail: str | None) -> None:
+    async def on_guardrail(
+        self,
+        *,
+        rule: str,
+        action: str,
+        detail: str | None,
+        direction: Literal["in", "out"] | None = None,
+    ) -> None:
         """P7.1 WS4: one guardrail decision from the crew middleware — the
-        §17.4 `guardrail` event (inline badge on the affected step)."""
+        §17.4 `guardrail` event (inline badge on the affected step). A member
+        shares the lead's guardrail middleware but runs inside its delegation,
+        so the decision is stamped with the member it was made for."""
+        delegation = current_delegation()
         await self._publish(
             GuardrailEvent(
                 run_id=self._run_id,
@@ -681,6 +691,9 @@ class CrewEventEmitter:
                 rule=rule,
                 action=action,
                 detail=detail,
+                member=delegation.member if delegation else None,
+                delegation_id=delegation.delegation_id if delegation else None,
+                direction=direction,
             )
         )
 

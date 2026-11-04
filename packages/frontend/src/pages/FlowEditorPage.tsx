@@ -570,6 +570,17 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  /* Crew run view (C2): a crew run has one face. "Edit with this data" is the
+     draft re-run on the run's trigger input, and a crew has neither — its run
+     button is always a new chat, and it records no steps to re-run. So a crew
+     run is only ever viewed, and `?mode=edit` on one is read as the view. */
+  const crewFlow = flowQuery.data?.flow_type === 'crew';
+  const { mode: runMode, runId: pinnedRunId, pin: pinRun } = editorRun;
+  useEffect(() => {
+    if (crewFlow && runMode === 'edit' && pinnedRunId) {
+      pinRun(pinnedRunId, { replace: true, mode: 'view' });
+    }
+  }, [crewFlow, runMode, pinnedRunId, pinRun]);
   /* Version clarity D2b: `?version=N` opens that version on the canvas,
      read-only, and leaves the draft alone — the run view's treatment, for a
      version rather than a run. A viewed run wins over it. Viewing takes no edit
@@ -1705,16 +1716,21 @@ export function FlowEditorPage() {
 
   /* B4: on a run's data, how far the draft has moved from what the run
      executed (steps only — "N steps differ"), and which version it was, when
-     it was one (a draft run's snapshot has no version to start from). */
+     it was one (a draft run's snapshot has no version to start from). C3: a
+     crew run asks the same question from its one view — "what did I change
+     since this crew ran?" is the first thing a regression needs. */
+  const ranDefinition =
+    editorRun.mode === 'edit'
+      ? runDataDefinition.data
+      : viewing && crewFlow
+        ? viewedDefinition.data
+        : undefined;
   const runDiff =
-    editorRun.mode === 'edit' && runDataDefinition.data && draftForCount
-      ? diffDefinitions(runDataDefinition.data.definition, draftForCount)
-      : null;
+    ranDefinition && draftForCount ? diffDefinitions(ranDefinition.definition, draftForCount) : null;
   const runStepsDiffer = runDiff
     ? runDiff.nodesAdded.length + runDiff.nodesRemoved.length + runDiff.nodesChanged.length
     : null;
-  const runVersion =
-    runDataDefinition.data?.source === 'version' ? runDataDefinition.data.flow_version : null;
+  const runVersion = ranDefinition?.source === 'version' ? ranDefinition.flow_version : null;
 
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
@@ -1733,7 +1749,12 @@ export function FlowEditorPage() {
         publishedBy: viewedVersionData?.published_by_name ?? null,
       }
     : viewing
-    ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
+    ? {
+        kind: 'run-view',
+        runLabel: `Run #${shortRunId(editorRun.runId as string)}`,
+        version: viewedVersionLabel,
+        ...(crewFlow ? { crew: true, stepsDiffer: runStepsDiffer } : {}),
+      }
     : editorRun.mode === 'edit' && editorRun.runId
       ? {
           kind: 'run-data',
@@ -2246,7 +2267,7 @@ export function FlowEditorPage() {
       )}
       <CanvasModeStrip
         mode={canvasMode}
-        onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+        onEditWithData={viewing && !crewFlow ? () => editorRun.setMode('edit') : undefined}
         onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
         onDraft={viewingVersion ? exitVersionView : clearTestWith}
         onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
@@ -2590,6 +2611,9 @@ export function FlowEditorPage() {
                show the draft. */
             onSuccess: () => {
               if (restoreAsk.kind === 'view') exitVersionView();
+              /* C3: restored from a viewed crew run — the draft is now the
+                 crew that ran, so show the draft. */
+              if (restoreAsk.kind === 'run' && viewing) editorRun.clear();
             },
           })
         }
@@ -2630,7 +2654,7 @@ export function FlowEditorPage() {
           title="Differences from the run"
           description={`What the draft changed since ${
             runVersion !== null ? `v${runVersion}` : 'the draft'
-          } ran this. Steps removed since the run are listed too.`}
+          } ran this. ${crewFlow ? 'Members' : 'Steps'} removed since the run are listed too.`}
           maxWidth={520}
         >
           <DiffList diff={runDiff} />

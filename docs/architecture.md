@@ -1483,7 +1483,7 @@ class ActEvent(_Base):          event: Literal["act"]; iteration: int; act_type:
 class ObserveEvent(_Base):      event: Literal["observe"]; iteration: int; summary: str
 class AwaitingHumanEvent(_Base):event: Literal["awaiting_human"]; kind: Literal["input", "approval"]; prompt: str; payload: dict | None
 class HumanMessageEvent(_Base): event: Literal["human_message"]; content: str
-class GuardrailEvent(_Base):    event: Literal["guardrail"]; rule: str; action: str; detail: str | None
+class GuardrailEvent(_Base):    event: Literal["guardrail"]; rule: str; action: str; detail: str | None; member: str | None; delegation_id: str | None; direction: Literal["in", "out"] | None   # last three additive (2026-11-04): the crew member and delegation the decision was made inside, and which side of the model call it checked
 class UsageEvent(_Base):        event: Literal["usage"]; tokens_in: int; tokens_out: int; cost_usd: float   # cumulative
 class RunCompleteEvent(_Base):  event: Literal["run_complete"]; status: str; output_ref: str | None; duration_ms: int; total_cost_usd: float
 class RunFailedEvent(_Base):    event: Literal["run_failed"]; error_code: str; message: str; category: str; ref: str | None; node_id: str | None; attempt: int   # §6.14 taxonomy; `category` is derived from `error_code`, never passed in

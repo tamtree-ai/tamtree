@@ -44,6 +44,7 @@ from tamtree_ai.providers import (
     get_chat_model,
 )
 from tamtree_ai.testing import provider_errors
+from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
 from tamtree_kernel.errors import TamtreeRunError, classify
 
 
@@ -263,21 +264,42 @@ def test_to_result_handles_empty_arguments() -> None:
     assert generation.message.tool_calls[0]["args"] == {}  # type: ignore[attr-defined]
 
 
-def test_truncated_tool_call_arguments_raise_a_clear_value_error() -> None:
-    """LL6: a `max_tokens`-truncated tool call leaves half-written JSON — the
-    adapter must raise a ValueError naming the tool (truncation) instead of a
-    bare JSONDecodeError deep in the parse."""
+def test_unparseable_tool_call_arguments_are_marked_not_raised() -> None:
+    """LL6, revised after run 01a1a43a: raising here failed the whole run as
+    `platform.unexpected`. The call is marked instead, with the raw text, so
+    `ToolArgumentsMiddleware` can tell the model what went wrong."""
     message = SimpleNamespace(
         content=None,
         tool_calls=[
             SimpleNamespace(
                 id="call_3",
+                function=SimpleNamespace(
+                    name="web_fetch", arguments='{"input": https://example.com}'
+                ),
+            )
+        ],
+    )
+    [call] = _to_result(_completion(message)).generations[0].message.tool_calls  # type: ignore[attr-defined]
+    assert call["name"] == "web_fetch"
+    assert call["id"] == "call_3"
+    assert call["args"] == {INVALID_ARGUMENTS: '{"input": https://example.com}', TRUNCATED: False}
+
+
+def test_truncated_tool_call_arguments_are_marked_as_truncated() -> None:
+    message = SimpleNamespace(
+        content=None,
+        tool_calls=[
+            SimpleNamespace(
+                id="call_4",
                 function=SimpleNamespace(name="place_order", arguments='{"order_id": "42'),
             )
         ],
     )
-    with pytest.raises(ValueError, match=r"place_order.*truncated"):
-        _to_result(_completion(message))
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="length")], usage=None, model="m"
+    )
+    [call] = _to_result(response).generations[0].message.tool_calls  # type: ignore[attr-defined]
+    assert call["args"][TRUNCATED] is True
 
 
 def test_to_chunk_carries_tool_call_deltas() -> None:

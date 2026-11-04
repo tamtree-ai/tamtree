@@ -19,7 +19,16 @@ import { cn } from '../lib/utils';
 export type CanvasMode =
   | { kind: 'draft' }
   /** `?run=<id>` — the run's own definition, read-only. */
-  | { kind: 'run-view'; runLabel: string; version: string }
+  | {
+      kind: 'run-view';
+      runLabel: string;
+      version: string;
+      /** C2: a crew run has this one face — no switch to its data. */
+      crew?: boolean;
+      /** C3: a crew's changes since the run, said from the view; `null` while
+       *  unknown. Pipelines say it on their data instead (B4). */
+      stepsDiffer?: number | null;
+    }
   /** `?run=<id>&mode=edit` — the draft, on the run's data. `version` is what
    *  the run executed (`v2`, `draft`), or `''` while unknown. */
   | {
@@ -147,7 +156,7 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
      only the way out. Exit is not called "Draft": the Publish control beside
      it already says Draft, about something else. */
   const views =
-    mode.kind === 'case' || mode.kind === 'version-view'
+    mode.kind === 'case' || mode.kind === 'version-view' || (mode.kind === 'run-view' && mode.crew)
       ? []
       : [
           { label: 'As it ran', active: mode.kind === 'run-view', onSelect: actions.onViewAsRan },
@@ -173,10 +182,18 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
           </span>
         ))}
       </div>
-      {mode.kind === 'run-data' && Boolean(mode.stepsDiffer) && (
+      {(mode.kind === 'run-data' || mode.kind === 'run-view') && Boolean(mode.stepsDiffer) && (
         <div className="hidden shrink-0 items-center gap-1 text-xs font-[650] md:flex">
-          <span>
-            {mode.stepsDiffer} {mode.stepsDiffer === 1 ? 'step differs' : 'steps differ'}
+          <span
+            title={
+              mode.kind === 'run-view' && !actions.onStartFromVersion
+                ? 'This run used the draft, so there is no version to restore — only the differences to read.'
+                : undefined
+            }
+          >
+            {mode.kind === 'run-view'
+              ? `${mode.stepsDiffer} ${mode.stepsDiffer === 1 ? 'change' : 'changes'} since this run`
+              : `${mode.stepsDiffer} ${mode.stepsDiffer === 1 ? 'step differs' : 'steps differ'}`}
           </span>
           {actions.onShowDifferences && (
             <>
@@ -198,7 +215,7 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
                 onClick={actions.onStartFromVersion}
                 className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
               >
-                Start from {mode.version} instead
+                {mode.kind === 'run-view' ? 'Restore this crew' : `Start from ${mode.version} instead`}
               </button>
             </>
           )}

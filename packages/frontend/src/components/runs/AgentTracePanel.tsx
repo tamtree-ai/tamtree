@@ -65,6 +65,20 @@ export function hasAgentTrace(nodeType: string | undefined): boolean {
 }
 
 /**
+ * Did this run work as one conversation rather than as steps?
+ *
+ * A crew segment writes no `StepRecord`, so its story is the trace or nothing.
+ * It does now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), whose
+ * Agent view shows only their own model calls — so a run with crew events
+ * (`step_id: "crew"`) is a conversation whatever its rows. One rule, shared by
+ * `/runs/:id` and the editor's run panel, so the two cannot disagree about
+ * which runs get a transcript.
+ */
+export function isConversationRun(stepCount: number, events: readonly RunEventOut[]): boolean {
+  return events.length > 0 && (stepCount === 0 || events.some((event) => event.step_id === 'crew'));
+}
+
+/**
  * The events belonging to one step — or, for `stepId: null`, to the whole run.
  *
  * The run-level case is not a convenience: a **crew run records no steps at
@@ -101,7 +115,7 @@ function stringField(event: RunEventOut, key: string): string | null {
 
 /** One row of the trace: a lead event, a delegation with its member's steps,
  * or a run of guardrail decisions a reader could not tell apart. */
-type TraceItem =
+export type TraceItem =
   | { kind: 'event'; event: RunEventOut }
   | {
       kind: 'delegation';
@@ -178,16 +192,63 @@ export function traceItems(events: readonly RunEventOut[]): TraceItem[] {
   return collapseGuardrails(items);
 }
 
-function TraceItemRow({ runId, item }: { runId: string; item: TraceItem }) {
+export function TraceItemRow({ runId, item }: { runId: string; item: TraceItem }) {
   if (item.kind === 'delegation') return <DelegationRow runId={runId} item={item} />;
   if (item.kind === 'guardrails') return <GuardrailGroupRow events={item.events} />;
   return <TraceRow runId={runId} event={item.event} />;
 }
 
-function itemKey(item: TraceItem): number {
+export function itemKey(item: TraceItem): number {
   if (item.kind === 'delegation') return item.act.seq;
   if (item.kind === 'guardrails') return item.events[0].seq;
   return item.event.seq;
+}
+
+/**
+ * C4 — a crew run, in parts: the whole conversation, then one part per
+ * delegation, which is the crew's unit of work the way a step is a pipeline's.
+ *
+ * A delegation's part is its member's story whole: the lead asking, the
+ * member's own steps, and what came back. `open` is a delegation whose result
+ * never returned — still working, or, once the run is over, the one that did
+ * not finish. Events carry no failure of their own, so that is the only honest
+ * reading of "where did it stop".
+ */
+export interface CrewPart {
+  id: string;
+  /** The member asked, or `null` for the whole conversation. */
+  member: string | null;
+  items: TraceItem[];
+  open: boolean;
+  /** The member's own steps — what the row counts. */
+  stepCount: number;
+}
+
+export function crewParts(events: readonly RunEventOut[]): CrewPart[] {
+  const top = traceItems(events);
+  const parts: CrewPart[] = [{ id: 'whole', member: null, items: top, open: false, stepCount: 0 }];
+  for (const item of top) {
+    if (item.kind !== 'delegation') continue;
+    const callId = stringField(item.act, 'call_id');
+    const result = top.find(
+      (other) =>
+        other.kind === 'event' &&
+        other.event.event === 'observe' &&
+        stringField(other.event, 'call_id') === callId,
+    );
+    parts.push({
+      id: `delegation:${item.act.seq}`,
+      member: String(item.act.payload.target ?? ''),
+      items: [
+        { kind: 'event', event: item.act },
+        ...collapseGuardrails(item.steps.map((event) => ({ kind: 'event' as const, event }))),
+        ...(result ? [result] : []),
+      ],
+      open: item.open,
+      stepCount: item.steps.length,
+    });
+  }
+  return parts;
 }
 
 function DelegationRow({

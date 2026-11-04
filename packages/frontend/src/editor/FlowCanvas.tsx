@@ -3298,7 +3298,8 @@ function FlowCanvasInner({
        taken that away. The trace is the opposite case: it is only ever read
        inside a body nobody can see while collapsed. */
     enabled:
-      Boolean(pinnedRunId) && (parked || (runDrawer.mode !== 'collapsed' && hasAgentStep)),
+      Boolean(pinnedRunId) &&
+      (parked || (runDrawer.mode !== 'collapsed' && (hasAgentStep || isCrew))),
   });
   const pendingGate = useMemo(
     () =>
@@ -6833,6 +6834,8 @@ function FlowCanvasInner({
              drawer's job is only to hand over the events it fetched. */
           traceEvents={runEvents.data?.items}
           traceLoading={runEvents.isLoading}
+          /* C4: a crew run's story is its trace, in parts, not a tree. */
+          conversation={isCrew}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
              which version ran, what triggered it, where the time went and the

@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { AgentTracePanel } from '../components/runs/AgentTracePanel';
+import { AgentTracePanel, isConversationRun } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
@@ -1297,8 +1297,7 @@ export function RunDetailPage() {
           now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), but their
           Agent view shows only their own model calls, so a run with crew
           events (`step_id: "crew"`) gets the transcript whatever its rows. */}
-      {traceEvents.length > 0 &&
-        (steps.length === 0 || traceEvents.some((event) => event.step_id === 'crew')) && (
+      {isConversationRun(steps.length, traceEvents) && (
         <Section
           icon={Bot}
           title="What the agent did"

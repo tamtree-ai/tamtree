@@ -167,6 +167,7 @@ class SpyRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         self.transitions.append((run_id, status, error))
 
@@ -523,6 +524,7 @@ async def test_a_failing_finalize_is_logged_not_looped(client: Client) -> None:
             status: RunLifecycleStatus,
             *,
             error: dict[str, str] | None = None,
+            output_ref: str | None = None,
         ) -> None:
             raise RuntimeError("runs table unreachable")
 

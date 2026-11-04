@@ -217,6 +217,7 @@ class PostgresRunStore:
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> str | None:
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -252,9 +253,12 @@ class PostgresRunStore:
                 # precedence webhook.py's `_wait_terminal` caller already reads
                 # by hand: an explicit `respond_to_webhook` step (earliest by
                 # §WS2), else the last step that wrote a doc.
+                # An explicit `output_ref` comes first: a crew turn's answer is
+                # the run's output and no step's (chat run grouping A7).
                 params["respond_node_type"] = _RESPOND_NODE_TYPE
+                params["explicit_output_ref"] = output_ref
                 sets += (
-                    ", output_ref = COALESCE("
+                    ", output_ref = COALESCE(CAST(:explicit_output_ref AS text),"
                     "   (SELECT output_ref FROM run_steps WHERE run_id = :run_id"
                     "    AND node_type = :respond_node_type AND output_ref IS NOT NULL"
                     "    ORDER BY step_index ASC LIMIT 1),"

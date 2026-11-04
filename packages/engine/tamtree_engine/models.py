@@ -1256,6 +1256,13 @@ class FinalizeRunInput(BaseModel):
     failed_node_id: str | None = None
     error: RunError | None = None
     cancel_reason: str | None = None
+    # Chat run grouping A7: a crew turn's final answer (or its CE14 structured
+    # object), persisted as the run's own output so the turn can be read back
+    # once its stream has expired. Only a top-level crew sets them — a nested
+    # crew's answer is its parent node's output instead. Append-only: absent
+    # on older histories, which then finalize exactly as they always did.
+    answer: str | None = None
+    structured: dict[str, Any] | None = None
 
     @property
     def message(self) -> str | None:

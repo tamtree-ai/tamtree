@@ -1992,7 +1992,16 @@ class CrewWorkflow:
                 structured=structured,
             )
         output = await self._finalize(
-            FinalizeRunInput(run=run, status=status, cancel_reason=cancel_reason),
+            # A7: the answer rides into finalize so it is kept as the run's
+            # output. Activity input only — the command sequence is unchanged,
+            # so a history recorded before this replays as it was.
+            FinalizeRunInput(
+                run=run,
+                status=status,
+                cancel_reason=cancel_reason,
+                answer=answer,
+                structured=structured,
+            ),
             inp.conversation_id,
         )
         # P6.4 per-end-user memory: on a successful chat run with a resolved

@@ -216,6 +216,7 @@ class RecordingRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         if validate_transition(self.status, status):
             self.status = status

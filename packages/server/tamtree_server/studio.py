@@ -5083,12 +5083,13 @@ async def get_run_definition(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
 
     # A draft run: the snapshot staged at `draft_definition_key` before it
     # started, which is exactly what the worker executed — written there by
-    # `create_test_run` (whose `input_ref` names it) and by the eval gateway
-    # for a draft eval case run (whose `input_ref` is its trigger input, so it
-    # can't be read off `input_ref`). Read outside the transaction — it is an
-    # object-store fetch, not a query.
-    if not row.input_ref:
-        raise ApiError(404, "not_found", f"run {run_id} is a draft run with no recorded definition")
+    # `create_test_run` (whose `input_ref` names it), by the eval gateway for a
+    # draft eval case run (whose `input_ref` is its trigger input), and by a
+    # Studio chat that starts a draft crew (which sets no `input_ref` at all).
+    # So the key is the only test: gating on `input_ref` told every crew chat
+    # run "can't be drawn" while its snapshot sat there. A pre-snapshot run has
+    # no object at the key, and is still the 404 below. Read outside the
+    # transaction — it is an object-store fetch, not a query.
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     payload = await deps.object_store.get_json(draft_definition_key(ctx.workspace_id, run_id))

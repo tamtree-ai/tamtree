@@ -47,6 +47,7 @@ describe('RunsSummary', () => {
 
   it('gives the last run\'s status and how long ago it was, in a glance', () => {
     render(<RunsSummary latest={run({ status: 'failed', created_at: '2026-08-17T11:55:00Z' })} now={NOW} />);
+    expect(screen.getByText('Last run')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('5m ago')).toBeInTheDocument();
   });

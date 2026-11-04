@@ -6614,6 +6614,8 @@ function FlowCanvasInner({
      was — pressing Run pins the new run (A2), so the drawer lands on it. */
   const runList = useRunList({
     flowId,
+    // A4: a crew's runs are chat turns, so its list groups them by conversation.
+    groupable: isCrew,
     pageSize: runListPageSize(runDrawer.height),
     /* A surface nobody can see must not fetch, and must not poll — `RunDrawer`
        unmounts its body while collapsed. **And detail view no longer counts as

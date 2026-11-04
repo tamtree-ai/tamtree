@@ -53,15 +53,18 @@ import {
   type RunCostBasis,
 } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
-import { chatTurnsLabel, matchCountLabel, turnLabel, useGroupChats } from '../lib/run-grouping';
+import {
+  TURNS_LIMIT,
+  chatTurnsLabel,
+  matchCountLabel,
+  turnLabel,
+  useConversationTurns,
+  useGroupChats,
+} from '../lib/run-grouping';
 import { useSort } from '../lib/sort';
 import { cn } from '../lib/utils';
 
 const MOVING = new Set(['queued', 'running']);
-
-/** The most turns an expanded row loads — the API's page ceiling. A longer
- *  chat is read on its conversation page, which pages by turn. */
-const TURNS_LIMIT = 200;
 
 /** The run a row's status reads: its own, or a conversation's latest turn. */
 function rowRun(item: StudioRunGroupItem): StudioRun {
@@ -547,8 +550,7 @@ function ConversationRow({
   );
 }
 
-/** An expanded chat's turns, oldest first, as ordinary run rows. Every turn —
- *  not just the matches — so "3 of 4 failed" has its context underneath. */
+/** An expanded chat's turns, oldest first, as ordinary run rows. */
 function ConversationTurns({
   group,
   onOpen,
@@ -556,29 +558,22 @@ function ConversationTurns({
   group: StudioConversationGroup;
   onOpen: (runId: string) => void;
 }) {
-  const turns = useQuery({
-    queryKey: ['runs', 'conversation', group.conversation_id],
-    queryFn: () => listRuns({ conversationId: group.conversation_id, limit: TURNS_LIMIT }),
-    refetchInterval: (query) =>
-      (query.state.data?.items ?? []).some((run) => MOVING.has(run.status)) ? 2000 : false,
-  });
-  if (turns.isLoading || turns.isError) {
+  const { turns, loading, error, truncated } = useConversationTurns(group.conversation_id);
+  if (loading || error) {
     return (
       <Tr>
         <Td />
-        <Td colSpan={COLUMNS} className={turns.isError ? 'text-danger-ink' : 'text-ink-3'}>
+        <Td colSpan={COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
           <span className="pl-4">
-            {turns.isError ? 'Couldn’t load this chat’s turns — try again.' : 'Loading turns…'}
+            {error ? 'Couldn’t load this chat’s turns — try again.' : 'Loading turns…'}
           </span>
         </Td>
       </Tr>
     );
   }
-  // The API answers newest first; a chat reads oldest first.
-  const ordered = [...(turns.data?.items ?? [])].reverse();
   return (
     <>
-      {turns.data?.next_cursor && (
+      {truncated && (
         <Tr>
           <Td />
           <Td colSpan={COLUMNS} className="text-ink-3">
@@ -595,7 +590,7 @@ function ConversationTurns({
           </Td>
         </Tr>
       )}
-      {ordered.map((run) => (
+      {turns.map((run) => (
         <RunRow key={run.id} run={run} leadingCell turnRow onOpen={() => onOpen(run.id)} />
       ))}
     </>

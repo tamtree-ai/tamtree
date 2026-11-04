@@ -7,7 +7,10 @@
  * takes several messages and is still one run.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
+
+import { listRuns, type StudioRun } from './flows';
 
 const GROUP_KEY = 'tamtree.runs.groupChats';
 
@@ -67,4 +70,33 @@ export function matchCountLabel(
   if (!filter.status && !filter.trustStatus) return null;
   const verb = filter.status === 'failed' && !filter.trustStatus ? 'failed' : 'matched';
   return `${group.matching_turns} of ${group.turns} ${turnsWord(group.turns)} ${verb}`;
+}
+
+/** The most turns an expanded row loads — the API's page ceiling. A longer
+ *  chat is read on its conversation page, which pages by turn. */
+export const TURNS_LIMIT = 200;
+
+const MOVING = new Set(['queued', 'running']);
+
+/**
+ * An expanded conversation's turns, **oldest first** — the API answers newest
+ * first and a chat reads the other way. Every turn, not only the ones a filter
+ * matched, so "3 of 4 failed" has its context underneath. One key for both run
+ * lists, so expanding a chat on `/runs` and in the drawer is one fetch.
+ * `truncated` says the chat has more than `TURNS_LIMIT` turns.
+ */
+export function useConversationTurns(conversationId: string) {
+  const query = useQuery({
+    queryKey: ['runs', 'conversation', conversationId],
+    queryFn: () => listRuns({ conversationId, limit: TURNS_LIMIT }),
+    refetchInterval: (state) =>
+      (state.state.data?.items ?? []).some((run) => MOVING.has(run.status)) ? 2000 : false,
+  });
+  const turns: StudioRun[] = [...(query.data?.items ?? [])].reverse();
+  return {
+    turns,
+    loading: query.isLoading,
+    error: query.isError,
+    truncated: Boolean(query.data?.next_cursor),
+  };
 }

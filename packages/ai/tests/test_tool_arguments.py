@@ -64,6 +64,22 @@ def test_a_flat_call_is_wrapped() -> None:
     assert normalize_envelope({}, _OPEN) == {"input": {}}
 
 
+def test_an_envelope_merged_into_a_field_name_is_split() -> None:
+    """Seen in the incident: `current_datetime` called with
+    `{"inputtimezone": "Australia/Sydney"}`."""
+    clock = ToolSpec(
+        id="current_datetime",
+        kind="native",
+        input_schema={"type": "object", "properties": {"timezone": {"type": "string"}}},
+    )
+    for key in ("inputtimezone", "input_timezone", "input.timezone"):
+        assert normalize_envelope({key: "Australia/Sydney"}, clock) == {
+            "input": {"timezone": "Australia/Sydney"}
+        }
+    unknown = {"inputzone": "x"}
+    assert normalize_envelope(unknown, clock) is unknown
+
+
 def test_a_field_named_input_reads_as_flat() -> None:
     spec = ToolSpec(
         id="echo",

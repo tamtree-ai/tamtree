@@ -16,7 +16,9 @@ burned a turn on a validation error the model rarely understood:
   into the tool's only field. A leaked `url>` tag prefix, seen from models
   whose native tool format is XML-ish, is stripped first.
 - **A flat object** (`{"url": "https://…"}`). Wrapped into the envelope, the
-  same leniency the step path's `nodes._tool_arguments` already has.
+  same leniency the step path's `nodes._tool_arguments` already has. A key
+  that runs the envelope into a field (`{"inputtimezone": "…"}`) is read as
+  that field.
 
 Anything else passes through unchanged, so a genuinely wrong call still gets
 the schema's own validation error.
@@ -84,6 +86,7 @@ def normalize_envelope(args: dict[str, Any], spec: ToolSpec) -> dict[str, Any]:
     """`args` reshaped into `{"input": {...}}` when the model's mistake has
     one reading; `args` itself (the same object) when it is fine or when it
     does not."""
+    original = args
     inner = args.get(_ENVELOPE)
     if isinstance(inner, dict):
         return args
@@ -91,8 +94,10 @@ def normalize_envelope(args: dict[str, Any], spec: ToolSpec) -> dict[str, Any]:
     if _ENVELOPE in properties or _ENVELOPE not in args:
         # Flat: the tool's own fields at the top level. A tool with a field
         # literally named `input` can only be read this way.
+        if properties and _ENVELOPE not in properties:
+            args = {_unmerged(key, properties): value for key, value in args.items()}
         flat = not properties or set(args) <= set(properties)
-        return {_ENVELOPE: args} if flat else args
+        return {_ENVELOPE: args} if flat else original
     field = _sole_field(spec)
     if isinstance(inner, str) and len(args) == 1 and field is not None:
         value = inner.strip()
@@ -100,6 +105,16 @@ def normalize_envelope(args: dict[str, Any], spec: ToolSpec) -> dict[str, Any]:
             value = value[len(field) + 1 :].strip()
         return {_ENVELOPE: {field: value}}
     return args
+
+
+def _unmerged(key: str, properties: dict[str, Any]) -> str:
+    """`inputtimezone` → `timezone`: the envelope and a field run together
+    into one key (seen in run 01a1a43a), also as `input_timezone` or
+    `input.timezone`. Any other key is returned as it is."""
+    if key in properties or not key.startswith(_ENVELOPE):
+        return key
+    rest = key[len(_ENVELOPE) :].lstrip("_.")
+    return rest if rest in properties else key
 
 
 def _properties(spec: ToolSpec) -> dict[str, Any]:

@@ -531,6 +531,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/observability/runs/{run_id}/trace-links"): _VIEWER,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
+    # Chat run grouping A2: the same list with each conversation folded into a row.
+    ("GET", "/api/runs/grouped"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,
     # OB-T1: the persisted trace reads like the step list it belongs to.
     ("GET", "/api/runs/{run_id}/events"): _VIEWER,

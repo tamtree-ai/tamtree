@@ -29,6 +29,8 @@ each query also filters by `workspace_id` (belt and braces).
 """
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -192,6 +194,7 @@ from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     EVENTS_DEFAULT_LIMIT,
     EVENTS_MAX_LIMIT,
+    MAX_PAGE_LIMIT,
     ApiError,
     ConversationCreate,
     ConversationOut,
@@ -750,6 +753,13 @@ class StudioRunOut(RunOut):
     replay_of_run_id: str | None = None
     replay_scope: str | None = None
     replay_step: str | None = None
+    # Chat run grouping A1: a chat run is one *turn* of its conversation, and
+    # `turn` is its 1-based position among **all** that conversation's runs —
+    # never among the rows a filter left, or "Turn 3" would renumber whenever
+    # someone filtered. A run, not a message: a turn parked on
+    # `awaiting_human` takes several messages. Both null on a pipeline run.
+    conversation_id: str | None = None
+    turn: int | None = None
 
 
 class StudioTestRunOut(StudioRunOut):
@@ -771,6 +781,42 @@ class StudioRunPlanOut(BaseModel):
 
 class StudioRunPage(BaseModel):
     items: list[StudioRunOut]
+    next_cursor: str | None
+
+
+class StudioConversationGroupOut(BaseModel):
+    """A conversation's turns folded into one row of the grouped list (chat
+    run grouping A2). `matching_turns` is how many turns the list's filters
+    matched — the conversation is listed when any one does (O1) — and equals
+    `turns` when nothing is filtered. `latest` is the latest turn *overall*,
+    not the latest match, so its status says how the chat stands now."""
+
+    conversation_id: str
+    flow_id: str
+    flow_name: str
+    turns: int
+    matching_turns: int
+    failed_turns: int
+    first_at: datetime
+    last_active_at: datetime
+    latest: StudioRunOut
+    total_cost_usd: float
+    tokens_in: int
+    tokens_out: int
+
+
+class StudioRunGroupItem(BaseModel):
+    """One row of `GET /api/runs/grouped`: a run that belongs to no
+    conversation (`kind = "run"`, `run` set) or a whole conversation
+    (`kind = "conversation"`, `conversation` set)."""
+
+    kind: Literal["run", "conversation"]
+    run: StudioRunOut | None = None
+    conversation: StudioConversationGroupOut | None = None
+
+
+class StudioRunGroupPage(BaseModel):
+    items: list[StudioRunGroupItem]
     next_cursor: str | None
 
 
@@ -960,6 +1006,13 @@ _STUDIO_RUN_SELECT = (
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
     " r.metadata, r.replay_of_run_id, r.replay_scope, r.replay_step,"
+    " r.conversation_id,"
+    # A1: the run's place among all its conversation's runs, a range count on
+    # `runs_workspace_conversation_idx`. The CASE keeps pipeline runs from
+    # paying for it: a branch's subquery runs only when that branch is taken.
+    " CASE WHEN r.conversation_id IS NULL THEN NULL ELSE"
+    " (SELECT count(*) FROM runs t WHERE t.workspace_id = r.workspace_id"
+    " AND t.conversation_id = r.conversation_id AND t.id <= r.id) END AS turn,"
     " COALESCE(r.end_user_id,"
     " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
     " AS end_user_id,"
@@ -991,6 +1044,8 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         ),
         replay_scope=getattr(row, "replay_scope", None),
         replay_step=getattr(row, "replay_step", None),
+        conversation_id=str(row.conversation_id) if row.conversation_id else None,
+        turn=row.turn,
     )
 
 
@@ -4647,6 +4702,45 @@ def _clamp_days(value: int, field: str) -> int:
     return min(value, _MAX_FILTER_DAYS)
 
 
+def _studio_run_filters(
+    alias: str,
+    *,
+    flow_id: str | None,
+    status: str | None,
+    trust_status: str | None,
+    since: int | None,
+    until: int | None,
+) -> tuple[list[str], dict[str, Any]]:
+    """The executions list's filters as predicates over `runs` (`alias` is
+    its name in the caller's FROM), shared by the flat list and the grouped
+    one so "only the failures" means the same rows in both. Each only narrows;
+    the caller ANDs them with the workspace pin."""
+    # `flow_id` and `status` are the predicates `/v1` shares (engine API B3).
+    where, params = run_list_predicates(
+        alias, flow_id=flow_id, statuses=status.split(",") if status is not None else []
+    )
+    if trust_status is not None:
+        # OB2-T8: same comma-list shape as `status` — "show me every run the
+        # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
+        # and an unknown rung is a 422 rather than a silently empty list.
+        wanted_trust = [value.strip() for value in trust_status.split(",") if value.strip()]
+        unknown_trust = sorted(set(wanted_trust) - TRUST_STATUSES)
+        if unknown_trust:
+            raise ApiError(
+                422, "validation_error", f"unknown trust_status: {', '.join(unknown_trust)}"
+            )
+        if wanted_trust:
+            where.append(f"{alias}.trust_status = ANY(CAST(:trust_statuses AS text[]))")
+            params["trust_statuses"] = wanted_trust
+    if since is not None:
+        where.append(f"{alias}.created_at >= now() - make_interval(days => :since)")
+        params["since"] = _clamp_days(since, "since")
+    if until is not None:
+        where.append(f"{alias}.created_at <= now() - make_interval(days => :until)")
+        params["until"] = _clamp_days(until, "until")
+    return where, params
+
+
 @studio_flows_router.get("/runs")
 async def list_runs(
     ctx: WorkspaceDep,
@@ -4656,6 +4750,7 @@ async def list_runs(
     trust_status: str | None = None,
     since: int | None = None,
     until: int | None = None,
+    conversation_id: str | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
 ) -> StudioRunPage:
@@ -4673,33 +4768,21 @@ async def list_runs(
     `runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query
     stays on the index. (`runs` is not partitioned, so there is no pruning
     requirement here, unlike `run_events`.)
+
+    `conversation_id` (chat run grouping A1) narrows to one conversation's
+    turns, on `runs_workspace_conversation_idx`. Still newest first: the
+    caller that wants a transcript order reverses one page, and the cursor
+    stays the plain run id every other caller passes.
     """
     limit, cursor = _page_query(limit, cursor)
-    # `flow_id` and `status` are the predicates `/v1` shares (engine API B3).
-    shared, params = run_list_predicates(
-        "r", flow_id=flow_id, statuses=status.split(",") if status is not None else []
+    shared, params = _studio_run_filters(
+        "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
     )
     where = ["r.workspace_id = :ws", *shared]
     params |= {"ws": ctx.workspace_id, "limit": limit}
-    if trust_status is not None:
-        # OB2-T8: same comma-list shape as `status` — "show me every run the
-        # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
-        # and an unknown rung is a 422 rather than a silently empty list.
-        wanted_trust = [value.strip() for value in trust_status.split(",") if value.strip()]
-        unknown_trust = sorted(set(wanted_trust) - TRUST_STATUSES)
-        if unknown_trust:
-            raise ApiError(
-                422, "validation_error", f"unknown trust_status: {', '.join(unknown_trust)}"
-            )
-        if wanted_trust:
-            where.append("r.trust_status = ANY(CAST(:trust_statuses AS text[]))")
-            params["trust_statuses"] = wanted_trust
-    if since is not None:
-        where.append("r.created_at >= now() - make_interval(days => :since)")
-        params["since"] = _clamp_days(since, "since")
-    if until is not None:
-        where.append("r.created_at <= now() - make_interval(days => :until)")
-        params["until"] = _clamp_days(until, "until")
+    if conversation_id is not None:
+        where.append("r.conversation_id = :conversation_id")
+        params["conversation_id"] = _uuid_param(conversation_id, "conversation_id")
     if cursor is not None:
         where.append("r.id < :cursor")
         params["cursor"] = cursor
@@ -4716,6 +4799,197 @@ async def list_runs(
     return StudioRunPage(
         items=[_studio_run_out(row) for row in rows],
         next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
+
+
+def _uuid_param(value: str, field: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as error:
+        raise ApiError(422, "validation_error", f"invalid {field}") from error
+
+
+# Chat run grouping A2: the grouped list's two streams, and the rank of each
+# `kind` at an equal timestamp — the page is ordered `(ts, kind, id)` DESC, so
+# at the same instant a run sorts above a conversation.
+_GROUP_KINDS = ("conversation", "run")
+
+
+def _encode_group_cursor(ts: datetime, kind: str, item_id: str) -> str:
+    return base64.urlsafe_b64encode(f"{ts.isoformat()}|{kind}|{item_id}".encode()).decode()
+
+
+def _decode_group_cursor(cursor: str) -> tuple[datetime, str, str]:
+    """Opaque keyset cursor over the merged `(ts, kind, id)` order. All three:
+    a run's `created_at` can equal a conversation's `last_active_at`."""
+    try:
+        stamp, kind, item_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
+        if kind not in _GROUP_KINDS:
+            raise ValueError(kind)
+        return datetime.fromisoformat(stamp), kind, str(uuid.UUID(item_id))
+    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
+        raise ApiError(422, "validation_error", "invalid cursor") from error
+
+
+def _stream_after(kind: str, ts_col: str, id_col: str, cursor: tuple[datetime, str, str]) -> str:
+    """One stream's half of "after the cursor" in `(ts, kind, id)` DESC order.
+    `kind` is constant within a stream, so the triple collapses to a predicate
+    on `(ts, id)` that its index can serve — a row comparison with a literal in
+    the middle could not."""
+    _, cursor_kind, _ = cursor
+    if kind == cursor_kind:
+        return f"({ts_col}, {id_col}) < (CAST(:c_ts AS timestamptz), CAST(:c_id AS uuid))"
+    if _GROUP_KINDS.index(kind) < _GROUP_KINDS.index(cursor_kind):
+        # This stream sorts below the cursor's at an equal ts: ties are after.
+        return f"{ts_col} <= CAST(:c_ts AS timestamptz)"
+    return f"{ts_col} < CAST(:c_ts AS timestamptz)"
+
+
+@studio_flows_router.get("/runs/grouped")
+async def list_runs_grouped(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    flow_id: str | None = None,
+    status: str | None = None,
+    trust_status: str | None = None,
+    since: int | None = None,
+    until: int | None = None,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
+) -> StudioRunGroupPage:
+    """The executions list with each conversation's turns folded into one row
+    (chat run grouping A2). A separate route rather than a `group=` flag on
+    `/api/runs`: one route answering two shapes would make its response
+    model a union for every caller.
+
+    **Two keyset streams, merged.** Runs with no conversation, newest
+    `created_at` first, on `runs_workspace_id_created_at_idx`; and
+    conversations with at least one matching run, newest `last_active_at`
+    first, on `conversations_workspace_id_last_active_at_idx`. Each stream
+    yields at most `limit` ids and the outer query keeps the top `limit` of
+    both. `GROUP BY COALESCE(conversation_id, id)` would aggregate every run
+    in the workspace before the `LIMIT`, with no index able to serve the sort.
+
+    **Filters are the flat list's, and any turn matches (O1).** A conversation
+    is listed when one of its runs matches, and `matching_turns` counts those.
+    A conversation created but never written to has no run and never appears.
+
+    **Moving rows.** Routing bumps `last_active_at` on every message, so a
+    chat written to while someone pages jumps above their cursor: it is out
+    of their view until they refresh, and never shown twice.
+
+    Totals, the turn counts and `latest` are computed only for the page's
+    conversations, each a pass over its runs on
+    `runs_workspace_conversation_idx`.
+    """
+    limit = max(1, min(limit, MAX_PAGE_LIMIT))
+    after = _decode_group_cursor(cursor) if cursor is not None else None
+    filters, params = _studio_run_filters(
+        "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
+    )
+    params |= {"ws": ctx.workspace_id, "limit": limit}
+    run_where = ["r.workspace_id = :ws", "r.conversation_id IS NULL", *filters]
+    conversation_where = [
+        "c.workspace_id = :ws",
+        "EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = c.workspace_id"
+        f" AND r.conversation_id = c.id{''.join(f' AND {p}' for p in filters)})",
+    ]
+    if flow_id is not None:
+        # The EXISTS already narrows to the flow; this lets the planner skip a
+        # conversation of another flow without probing its runs.
+        conversation_where.append("c.flow_id = :flow_id")
+    if after is not None:
+        params |= {"c_ts": after[0], "c_id": after[2]}
+        run_where.append(_stream_after("run", "r.created_at", "r.id", after))
+        conversation_where.append(_stream_after("conversation", "c.last_active_at", "c.id", after))
+    matched = " AND ".join(filters) or "true"
+    async with _tx(deps, ctx.workspace_id) as conn:
+        page = (
+            await conn.execute(
+                text(
+                    "SELECT ts, kind, id FROM ("
+                    " (SELECT r.created_at AS ts, 'run' AS kind, r.id FROM runs r"
+                    f" WHERE {' AND '.join(run_where)}"
+                    " ORDER BY r.created_at DESC, r.id DESC LIMIT :limit)"
+                    " UNION ALL"
+                    " (SELECT c.last_active_at AS ts, 'conversation' AS kind, c.id"
+                    f" FROM conversations c WHERE {' AND '.join(conversation_where)}"
+                    " ORDER BY c.last_active_at DESC, c.id DESC LIMIT :limit)"
+                    ") merged ORDER BY ts DESC, kind DESC, id DESC LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+        run_ids = [str(row.id) for row in page if row.kind == "run"]
+        conversation_ids = [str(row.id) for row in page if row.kind == "conversation"]
+        groups: dict[str, Any] = {}
+        if conversation_ids:
+            group_params = {k: v for k, v in params.items() if k not in ("c_ts", "c_id")}
+            group_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT c.id, c.flow_id, f.name AS flow_name, c.last_active_at, agg.*"
+                        " FROM conversations c JOIN flows f ON f.id = c.flow_id"
+                        " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
+                        f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
+                        " count(*) FILTER (WHERE r.status = 'failed') AS failed_turns,"
+                        " min(r.created_at) AS first_at,"
+                        " COALESCE(sum(r.total_cost_usd), 0) AS total_cost_usd,"
+                        " COALESCE(sum(r.tokens_in), 0) AS tokens_in,"
+                        " COALESCE(sum(r.tokens_out), 0) AS tokens_out,"
+                        # No max(uuid) aggregate; uuid7 ids sort by time.
+                        " (array_agg(r.id ORDER BY r.id DESC))[1] AS latest_id"
+                        " FROM runs r WHERE r.workspace_id = c.workspace_id"
+                        " AND r.conversation_id = c.id) agg"
+                        " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
+                    ),
+                    group_params | {"ids": conversation_ids},
+                )
+            ).all()
+            groups = {str(row.id): row for row in group_rows}
+        wanted = run_ids + [str(row.latest_id) for row in groups.values()]
+        runs: dict[str, StudioRunOut] = {}
+        if wanted:
+            run_rows = (
+                await conn.execute(
+                    text(
+                        f"{_STUDIO_RUN_SELECT} WHERE r.workspace_id = :ws"
+                        " AND r.id = ANY(CAST(:ids AS uuid[]))"
+                    ),
+                    {"ws": ctx.workspace_id, "ids": wanted},
+                )
+            ).all()
+            runs = {str(row.id): _studio_run_out(row) for row in run_rows}
+    items: list[StudioRunGroupItem] = []
+    for row in page:
+        item_id = str(row.id)
+        if row.kind == "run":
+            items.append(StudioRunGroupItem(kind="run", run=runs[item_id]))
+            continue
+        group = groups[item_id]
+        items.append(
+            StudioRunGroupItem(
+                kind="conversation",
+                conversation=StudioConversationGroupOut(
+                    conversation_id=item_id,
+                    flow_id=str(group.flow_id),
+                    flow_name=group.flow_name,
+                    turns=group.turns,
+                    matching_turns=group.matching_turns,
+                    failed_turns=group.failed_turns,
+                    first_at=group.first_at,
+                    last_active_at=group.last_active_at,
+                    latest=runs[str(group.latest_id)],
+                    total_cost_usd=float(group.total_cost_usd),
+                    tokens_in=int(group.tokens_in),
+                    tokens_out=int(group.tokens_out),
+                ),
+            )
+        )
+    last = page[-1] if len(page) == limit else None
+    return StudioRunGroupPage(
+        items=items,
+        next_cursor=_encode_group_cursor(last.ts, last.kind, str(last.id)) if last else None,
     )
 
 

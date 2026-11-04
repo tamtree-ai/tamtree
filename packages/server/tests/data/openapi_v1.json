@@ -20038,6 +20038,76 @@
         "title": "StrippedOut",
         "type": "object"
       },
+      "StudioConversationGroupOut": {
+        "description": "A conversation's turns folded into one row of the grouped list (chat\nrun grouping A2). `matching_turns` is how many turns the list's filters\nmatched \u2014 the conversation is listed when any one does (O1) \u2014 and equals\n`turns` when nothing is filtered. `latest` is the latest turn *overall*,\nnot the latest match, so its status says how the chat stands now.",
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "failed_turns": {
+            "title": "Failed Turns",
+            "type": "integer"
+          },
+          "first_at": {
+            "format": "date-time",
+            "title": "First At",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "last_active_at": {
+            "format": "date-time",
+            "title": "Last Active At",
+            "type": "string"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/StudioRunOut"
+          },
+          "matching_turns": {
+            "title": "Matching Turns",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "turns": {
+            "title": "Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "flow_id",
+          "flow_name",
+          "turns",
+          "matching_turns",
+          "failed_turns",
+          "first_at",
+          "last_active_at",
+          "latest",
+          "total_cost_usd",
+          "tokens_in",
+          "tokens_out"
+        ],
+        "title": "StudioConversationGroupOut",
+        "type": "object"
+      },
       "StudioFlowCreate": {
         "properties": {
           "definition": {
@@ -20312,6 +20382,72 @@
         "title": "StudioFlowUpdate",
         "type": "object"
       },
+      "StudioRunGroupItem": {
+        "description": "One row of `GET /api/runs/grouped`: a run that belongs to no\nconversation (`kind = \"run\"`, `run` set) or a whole conversation\n(`kind = \"conversation\"`, `conversation` set).",
+        "properties": {
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioConversationGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "conversation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "StudioRunGroupItem",
+        "type": "object"
+      },
+      "StudioRunGroupPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudioRunGroupItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "StudioRunGroupPage",
+        "type": "object"
+      },
       "StudioRunOut": {
         "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.\n\nThe usage rollup (OB-T5) is the run row's own, written by\n`record_run_status` in the terminal transition \u2014 server truth beats summing\nsteps on the client, which would drift the moment steps are paginated. It\nreads zero until the run ends, which is why the header falls back to the\nstep sum while a run is still going.",
         "properties": {
@@ -20326,6 +20462,17 @@
               }
             ],
             "title": "Completed At"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
           },
           "created_at": {
             "format": "date-time",
@@ -20492,6 +20639,17 @@
           "trust_status": {
             "title": "Trust Status",
             "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn"
           },
           "unpriced_steps": {
             "default": 0,
@@ -20994,6 +21152,17 @@
             ],
             "title": "Completed At"
           },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -21166,6 +21335,17 @@
           "trust_status": {
             "title": "Trust Status",
             "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn"
           },
           "unpriced_steps": {
             "default": 0,

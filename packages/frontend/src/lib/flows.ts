@@ -335,6 +335,44 @@ export interface StudioRunGroupPage {
   next_cursor: string | null;
 }
 
+/** One line of a chat's transcript (server `StudioTranscriptEntry`, A7). */
+export interface TranscriptEntry {
+  run_id: string;
+  turn: number;
+  /** `user` a person's message (an approval verdict sets `decision`);
+   *  `question` the crew asking mid-turn; `answer` the turn's output;
+   *  `error` how a failed turn broke; `notice` any other ending. */
+  kind: 'user' | 'question' | 'answer' | 'error' | 'notice';
+  text: string;
+  seq?: number | null;
+  created_at?: string | null;
+  decision?: string | null;
+  question_kind?: string | null;
+}
+
+/** `GET /api/conversations/{id}` (A7): one page of turns, oldest first, with
+ *  totals over the whole chat. */
+export interface StudioConversation {
+  conversation_id: string;
+  flow_id: string;
+  flow_name: string;
+  created_at: string;
+  last_active_at: string;
+  end_user_id: string | null;
+  end_user_name: string | null;
+  turn_count: number;
+  failed_turns: number;
+  total_cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  turns: StudioRun[];
+  transcript: TranscriptEntry[];
+  /** Turns whose events have passed trace retention or were erased. */
+  trimmed_run_ids: string[];
+  /** Pass back as `beforeTurn` for the page before this one. */
+  next_before_turn: number | null;
+}
+
 /**
  * The `error_reports` row behind a failure (server `ErrorDetailsOut`) —
  * operator-only. Nothing in here is safe to put in front of a tenant.
@@ -944,6 +982,11 @@ function runListQuery(
 export const listRuns = (
   options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number } = {},
 ) => api<StudioRunPage>(`/api/runs${runListQuery(options)}`);
+
+export const getConversation = (id: string, beforeTurn?: number) =>
+  api<StudioConversation>(
+    `/api/conversations/${id}${beforeTurn ? `?before_turn=${beforeTurn}` : ''}`,
+  );
 
 /** A2: the same list with each conversation folded into one row. The same
  *  filters; a conversation is listed when any of its turns matches. */

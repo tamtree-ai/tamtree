@@ -86,6 +86,10 @@ describe('toolbarLayout', () => {
     });
   });
 
+  it('run-view on a crew: no Edit with this data — the view is its one face (C2)', () => {
+    expect(toolbarLayout('run-view', { ...pipeline, flowType: 'crew' }).primary).toBeNull();
+  });
+
   it('version-view: read-only — Run tests on vN, Restore to draft…, no ⋯', () => {
     expect(
       toolbarLayout('version-view', { ...pipeline, canRunVersionTests: true, canRestoreVersion: true }),

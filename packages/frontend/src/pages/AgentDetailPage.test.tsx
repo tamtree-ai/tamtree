@@ -274,6 +274,23 @@ describe('AgentDetailPage', () => {
       expect(screen.getAllByRole('combobox', { name: 'Model' })).toHaveLength(1);
     });
 
+    /* The picker's value string carries a profile's name, and the agent form
+       stores its id: a pick that dropped the id saved as "none", so every
+       model chosen here snapped back to Workspace default. */
+    it('saves the picked model’s id, not the workspace default', async () => {
+      const fetchMock = stubApi(EMPTY_INSIGHTS, [], { ...AGENT, model_profile_id: null, model_profile_name: null });
+      mount();
+      const trigger = await screen.findByRole('combobox', { name: 'Model' });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name: /^Claude Sonnet/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      const sent = await patchBody(fetchMock);
+      expect(sent.model_profile_id).toBe('mp1');
+      expect(sent.model_tier).toBeNull();
+    });
+
     /* An agent runs on its own schedule — there is no step data to read a model
        name out of, so the expression escape must not be offered. */
     it('offers no ƒx escape', async () => {

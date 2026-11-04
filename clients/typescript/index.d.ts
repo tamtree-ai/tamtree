@@ -9266,6 +9266,45 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /**
+         * StudioConversationGroupOut
+         * @description A conversation's turns folded into one row of the grouped list (chat
+         *     run grouping A2). `matching_turns` is how many turns the list's filters
+         *     matched — the conversation is listed when any one does (O1) — and equals
+         *     `turns` when nothing is filtered. `latest` is the latest turn *overall*,
+         *     not the latest match, so its status says how the chat stands now.
+         */
+        StudioConversationGroupOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Failed Turns */
+            failed_turns: number;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            latest: components["schemas"]["StudioRunOut"];
+            /** Matching Turns */
+            matching_turns: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Turns */
+            turns: number;
+        };
         /** StudioFlowCreate */
         StudioFlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -9372,6 +9411,28 @@ export interface components {
             override_managed: boolean;
         };
         /**
+         * StudioRunGroupItem
+         * @description One row of `GET /api/runs/grouped`: a run that belongs to no
+         *     conversation (`kind = "run"`, `run` set) or a whole conversation
+         *     (`kind = "conversation"`, `conversation` set).
+         */
+        StudioRunGroupItem: {
+            conversation?: components["schemas"]["StudioConversationGroupOut"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "run" | "conversation";
+            run?: components["schemas"]["StudioRunOut"] | null;
+        };
+        /** StudioRunGroupPage */
+        StudioRunGroupPage: {
+            /** Items */
+            items: components["schemas"]["StudioRunGroupItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * StudioRunOut
          * @description A run as the executions list sees it: `RunOut` plus the flow's name,
          *     how the run started, and how many steps have been recorded so far.
@@ -9385,6 +9446,8 @@ export interface components {
         StudioRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -9445,6 +9508,8 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0
@@ -9627,6 +9692,8 @@ export interface components {
         StudioTestRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -9689,6 +9756,8 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0

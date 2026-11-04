@@ -297,6 +297,42 @@ export interface StudioRun extends RunOut {
    * whose flow produced nothing to point at.
    */
   output_ref: string | null;
+  /**
+   * Chat run grouping A1: the conversation a chat run is one turn of, and its
+   * 1-based place among **all** that conversation's runs — never among the
+   * rows a filter left. Null on a pipeline run; optional for a server that
+   * predates them.
+   */
+  conversation_id?: string | null;
+  turn?: number | null;
+}
+
+/** A conversation folded into one row of the grouped list (server
+ *  `StudioConversationGroupOut`, A2). `matching_turns` is how many turns the
+ *  filters matched (equal to `turns` unfiltered); `latest` is the latest turn
+ *  overall, not the latest match. */
+export interface StudioConversationGroup {
+  conversation_id: string;
+  flow_id: string;
+  flow_name: string;
+  turns: number;
+  matching_turns: number;
+  failed_turns: number;
+  first_at: string;
+  last_active_at: string;
+  latest: StudioRun;
+  total_cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+}
+
+export type StudioRunGroupItem =
+  | { kind: 'run'; run: StudioRun; conversation?: null }
+  | { kind: 'conversation'; conversation: StudioConversationGroup; run?: null };
+
+export interface StudioRunGroupPage {
+  items: StudioRunGroupItem[];
+  next_cursor: string | null;
 }
 
 /**
@@ -888,20 +924,32 @@ export interface RunListFilters {
   until?: number;
 }
 
-export const listRuns = (
-  options: RunListFilters & { cursor?: string; limit?: number } = {},
-) => {
+function runListQuery(
+  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number },
+): string {
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
   if (options.status) params.set('status', options.status);
   if (options.trustStatus) params.set('trust_status', options.trustStatus);
   if (options.since != null) params.set('since', String(options.since));
   if (options.until != null) params.set('until', String(options.until));
+  if (options.conversationId) params.set('conversation_id', options.conversationId);
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.limit) params.set('limit', String(options.limit));
   const query = params.toString();
-  return api<StudioRunPage>(`/api/runs${query ? `?${query}` : ''}`);
-};
+  return query ? `?${query}` : '';
+}
+
+/** `conversationId` (A1) narrows to one chat's turns — still newest first. */
+export const listRuns = (
+  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number } = {},
+) => api<StudioRunPage>(`/api/runs${runListQuery(options)}`);
+
+/** A2: the same list with each conversation folded into one row. The same
+ *  filters; a conversation is listed when any of its turns matches. */
+export const listRunsGrouped = (
+  options: RunListFilters & { cursor?: string; limit?: number } = {},
+) => api<StudioRunGroupPage>(`/api/runs/grouped${runListQuery(options)}`);
 
 export const getRun = (id: string) => api<StudioRun>(`/api/runs/${id}`);
 

@@ -7,11 +7,18 @@
  * link a person can send to a colleague and the back button walks the
  * filters the way it walks pages. `?flow=<id>` is the same param the editor
  * has always linked here with.
+ *
+ * **Chats are grouped by default** (chat run grouping A3, O2): a chat leaves one
+ * run per turn, so the list asks `/api/runs/grouped` and folds each
+ * conversation into one row that expands to its turns. "Group chats" off, the
+ * page calls `/api/runs` exactly as before. The choice is remembered per
+ * viewer, not put in the URL — it is how *you* like to read the list, not a
+ * filter a link should carry.
  */
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertTriangle } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ChevronRight, CornerDownRight } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
@@ -22,13 +29,17 @@ import {
 } from '../components/runs/run-filters';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
   listRuns,
+  listRunsGrouped,
   listTriggerAttention,
+  type StudioConversationGroup,
   type StudioRun,
+  type StudioRunGroupItem,
+  type StudioRunGroupPage,
   type TriggerAttention,
 } from '../lib/flows';
 import {
@@ -42,9 +53,20 @@ import {
   type RunCostBasis,
 } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
+import { chatTurnsLabel, matchCountLabel, turnLabel, useGroupChats } from '../lib/run-grouping';
 import { useSort } from '../lib/sort';
+import { cn } from '../lib/utils';
 
 const MOVING = new Set(['queued', 'running']);
+
+/** The most turns an expanded row loads — the API's page ceiling. A longer
+ *  chat is read on its conversation page, which pages by turn. */
+const TURNS_LIMIT = 200;
+
+/** The run a row's status reads: its own, or a conversation's latest turn. */
+function rowRun(item: StudioRunGroupItem): StudioRun {
+  return item.kind === 'run' ? item.run : item.conversation.latest;
+}
 
 /* The choices themselves live beside the components that draw them: the
    editor's run drawer offers the same list against the same endpoint (D8),
@@ -88,25 +110,43 @@ export function RunsPage() {
     (flowId ? 1 : 0) + (effectiveStatus ? 1 : 0) + (trustStatus ? 1 : 0) + (since !== 30 ? 1 : 0);
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
+  const [groupChats, setGroupChats] = useGroupChats();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleExpanded = (id: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
+  // Both endpoints come back as one item shape, so one renderer, one sort and
+  // one poll serve the grouped list and the flat one.
   const runs = useInfiniteQuery({
-    queryKey: ['runs', flowId ?? null, effectiveStatus, trustStatus, since],
-    queryFn: ({ pageParam }) =>
-      listRuns({
+    queryKey: ['runs', groupChats ? 'grouped' : 'flat', flowId ?? null, effectiveStatus, trustStatus, since],
+    queryFn: async ({ pageParam }): Promise<StudioRunGroupPage> => {
+      const filters = {
         flowId,
         status: effectiveStatus || undefined,
         trustStatus: trustStatus || undefined,
         since: since ?? undefined,
         cursor: pageParam ?? undefined,
-      }),
+      };
+      if (groupChats) return listRunsGrouped(filters);
+      const page = await listRuns(filters);
+      return {
+        items: page.items.map((run) => ({ kind: 'run' as const, run })),
+        next_cursor: page.next_cursor,
+      };
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
     refetchInterval: (query) => {
       const items = query.state.data?.pages.flatMap((page) => page.items) ?? [];
-      return items.some((run) => MOVING.has(run.status)) ? 2000 : false;
+      return items.some((item) => MOVING.has(rowRun(item).status)) ? 2000 : false;
     },
   });
-  const items: StudioRun[] = runs.data?.pages.flatMap((page) => page.items) ?? [];
+  const items: StudioRunGroupItem[] = runs.data?.pages.flatMap((page) => page.items) ?? [];
   const filtered =
     Boolean(flowId) || Boolean(effectiveStatus) || Boolean(trustStatus) || since !== 30;
 
@@ -115,11 +155,14 @@ export function RunsPage() {
   // would need a server-side order param and a per-column keyset cursor. This
   // covers the actual gap — "no sort control at all" — without that redesign;
   // "Older" keeps appending into whatever sort is active.
+  // A conversation sorts by when it was last active, its total cost, and below
+  // every run on steps and duration — it has no single figure for either.
   const { sort, sorted, toggleSort } = useSort(items, {
-    started: (run) => new Date(run.created_at).getTime(),
-    steps: (run) => run.step_count,
-    duration: (run) => runDurationMs(run) ?? -1,
-    cost: (run) => run.total_cost_usd,
+    started: (item) =>
+      new Date(item.kind === 'run' ? item.run.created_at : item.conversation.last_active_at).getTime(),
+    steps: (item) => (item.kind === 'run' ? item.run.step_count : -1),
+    duration: (item) => (item.kind === 'run' ? (runDurationMs(item.run) ?? -1) : -1),
+    cost: (item) => (item.kind === 'run' ? item.run.total_cost_usd : item.conversation.total_cost_usd),
   });
 
   // A failing trigger creates no run, so it never shows in the list below — this
@@ -179,6 +222,11 @@ export function RunsPage() {
           label="Only runs that failed"
           checked={failuresOnly}
           onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
+        />
+        <Checkbox
+          label="Group chats"
+          checked={groupChats}
+          onChange={(event) => setGroupChats(event.target.checked)}
         />
       </div>
 
@@ -285,6 +333,7 @@ export function RunsPage() {
           <Table>
             <thead>
               <Tr>
+                {groupChats && <Th aria-label="Expand" className="w-8" />}
                 <Th>Workflow</Th>
                 <Th>Version</Th>
                 <Th>Status</Th>
@@ -297,57 +346,37 @@ export function RunsPage() {
               </Tr>
             </thead>
             <tbody>
-              {sorted.map((run) => (
-                <Tr key={run.id} interactive 
-                  onClick={() => void navigate(`/runs/${run.id}`)}
-                >
-                  <Td>
-                    <span className="font-medium text-ink">{run.flow_name}</span>
-                    <div className="font-mono text-sm text-ink-3">
-                      run_{run.id.slice(0, 8)}
-                    </div>
-                  </Td>
-                  {/* A3: which definition ran — a published version or the draft. */}
-                  <Td className={run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
-                    {formatRunVersion(run.flow_version)}
-                  </Td>
-                  <Td>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <RunStatusBadge status={run.status} />
-                      {/* T3.2: beside "Failed", one word of blame. A page of
-                          history separates "my config is broken" from "the
-                          platform had a bad day" without opening a single run. */}
-                      {run.status === 'failed' && <FailureChip run={run} />}
-                    </span>
-                  </Td>
-                  <Td>
-                    {/* Empty for a clean run: the column is here to make the
-                        few runs the checks acted on findable, not to label
-                        every row with the absence of an intervention. */}
-                    <TrustStatusBadge status={run.trust_status} />
-                  </Td>
-                  <Td className="text-ink-2">{startedByLabel(run)}</Td>
-                  <Td className="text-ink-3">{formatTimestamp(run.created_at)}</Td>
-                  <Td className="text-right tabular-nums text-ink-2">
-                    {run.step_count}
-                  </Td>
-                  <Td className="text-right tabular-nums text-ink-3">
-                    {formatDuration(runDurationMs(run))}
-                  </Td>
-                  <Td
-                    className="text-right tabular-nums text-ink-3"
-                    title={
-                      MOVING.has(run.status) ? undefined : runCostNote(runCostBasis(run) ?? NO_BASIS)
-                    }
-                  >
-                    {/* The run row's own rollup, written when the run ended —
-                        an unfinished run has not totalled anything yet. Worded
-                        by `formatRunCost` so a pinned replay or a run that
-                        metered nothing never reads `free`. */}
-                    {MOVING.has(run.status) ? '—' : runCostLabel(run)}
-                  </Td>
-                </Tr>
-              ))}
+              {sorted.map((item) =>
+                item.kind === 'run' ? (
+                  <RunRow
+                    key={item.run.id}
+                    run={item.run}
+                    leadingCell={groupChats}
+                    onOpen={() => void navigate(`/runs/${item.run.id}`)}
+                  />
+                ) : (
+                  <Fragment key={item.conversation.conversation_id}>
+                    <ConversationRow
+                      group={item.conversation}
+                      expanded={expanded.has(item.conversation.conversation_id)}
+                      onToggle={() => toggleExpanded(item.conversation.conversation_id)}
+                      matchCount={matchCountLabel(item.conversation, {
+                        status: effectiveStatus,
+                        trustStatus,
+                      })}
+                      onOpen={() =>
+                        void navigate(`/conversations/${item.conversation.conversation_id}`)
+                      }
+                    />
+                    {expanded.has(item.conversation.conversation_id) && (
+                      <ConversationTurns
+                        group={item.conversation}
+                        onOpen={(runId) => void navigate(`/runs/${runId}`)}
+                      />
+                    )}
+                  </Fragment>
+                ),
+              )}
             </tbody>
           </Table>
         </TableFrame>
@@ -366,6 +395,210 @@ export function RunsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** The columns after the expand cell — what `ConversationTurns` spans. */
+const COLUMNS = 9;
+
+/** One run, as a row. `turnRow` indents it under its conversation and marks it
+ *  with ⤷, so the indent is not the only cue (the `/flows` nesting pattern). */
+function RunRow({
+  run,
+  leadingCell,
+  turnRow = false,
+  onOpen,
+}: {
+  run: StudioRun;
+  leadingCell: boolean;
+  turnRow?: boolean;
+  onOpen: () => void;
+}) {
+  const turn = turnLabel(run.turn);
+  return (
+    <Tr interactive onClick={onOpen}>
+      {leadingCell && <Td />}
+      <Td>
+        <div className={cn('flex items-start gap-2', turnRow && 'pl-4')}>
+          {turnRow && (
+            <CornerDownRight size={13} aria-hidden className="mt-1 shrink-0 text-ink-3" />
+          )}
+          <div className="min-w-0">
+            <span className="font-medium text-ink">{turnRow && turn ? turn : run.flow_name}</span>
+            <div className="font-mono text-sm text-ink-3">
+              run_{run.id.slice(0, 8)}
+              {/* In the flat list a chat turn still says which turn it is. */}
+              {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
+            </div>
+          </div>
+        </div>
+      </Td>
+      {/* A3: which definition ran — a published version or the draft. */}
+      <Td className={run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
+        {formatRunVersion(run.flow_version)}
+      </Td>
+      <Td>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge status={run.status} />
+          {/* T3.2: beside "Failed", one word of blame. A page of
+              history separates "my config is broken" from "the
+              platform had a bad day" without opening a single run. */}
+          {run.status === 'failed' && <FailureChip run={run} />}
+        </span>
+      </Td>
+      <Td>
+        {/* Empty for a clean run: the column is here to make the
+            few runs the checks acted on findable, not to label
+            every row with the absence of an intervention. */}
+        <TrustStatusBadge status={run.trust_status} />
+      </Td>
+      <Td className="text-ink-2">{startedByLabel(run)}</Td>
+      <Td className="text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td className="text-right tabular-nums text-ink-2">{run.step_count}</Td>
+      <Td className="text-right tabular-nums text-ink-3">{formatDuration(runDurationMs(run))}</Td>
+      <Td
+        className="text-right tabular-nums text-ink-3"
+        title={MOVING.has(run.status) ? undefined : runCostNote(runCostBasis(run) ?? NO_BASIS)}
+      >
+        {/* The run row's own rollup, written when the run ended —
+            an unfinished run has not totalled anything yet. Worded
+            by `formatRunCost` so a pinned replay or a run that
+            metered nothing never reads `free`. */}
+        {MOVING.has(run.status) ? '—' : runCostLabel(run)}
+      </Td>
+    </Tr>
+  );
+}
+
+/**
+ * A whole chat as one row (A3). Its status is the **latest** turn's, so the
+ * chip says how the chat stands now; under a status or checks filter the match
+ * count beside it says why the chat is listed at all (O1). Clicking it opens
+ * the conversation (A7); the chevron lists its turns in place.
+ */
+function ConversationRow({
+  group,
+  expanded,
+  onToggle,
+  matchCount,
+  onOpen,
+}: {
+  group: StudioConversationGroup;
+  expanded: boolean;
+  onToggle: () => void;
+  matchCount: string | null;
+  onOpen: () => void;
+}) {
+  const latest = group.latest;
+  return (
+    <Tr interactive onClick={onOpen}>
+      <Td onClick={(event) => event.stopPropagation()}>
+        {/* Always visible, ≥44px on a coarse pointer: it is the only way to
+            reach a turn from this list. */}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
+          onClick={onToggle}
+          className="flex items-center justify-center rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        >
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={cn('transition-transform duration-short ease-standard', expanded && 'rotate-90')}
+          />
+        </button>
+      </Td>
+      <Td>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-ink">{group.flow_name}</span>
+          <Badge tone="neutral">{chatTurnsLabel(group.turns)}</Badge>
+        </span>
+        <div className="font-mono text-sm text-ink-3">chat_{group.conversation_id.slice(0, 8)}</div>
+      </Td>
+      <Td className={latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
+        {formatRunVersion(latest.flow_version)}
+      </Td>
+      <Td>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge status={latest.status} />
+          {latest.status === 'failed' && <FailureChip run={latest} />}
+        </span>
+        {matchCount && <div className="mt-1 text-xs text-ink-3">{matchCount}</div>}
+      </Td>
+      <Td>
+        <TrustStatusBadge status={latest.trust_status} />
+      </Td>
+      <Td className="text-ink-2">{startedByLabel(latest)}</Td>
+      <Td className="text-ink-3">
+        {formatTimestamp(group.last_active_at)}
+        <div className="text-xs">last active</div>
+      </Td>
+      {/* No one figure for a chat's steps or duration: those are per turn. */}
+      <Td className="text-right tabular-nums text-ink-3">—</Td>
+      <Td className="text-right tabular-nums text-ink-3">—</Td>
+      <Td
+        className="text-right tabular-nums text-ink-3"
+        title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}
+      >
+        {formatUsd(group.total_cost_usd)}
+      </Td>
+    </Tr>
+  );
+}
+
+/** An expanded chat's turns, oldest first, as ordinary run rows. Every turn —
+ *  not just the matches — so "3 of 4 failed" has its context underneath. */
+function ConversationTurns({
+  group,
+  onOpen,
+}: {
+  group: StudioConversationGroup;
+  onOpen: (runId: string) => void;
+}) {
+  const turns = useQuery({
+    queryKey: ['runs', 'conversation', group.conversation_id],
+    queryFn: () => listRuns({ conversationId: group.conversation_id, limit: TURNS_LIMIT }),
+    refetchInterval: (query) =>
+      (query.state.data?.items ?? []).some((run) => MOVING.has(run.status)) ? 2000 : false,
+  });
+  if (turns.isLoading || turns.isError) {
+    return (
+      <Tr>
+        <Td />
+        <Td colSpan={COLUMNS} className={turns.isError ? 'text-danger-ink' : 'text-ink-3'}>
+          <span className="pl-4">
+            {turns.isError ? 'Couldn’t load this chat’s turns — try again.' : 'Loading turns…'}
+          </span>
+        </Td>
+      </Tr>
+    );
+  }
+  // The API answers newest first; a chat reads oldest first.
+  const ordered = [...(turns.data?.items ?? [])].reverse();
+  return (
+    <>
+      {turns.data?.next_cursor && (
+        <Tr>
+          <Td />
+          <Td colSpan={COLUMNS} className="text-ink-3">
+            <span className="pl-4">
+              Showing the latest {TURNS_LIMIT} turns.{' '}
+              <Link
+                to={`/conversations/${group.conversation_id}`}
+                className="font-medium text-brand-ink hover:underline"
+              >
+                Open the conversation
+              </Link>{' '}
+              to read all {group.turns}.
+            </span>
+          </Td>
+        </Tr>
+      )}
+      {ordered.map((run) => (
+        <RunRow key={run.id} run={run} leadingCell turnRow onOpen={() => onOpen(run.id)} />
+      ))}
+    </>
   );
 }
 

@@ -190,6 +190,14 @@ class GuardrailEvent(_Base):
     # step whose already-streamed content must be retracted on the chat
     # surface. Additive; `None` for every other guardrail decision.
     retracted_step_id: str | None = None
+    # Additive (2026-11-04, `changes/2026-11-04-tool-call-arguments/`): which
+    # crew member's call the decision was on, the CE1 pairing the other member
+    # events carry, and which side of the call it checked: `in` is what the
+    # model was sent, `out` what it replied. `None` from an older worker, for
+    # the lead, and outside a crew.
+    member: str | None = None
+    delegation_id: str | None = None
+    direction: Literal["in", "out"] | None = None
 
 
 class UsageEvent(_Base):

@@ -1463,7 +1463,10 @@ class CrewSegmentRunner:
                 )
             )
             await emitter.on_guardrail(
-                rule=decision.detector, action=decision.action, detail=decision.detail
+                rule=decision.detector,
+                action=decision.action,
+                detail=decision.detail,
+                direction=decision.direction,
             )
 
         return GuardrailMiddleware(

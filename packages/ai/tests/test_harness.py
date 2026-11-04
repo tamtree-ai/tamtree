@@ -4226,3 +4226,32 @@ async def test_a_member_s_own_failure_is_not_renamed() -> None:
     runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
     with pytest.raises(RuntimeError, match=r"^alpha blew up"):
         await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+
+async def test_a_guardrail_decision_carries_the_member_it_was_made_for() -> None:
+    """Members share the lead's guardrail middleware, so before this every
+    decision reached the run page unattributed and piled up after the
+    delegations (run 01a1a43a). Inside a delegation it now names the member
+    and its delegation, which nests it under that member's steps."""
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import GuardrailEvent
+
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    await emitter.on_guardrail(rule="pii", action="redact", detail="lead", direction="out")
+    scope = set_delegation(Delegation(delegation_id="call-task", member="Market Researcher"))
+    try:
+        await emitter.on_guardrail(rule="pii", action="redact", detail="member", direction="in")
+    finally:
+        reset_delegation(scope)
+
+    events = [e for e in recorder.lifecycle if isinstance(e, GuardrailEvent)]
+    assert [(e.member, e.delegation_id, e.direction) for e in events] == [
+        (None, None, "out"),
+        ("Market Researcher", "call-task", "in"),
+    ]

@@ -126,8 +126,83 @@ describe('AgentTracePanel', () => {
     const { container } = mount([
       event({ event: 'guardrail', seq: 1, payload: { action: 'block', rule: 'No refunds' } }),
     ]);
-    expect(screen.getByText(/Guardrail block · No refunds/)).toBeTruthy();
+    expect(screen.getByText('Guardrail: No refunds')).toBeTruthy();
+    expect(screen.getByText('Blocked')).toBeTruthy();
     expect(container.querySelector('.bg-danger-soft')).toBeTruthy();
+  });
+
+  it('says what a guardrail did in plain words, and on which side of the call', () => {
+    mount([
+      event({
+        event: 'guardrail',
+        seq: 1,
+        payload: {
+          action: 'redact',
+          rule: 'pii',
+          detail: 'redacted 1 span(s): secret',
+          direction: 'in',
+        },
+      }),
+    ]);
+    expect(screen.getByText('Personal data hidden')).toBeTruthy();
+    expect(screen.getByText('Redacted')).toBeTruthy();
+    expect(
+      screen.getByText('Hid 1 value (key or token) · in what the agent was given'),
+    ).toBeTruthy();
+  });
+
+  it('collapses a burst of identical guardrail decisions into one row', () => {
+    // Run 01a1a43a: twenty "Guardrail redact · pii" rows, none telling the
+    // reader anything the first had not.
+    const redact = (seq: number, detail: string) =>
+      event({
+        event: 'guardrail',
+        seq,
+        payload: { action: 'redact', rule: 'pii', detail, direction: 'in' },
+      });
+    mount([
+      redact(1, 'redacted 1 span(s): secret'),
+      redact(2, 'redacted 9 span(s): secret'),
+      redact(3, 'redacted 2 span(s): email, secret'),
+      event({ event: 'think', seq: 4, payload: { summary: 'Reading the results.' } }),
+      redact(5, 'redacted 1 span(s): phone'),
+    ]);
+    expect(screen.getByText('×3')).toBeTruthy();
+    expect(
+      screen.getByText('Hid 12 values (key or token, email address) · in what the agent was given'),
+    ).toBeTruthy();
+    // Expanding lists each decision.
+    expect(screen.getByText('Hid 9 values (keys or tokens)')).toBeTruthy();
+    // Not adjacent to the burst, so it stays a row of its own.
+    expect(screen.getByText('Hid 1 value (phone number) · in what the agent was given')).toBeTruthy();
+  });
+
+  it('nests a member’s guardrail decision under that member’s delegation', () => {
+    mount([
+      event({
+        event: 'act',
+        seq: 1,
+        payload: { act_type: 'delegate', target: 'researcher', call_id: 'call-task' },
+      }),
+      event({
+        event: 'guardrail',
+        seq: 2,
+        member: 'researcher',
+        payload: {
+          action: 'redact',
+          rule: 'pii',
+          detail: 'redacted 1 span(s): email',
+          delegation_id: 'call-task',
+        },
+      }),
+      event({
+        event: 'observe',
+        seq: 3,
+        member: 'researcher',
+        payload: { summary: 'Done.', call_id: 'call-task' },
+      }),
+    ]);
+    expect(screen.getByText('1 step')).toBeTruthy();
   });
 
   it('offers the setting when prompt capture is off', () => {

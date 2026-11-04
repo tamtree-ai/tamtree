@@ -317,6 +317,8 @@ A Temporal activity calls `graph.invoke(input, config={"configurable": {"thread_
 - A **run** = one execution of one flow version. Created (status `queued`) by the API/webhook/schedule, then a Temporal workflow is started with **only** `RunInput{run_id, flow_id, flow_version, workspace_id}`.
 - **Item payloads never pass through Temporal history** (2 MB gRPC payload limit; history bloat). Activities persist node outputs to `run_steps` (+ object store for large payloads) and return a small `StepResult{step_id, status, output_ref, items_count, tokens, cost_usd}`. The next activity loads its inputs by ref. Workflow code only branches on `StepResult` fields.
 - Run status transitions: `queued → running → (awaiting_human ↔ running) → succeeded | failed | cancelled`. Only the worker writes transitions (single writer); the API reads.
+- **A chat run is one turn.** Each message that finds no live workflow starts a run (§6.9), so a conversation is the set of `runs` sharing a `conversation_id`, and the conversation — not the run — is the grouping (§6.12). A run spans several messages only while it is parked on `awaiting_human`, so a turn is a **run**, never a message. The studio exposes a run's `turn` (its 1-based position among **all** its conversation's runs, never among a filtered page), lists runs grouped by conversation (`GET /api/runs/grouped`), and reads one conversation as a transcript (`GET /api/conversations/{id}`).
+- **A crew turn's answer is the run's output.** No crew step writes it (delegation, usage and `code_run` steps carry their own docs), so `finalize_run` writes the final answer — `{"main": [{"json": {"answer": …}}]}`, or the CE14 structured object — at `step_output_key(ws, run_id, "crew")` and passes it to `transition_run(output_ref=…)`, where an explicit ref wins over the step-derived one. It outlives trace retention, which the turn's `human_message` / `awaiting_human` events do not.
 - Editor "test run" executes the **draft** definition (snapshotted into the run's `input_ref` so the run stays replayable); triggers and the public API always execute the **published** version (`flows.active_version_id`).
 - A test run may carry a **trigger payload** (`{"input": {…}}` on `POST /api/flows/{id}/test-run`, the same one-object shape `/v1 …/run` takes), staged under `trigger_input_key(ws, run_id)` and injected as the trigger node's items exactly as a triggered run's payload is — so `{{ $json[…] }}` resolves in the editor. It is **run state**: staged per run, never written into the draft definition, and gone when the editor closes. Sample data that belongs to the flow is `pinned_data` instead (saved with the draft, stripped at publish). With no payload the trigger emits its single empty item, unchanged.
 
@@ -531,26 +533,28 @@ Compose: one process (`tamtree all`) polls all queues. K8s: one Deployment per s
 
 ### 6.12 Conversation lifetime & resume (rationale)
 
-**The thread outlives the workflow.** A Temporal workflow represents one *active session burst*; the LangGraph thread is the durable conversation across all bursts:
+**The thread outlives the workflow.** A `CrewWorkflow` covers **one user turn** — one run (§6.2) — plus any `awaiting_human` pauses inside it: it `break`s on `final_answer` and finalizes, and `finalize_conversation` clears `conversations.current_workflow_id`. The next message finds no live workflow, so §6.9 starts a fresh run and workflow on the same thread. The LangGraph thread is the durable conversation across all of them:
 
 ```
 conversation_id = "conv_42"        (stable for the conversation's whole lifetime)
         │
         │  PostgresSaver thread "conv_42": [msg, msg, msg, …]   ← durable memory
         │
-   ┌────┴───────────────┬──────────────────────────┬─────────────────────────┐
-   │ Session burst #1   │ (idle days)              │ Session burst #2         │
-   │ CrewWorkflow A     │ workflow A completed     │ CrewWorkflow B — NEW     │
-   │ runs turns 1–5,    │ or parked-then-timed-out │ workflow, SAME thread_id │
-   │ writes thread      │                          │ graph.invoke rehydrates  │
-   │ checkpoints        │                          │ turns 1–5 → continues    │
-   │                    │                          │ at turn 6                │
-   └────────────────────┴──────────────────────────┴──────────────────────────┘
+   ┌────┴──────────────┬───────────────────┬───────────────────┬──────────────────────┐
+   │ Turn 1 · run A    │ Turn 2 · run B    │ (idle days)       │ Turn 3 · run C       │
+   │ CrewWorkflow A    │ CrewWorkflow B    │ no workflow; the  │ CrewWorkflow C — NEW │
+   │ answers, ends     │ parks on          │ thread holds the  │ workflow, SAME       │
+   │                   │ awaiting_human,   │ conversation      │ thread_id; rehydrates│
+   │                   │ resumes on the    │                   │ turns 1–2, answers   │
+   │                   │ reply, answers    │                   │                      │
+   └───────────────────┴───────────────────┴───────────────────┴──────────────────────┘
 ```
+
+Each turn keeps its own status, trace, cost, replay and error; the studio groups them by `conversation_id` (§6.2). One long-lived workflow per conversation was rejected: its run would read "running" for days, hold a `check_concurrency` slot while idle, fail the whole chat on one bad turn, and grow its trace and cost without bound.
 
 | Layer | Lifetime | Holds compute while idle? | Durable? |
 |-------|----------|---------------------------|----------|
-| **Workflow** (`CrewWorkflow`) | The full session burst — seconds to days | **No** — parked on a Signal costs nothing | Yes (Temporal history) |
+| **Workflow** (`CrewWorkflow`) | One turn — seconds, or days while parked on `awaiting_human` | **No** — parked on a Signal costs nothing | Yes (Temporal history) |
 | **Activity** (`run_crew_segment`) | One segment — seconds to minutes | n/a (runs, then returns) | Result persisted by Temporal |
 
 The human-wait always lives in the **parked workflow**, never in an activity: an activity held open through human think-time would burn a worker slot, hit its `start_to_close` timeout, and block on a crash. Instead the activity *returns* the moment the agent yields (§6.4, §6.8) and the workflow parks on `wait_condition` — no pod, no thread, no cost; the worker pool can even scale to zero during the wait.
@@ -558,7 +562,7 @@ The human-wait always lives in the **parked workflow**, never in an activity: an
 **Three resume scenarios, all handled:**
 
 1. **Reconnect to a live run** (tab closed, Wi-Fi dropped, pod restarted): the workflow is still alive (or Temporal-recovered); the client re-attaches SSE with `Last-Event-ID` and replays missed lifecycle events from the Redis Stream (§6.10). Memory was never at risk — it's in the thread.
-2. **Continue after the workflow ended** (user returns days later and types again): the new message routes through §6.9 — a **new** `CrewWorkflow` starts bound to the same `thread_id`; `PostgresSaver` rehydrates the full prior conversation, and the agent continues with complete memory. The user perceives one continuous chat.
+2. **Continue after the workflow ended** (the next message — a minute or days later — after a turn answered): the new message routes through §6.9 — a **new** `CrewWorkflow` starts bound to the same `thread_id`; `PostgresSaver` rehydrates the full prior conversation, and the agent continues with complete memory. The user perceives one continuous chat.
 3. **Resume a mid-turn `interrupt()`**: the graph position is checkpointed in the thread. If the parked workflow is alive, the Signal resumes it; if it was torn down, a fresh workflow resumes from the checkpoint via `Command(resume=value)` — picking up at the exact pending question or tool approval.
 
 **Why not classic API-server streaming?** In a plain API-server design the HTTP request *is* the agent run — the loop executes inside the request handler and lives and dies with the socket; durability, pause/resume, re-attach, and idempotency all become hand-rolled code. Here the socket is a disposable view onto a durable workflow:
@@ -1198,6 +1202,9 @@ GET  /api/flows/{id}/export           flow + dependency closure → template pac
 /api/knowledge-bases[...documents|reindex|search]
 /api/guardrails · /api/memories · /api/evals[...run] · /api/promotion-gates
 /api/flows/{id}/simulate · /api/runs/{id}/fix · /api/feedback
+GET  /api/runs?conversation_id=       the executions list; a conversation's turns, each with its `turn`
+GET  /api/runs/grouped                the same list, each conversation folded into one row (any turn matches the filters)
+GET  /api/conversations/{id}          one chat as a transcript: totals, 20 turns per page (`before_turn`)
 /api/{usage,budgets,keys,audit,source-control/{push,pull,diff},privacy/erase}
 /api/workspaces[...members]           # provisioning API — the SaaS control-plane seam
 /api/oauth/callback                   # OAuth2 redirect target — one URL per instance

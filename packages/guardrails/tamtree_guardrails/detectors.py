@@ -37,6 +37,18 @@ _IBAN = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
 _SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 # High-entropy secrets: long unbroken base64/hex-ish tokens (API keys, JWTs).
 _SECRET_TOKEN = re.compile(r"\b[A-Za-z0-9+/_=.-]{32,}\b")
+# A URL is not a secret, but its path and query match `_SECRET_TOKEN` easily:
+# `/`, `.`, `-` and `=` are all in the class, and a long path clears the
+# entropy bar. Run 01a1a43a lost most of its search results' URLs that way, so
+# its research crew could not fetch the pages it had found. Inside a URL only
+# one segment or parameter value is a candidate: a key passed as
+# `?api_key=sk-…` is still caught, a slug or a search query is not.
+_URL = re.compile(
+    r"\b(?:https?://|www\.)[^\s<>\"'()\[\]{}]+"
+    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s<>\"'()\[\]{}]*",
+    re.IGNORECASE,
+)
+_URL_SECRET_TOKEN = re.compile(r"[A-Za-z0-9_]{32,}")
 _SECRET_ENTROPY_MIN = 4.0  # bits/char Shannon entropy over the token
 
 
@@ -85,13 +97,20 @@ def _redact_pii(text: str) -> tuple[str, list[str]]:
     redacted = _sub(_IBAN, "iban", redacted)
     redacted = _sub(_SSN, "ssn", redacted)
     redacted = _sub(_PHONE, "phone", redacted, keep=lambda raw: sum(c.isdigit() for c in raw) < 9)
-    redacted = _sub(
-        _SECRET_TOKEN,
-        "secret",
-        redacted,
-        keep=lambda raw: _shannon_entropy(raw) < _SECRET_ENTROPY_MIN,
-    )
-    return redacted, kinds
+
+    def low_entropy(raw: str) -> bool:
+        return _shannon_entropy(raw) < _SECRET_ENTROPY_MIN
+
+    pieces: list[str] = []
+    cursor = 0
+    for url in _URL.finditer(redacted):
+        pieces.append(
+            _sub(_SECRET_TOKEN, "secret", redacted[cursor : url.start()], keep=low_entropy)
+        )
+        pieces.append(_sub(_URL_SECRET_TOKEN, "secret", url.group(0), keep=low_entropy))
+        cursor = url.end()
+    pieces.append(_sub(_SECRET_TOKEN, "secret", redacted[cursor:], keep=low_entropy))
+    return "".join(pieces), kinds
 
 
 class PiiDetector:

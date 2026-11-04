@@ -129,6 +129,7 @@ from tamtree_ai.structured_answer import (
     output_schema,
     structured_answer,
 )
+from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
@@ -971,6 +972,12 @@ def runtime_tool(
     )
 
 
+def _envelope_specs(specs: list[ToolSpec]) -> dict[str, ToolSpec]:
+    """The specs `runtime_tool` advertises behind the `input` envelope, by
+    name — every one but `code_run`, which binds its own flat schema."""
+    return {spec.id: spec for spec in specs if spec.entrypoint != CODE_RUN_ENTRYPOINT}
+
+
 def _args_schema(spec: ToolSpec) -> type[BaseModel]:
     """The `_execute` signature restated as a model, so the tool's real input
     schema (contracts 1.33.0) reaches the provider.
@@ -1505,6 +1512,8 @@ class CrewSegmentRunner:
             member.name: with_builtin_tools(member.tools, member.builtin_tools)
             for member in config.members
         }
+        # Before any gate, so a gate reads the arguments the tool will get.
+        middleware.append(ToolArgumentsMiddleware(_envelope_specs(lead_specs)))
         untrusted_ids = {
             spec.id
             for specs in (lead_specs, *member_specs_by_name.values())
@@ -1532,6 +1541,7 @@ class CrewSegmentRunner:
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
                 MemberEventMiddleware(member=member.name, sink=emitter),
+                ToolArgumentsMiddleware(_envelope_specs(member_specs)),
                 *base_member_middleware,
             ]
             member_always = (
@@ -1592,6 +1602,7 @@ class CrewSegmentRunner:
                         "tools": [],
                         "middleware": [
                             MemberEventMiddleware(member=general, sink=emitter),
+                            ToolArgumentsMiddleware({}),
                             *base_member_middleware,
                             MemberUsageMiddleware(
                                 member=general,

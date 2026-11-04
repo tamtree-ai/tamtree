@@ -47,6 +47,7 @@ from tamtree_ai.models import (
     missing_credential,
     translating,
 )
+from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
 
 __all__ = [
     "CascadingChatModel",
@@ -116,22 +117,22 @@ def _usage_metadata(usage: Any) -> UsageMetadata | None:
     )
 
 
-def _tool_calls(message: Any) -> list[dict[str, Any]]:
+def _tool_calls(message: Any, *, truncated: bool = False) -> list[dict[str, Any]]:
     calls = getattr(message, "tool_calls", None) or []
     parsed: list[dict[str, Any]] = []
     for call in calls:
         raw = call.function.arguments or "{}"
         try:
             args = json.loads(raw)
-        except json.JSONDecodeError as error:
-            # LL6: a `max_tokens`-truncated response leaves the tool-call JSON
-            # half-written. Surface it as a clear ValueError naming the tool
-            # (likely truncation) instead of a bare JSONDecodeError deep in the
-            # adapter — the harness can then react to it as a segment error.
-            raise ValueError(
-                f"tool call {call.function.name!r} has unparseable arguments"
-                " (response likely truncated by max_tokens)"
-            ) from error
+        except json.JSONDecodeError:
+            args = None
+        if not isinstance(args, dict):
+            # LL6: half-written JSON from a `max_tokens` cut, or a model that
+            # wrote it badly (`{"input": https://…}`). Raising here failed the
+            # whole run as `platform.unexpected` (run 01a1a43a); marked
+            # instead, `ToolArgumentsMiddleware` answers it with a tool error
+            # the model can retry from, and the call never runs.
+            args = {INVALID_ARGUMENTS: raw, TRUNCATED: truncated}
         parsed.append(
             {"name": call.function.name, "args": args, "id": call.id, "type": "tool_call"}
         )
@@ -142,7 +143,9 @@ def _to_result(response: Any) -> ChatResult:
     choice = response.choices[0]
     message = AIMessage(
         content=choice.message.content or "",
-        tool_calls=_tool_calls(choice.message),
+        tool_calls=_tool_calls(
+            choice.message, truncated=getattr(choice, "finish_reason", None) == "length"
+        ),
         usage_metadata=_usage_metadata(getattr(response, "usage", None)),
         response_metadata={"model": getattr(response, "model", None) or ""},
     )

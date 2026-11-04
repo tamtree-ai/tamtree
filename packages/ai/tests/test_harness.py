@@ -1668,6 +1668,62 @@ async def test_reject_skips_execution_and_tells_the_model() -> None:
     assert "not today" in str(rejection.content)
 
 
+async def test_malformed_tool_arguments_go_back_to_the_model_not_fail_the_run() -> None:
+    """Run 01a1a43a: a model wrote `{"input": https://…}` for `web_fetch` and
+    the segment failed as `platform.unexpected`. The unparseable call is now
+    answered with a tool error and never runs; the model's next attempt, a
+    bare string for the tool's only field, is repaired and runs."""
+    from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
+
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "fetch",
+                        "args": {INVALID_ARGUMENTS: '{"input": https://x}', TRUNCATED: False},
+                        "id": "call-bad",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "fetch", "args": {"input": "https://x"}, "id": "call-ok"}],
+            ),
+            AIMessage(content="Fetched."),
+        ]
+    )
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(
+        tools=[
+            {
+                "id": "fetch",
+                "kind": "native",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"url": {"type": "string"}},
+                    "required": ["url"],
+                },
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Fetched."
+    assert runtime.executions == [("fetch", {"url": "https://x"})]
+    rejection = next(
+        message
+        for call in model.calls
+        for message in call
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-bad"
+    )
+    assert "not a valid JSON object" in str(rejection.content)
+
+
 async def test_timeout_style_plain_text_on_approval_rejects() -> None:
     """SEC-F3: anything that is not an explicit decision — the park-timeout
     default, a bare chat reply — must NOT approve the tool."""

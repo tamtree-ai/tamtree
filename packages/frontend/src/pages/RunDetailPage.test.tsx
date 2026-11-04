@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -1478,3 +1478,52 @@ describe('the workflow that ran', () => {
     expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
   });
 });
+
+describe('a chat turn walks its conversation (A5)', () => {
+  const CHAT = '01980000-0000-7000-8000-0000000000c1';
+  const turnRun = (id: string, turn: number) => ({
+    ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+    id,
+    trigger_type: 'chat',
+    conversation_id: CHAT,
+    turn,
+  });
+
+  function chatRoutes() {
+    const base = baseRoutes();
+    return {
+      ...base,
+      [`/api/runs/${RUN_ID}`]: turnRun(RUN_ID, 2),
+      // `?conversation_id=` answers newest first, as the API does; the flow
+      // walk is not asked for at all.
+      '/api/runs': {
+        items: [turnRun('turn-3', 3), turnRun(RUN_ID, 2), turnRun('turn-1', 1)],
+        next_cursor: null,
+      },
+    };
+  }
+
+  it('says which turn of how many, and links to the conversation', async () => {
+    stubApi(chatRoutes());
+    mount();
+
+    const link = await screen.findByRole('link', { name: 'conversation' });
+    expect(link).toHaveAttribute('href', `/conversations/${CHAT}`);
+    expect(await screen.findByText(/Turn 2 of 3/)).toBeInTheDocument();
+  });
+
+  it('walks the chat’s turns, not the workflow’s runs', async () => {
+    const fetchMock = stubApi(chatRoutes());
+    mount();
+
+    const group = await screen.findByRole('group', { name: 'Other turns of this conversation' });
+    await waitFor(() => {
+      expect(within(group).getByRole('button', { name: 'Newer turn' })).toBeEnabled();
+    });
+    expect(within(group).getByRole('button', { name: 'Older turn' })).toBeEnabled();
+    const asked = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(asked.some((url) => url.includes(`conversation_id=${CHAT}`))).toBe(true);
+    expect(asked.some((url) => url.includes('flow_id=flow-1'))).toBe(false);
+  });
+});
+

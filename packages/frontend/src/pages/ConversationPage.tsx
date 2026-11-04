@@ -171,7 +171,7 @@ function ConversationView({
                 </Badge>,
                 who,
                 `Last active ${relativeTime(head.last_active_at)}`,
-              ].filter(Boolean)}
+              ]}
             />
           }
           title={

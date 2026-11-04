@@ -6750,6 +6750,8 @@ function FlowCanvasInner({
               <RunSwitcher
                 flowId={flowId}
                 runId={pinnedRunId}
+                // A5: a chat turn walks its conversation, not the flow.
+                conversationId={pinnedRun.data?.conversation_id}
                 size="sm"
                 onGo={(id) => editorRun.pin(id)}
               />

@@ -143,6 +143,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- studio conversations (P4.6 crew chat) --------------------------------
     ("POST", "/api/conversations"): _EDITOR,
     ("POST", "/api/conversations/{conversation_id}/message"): _EDITOR,
+    # Chat run grouping A7: reading a chat is reading its runs.
+    ("GET", "/api/conversations/{conversation_id}"): _VIEWER,
     # -- workflow composer (§20.3) --------------------------------------------
     # `editor`, including the stream: a composer turn is part of an editing
     # session — it delivers a definition the client applies to the draft — so

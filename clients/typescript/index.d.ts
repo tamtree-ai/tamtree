@@ -9305,6 +9305,56 @@ export interface components {
             /** Turns */
             turns: number;
         };
+        /**
+         * StudioConversationOut
+         * @description `GET /api/conversations/{id}` (A7): a whole chat to read as one.
+         *
+         *     `turns` and `transcript` are one page — the newest `CONVERSATION_PAGE`
+         *     turns before `before_turn`, oldest first — and `next_before_turn` asks
+         *     for the page before it. The totals are over **every** turn. A turn in
+         *     `trimmed_run_ids` has no transcript events left (trace retention, or an
+         *     erasure): its answer may survive in its output, but its messages are gone.
+         */
+        StudioConversationOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** End User Id */
+            end_user_id: string | null;
+            /** End User Name */
+            end_user_name: string | null;
+            /** Failed Turns */
+            failed_turns: number;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            /** Next Before Turn */
+            next_before_turn: number | null;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Transcript */
+            transcript: components["schemas"]["StudioTranscriptEntry"][];
+            /** Trimmed Run Ids */
+            trimmed_run_ids: string[];
+            /** Turn Count */
+            turn_count: number;
+            /** Turns */
+            turns: components["schemas"]["StudioRunOut"][];
+        };
         /** StudioFlowCreate */
         StudioFlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -9763,6 +9813,37 @@ export interface components {
              * @default 0
              */
             unpriced_steps: number;
+        };
+        /**
+         * StudioTranscriptEntry
+         * @description One line of a conversation's transcript (A7), tagged with the turn it
+         *     belongs to. `user` is a person's message (`human_message`, so an approval
+         *     verdict sets `decision`); `question` is the crew asking, mid-turn
+         *     (`awaiting_human`, `question_kind` input or approval); `answer` is the
+         *     turn's output; `error` is how a failed turn broke; `notice` is any other
+         *     ending (a cancel). `seq` orders entries within a turn and is null on the
+         *     ending, which always comes last.
+         */
+        StudioTranscriptEntry: {
+            /** Created At */
+            created_at?: string | null;
+            /** Decision */
+            decision?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "user" | "question" | "answer" | "error" | "notice";
+            /** Question Kind */
+            question_kind?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Seq */
+            seq?: number | null;
+            /** Text */
+            text: string;
+            /** Turn */
+            turn: number;
         };
         /** SuiteImport */
         SuiteImport: {

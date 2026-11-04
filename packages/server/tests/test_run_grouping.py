@@ -8,6 +8,7 @@ insertion order, as routing's are, and `created_at` / `last_active_at` are set
 explicitly so the merged order is the test's to choose.
 """
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -54,15 +55,23 @@ def registry() -> PluginRegistry:
 
 
 @pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
 async def api(
-    registry: PluginRegistry, engine_role_engine: AsyncEngine, app_engine: AsyncEngine
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app: FastAPI = create_app(
         V1Deps(
             db=engine_role_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
-            object_store=InMemoryObjectStore(),
+            object_store=object_store,
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="grouping-test-secret-0123456789abcdef"),
     )
@@ -144,6 +153,30 @@ class Seed:
                 {"at": created, "id": conversation_id},
             )
         return run_id
+
+    async def event(self, run_id: str, seq: int, event: str, **payload: Any) -> None:
+        """A persisted trace event, as `PersistentRunEventSink` writes one."""
+        await self.conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                " VALUES (:ws, :run, :seq, :event, CAST(:payload AS jsonb))"
+            ),
+            {
+                "ws": self.ws,
+                "run": run_id,
+                "seq": seq,
+                "event": event,
+                "payload": json.dumps({"event": event, "run_id": run_id, "seq": seq, **payload}),
+            },
+        )
+
+    async def answer(self, store: InMemoryObjectStore, run_id: str, answer: str) -> None:
+        """What `finalize_run` keeps for a succeeded crew turn (A7)."""
+        ref = f"ws/{self.ws}/runs/{run_id}/steps/crew/output.json"
+        await store.put_json(ref, {"main": [{"json": {"answer": answer}}]})
+        await self.conn.execute(
+            text("UPDATE runs SET output_ref = :ref WHERE id = :id"), {"ref": ref, "id": run_id}
+        )
 
 
 async def _flow(api: httpx.AsyncClient, name: str) -> dict[str, Any]:
@@ -389,3 +422,123 @@ async def test_grouped_list_rejects_a_bad_cursor(api: httpx.AsyncClient) -> None
     assert (await api.get("/api/runs/grouped?cursor=nonsense")).status_code == 422
     forged = "MjAyNi0xMS0wMVQxMjowMDowMCswMDowMHxib2d1c3x4"  # a kind that isn't one
     assert (await api.get(f"/api/runs/grouped?cursor={forged}")).status_code == 422
+
+
+# -- A7: the conversation view -------------------------------------------------
+
+
+async def _chat(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, store: InMemoryObjectStore
+) -> dict[str, Any]:
+    """Three turns: an answered question, a turn that parked on an approval
+    and then failed, and an answered follow-up."""
+    crew = await _flow(api, "support crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        t1 = await seed.run(crew["id"], at=1, conversation_id=chat, cost=0.1, tokens=(5, 1))
+        await seed.event(t1, 1, "human_message", content="What is my order status?")
+        await seed.answer(store, t1, "Order 42 shipped yesterday.")
+        t2 = await seed.run(crew["id"], at=2, conversation_id=chat, status="failed", cost=0.2)
+        await conn.execute(
+            text("UPDATE runs SET error = CAST(:e AS jsonb) WHERE id = :id"),
+            {
+                "e": json.dumps({"code": "tool.failed", "message": "The refund tool failed."}),
+                "id": t2,
+            },
+        )
+        await seed.event(t2, 1, "human_message", content="Refund it.")
+        await seed.event(
+            t2, 2, "awaiting_human", kind="approval", prompt="Refund $20?", payload=None
+        )
+        await seed.event(
+            t2,
+            3,
+            "human_message",
+            content=json.dumps({"decision": "approve", "message": "", "edited_args": None}),
+        )
+        t3 = await seed.run(crew["id"], at=3, conversation_id=chat, cost=0.3, tokens=(7, 2))
+        await seed.event(t3, 1, "human_message", content="Try again?")
+        await seed.answer(store, t3, "Refund issued.")
+    return {"ws": ws, "crew": crew["id"], "chat": chat, "turns": [t1, t2, t3]}
+
+
+async def test_a_conversation_reads_as_one_transcript(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    c = await _chat(api, admin_engine, object_store)
+
+    body = (await api.get(f"/api/conversations/{c['chat']}")).json()
+
+    assert body["flow_name"] == "support crew"
+    assert body["end_user_id"] is None  # a manual test, no end user
+    assert (body["turn_count"], body["failed_turns"]) == (3, 1)
+    assert body["total_cost_usd"] == pytest.approx(0.6)  # the three runs, summed
+    assert (body["tokens_in"], body["tokens_out"]) == (12, 3)
+    assert [(t["id"], t["turn"]) for t in body["turns"]] == list(
+        zip(c["turns"], [1, 2, 3], strict=True)
+    )
+    assert body["trimmed_run_ids"] == []
+    assert body["next_before_turn"] is None
+    assert [(e["turn"], e["kind"], e["text"]) for e in body["transcript"]] == [
+        (1, "user", "What is my order status?"),
+        (1, "answer", "Order 42 shipped yesterday."),
+        (2, "user", "Refund it."),
+        (2, "question", "Refund $20?"),
+        (2, "user", ""),
+        (2, "error", "The refund tool failed."),  # where the chat broke
+        (3, "user", "Try again?"),
+        (3, "answer", "Refund issued."),
+    ]
+    question = body["transcript"][3]
+    assert question["question_kind"] == "approval"
+    assert body["transcript"][4]["decision"] == "approve"
+    assert {e["run_id"] for e in body["transcript"] if e["turn"] == 2} == {c["turns"][1]}
+
+
+async def test_a_long_conversation_pages_by_turn(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    crew = await _flow(api, "support crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        for minute in range(25):
+            turn = await seed.run(crew["id"], at=minute, conversation_id=chat)
+            await seed.event(turn, 1, "human_message", content=f"message {minute + 1}")
+
+    newest = (await api.get(f"/api/conversations/{chat}")).json()
+    assert [t["turn"] for t in newest["turns"]] == list(range(6, 26))
+    assert newest["turn_count"] == 25  # totals are over every turn, not the page
+    assert newest["next_before_turn"] == 6
+
+    earlier = (await api.get(f"/api/conversations/{chat}?before_turn=6")).json()
+    assert [t["turn"] for t in earlier["turns"]] == [1, 2, 3, 4, 5]
+    assert earlier["transcript"][0]["text"] == "message 1"
+    assert earlier["next_before_turn"] is None
+
+
+async def test_a_turn_whose_events_expired_is_marked_trimmed(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """Past trace retention (or an erasure) the messages are gone, but the
+    answer is the run's output and outlives them."""
+    crew = await _flow(api, "support crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        old = await seed.run(crew["id"], at=1, conversation_id=chat)
+        await seed.answer(object_store, old, "Kept.")
+
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+
+    assert body["trimmed_run_ids"] == [old]
+    assert [(e["kind"], e["text"]) for e in body["transcript"]] == [("answer", "Kept.")]
+
+
+async def test_an_unknown_conversation_is_a_404(api: httpx.AsyncClient) -> None:
+    assert (await api.get(f"/api/conversations/{uuid.uuid4()}")).status_code == 404
+    assert (await api.get("/api/conversations/not-a-uuid")).status_code == 422

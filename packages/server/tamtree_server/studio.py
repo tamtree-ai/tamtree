@@ -35,7 +35,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, cast
@@ -818,6 +818,53 @@ class StudioRunGroupItem(BaseModel):
 class StudioRunGroupPage(BaseModel):
     items: list[StudioRunGroupItem]
     next_cursor: str | None
+
+
+class StudioTranscriptEntry(BaseModel):
+    """One line of a conversation's transcript (A7), tagged with the turn it
+    belongs to. `user` is a person's message (`human_message`, so an approval
+    verdict sets `decision`); `question` is the crew asking, mid-turn
+    (`awaiting_human`, `question_kind` input or approval); `answer` is the
+    turn's output; `error` is how a failed turn broke; `notice` is any other
+    ending (a cancel). `seq` orders entries within a turn and is null on the
+    ending, which always comes last."""
+
+    run_id: str
+    turn: int
+    kind: Literal["user", "question", "answer", "error", "notice"]
+    text: str
+    seq: int | None = None
+    created_at: datetime | None = None
+    decision: str | None = None
+    question_kind: str | None = None
+
+
+class StudioConversationOut(BaseModel):
+    """`GET /api/conversations/{id}` (A7): a whole chat to read as one.
+
+    `turns` and `transcript` are one page — the newest `CONVERSATION_PAGE`
+    turns before `before_turn`, oldest first — and `next_before_turn` asks
+    for the page before it. The totals are over **every** turn. A turn in
+    `trimmed_run_ids` has no transcript events left (trace retention, or an
+    erasure): its answer may survive in its output, but its messages are gone.
+    """
+
+    conversation_id: str
+    flow_id: str
+    flow_name: str
+    created_at: datetime
+    last_active_at: datetime
+    end_user_id: str | None
+    end_user_name: str | None
+    turn_count: int
+    failed_turns: int
+    total_cost_usd: float
+    tokens_in: int
+    tokens_out: int
+    turns: list[StudioRunOut]
+    transcript: list[StudioTranscriptEntry]
+    trimmed_run_ids: list[str]
+    next_before_turn: int | None
 
 
 class NodeOutputOut(BaseModel):
@@ -4845,6 +4892,45 @@ def _stream_after(kind: str, ts_col: str, id_col: str, cursor: tuple[datetime, s
     return f"{ts_col} < CAST(:c_ts AS timestamptz)"
 
 
+async def _conversation_rollups(
+    conn: AsyncConnection,
+    workspace_id: str,
+    conversation_ids: list[str],
+    *,
+    matched: str = "true",
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Each conversation's totals over its runs (A2, and A7's header): turns,
+    how many `matched` (a predicate over `r`), failed turns, the first turn,
+    the usage rollup and the latest turn's id. One pass per conversation on
+    `runs_workspace_conversation_idx`, only for the ids asked for. A
+    conversation with no run is absent from the answer."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
+                " c.end_user_id, agg.*"
+                " FROM conversations c JOIN flows f ON f.id = c.flow_id"
+                " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
+                f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
+                " count(*) FILTER (WHERE r.status = 'failed') AS failed_turns,"
+                " min(r.created_at) AS first_at,"
+                " COALESCE(sum(r.total_cost_usd), 0) AS total_cost_usd,"
+                " COALESCE(sum(r.tokens_in), 0) AS tokens_in,"
+                " COALESCE(sum(r.tokens_out), 0) AS tokens_out,"
+                # No max(uuid) aggregate; uuid7 ids sort by time.
+                " (array_agg(r.id ORDER BY r.id DESC))[1] AS latest_id"
+                " FROM runs r WHERE r.workspace_id = c.workspace_id"
+                " AND r.conversation_id = c.id) agg"
+                " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
+                " AND agg.turns > 0"
+            ),
+            (params or {}) | {"ws": workspace_id, "ids": conversation_ids},
+        )
+    ).all()
+    return {str(row.id): row for row in rows}
+
+
 @studio_flows_router.get("/runs/grouped")
 async def list_runs_grouped(
     ctx: WorkspaceDep,
@@ -4925,28 +5011,9 @@ async def list_runs_grouped(
         groups: dict[str, Any] = {}
         if conversation_ids:
             group_params = {k: v for k, v in params.items() if k not in ("c_ts", "c_id")}
-            group_rows = (
-                await conn.execute(
-                    text(
-                        "SELECT c.id, c.flow_id, f.name AS flow_name, c.last_active_at, agg.*"
-                        " FROM conversations c JOIN flows f ON f.id = c.flow_id"
-                        " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
-                        f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
-                        " count(*) FILTER (WHERE r.status = 'failed') AS failed_turns,"
-                        " min(r.created_at) AS first_at,"
-                        " COALESCE(sum(r.total_cost_usd), 0) AS total_cost_usd,"
-                        " COALESCE(sum(r.tokens_in), 0) AS tokens_in,"
-                        " COALESCE(sum(r.tokens_out), 0) AS tokens_out,"
-                        # No max(uuid) aggregate; uuid7 ids sort by time.
-                        " (array_agg(r.id ORDER BY r.id DESC))[1] AS latest_id"
-                        " FROM runs r WHERE r.workspace_id = c.workspace_id"
-                        " AND r.conversation_id = c.id) agg"
-                        " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
-                    ),
-                    group_params | {"ids": conversation_ids},
-                )
-            ).all()
-            groups = {str(row.id): row for row in group_rows}
+            groups = await _conversation_rollups(
+                conn, ctx.workspace_id, conversation_ids, matched=matched, params=group_params
+            )
         wanted = run_ids + [str(row.latest_id) for row in groups.values()]
         runs: dict[str, StudioRunOut] = {}
         if wanted:
@@ -5452,4 +5519,204 @@ async def studio_post_conversation_message(
     # sweep skips it; a signal into a live run is not a trigger).
     return await post_conversation_message(
         conversation_id, body, _studio_deps(deps, ctx.workspace_id), ctx
+    )
+
+
+#: A7: turns per page of the conversation view. Each costs one object-store
+#: read for its answer, so a 200-turn chat costs at most this many per page.
+CONVERSATION_PAGE = 20
+
+#: The persisted events a transcript is read from. `token` is never persisted
+#: (0056) and the answer is the run's output, so these two are all there is.
+_TRANSCRIPT_EVENTS = ["human_message", "awaiting_human"]
+
+
+def _user_entry(run_id: str, turn: int, row: Any) -> StudioTranscriptEntry:
+    """A `human_message`. An approval verdict is published as a JSON object
+    (`_publish_human_message`); a plain reply as its text."""
+    content = str(row.payload.get("content") or "")
+    decision: str | None = None
+    if content.startswith("{"):
+        with contextlib.suppress(ValueError):
+            parsed = json.loads(content)
+            if isinstance(parsed, dict) and "decision" in parsed:
+                decision = str(parsed["decision"])
+                content = str(parsed.get("message") or "")
+    return StudioTranscriptEntry(
+        run_id=run_id,
+        turn=turn,
+        kind="user",
+        text=content,
+        seq=row.seq,
+        created_at=row.created_at,
+        decision=decision,
+    )
+
+
+def _answer_text(doc: Any) -> str | None:
+    """The answer in a crew turn's output: `{"answer": …}`, or a CE14
+    structured object, which reads best as the JSON it is."""
+    try:
+        payload = doc["main"][0]["json"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    if isinstance(payload, dict) and isinstance(payload.get("answer"), str):
+        return str(payload["answer"])
+    return json.dumps(payload, indent=2, default=str)
+
+
+async def _turn_ending(deps: V1Deps, run: StudioRunOut, row: Any) -> StudioTranscriptEntry | None:
+    """How a turn ended, as its transcript's last line: the answer from its
+    output, the error a failed turn broke on, or a notice for a cancel.
+    Nothing while the turn is still going — the page streams that one."""
+    turn = run.turn or 0
+    if run.status == "failed":
+        message = (run.error or {}).get("message") or "This turn failed."
+        return StudioTranscriptEntry(run_id=run.id, turn=turn, kind="error", text=str(message))
+    if run.status == "cancelled":
+        return StudioTranscriptEntry(run_id=run.id, turn=turn, kind="notice", text="Cancelled.")
+    if run.status != "succeeded" or not row.output_ref or deps.object_store is None:
+        return None
+    text_ = _answer_text(await deps.object_store.get_json(str(row.output_ref)))
+    if text_ is None:
+        return None
+    return StudioTranscriptEntry(
+        run_id=run.id, turn=turn, kind="answer", text=text_, created_at=run.completed_at
+    )
+
+
+@studio_flows_router.get("/conversations/{conversation_id}")
+async def get_studio_conversation(
+    conversation_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    before_turn: int | None = None,
+) -> StudioConversationOut:
+    """A7: one conversation as a transcript — the page a chat is read on,
+    where `/runs/{id}` stays the page one turn is debugged on. `/v1` keeps its
+    own `GET /v1/conversations/{id}`, untouched (O4).
+
+    The page is the newest `CONVERSATION_PAGE` turns before `before_turn`.
+    Their events come from **one** `run_events` read (`run_id = ANY`), bounded
+    below by the oldest turn's `created_at` for partition pruning; their
+    answers are their outputs, read in parallel. The source is never the
+    LangGraph thread: it lives on the ai-worker, where the API cannot read it.
+    """
+    conversation_id = _uuid_param(conversation_id, "conversation_id")
+    if before_turn is not None and before_turn < 1:
+        raise ApiError(422, "validation_error", "before_turn must be at least 1")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        header = (
+            await conn.execute(
+                text(
+                    "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at,"
+                    " c.last_active_at, c.end_user_id, u.display_name AS end_user_name"
+                    " FROM conversations c JOIN flows f ON f.id = c.flow_id"
+                    " LEFT JOIN end_users u ON u.id = c.end_user_id"
+                    " WHERE c.id = :id AND c.workspace_id = :ws"
+                ),
+                {"id": conversation_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+        if header is None:
+            raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+        rollup = (await _conversation_rollups(conn, ctx.workspace_id, [conversation_id])).get(
+            conversation_id
+        )
+        # Every turn's id, in order, is a short index scan even for a long
+        # chat; slicing it here keeps `turn` the number the list shows.
+        ids = [
+            str(row.id)
+            for row in (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM runs WHERE workspace_id = :ws"
+                        " AND conversation_id = :id ORDER BY id"
+                    ),
+                    {"ws": ctx.workspace_id, "id": conversation_id},
+                )
+            ).all()
+        ]
+        end = len(ids) if before_turn is None else min(before_turn - 1, len(ids))
+        start = max(0, end - CONVERSATION_PAGE)
+        page_ids = ids[start:end]
+        run_rows: Sequence[Any] = ()
+        events: Sequence[Any] = ()
+        if page_ids:
+            run_rows = (
+                await conn.execute(
+                    text(
+                        f"{_STUDIO_RUN_SELECT} WHERE r.workspace_id = :ws"
+                        " AND r.id = ANY(CAST(:ids AS uuid[])) ORDER BY r.id"
+                    ),
+                    {"ws": ctx.workspace_id, "ids": page_ids},
+                )
+            ).all()
+            floor = min(row.created_at for row in run_rows) - timedelta(days=1)
+            events = (
+                await conn.execute(
+                    text(
+                        "SELECT run_id, seq, event, created_at, payload FROM run_events"
+                        " WHERE workspace_id = :ws AND run_id = ANY(CAST(:ids AS uuid[]))"
+                        " AND event = ANY(:events) AND created_at >= :floor"
+                        " ORDER BY run_id, seq"
+                    ),
+                    {
+                        "ws": ctx.workspace_id,
+                        "ids": page_ids,
+                        "events": _TRANSCRIPT_EVENTS,
+                        "floor": floor,
+                    },
+                )
+            ).all()
+    turns = [_studio_run_out(row) for row in run_rows]
+    endings = await asyncio.gather(
+        *(_turn_ending(deps, run, row) for run, row in zip(turns, run_rows, strict=True))
+    )
+    by_run: dict[str, list[Any]] = {}
+    for event in events:
+        by_run.setdefault(str(event.run_id), []).append(event)
+    transcript: list[StudioTranscriptEntry] = []
+    trimmed: list[str] = []
+    for run, ending in zip(turns, endings, strict=True):
+        turn = run.turn or 0
+        mine = by_run.get(run.id, [])
+        # Routing publishes a `human_message` for every message, so a chat
+        # turn with none has lost its events — not a turn nobody spoke in.
+        if not any(event.event == "human_message" for event in mine):
+            trimmed.append(run.id)
+        for event in mine:
+            if event.event == "human_message":
+                transcript.append(_user_entry(run.id, turn, event))
+            else:
+                transcript.append(
+                    StudioTranscriptEntry(
+                        run_id=run.id,
+                        turn=turn,
+                        kind="question",
+                        text=str(event.payload.get("prompt") or ""),
+                        seq=event.seq,
+                        created_at=event.created_at,
+                        question_kind=event.payload.get("kind"),
+                    )
+                )
+        if ending is not None:
+            transcript.append(ending)
+    return StudioConversationOut(
+        conversation_id=conversation_id,
+        flow_id=str(header.flow_id),
+        flow_name=header.flow_name,
+        created_at=header.created_at,
+        last_active_at=header.last_active_at,
+        end_user_id=str(header.end_user_id) if header.end_user_id else None,
+        end_user_name=header.end_user_name or None,
+        turn_count=rollup.turns if rollup else 0,
+        failed_turns=rollup.failed_turns if rollup else 0,
+        total_cost_usd=float(rollup.total_cost_usd) if rollup else 0.0,
+        tokens_in=int(rollup.tokens_in) if rollup else 0,
+        tokens_out=int(rollup.tokens_out) if rollup else 0,
+        turns=turns,
+        transcript=transcript,
+        trimmed_run_ids=trimmed,
+        next_before_turn=start + 1 if start > 0 else None,
     )

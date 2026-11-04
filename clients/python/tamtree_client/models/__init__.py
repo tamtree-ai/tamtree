@@ -687,6 +687,7 @@ from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
 from .stripped_out import StrippedOut
 from .studio_conversation_group_out import StudioConversationGroupOut
+from .studio_conversation_out import StudioConversationOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
 from .studio_flow_out import StudioFlowOut
@@ -714,6 +715,8 @@ from .studio_test_run_in_scope_type_0 import StudioTestRunInScopeType0
 from .studio_test_run_out import StudioTestRunOut
 from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
 from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
+from .studio_transcript_entry import StudioTranscriptEntry
+from .studio_transcript_entry_kind import StudioTranscriptEntryKind
 from .suite_import import SuiteImport
 from .suite_import_out import SuiteImportOut
 from .suite_import_out_issues import SuiteImportOutIssues
@@ -1499,6 +1502,7 @@ __all__ = (
     "StreamTicketOut",
     "StrippedOut",
     "StudioConversationGroupOut",
+    "StudioConversationOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
     "StudioFlowOut",
@@ -1526,6 +1530,8 @@ __all__ = (
     "StudioTestRunOut",
     "StudioTestRunOutErrorType0",
     "StudioTestRunOutMetadataType0",
+    "StudioTranscriptEntry",
+    "StudioTranscriptEntryKind",
     "SuiteImport",
     "SuiteImportOut",
     "SuiteImportOutIssues",

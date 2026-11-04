@@ -20108,6 +20108,127 @@
         "title": "StudioConversationGroupOut",
         "type": "object"
       },
+      "StudioConversationOut": {
+        "description": "`GET /api/conversations/{id}` (A7): a whole chat to read as one.\n\n`turns` and `transcript` are one page \u2014 the newest `CONVERSATION_PAGE`\nturns before `before_turn`, oldest first \u2014 and `next_before_turn` asks\nfor the page before it. The totals are over **every** turn. A turn in\n`trimmed_run_ids` has no transcript events left (trace retention, or an\nerasure): its answer may survive in its output, but its messages are gone.",
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "end_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Name"
+          },
+          "failed_turns": {
+            "title": "Failed Turns",
+            "type": "integer"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "last_active_at": {
+            "format": "date-time",
+            "title": "Last Active At",
+            "type": "string"
+          },
+          "next_before_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before Turn"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/StudioTranscriptEntry"
+            },
+            "title": "Transcript",
+            "type": "array"
+          },
+          "trimmed_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trimmed Run Ids",
+            "type": "array"
+          },
+          "turn_count": {
+            "title": "Turn Count",
+            "type": "integer"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/StudioRunOut"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "flow_id",
+          "flow_name",
+          "created_at",
+          "last_active_at",
+          "end_user_id",
+          "end_user_name",
+          "turn_count",
+          "failed_turns",
+          "total_cost_usd",
+          "tokens_in",
+          "tokens_out",
+          "turns",
+          "transcript",
+          "trimmed_run_ids",
+          "next_before_turn"
+        ],
+        "title": "StudioConversationOut",
+        "type": "object"
+      },
       "StudioFlowCreate": {
         "properties": {
           "definition": {
@@ -21372,6 +21493,87 @@
           "trace_id"
         ],
         "title": "StudioTestRunOut",
+        "type": "object"
+      },
+      "StudioTranscriptEntry": {
+        "description": "One line of a conversation's transcript (A7), tagged with the turn it\nbelongs to. `user` is a person's message (`human_message`, so an approval\nverdict sets `decision`); `question` is the crew asking, mid-turn\n(`awaiting_human`, `question_kind` input or approval); `answer` is the\nturn's output; `error` is how a failed turn broke; `notice` is any other\nending (a cancel). `seq` orders entries within a turn and is null on the\nending, which always comes last.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "question",
+              "answer",
+              "error",
+              "notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "question_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Kind"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "turn": {
+            "title": "Turn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "turn",
+          "kind",
+          "text"
+        ],
+        "title": "StudioTranscriptEntry",
         "type": "object"
       },
       "SuiteImport": {

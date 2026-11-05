@@ -46,6 +46,7 @@ __all__ = [
     "capture_llm_call",
     "capture_payload",
     "current_delegation",
+    "fresh_updates",
     "map_stream_chunk",
     "reset_capture_sink",
     "reset_delegation",
@@ -706,6 +707,37 @@ class CrewEventEmitter:
                 direction=direction,
             )
         )
+
+
+def fresh_updates(chunk: Any, seen: set[str]) -> Any:
+    """An `updates` chunk without the messages this segment has already seen,
+    recording the rest as seen.
+
+    Crew segment resilience A5: a node that rewrites the history —
+    `PatchToolCallsMiddleware`, and summarization's compaction — emits
+    `[RemoveMessage(REMOVE_ALL), *every message]`, so every old `AIMessage`
+    came round again and was counted again: its tokens, a lead turn, and each
+    `task` call as another delegation. `seen` starts as the checkpoint's ids.
+    Only replies and tool results are filtered — what is counted and streamed;
+    a message with no id cannot be matched, so it is kept."""
+    if not isinstance(chunk, dict):
+        return chunk
+    fresh: dict[str, Any] = {}
+    for node, payload in chunk.items():
+        messages = payload.get("messages") if isinstance(payload, dict) else None
+        if not isinstance(messages, list):
+            fresh[node] = payload
+            continue
+        kept: list[Any] = []
+        for message in messages:
+            message_id = getattr(message, "id", None)
+            if isinstance(message, AIMessage | ToolMessage) and message_id:
+                if message_id in seen:
+                    continue
+                seen.add(message_id)
+            kept.append(message)
+        fresh[node] = {**payload, "messages": kept}
+    return fresh
 
 
 async def map_stream_chunk(

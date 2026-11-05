@@ -534,6 +534,71 @@ async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
     assert not any("was cancelled" in str(m.content) for m in messages)
 
 
+async def test_patched_history_is_not_counted_again() -> None:
+    """Crew segment resilience A5. A new message on a thread left with
+    dangling calls (a Stop mid-delegation, then the user writes again) makes
+    `PatchToolCallsMiddleware` re-emit the whole history. Before A5 every old
+    `AIMessage` was counted again — the evidence run's "replayed" 31K tokens,
+    its doubled `crew.delegate` rows, and turns it never took."""
+    model = _parallel_tools_model()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(
+            _segment(resume_value="one", input_message_id="msg-1"), heartbeat=_noop_heartbeat
+        )
+
+    result = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="two", input_message_id="msg-2"),
+        heartbeat=_noop_heartbeat,
+    )
+    assert result["kind"] == "final_answer"
+    last_call = model.calls[-1]
+    assert any("was cancelled" in str(m.content) for m in last_call)  # the patch did fire
+    assert result["turns_used"] == 1  # one new lead call, not the replayed one too
+    [usage] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    saved = await runner._threads.saver.aget_tuple(thread)
+    assert saved is not None
+    answer = saved.checkpoint["channel_values"]["messages"][-1]
+    assert isinstance(answer, AIMessage) and answer.usage_metadata is not None
+    assert usage["tokens_in"] == answer.usage_metadata["input_tokens"]
+    assert usage["tokens_out"] == answer.usage_metadata["output_tokens"]
+
+
+def test_fresh_updates_drops_only_messages_already_seen() -> None:
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+    from tamtree_ai.events import fresh_updates
+
+    seen = {"old"}
+    interrupt = ("pending",)
+    chunk = {
+        "PatchToolCallsMiddleware.before_agent": {
+            "messages": [
+                RemoveMessage(id=REMOVE_ALL_MESSAGES),
+                AIMessage(content="before", id="old"),
+                AIMessage(content="new", id="new"),
+            ]
+        },
+        "__interrupt__": interrupt,
+    }
+    fresh = fresh_updates(chunk, seen)
+    kept = fresh["PatchToolCallsMiddleware.before_agent"]["messages"]
+    assert [getattr(m, "content", None) for m in kept] == ["", "new"]  # the remover stays
+    assert fresh["__interrupt__"] is interrupt
+    assert seen == {"old", "new"}
+    again = fresh_updates({"model": {"messages": [AIMessage(content="new", id="new")]}}, seen)
+    assert again["model"]["messages"] == []
+    unnamed = AIMessage(content="no id")
+    assert fresh_updates({"model": {"messages": [unnamed]}}, seen)["model"]["messages"] == [unnamed]
+
+
 async def test_a_new_chat_message_on_the_same_thread_still_goes_in() -> None:
     """The retry check keys on the message's own id, so the next turn of the
     conversation — a different message on a thread with a checkpoint — is

@@ -111,6 +111,7 @@ from tamtree_ai.events import (
     CrewEventEmitter,
     EventSink,
     capture_payload,
+    fresh_updates,
     map_stream_chunk,
     reset_capture_sink,
     reset_token_sink,
@@ -2023,6 +2024,13 @@ class CrewSegmentRunner:
             human_kind, prompt, pending_tool = pending_interrupt
             await emitter.on_awaiting_human(kind=human_kind, prompt=prompt, payload=pending_tool)
 
+        # A5: what the thread already held, so a node that re-emits the history
+        # cannot count it again (`fresh_updates`).
+        seen: set[str] = {
+            message.id
+            for message in (getattr(state, "values", None) or {}).get("messages", [])
+            if getattr(message, "id", None)
+        }
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
         capture_token = (
@@ -2036,8 +2044,9 @@ class CrewSegmentRunner:
         # fails the segment itself when nothing does (`progress.py`).
         async with heartbeating(heartbeat, emitter.progress):
             try:
-                async for update in stream:
+                async for chunk in stream:
                     heartbeat()  # per superstep (§6.5)
+                    update = fresh_updates(chunk, seen)
                     if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
                         interrupted = True
                         break

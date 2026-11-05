@@ -75,6 +75,7 @@ if TYPE_CHECKING:
         RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
+        StrandedConversation,
         TriggeredRun,
         UsageTotals,
     )
@@ -83,6 +84,7 @@ __all__ = [
     "AgentSource",
     "CallbackDirectory",
     "CodePackageGateway",
+    "ConversationQueueSweeper",
     "DigestStore",
     "ErrorReporter",
     "EvalGateway",
@@ -1233,6 +1235,32 @@ class AppBuilder(Protocol):
 
 
 @runtime_checkable
+class ConversationQueueSweeper(Protocol):
+    """Chat midturn message B4 (design §5): the recovery half of the
+    conversation queue, swept in `tamtree-system`. The normal path is a turn's
+    own `advance_conversation`; this finds the conversations it missed. Like
+    `KbSyncScanner` it reads across workspaces, and every row it returns
+    carries the workspace it belongs to."""
+
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> int:
+        """Mark messages waiting longer than `older_than_s` `expired` and
+        cancel their queued runs. Returns how many expired."""
+        ...
+
+    async def stranded(self, *, older_than_s: int, limit: int) -> list["StrandedConversation"]:
+        """Conversations with a message waiting longer than `older_than_s`,
+        oldest first — whether or not their turn is still running; the sweep
+        asks Temporal that."""
+        ...
+
+    async def recover(
+        self, conversation: "StrandedConversation", *, temporal: "Client"
+    ) -> str | None:
+        """Run the advance for `conversation` against the pointer it was read
+        with. Returns the run started, if any."""
+        ...
+
+
 class KbSyncScanner(Protocol):
     """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
     re-sync, and which of their documents can actually be re-fetched.

@@ -41,6 +41,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.boundary import findings_of, run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
+    from tamtree_engine.activities.conversations import ConversationQueueActivities
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.digest import DigestActivities
     from tamtree_engine.activities.evals import EvalActivities
@@ -78,6 +79,8 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnFail,
         ComposerTurnInput,
         ComposerTurnResult,
+        ConversationQueueSweepInput,
+        ConversationQueueSweepResult,
         CrewRunInput,
         CrewSegmentInput,
         CrewSpec,
@@ -188,6 +191,7 @@ __all__ = [
     "BinaryGcWorkflow",
     "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
+    "ConversationQueueSweepWorkflow",
     "CrewWorkflow",
     "DigestSweepWorkflow",
     "DigestWorkflow",
@@ -2469,6 +2473,26 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class ConversationQueueSweepWorkflow:
+    """Chat midturn message B4 (tamtree-system, design §5): every 60 s, start
+    the queued chat turns whose own advance was missed, and expire the ones
+    that waited past `queue_ttl`. Overlap SKIP, like the other sweeps: the
+    next tick re-reads what is still waiting, so a skipped one loses nothing.
+    The advance's compare-and-swap makes a tick racing a turn's own ending
+    safe."""
+
+    @workflow.run
+    async def run(self, inp: ConversationQueueSweepInput) -> ConversationQueueSweepResult:
+        return await workflow.execute_activity_method(
+            ConversationQueueActivities.sweep_conversation_queues,
+            inp,
+            start_to_close_timeout=timedelta(minutes=2),
+            heartbeat_timeout=timedelta(seconds=30),
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
 
 
 @workflow.defn

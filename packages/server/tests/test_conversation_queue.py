@@ -23,7 +23,11 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_server.api_errors import ApiError
-from tamtree_server.conversation_queue import QUEUE_MAX, advance_conversation
+from tamtree_server.conversation_queue import (
+    QUEUE_MAX,
+    PgConversationQueueSweeper,
+    advance_conversation,
+)
 from tamtree_server.v1 import V1Deps, route_conversation_message
 from temporalio.client import (
     Client,
@@ -365,3 +369,63 @@ async def test_advance_leaves_a_pointer_someone_else_moved(chat: Chat) -> None:
 
     assert started is None
     assert await chat.pointer() == pointer
+
+
+async def _age(chat: Chat, message_id: str, seconds: int) -> None:
+    async with chat.engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE conversation_messages"
+                " SET created_at = now() - make_interval(secs => :s) WHERE id = :id"
+            ),
+            {"s": seconds, "id": message_id},
+        )
+
+
+async def test_the_sweep_expires_a_message_that_waited_past_the_ttl(chat: Chat) -> None:
+    """B4: a queued turn shouldn't wake up an hour later. It expires with its
+    run; a message queued a moment ago is left alone."""
+    await chat.point_at_running_turn()
+    chat.temporal.update_error = _busy()
+    stale = await chat.send("from this morning")
+    fresh = await chat.send("just now")
+    await _age(chat, stale.message_id, 3700)
+
+    expired = await PgConversationQueueSweeper(chat.engine).expire_waiting(
+        older_than_s=3600, limit=100
+    )
+
+    assert expired == 1
+    assert await chat.run_status(stale.run_id) == "cancelled"
+    assert await chat.run_status(fresh.run_id) == "queued"
+    assert [m.status for m in await chat.messages()] == ["expired", "pending"]
+
+
+async def test_the_sweep_finds_and_restarts_a_stranded_conversation(chat: Chat) -> None:
+    """B4: the turn in front of a waiting message ended without its advance.
+    The sweep sees the message, and recovering it starts the waiting turn."""
+    await chat.point_at_running_turn()
+    pointer = await chat.pointer()
+    chat.temporal.update_error = _busy()
+    waiting = await chat.send("still here")
+    await _age(chat, waiting.message_id, 60)
+    sweeper = PgConversationQueueSweeper(chat.engine)
+
+    stranded = await sweeper.stranded(older_than_s=30, limit=100)
+    mine = [s for s in stranded if s.conversation_id == chat.id]
+    assert [(s.workspace_id, s.pointer) for s in mine] == [(chat.workspace_id, pointer)]
+
+    started = await sweeper.recover(mine[0], temporal=chat.client)
+
+    assert started == waiting.run_id
+    assert await chat.pointer() == f"conv-{chat.id}-{waiting.run_id}"
+
+
+async def test_the_sweep_ignores_a_message_queued_a_moment_ago(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    chat.temporal.update_error = _busy()
+    await chat.send("just now")
+
+    stranded = await PgConversationQueueSweeper(chat.engine).stranded(older_than_s=30, limit=100)
+
+    assert chat.id not in {s.conversation_id for s in stranded}

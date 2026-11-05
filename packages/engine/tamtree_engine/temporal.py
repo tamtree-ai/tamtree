@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
         AppBuildActivities,
         CodePackageActivities,
         ComposerActivities,
+        ConversationQueueActivities,
         CrewActivities,
         DigestActivities,
         EvalActivities,
@@ -52,6 +53,7 @@ with workflow.unsafe.imports_passed_through():
         CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
+        ConversationQueueSweepWorkflow,
         CrewWorkflow,
         DigestSweepWorkflow,
         DigestWorkflow,
@@ -229,6 +231,7 @@ WORKFLOWS: list[type] = [
     GuardrailDriftWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -276,6 +279,7 @@ SYSTEM_WORKFLOWS: list[type] = [
     EvalRunWorkflow,
     GuardrailDriftWorkflow,
     KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -364,6 +368,7 @@ SYSTEM_ACTIVITIES: frozenset[str] = frozenset(
         "KbIngestActivities.mark_kbs_synced",
         "KbIngestActivities.prepare_ingest",
         "KbIngestActivities.run_ingest",
+        "ConversationQueueActivities.sweep_conversation_queues",
         "KbIngestActivities.scan_due_kbs",
         "PipelineActivities.ensure_partitions",
         "PipelineActivities.purge_asset_trash",
@@ -436,6 +441,9 @@ def worker_activities(
     pipeline = PipelineActivities(ctx, digest_signaller=digest_signaller)
     digest = DigestActivities(ctx, signaller=digest_signaller)
     crew = CrewActivities(ctx)
+    conversations = ConversationQueueActivities(
+        ctx, runs_client=_eval_runs_client if eval_runs_client is not None else _connect_runs
+    )
     composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
@@ -505,6 +513,7 @@ def worker_activities(
         kb_ingest.complete_ingest,
         kb_ingest.fail_ingest,
         kb_ingest.scan_due_kbs,
+        conversations.sweep_conversation_queues,
         kb_ingest.mark_kbs_synced,
         workspace_runtimes.scan_runtimes,
         workspace_runtimes.reconcile_egress_gateway,

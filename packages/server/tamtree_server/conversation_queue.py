@@ -29,9 +29,10 @@ from datetime import timedelta
 from typing import Any, Literal
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import CrewRunInput, CrewWorkflow, HumanMessage
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
+from tamtree_engine.models import StrandedConversation
 from tamtree_kernel.ids import uuid7
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -287,3 +288,112 @@ async def advance_conversation(
             {"workflow_id": workflow_id, "id": conversation_id},
         )
         return run_id
+
+
+class PgConversationQueueSweeper:
+    """Chat midturn message B4: `ConversationQueueSweeper` over Postgres, for
+    the tamtree-system sweep (design §5). `conversation_messages` carries FORCE
+    RLS, so there is no global scan: it reads per workspace off the
+    `workspaces` root, as the KB re-sync and trace-retention sweeps do. Each
+    read is the partial `pending` index, which holds only what is waiting.
+
+    Every query also names its workspace, rather than trusting RLS alone: on a
+    connection that bypasses it (the schema owner, a single-superuser dev box)
+    each pass would otherwise see every workspace's rows and stamp them with
+    the wrong one."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def _workspaces(self) -> list[str]:
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(text("SELECT id FROM workspaces"))).all()
+        return [str(row.id) for row in rows]
+
+    async def _scoped(self, conn: AsyncConnection, workspace_id: str) -> None:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> int:
+        expired = 0
+        for workspace_id in await self._workspaces():
+            if expired >= limit:
+                break
+            async with self._engine.begin() as conn:
+                await self._scoped(conn, workspace_id)
+                runs = (
+                    await conn.execute(
+                        text(
+                            "UPDATE conversation_messages"
+                            " SET status = 'expired', status_reason = 'ttl'"
+                            " WHERE id IN (SELECT id FROM conversation_messages"
+                            "   WHERE workspace_id = :ws AND status = 'pending'"
+                            "   AND disposition = 'queued'"
+                            "   AND created_at < now() - make_interval(secs => :age)"
+                            "   ORDER BY created_at LIMIT :limit)"
+                            " RETURNING run_id"
+                        ),
+                        {"ws": workspace_id, "age": older_than_s, "limit": limit - expired},
+                    )
+                ).all()
+                run_ids = [str(row.run_id) for row in runs if row.run_id is not None]
+                if run_ids:
+                    # Never started, so there is no usage to roll up: the
+                    # same transition `tamtree_cancel_queued_turn` makes.
+                    await conn.execute(
+                        text(
+                            "UPDATE runs SET status = 'cancelled', completed_at = now(),"
+                            " updated_at = now()"
+                            " WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'queued'"
+                        ),
+                        {"ids": run_ids},
+                    )
+            expired += len(runs)
+        return expired
+
+    async def stranded(self, *, older_than_s: int, limit: int) -> list[StrandedConversation]:
+        found: list[tuple[Any, StrandedConversation]] = []
+        for workspace_id in await self._workspaces():
+            async with self._engine.begin() as conn:
+                await self._scoped(conn, workspace_id)
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT c.id, c.current_workflow_id, min(m.created_at) AS oldest"
+                            " FROM conversation_messages m"
+                            " JOIN conversations c ON c.id = m.conversation_id"
+                            " WHERE m.workspace_id = :ws AND m.status = 'pending'"
+                            " AND m.disposition = 'queued'"
+                            " AND m.created_at < now() - make_interval(secs => :age)"
+                            " GROUP BY c.id, c.current_workflow_id"
+                            " ORDER BY oldest LIMIT :limit"
+                        ),
+                        {"ws": workspace_id, "age": older_than_s, "limit": limit},
+                    )
+                ).all()
+            found.extend(
+                (
+                    row.oldest,
+                    StrandedConversation(
+                        workspace_id=workspace_id,
+                        conversation_id=str(row.id),
+                        pointer=row.current_workflow_id,
+                    ),
+                )
+                for row in rows
+            )
+        # Oldest first across workspaces, so a busy tenant can't starve a
+        # quiet one by sorting first.
+        found.sort(key=lambda item: item[0])
+        return [conversation for _, conversation in found[:limit]]
+
+    async def recover(self, conversation: StrandedConversation, *, temporal: Client) -> str | None:
+        async with self._engine.begin() as conn:
+            await self._scoped(conn, conversation.workspace_id)
+            return await advance_conversation(
+                conn,
+                temporal,
+                conversation.conversation_id,
+                expected_workflow_id=conversation.pointer,
+            )

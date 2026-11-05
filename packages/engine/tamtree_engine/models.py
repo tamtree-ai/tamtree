@@ -1741,6 +1741,38 @@ class KbSyncScan(BaseModel):
     kbs: list[KbSyncDueKb] = Field(default_factory=list)
 
 
+class ConversationQueueSweepInput(BaseModel):
+    """`ConversationQueueSweepWorkflow` argument (tamtree-system, chat midturn
+    message B4, design §5).
+
+    A waiting message older than `stranded_after_s` whose conversation has no
+    running turn missed its advance — the workflow was terminated, the advance
+    ran out of retries, or the worker died between start and commit — and is
+    started here. One older than `ttl_s` (confirmed 2026-11-05: one hour) is
+    expired instead: a queued turn shouldn't wake up a day later. `limit`
+    bounds each tick; the rest stay for the next."""
+
+    stranded_after_s: int = Field(default=30, gt=0)
+    ttl_s: int = Field(default=3600, gt=0)
+    limit: int = Field(default=100, gt=0)
+
+
+class ConversationQueueSweepResult(BaseModel):
+    expired: int = 0
+    recovered: int = 0
+    # Waiting behind a turn that is still running: nothing to do yet.
+    still_running: int = 0
+
+
+class StrandedConversation(BaseModel):
+    """A conversation with a message waiting longer than it should, and the
+    pointer as the sweep read it (the advance's compare-and-swap)."""
+
+    workspace_id: str
+    conversation_id: str
+    pointer: str | None = None
+
+
 class KbSyncSweepInput(BaseModel):
     """`KbSyncSweepWorkflow` argument (tamtree-system, P6.1).
 

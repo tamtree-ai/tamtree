@@ -13,9 +13,11 @@ reworks `_generate` breaks it. The async path (`run_cascade`/`_agenerate`) is
 the primary one; the FakeModel cascade suite is the regression net.
 """
 
+import asyncio
+import contextlib
 import json
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -36,6 +38,7 @@ from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from litellm.router import Router
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator
+from tamtree_kernel.errors import TamtreeRunError
 
 from tamtree_ai.aws_role_credentials import AwsRoleCredentialError
 from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
@@ -51,6 +54,8 @@ from tamtree_ai.models import (
 from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
 
 __all__ = [
+    "CREW_CALL_DEADLINE_S",
+    "CREW_CALL_IDLE_S",
     "CascadingChatModel",
     "MissingCredentialChatModel",
     "ScriptedToolModel",
@@ -58,6 +63,16 @@ __all__ = [
     "get_cascading_chat_model",
     "get_chat_model",
 ]
+
+#: Answer delivery G2: how long a crew model call may send no frame at all
+#: before it fails, alone, as a retryable provider error. Under the segment's
+#: `STALL_S`: with every call streaming into progress (B1), one hung call
+#: among working members would otherwise never be noticed.
+CREW_CALL_IDLE_S = 120.0
+#: …and how long it may run in all, however steadily it streams. A backstop
+#: well past the evidence run's longest good call (306 s); tighten it once
+#: G1 has shortened member calls.
+CREW_CALL_DEADLINE_S = 600.0
 
 
 async def _capture(
@@ -343,14 +358,45 @@ class TamtreeChatModel(BaseChatModel):
 
         kwargs.setdefault("stream_options", {"include_usage": True})
         assembly = _StreamAssembly()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CREW_CALL_DEADLINE_S
+
+        async def within(step: Awaitable[Any]) -> Any:
+            # G2: no frame for `CREW_CALL_IDLE_S`, or past the deadline, fails
+            # this call alone. Frames are what count: a provider's keep-alive
+            # comments reset an httpx read timeout, so LiteLLM's would not fire.
+            left = deadline - loop.time()
+            try:
+                return await asyncio.wait_for(step, timeout=max(min(CREW_CALL_IDLE_S, left), 0))
+            except TimeoutError:
+                idle = left > CREW_CALL_IDLE_S
+                raise TamtreeRunError.of(
+                    "transient.llm_provider",
+                    f"model profile {self.model!r} sent nothing for {CREW_CALL_IDLE_S:.0f} s"
+                    if idle
+                    else f"model profile {self.model!r} did not finish within"
+                    f" {CREW_CALL_DEADLINE_S:.0f} s",
+                ) from None
+
         # A stream raises on iteration as well as on the call.
         with translating(self.model, self.provider):
-            stream = await self.router.acompletion(
-                **self._request(messages, stop, stream=True, **kwargs)
+            stream = await within(
+                self.router.acompletion(**self._request(messages, stop, stream=True, **kwargs))
             )
-            async for raw in stream:
-                note_stream_activity()
-                assembly.add(raw)
+            frames = aiter(stream)
+            try:
+                while True:
+                    try:
+                        raw = await within(anext(frames))
+                    except StopAsyncIteration:
+                        break
+                    note_stream_activity()
+                    assembly.add(raw)
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    with contextlib.suppress(Exception):
+                        await close()
         return assembly.response()
 
     def _stream(

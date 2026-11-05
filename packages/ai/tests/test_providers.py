@@ -5,6 +5,7 @@ path is exercised with no key and no network; the OpenAI-shape translation
 helpers are tested against constructed payloads."""
 
 import ast
+import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
@@ -221,7 +222,9 @@ def _frame(
 
 
 async def _crew_call(
-    model: TamtreeChatModel, frames: list[Any], monkeypatch: pytest.MonkeyPatch
+    model: TamtreeChatModel,
+    frames: list[Any] | Callable[[], AsyncIterator[Any]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[AIMessage, int, list[str]]:
     """`ainvoke` inside a crew segment: the activity hook and the token
     sink both set. Returns the reply, the stamps and the tokens published."""
@@ -233,13 +236,13 @@ async def _crew_call(
     )
 
     async def frames_of() -> Any:
-        for frame in frames:
+        for frame in frames if isinstance(frames, list) else ():
             yield frame
 
     async def fake_acompletion(**kwargs: Any) -> Any:
         assert kwargs["stream"] is True
         assert kwargs["stream_options"] == {"include_usage": True}
-        return frames_of()
+        return frames_of() if isinstance(frames, list) else frames()
 
     monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
     stamps: list[None] = []
@@ -308,6 +311,58 @@ async def test_a_crew_call_streams_through_the_real_router() -> None:
         reset_activity_hook(hook)
     assert reply.content == FAKE_RESPONSE
     assert stamps
+
+
+def _paced(count: int, every_s: float) -> Callable[[], AsyncIterator[Any]]:
+    async def frames() -> AsyncIterator[Any]:
+        for _ in range(count):
+            await asyncio.sleep(every_s)
+            yield _frame(reasoning="…")
+        yield _frame(content="Done.", finish="stop")
+
+    return frames
+
+
+async def test_a_crew_call_silent_past_the_idle_timeout_fails_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """G2: a call that stops sending fails as one retryable provider error,
+    long before the segment's stall budget would notice."""
+    from tamtree_ai import providers
+
+    monkeypatch.setattr(providers, "CREW_CALL_IDLE_S", 0.05)
+
+    async def goes_quiet() -> AsyncIterator[Any]:
+        yield _frame(reasoning="Let me think")
+        await asyncio.sleep(10)
+        yield _frame(content="never")
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await _crew_call(_litellm_model(_fake_profile()), goes_quiet, monkeypatch)
+    assert raised.value.error.code == "transient.llm_provider"
+    assert raised.value.error.retryable
+    assert "sent nothing for" in raised.value.error.message
+
+
+async def test_a_crew_call_streaming_steadily_runs_to_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The evidence run's 306 s call succeeded: steady frames are never cut
+    by the idle timeout, however long the call — only the deadline ends it."""
+    from tamtree_ai import providers
+
+    monkeypatch.setattr(providers, "CREW_CALL_IDLE_S", 0.05)
+    monkeypatch.setattr(providers, "CREW_CALL_DEADLINE_S", 2.0)
+    reply, stamps, _ = await _crew_call(
+        _litellm_model(_fake_profile()), _paced(30, 0.01), monkeypatch
+    )  # ~6x the idle timeout
+    assert reply.content == "Done."
+    assert stamps == 31
+
+    monkeypatch.setattr(providers, "CREW_CALL_DEADLINE_S", 0.1)
+    with pytest.raises(TamtreeRunError) as raised:
+        await _crew_call(_litellm_model(_fake_profile()), _paced(30, 0.01), monkeypatch)
+    assert "did not finish within" in raised.value.error.message
 
 
 async def test_outside_a_crew_a_call_does_not_stream(monkeypatch: pytest.MonkeyPatch) -> None:

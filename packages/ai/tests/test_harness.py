@@ -22,7 +22,13 @@ from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
-from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.builtin_tools import unavailable_note
+from tamtree_ai.harness import (
+    CrewConfig,
+    CrewSegmentRunner,
+    _drop_unavailable_builtins,
+    crew_config_from_flow,
+)
 from tamtree_ai.models import ModelProfile, build_router
 from tamtree_ai.providers import TamtreeChatModel
 from tamtree_ai.testing import provider_errors
@@ -2127,6 +2133,127 @@ async def test_untrusted_taint_gates_the_members_own_later_call() -> None:
     assert first["kind"] == "awaiting_human"
     assert first["pending_tool"]["name"] == "deploy"
     assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+# -- crew segment resilience B1: a built-in that can't run is not offered -----
+
+
+class NoSearchToolRuntime(RecordingToolRuntime):
+    """A workspace with no search key: `web_search` reports itself unavailable."""
+
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        return {"builtin.web_search": "Set up web search: add a Tavily API key."}
+
+
+def _search_config() -> CrewConfig:
+    return CrewConfig.model_validate(
+        {
+            "instructions": "You lead.",
+            "builtin_tools": [{"id": "web_fetch"}],
+            "members": [
+                {
+                    "name": "researcher",
+                    "builtin_tools": [{"id": "web_search"}, {"id": "web_fetch"}],
+                },
+                {"name": "writer", "instructions": "You write.", "builtin_tools": []},
+            ],
+        }
+    )
+
+
+async def test_an_unavailable_builtin_is_left_out_and_explained() -> None:
+    config = _search_config()
+    await _drop_unavailable_builtins(config, NoSearchToolRuntime(), "ws-1")
+
+    researcher, writer = config.members
+    assert [entry.id for entry in researcher.builtin_tools] == ["web_fetch"]
+    assert researcher.instructions.startswith("You are researcher.\n\n")
+    assert unavailable_note("web_search") in researcher.instructions
+    # The writer never had it: its prompt is untouched.
+    assert writer.instructions == "You write."
+    # The lead didn't have it either, but a member lost it, so the lead is told.
+    assert [entry.id for entry in config.builtin_tools] == ["web_fetch"]
+    assert config.instructions == f"You lead.\n\n{unavailable_note('web_search')}"
+
+
+async def test_builtins_stay_when_the_runtime_cannot_say() -> None:
+    class Broken(RecordingToolRuntime):
+        async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+            raise RuntimeError("database is down")
+
+    for runtime in (RecordingToolRuntime(), Broken(), None):
+        config = _search_config()
+        await _drop_unavailable_builtins(config, runtime, "ws-1")
+        assert config == _search_config()
+
+
+async def test_simulate_mode_asks_the_wrapped_runtime() -> None:
+    from tamtree_ai.tool_runtime import SimulatedToolRuntime
+
+    assert await SimulatedToolRuntime(NoSearchToolRuntime()).unavailable_natives("ws-1") == {
+        "builtin.web_search": "Set up web search: add a Tavily API key."
+    }
+    assert await SimulatedToolRuntime(RecordingToolRuntime()).unavailable_natives("ws-1") == {}
+
+
+async def test_the_composite_runtime_asks_each_native_that_can_say() -> None:
+    from tamtree_ai.tool_runtime import CompositeToolRuntime
+
+    class NoKey(RecordingToolRuntime):
+        async def unavailable(self, workspace_id: str) -> str | None:
+            return f"no key in {workspace_id}"
+
+    runtime = CompositeToolRuntime(
+        native_runtimes={"builtin.web_search": NoKey(), "builtin.web_fetch": RecordingToolRuntime()}
+    )
+    assert await runtime.unavailable_natives("ws-1") == {"builtin.web_search": "no key in ws-1"}
+
+
+async def test_a_member_without_search_is_never_offered_it() -> None:
+    """End to end: the member's prompt says why, and a `web_search` call it
+    makes anyway never reaches the runtime, because the tool is not bound."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Find the price.", "subagent_type": "researcher"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="Searching.",
+                tool_calls=[{"name": "web_search", "args": {"query": "price"}, "id": "call-s"}],
+            ),
+            AIMessage(content="I could not look the price up."),  # member reply
+            AIMessage(content="The researcher could not find the price."),
+        ]
+    )
+    flow = crew_flow(
+        members=[
+            {
+                "name": "researcher",
+                "description": "Researches.",
+                "instructions": "You research.",
+                "builtin_tools": [{"id": "web_search"}],
+            }
+        ],
+    )
+    runtime = NoSearchToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == []
+    note = unavailable_note("web_search")
+    assert note in str(model.calls[0][0].content)  # the lead
+    member_prompts = [
+        str(call[0].content) for call in model.calls if "You research." in str(call[0].content)
+    ]
+    assert member_prompts and all(note in prompt for prompt in member_prompts)
 
 
 async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:

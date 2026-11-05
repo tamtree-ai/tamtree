@@ -97,7 +97,12 @@ from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
-from tamtree_ai.builtin_tools import BuiltinToolEntry, with_builtin_tools
+from tamtree_ai.builtin_tools import (
+    BUILTIN_TOOLS,
+    BuiltinToolEntry,
+    unavailable_note,
+    with_builtin_tools,
+)
 from tamtree_ai.code_run import (
     CODE_RUN,
     CODE_RUN_ENTRYPOINT,
@@ -1146,6 +1151,52 @@ def _usage_steps(
     return steps
 
 
+async def _drop_unavailable_builtins(
+    config: CrewConfig, runtime: ToolRuntime | None, workspace_id: str
+) -> None:
+    """Crew segment resilience B1: leave out every switched-on built-in that
+    cannot run in this workspace (today: `web_search` with no search key), and
+    tell the agent that had it why it is gone. The lead is told whenever any
+    member lost one, so it doesn't brief a member to do what it can't.
+
+    Fails open: if the check itself fails, the tools stay bound and answer
+    with their own setup hint, as they did before."""
+    check = getattr(runtime, "unavailable_natives", None)
+    if check is None:
+        return
+    try:
+        missing_entrypoints: dict[str, str] = await check(workspace_id)
+    except Exception:  # an availability probe never fails the segment
+        _log.warning("built-in availability check failed", exc_info=True)
+        return
+    missing = {
+        tool.id for tool in BUILTIN_TOOLS.values() if tool.entrypoint in missing_entrypoints
+    }
+    if not missing:
+        return
+
+    def drop(entries: list[BuiltinToolEntry]) -> tuple[list[BuiltinToolEntry], list[str]]:
+        kept = [entry for entry in entries if entry.id not in missing]
+        lost = list(dict.fromkeys(entry.id for entry in entries if entry.id in missing))
+        return kept, lost
+
+    def notes(lost: list[str]) -> str:
+        return "\n\n".join(unavailable_note(tool_id) for tool_id in lost)
+
+    crew_lost: list[str] = []
+    for member in config.members:
+        member.builtin_tools, lost = drop(member.builtin_tools)
+        if lost:
+            member.instructions = (
+                f"{member.instructions or f'You are {member.name}.'}\n\n{notes(lost)}"
+            )
+            crew_lost.extend(lost)
+    config.builtin_tools, lead_lost = drop(config.builtin_tools)
+    lead_lost = list(dict.fromkeys([*lead_lost, *crew_lost]))
+    if lead_lost:
+        config.instructions = f"{config.instructions}\n\n{notes(lead_lost)}"
+
+
 # -- the runner ---------------------------------------------------------------
 
 
@@ -2034,6 +2085,7 @@ class CrewSegmentRunner:
         if run.simulate:
             recorder = SimulatedToolRuntime(inner=tool_runtime)
             tool_runtime = recorder
+        await _drop_unavailable_builtins(config, tool_runtime, run.workspace_id)
         graph = await self._build_graph(
             config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
         )

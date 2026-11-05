@@ -346,6 +346,25 @@ class WebSearchRuntime(_HttpBuiltin):
         self._engine = engine
         self._registry = registry
 
+    async def _setup(self, workspace_id: str) -> SearchSetup | None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await resolve_search_setup(conn, workspace_id, self._registry.search_providers())
+
+    async def unavailable(self, workspace_id: str) -> str | None:
+        """None when a call could run in this workspace, else why not.
+
+        Crew segment resilience B1: the harness asks before binding the tool,
+        so a workspace without a search key never offers it to a model."""
+        if (
+            await self._setup(workspace_id) is None
+            or self._registry.credential_providers().get("envelope") is None
+        ):
+            return search_setup_hint(self._registry.search_providers())
+        return None
+
     async def execute(
         self,
         tool: ToolSpec,
@@ -362,15 +381,10 @@ class WebSearchRuntime(_HttpBuiltin):
             return _fail("web_search needs a query.", start)
         k = input.get("k")
         k = max(1, min(int(k), 20)) if isinstance(k, int | float) and not isinstance(k, bool) else 5
-        providers = self._registry.search_providers()
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
-            setup = await resolve_search_setup(conn, workspace_id, providers)
+        setup = await self._setup(workspace_id)
         credentials = self._registry.credential_providers().get("envelope")
         if setup is None or credentials is None:
-            return _fail(search_setup_hint(providers), start)
+            return _fail(search_setup_hint(self._registry.search_providers()), start)
         try:
             credential = await credentials.get(workspace_id, setup.credential_id)
             async with self._client(limits) as client:

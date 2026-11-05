@@ -767,11 +767,14 @@ class SegmentRunner(Protocol):
     deepagents/langchain out of the engine), so the seam speaks plain
     dicts — a `CrewSegmentInput` dump in, a `SegmentResult`-shaped dict
     (plus an optional `"steps"` list of `StepRecord`-shaped dicts for the
-    delegation trace) out. `heartbeat` is called once per superstep so the
-    activity's 90 s heartbeat window (§6.5) stays fed."""
+    delegation trace) out. `heartbeat` is called once per superstep and from
+    a background ticker so the activity's 90 s heartbeat window (§6.5) stays
+    fed; each call may pass one details dict, `{"usage_steps": [...]}` — the
+    segment's usage rows so far, kept by Temporal across attempts so a dead
+    attempt's spend is still ledgered (crew segment resilience A3)."""
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
     ) -> dict[str, Any]: ...
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:

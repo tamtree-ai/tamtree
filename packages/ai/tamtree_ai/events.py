@@ -33,6 +33,8 @@ from tamtree_kernel.events import (
 )
 from tamtree_kernel.pricing import step_cost_usd
 
+from tamtree_ai.progress import SegmentProgress
+
 __all__ = [
     "CAPTURE_MAX_BYTES",
     "MEMBER_EVENT_CAP",
@@ -44,6 +46,7 @@ __all__ = [
     "capture_llm_call",
     "capture_payload",
     "current_delegation",
+    "fresh_updates",
     "map_stream_chunk",
     "reset_capture_sink",
     "reset_delegation",
@@ -56,6 +59,9 @@ __all__ = [
 
 _CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
 _WRITE_TODOS = "write_todos"
+# Crew segment resilience C1: `reflection.THINK_TOOL`, spelled here because
+# `reflection` imports the middleware types this module stays free of.
+_THINK_TOOL = "think_tool"
 _DELEGATE_TOOL = "task"
 _OBSERVE_MAX = 500
 # CE2: one delegation streams at most this many member events. A member that
@@ -330,6 +336,9 @@ class CrewEventEmitter:
         # CE2: delegation id -> member events streamed / held back over the cap.
         self._member_events: dict[str, int] = {}
         self._member_hidden: dict[str, int] = {}
+        # Crew segment resilience A1: what the heartbeat ticker reads. Every
+        # event counts as progress, including the ones the cap holds back.
+        self.progress = SegmentProgress()
 
     @property
     def model_calls(self) -> int:
@@ -436,11 +445,13 @@ class CrewEventEmitter:
             )
 
     async def _publish(self, event: RunEvent) -> None:
+        self.progress.touch()
         if self._sink is None:
             return
         await self._sink.publish(event, workspace_id=self._workspace_id)
 
     async def _publish_token(self, event: TokenEvent) -> None:
+        self.progress.touch()
         if self._sink is None:
             return
         await self._sink.publish_token(event)
@@ -483,6 +494,18 @@ class CrewEventEmitter:
                     )
                 )
                 continue
+            if name == _THINK_TOOL:
+                # C1: a reflection reads as reasoning in the trace, not a tool row.
+                await self._publish(
+                    ThinkEvent(
+                        run_id=self._run_id,
+                        seq=0,
+                        ts=_now(),
+                        iteration=self._iteration,
+                        summary=_observe_summary(_reflection(call)),
+                    )
+                )
+                continue
             act_type: Literal["tool", "delegate"] = "delegate" if name == _DELEGATE_TOOL else "tool"
             target = (
                 str(call.get("args", {}).get("subagent_type", name))
@@ -510,6 +533,8 @@ class CrewEventEmitter:
         # CW5: a `task` result is the member's returned work — attribute it.
         # The member's own steps streamed while it ran (CE1, `on_member_*`);
         # this is the delegation closing.
+        if getattr(message, "name", None) == _THINK_TOOL:
+            return  # C1: shown once, as the think event when it was called
         call_id = str(getattr(message, "tool_call_id", "")) or None
         member = self._member_by_call.get(call_id or "")
         hidden = self._member_hidden.pop(call_id or "", 0)
@@ -546,6 +571,9 @@ class CrewEventEmitter:
     # from the lead's own `AIMessage`s in the harness loop.
 
     def _admit_member_event(self, delegation: Delegation | None, member: str) -> bool:
+        # Before the cap: a member looping on a tool is still alive, and it is
+        # the one most likely to be over it.
+        self.progress.touch()
         key = delegation.delegation_id if delegation is not None else member
         count = self._member_events.get(key, 0) + 1
         self._member_events[key] = count
@@ -565,6 +593,24 @@ class CrewEventEmitter:
                 ts=_now(),
                 iteration=self._iteration,
                 summary=_observe_summary(summary),
+                member=member,
+                delegation_id=delegation.delegation_id if delegation is not None else None,
+            )
+        )
+
+    async def on_member_reflect(self, member: str, reflection: str) -> None:
+        """C1: a member's `think_tool` call. Never hidden by the event cap and
+        never counted toward it: a member deep in a loop is the one whose
+        reflections matter most."""
+        self.progress.touch()
+        delegation = _delegation.get()
+        await self._publish(
+            ThinkEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=_observe_summary(reflection or "reflected"),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
             )
@@ -696,6 +742,42 @@ class CrewEventEmitter:
                 direction=direction,
             )
         )
+
+
+def _reflection(call: Any) -> str:
+    reflection = call.get("args", {}).get("reflection")
+    return str(reflection) if reflection else "reflected"
+
+
+def fresh_updates(chunk: Any, seen: set[str]) -> Any:
+    """An `updates` chunk without the messages this segment has already seen,
+    recording the rest as seen.
+
+    Crew segment resilience A5: a node that rewrites the history —
+    `PatchToolCallsMiddleware`, and summarization's compaction — emits
+    `[RemoveMessage(REMOVE_ALL), *every message]`, so every old `AIMessage`
+    came round again and was counted again: its tokens, a lead turn, and each
+    `task` call as another delegation. `seen` starts as the checkpoint's ids.
+    Only replies and tool results are filtered — what is counted and streamed;
+    a message with no id cannot be matched, so it is kept."""
+    if not isinstance(chunk, dict):
+        return chunk
+    fresh: dict[str, Any] = {}
+    for node, payload in chunk.items():
+        messages = payload.get("messages") if isinstance(payload, dict) else None
+        if not isinstance(messages, list):
+            fresh[node] = payload
+            continue
+        kept: list[Any] = []
+        for message in messages:
+            message_id = getattr(message, "id", None)
+            if isinstance(message, AIMessage | ToolMessage) and message_id:
+                if message_id in seen:
+                    continue
+                seen.add(message_id)
+            kept.append(message)
+        fresh[node] = {**payload, "messages": kept}
+    return fresh
 
 
 async def map_stream_chunk(

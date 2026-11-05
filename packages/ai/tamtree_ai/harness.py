@@ -97,7 +97,12 @@ from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
-from tamtree_ai.builtin_tools import BuiltinToolEntry, with_builtin_tools
+from tamtree_ai.builtin_tools import (
+    BUILTIN_TOOLS,
+    BuiltinToolEntry,
+    unavailable_note,
+    with_builtin_tools,
+)
 from tamtree_ai.code_run import (
     CODE_RUN,
     CODE_RUN_ENTRYPOINT,
@@ -111,6 +116,7 @@ from tamtree_ai.events import (
     CrewEventEmitter,
     EventSink,
     capture_payload,
+    fresh_updates,
     map_stream_chunk,
     reset_capture_sink,
     reset_token_sink,
@@ -121,8 +127,10 @@ from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
+from tamtree_ai.progress import ProgressMiddleware, heartbeating
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
+from tamtree_ai.reflection import ReflectionCadenceMiddleware, think_tool
 from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.structured_answer import (
     StructuredAnswerMiddleware,
@@ -803,8 +811,17 @@ def request_human_input(question: str, choices: list[str] | None = None) -> str:
     optionally offers a short list of options for the human to pick from
     (e.g. a yes/no or multi-choice question) — the reply is still free
     text: the human may answer with anything, not only a listed choice."""
-    if choices is not None and not choices:
-        raise ValueError("request_human_input: choices must not be empty")
+    if choices is not None:
+        # A model can send `[""]` (seen from minimax on OpenRouter): a question
+        # that says "which of these" with nothing to pick. Asking it would park
+        # the run on a question nobody can answer, so send it back instead.
+        choices = [str(choice).strip() for choice in choices if str(choice).strip()]
+        if not choices:
+            return (
+                "Not asked: `choices` held no options. Call request_human_input again"
+                " with each option written out in `choices`, or leave `choices` out"
+                " and ask an open question."
+            )
     value: dict[str, Any] = {"kind": "input", "prompt": question}
     if choices is not None:
         value["choices"] = choices
@@ -972,6 +989,12 @@ def runtime_tool(
     )
 
 
+def _has_message(state: Any, message_id: str) -> bool:
+    """Whether the checkpointed thread already holds the message `message_id`."""
+    values = getattr(state, "values", None) or {}
+    return any(getattr(m, "id", None) == message_id for m in values.get("messages", []))
+
+
 def _envelope_specs(specs: list[ToolSpec]) -> dict[str, ToolSpec]:
     """The specs `runtime_tool` advertises behind the `input` envelope, by
     name — every one but `code_run`, which binds its own flat schema."""
@@ -1023,6 +1046,9 @@ class _SegmentRun(BaseModel):
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
+    # Chat midturn message B3: the message this turn answers, first segment
+    # only. Crew segment resilience A2 reuses it as the user message's id.
+    input_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
 
@@ -1038,6 +1064,145 @@ class _SegmentInput(BaseModel):
     capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
     # CE13: what this segment may spend before the run's cost cap; None = no cap.
     cost_budget_usd: float | None = None
+
+
+def _usage_steps(
+    run: _SegmentRun,
+    seg: _SegmentInput,
+    emitter: CrewEventEmitter,
+    lead_profile: dict[str, Any] | None,
+    *,
+    warn: bool,
+) -> list[dict[str, Any]]:
+    """The segment's usage rows so far: the lead's, then one per member that
+    ran. Built on return (`warn=True`), and on every heartbeat as its details
+    (crew segment resilience A3), so an attempt that dies still has its spend
+    recorded — by the next attempt, or by the workflow."""
+    steps: list[dict[str, Any]] = []
+    if emitter.model_calls:
+        # P4.9: the segment's spend as one usage step — keyed by the
+        # workflow's deterministic `segment_seq` so at-least-once retries
+        # upsert (and ledger) exactly once per segment.
+        #
+        # Gated on *calls made*, not tokens counted. The old gate was
+        # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
+        # bug indistinguishable from a segment that did no work: when
+        # `usage_from_message` was reading a TypedDict with `getattr` and
+        # returning `(0, 0)` for everything, this branch simply never ran
+        # and two months of crew spend left no trace anywhere to notice.
+        # A segment that called a model and counted nothing is now recorded
+        # with zero tokens and shouted about, so the next occurrence shows
+        # up in a day rather than a quarter.
+        if warn and not (emitter.tokens_in or emitter.tokens_out):
+            _log.warning(
+                "crew segment %s made %d model call(s) but reported no tokens "
+                "(provider=%s model=%s) — usage capture is broken for this provider; "
+                "the run's cost will read as zero",
+                seg.segment_seq,
+                emitter.model_calls,
+                lead_profile["provider"] if lead_profile else "?",
+                lead_profile["model"] if lead_profile else "?",
+            )
+        steps.append(
+            {
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "node_id": f"crew-usage:{seg.segment_seq}",
+                "node_type": "crew.usage",
+                "step_index": seg.segment_seq,
+                "status": "succeeded",
+                "tokens_in": emitter.tokens_in,
+                "tokens_out": emitter.tokens_out,
+                "cost_usd": str(emitter.cost_usd),
+                "provider": str(lead_profile["provider"]) if lead_profile else "",
+                "model": str(lead_profile["model"]) if lead_profile else "",
+            }
+        )
+    # T4: one more usage row per member that actually ran, keyed
+    # `crew-usage:{segment_seq}:{member}` — deterministic per segment, so
+    # an at-least-once activity retry upserts (and ledgers) each member
+    # exactly once, and distinct from the lead's key, so the two never
+    # collide. The rows do not overlap: `emitter.tokens_*` above is the
+    # lead's own spend, and a member's messages never reach the stream it
+    # is built from, so a rollup may sum lead and members freely.
+    #
+    # Per member, not per delegation, on purpose. A replayed segment may
+    # delegate a different number of times — per-call keys would either
+    # duplicate spend or lose it, and the ledger has no way to tell which.
+    for usage in emitter.member_usage:
+        if not usage.model_calls:
+            continue  # a member the lead never called costs nothing
+        if warn and not (usage.tokens_in or usage.tokens_out):
+            _log.warning(
+                "crew member %r in segment %s made %d model call(s) but reported no "
+                "tokens (provider=%s model=%s) — usage capture is broken for this "
+                "provider; the member's spend will read as zero",
+                usage.member,
+                seg.segment_seq,
+                usage.model_calls,
+                usage.provider or "?",
+                usage.model or "?",
+            )
+        steps.append(
+            {
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
+                "node_type": "crew.usage",
+                "step_index": seg.segment_seq,
+                "status": "succeeded",
+                "tokens_in": usage.tokens_in,
+                "tokens_out": usage.tokens_out,
+                "cost_usd": str(usage.cost_usd),
+                "provider": usage.provider,
+                "model": usage.model,
+            }
+        )
+    return steps
+
+
+async def _drop_unavailable_builtins(
+    config: CrewConfig, runtime: ToolRuntime | None, workspace_id: str
+) -> None:
+    """Crew segment resilience B1: leave out every switched-on built-in that
+    cannot run in this workspace (today: `web_search` with no search key), and
+    tell the agent that had it why it is gone. The lead is told whenever any
+    member lost one, so it doesn't brief a member to do what it can't.
+
+    Fails open: if the check itself fails, the tools stay bound and answer
+    with their own setup hint, as they did before."""
+    check = getattr(runtime, "unavailable_natives", None)
+    if check is None:
+        return
+    try:
+        missing_entrypoints: dict[str, str] = await check(workspace_id)
+    except Exception:  # an availability probe never fails the segment
+        _log.warning("built-in availability check failed", exc_info=True)
+        return
+    missing = {tool.id for tool in BUILTIN_TOOLS.values() if tool.entrypoint in missing_entrypoints}
+    if not missing:
+        return
+
+    def drop(entries: list[BuiltinToolEntry]) -> tuple[list[BuiltinToolEntry], list[str]]:
+        kept = [entry for entry in entries if entry.id not in missing]
+        lost: list[str] = list(dict.fromkeys(entry.id for entry in entries if entry.id in missing))
+        return kept, lost
+
+    def notes(lost: list[str]) -> str:
+        return "\n\n".join(unavailable_note(tool_id) for tool_id in lost)
+
+    crew_lost: list[str] = []
+    for member in config.members:
+        member.builtin_tools, lost = drop(member.builtin_tools)
+        if lost:
+            member.instructions = (
+                f"{member.instructions or f'You are {member.name}.'}\n\n{notes(lost)}"
+            )
+            crew_lost.extend(lost)
+    config.builtin_tools, lead_lost = drop(config.builtin_tools)
+    lead_lost = list(dict.fromkeys([*lead_lost, *crew_lost]))
+    if lead_lost:
+        config.instructions = f"{config.instructions}\n\n{notes(lead_lost)}"
 
 
 # -- the runner ---------------------------------------------------------------
@@ -1411,6 +1576,7 @@ class CrewSegmentRunner:
         return [
             _human_input_tool(),
             _run_pipeline_tool(),
+            think_tool(),  # crew segment resilience C1
             *self._runtime_tools(
                 with_builtin_tools(config.tools, config.builtin_tools),
                 run,
@@ -1504,6 +1670,10 @@ class CrewSegmentRunner:
             # First = outermost (§5.1): the guardrail wrap sees the final
             # request and the final response of every lead model call.
             middleware.insert(0, guard)
+        # Crew segment resilience A1: outermost of all, so every call — even
+        # one the guardrail regenerates — keeps the heartbeat ticker live.
+        progress = ProgressMiddleware(emitter.progress)
+        middleware.insert(0, progress)
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
@@ -1539,10 +1709,14 @@ class CrewSegmentRunner:
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
             member_specs = member_specs_by_name[member.name]
-            member_tools = self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink)
+            member_tools = [
+                *self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink),
+                think_tool(),  # crew segment resilience C1
+            ]
             # CE1: first = outermost, so it reports what the guardrail let
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
+                progress,
                 MemberEventMiddleware(member=member.name, sink=emitter),
                 ToolArgumentsMiddleware(_envelope_specs(member_specs)),
                 *base_member_middleware,
@@ -1566,6 +1740,8 @@ class CrewSegmentRunner:
                     )
                     if member_taint_gate is not None:
                         member_middleware.append(member_taint_gate)
+            # C2: inside the guardrail, so the nudge is never checked as input.
+            member_middleware.append(ReflectionCadenceMiddleware())
             # T4: last = innermost, so it wraps the model call itself and
             # counts a guardrail `regenerate`'s second call too. This is the
             # only place a member's spend is visible — its messages never
@@ -1604,6 +1780,7 @@ class CrewSegmentRunner:
                         "model": lead_model,
                         "tools": [],
                         "middleware": [
+                            progress,
                             MemberEventMiddleware(member=general, sink=emitter),
                             ToolArgumentsMiddleware({}),
                             *base_member_middleware,
@@ -1658,6 +1835,9 @@ class CrewSegmentRunner:
                     middleware.append(taint_gate)
         # CE14: last, so its `after_model` runs first and an accepted answer
         # ends the turn before any other hook sees it.
+        # C2: after summarization, so it counts the history the model gets,
+        # and inside the guardrail, so the nudge is never checked as input.
+        middleware.append(ReflectionCadenceMiddleware())
         schema = output_schema(run.output_schema or config.output_schema)
         if schema is not None:
             middleware.append(StructuredAnswerMiddleware(schema))
@@ -1873,7 +2053,7 @@ class CrewSegmentRunner:
         return Command(resume={"decisions": [dict(decision) for _ in requests]})
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
     ) -> dict[str, Any]:
         seg = _SegmentInput.model_validate(segment)
         run = seg.run
@@ -1922,6 +2102,7 @@ class CrewSegmentRunner:
         if run.simulate:
             recorder = SimulatedToolRuntime(inner=tool_runtime)
             tool_runtime = recorder
+        await _drop_unavailable_builtins(config, tool_runtime, run.workspace_id)
         graph = await self._build_graph(
             config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
         )
@@ -1930,6 +2111,12 @@ class CrewSegmentRunner:
         state = await graph.aget_state(thread_cfg)
         pending = self._pending_interrupt(state)
         has_checkpoint = bool(getattr(state, "values", None))
+        # Crew segment resilience A2: the segment's user message carries an id
+        # that is the same on every attempt, so a retry can tell that its
+        # message already went in and resume from the checkpoint instead.
+        # Appending it again made `PatchToolCallsMiddleware` cancel every
+        # delegation the dead attempt had in flight — finished ones included.
+        message_id = run.input_message_id or f"{run.run_id}:{seg.segment_seq}"
         input_: Any
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);
@@ -1948,9 +2135,18 @@ class CrewSegmentRunner:
             text_ = opener or ("" if attachments else await self._initial_message(run))
             input_ = {
                 "messages": [
-                    {"role": "user", "content": await self._user_content(text_, attachments)}
+                    {
+                        "role": "user",
+                        "content": await self._user_content(text_, attachments),
+                        "id": message_id,
+                    }
                 ]
             }
+        elif seg.resume_value is not None and _has_message(state, message_id):
+            # A retry: an earlier attempt already added this segment's message.
+            # `None` re-runs only what the checkpoint left pending — the `task`
+            # calls that had not returned; those that had are pending writes.
+            input_ = None
         elif seg.resume_value is not None:
             attachments = self._resume_attachments(seg.resume_value)
             content_text = (
@@ -1960,7 +2156,11 @@ class CrewSegmentRunner:
             )
             input_ = {
                 "messages": [
-                    {"role": "user", "content": await self._user_content(content_text, attachments)}
+                    {
+                        "role": "user",
+                        "content": await self._user_content(content_text, attachments),
+                        "id": message_id,
+                    }
                 ]
             }
         else:
@@ -1988,6 +2188,13 @@ class CrewSegmentRunner:
             human_kind, prompt, pending_tool = pending_interrupt
             await emitter.on_awaiting_human(kind=human_kind, prompt=prompt, payload=pending_tool)
 
+        # A5: what the thread already held, so a node that re-emits the history
+        # cannot count it again (`fresh_updates`).
+        seen: set[str] = {
+            message.id
+            for message in (getattr(state, "values", None) or {}).get("messages", [])
+            if getattr(message, "id", None)
+        }
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
         capture_token = (
@@ -1995,43 +2202,62 @@ class CrewSegmentRunner:
             if seg.capture_prompts
             else None
         )
-        try:
-            async for update in stream:
-                heartbeat()  # per superstep (§6.5)
-                if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
-                    interrupted = True
-                    break
-                for payload in update.values():
-                    messages = payload.get("messages") if isinstance(payload, dict) else None
-                    for message in messages or []:
-                        if isinstance(message, AIMessage):
-                            turns_used += 1  # one lead model call = one turn
-                            clock.turn += 1
-                            for call in message.tool_calls:
-                                if call.get("name") == "task":
-                                    member = str(
-                                        call.get("args", {}).get("subagent_type", "unknown")
-                                    )
-                                    delegations.append(member)
-                if backend.dirty:
-                    await self._store.put_json(fs_key, backend.files)
-                    backend.dirty = False
-                if turns_used >= seg.turn_budget:
-                    break
-                if emitter.over_cost_budget:
-                    # CE13: stop at this superstep. Members stopped calling
-                    # their models the moment the cap was crossed; this ends
-                    # the lead's loop too. The usage rows below still record
-                    # everything that was spent.
-                    cost_capped = True
-                    break
-        finally:
-            reset_token_sink(token_token)
-            if capture_token is not None:
-                reset_capture_sink(capture_token)
-            # Breaking at the budget must not leave the run loop (and its
-            # pending checkpoint write) dangling on the saver connection.
-            await stream.aclose()
+
+        def beat() -> None:
+            # A3: every beat carries the usage so far. Temporal keeps the last
+            # details across attempts, so an attempt that dies without
+            # returning still has its spend recorded (`run_crew_segment`).
+            heartbeat({"usage_steps": _usage_steps(run, seg, emitter, lead_profile, warn=False)})
+
+        # Crew segment resilience A1: the per-superstep beat below is not
+        # enough on its own — a parallel delegation is one superstep, as long
+        # as its slowest member — so a ticker beats while anything moves, and
+        # fails the segment itself when nothing does (`progress.py`).
+        async with heartbeating(beat, emitter.progress):
+            try:
+                async for chunk in stream:
+                    update = fresh_updates(chunk, seen)
+                    stopped = await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt)
+                    # Per superstep (§6.5), once the chunk is counted: the SDK
+                    # sends the first beat at once and throttles the rest (to
+                    # 60 s here), so the first must already carry the spend.
+                    beat()
+                    if stopped:
+                        interrupted = True
+                        break
+                    for payload in update.values():
+                        messages = payload.get("messages") if isinstance(payload, dict) else None
+                        for message in messages or []:
+                            if isinstance(message, AIMessage):
+                                turns_used += 1  # one lead model call = one turn
+                                clock.turn += 1
+                                for call in message.tool_calls:
+                                    if call.get("name") == "task":
+                                        member = str(
+                                            call.get("args", {}).get("subagent_type", "unknown")
+                                        )
+                                        delegations.append(member)
+                    if backend.dirty:
+                        await self._store.put_json(fs_key, backend.files)
+                        backend.dirty = False
+                    if turns_used >= seg.turn_budget:
+                        break
+                    if emitter.over_cost_budget:
+                        # CE13: stop at this superstep. Members stopped calling
+                        # their models the moment the cap was crossed; this ends
+                        # the lead's loop too. The usage rows below still record
+                        # everything that was spent.
+                        cost_capped = True
+                        break
+            finally:
+                # The freshest totals: an attempt that fails records these.
+                beat()
+                reset_token_sink(token_token)
+                if capture_token is not None:
+                    reset_capture_sink(capture_token)
+                # Breaking at the budget must not leave the run loop (and its
+                # pending checkpoint write) dangling on the saver connection.
+                await stream.aclose()
 
         if backend.dirty:
             await self._store.put_json(fs_key, backend.files)
@@ -2123,83 +2349,5 @@ class CrewSegmentRunner:
             }
             for index, member in enumerate(delegations)
         ]
-        if emitter.model_calls:
-            # P4.9: the segment's spend as one usage step — keyed by the
-            # workflow's deterministic `segment_seq` so at-least-once retries
-            # upsert (and ledger) exactly once per segment.
-            #
-            # Gated on *calls made*, not tokens counted. The old gate was
-            # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
-            # bug indistinguishable from a segment that did no work: when
-            # `usage_from_message` was reading a TypedDict with `getattr` and
-            # returning `(0, 0)` for everything, this branch simply never ran
-            # and two months of crew spend left no trace anywhere to notice.
-            # A segment that called a model and counted nothing is now recorded
-            # with zero tokens and shouted about, so the next occurrence shows
-            # up in a day rather than a quarter.
-            if not (emitter.tokens_in or emitter.tokens_out):
-                _log.warning(
-                    "crew segment %s made %d model call(s) but reported no tokens "
-                    "(provider=%s model=%s) — usage capture is broken for this provider; "
-                    "the run's cost will read as zero",
-                    seg.segment_seq,
-                    emitter.model_calls,
-                    lead_profile["provider"] if lead_profile else "?",
-                    lead_profile["model"] if lead_profile else "?",
-                )
-            result["steps"].append(
-                {
-                    "run_id": run.run_id,
-                    "workspace_id": run.workspace_id,
-                    "node_id": f"crew-usage:{seg.segment_seq}",
-                    "node_type": "crew.usage",
-                    "step_index": seg.segment_seq,
-                    "status": "succeeded",
-                    "tokens_in": emitter.tokens_in,
-                    "tokens_out": emitter.tokens_out,
-                    "cost_usd": str(emitter.cost_usd),
-                    "provider": str(lead_profile["provider"]) if lead_profile else "",
-                    "model": str(lead_profile["model"]) if lead_profile else "",
-                }
-            )
-        # T4: one more usage row per member that actually ran, keyed
-        # `crew-usage:{segment_seq}:{member}` — deterministic per segment, so
-        # an at-least-once activity retry upserts (and ledgers) each member
-        # exactly once, and distinct from the lead's key, so the two never
-        # collide. The rows do not overlap: `emitter.tokens_*` above is the
-        # lead's own spend, and a member's messages never reach the stream it
-        # is built from, so a rollup may sum lead and members freely.
-        #
-        # Per member, not per delegation, on purpose. A replayed segment may
-        # delegate a different number of times — per-call keys would either
-        # duplicate spend or lose it, and the ledger has no way to tell which.
-        for usage in emitter.member_usage:
-            if not usage.model_calls:
-                continue  # a member the lead never called costs nothing
-            if not (usage.tokens_in or usage.tokens_out):
-                _log.warning(
-                    "crew member %r in segment %s made %d model call(s) but reported no "
-                    "tokens (provider=%s model=%s) — usage capture is broken for this "
-                    "provider; the member's spend will read as zero",
-                    usage.member,
-                    seg.segment_seq,
-                    usage.model_calls,
-                    usage.provider or "?",
-                    usage.model or "?",
-                )
-            result["steps"].append(
-                {
-                    "run_id": run.run_id,
-                    "workspace_id": run.workspace_id,
-                    "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
-                    "node_type": "crew.usage",
-                    "step_index": seg.segment_seq,
-                    "status": "succeeded",
-                    "tokens_in": usage.tokens_in,
-                    "tokens_out": usage.tokens_out,
-                    "cost_usd": str(usage.cost_usd),
-                    "provider": usage.provider,
-                    "model": usage.model,
-                }
-            )
+        result["steps"].extend(_usage_steps(run, seg, emitter, lead_profile, warn=True))
         return result

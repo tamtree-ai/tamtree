@@ -256,3 +256,14 @@ async def test_runtime_reports_a_provider_failure(admin_engine: AsyncEngine) -> 
     result = await _search(runtime, workspace_id, query="anything")
     assert not result.ok
     assert result.error == "Web search failed: Tavily rejected the API key."
+
+
+async def test_runtime_says_whether_it_can_run(admin_engine: AsyncEngine) -> None:
+    """Crew segment resilience B1: what the harness asks before binding it."""
+    workspace_id = await _workspace(admin_engine)
+    runtime = WebSearchRuntime(engine=admin_engine, registry=_Registry(_FakeProvider()))  # type: ignore[arg-type]
+    assert await runtime.unavailable(workspace_id) == (
+        "Set up web search: add a Fake API key under Credentials."
+    )
+    await _seed_credential(admin_engine, workspace_id, "tavily")
+    assert await runtime.unavailable(workspace_id) is None

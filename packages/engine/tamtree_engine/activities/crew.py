@@ -10,6 +10,7 @@ the delegation-trace `run_steps` writes.
 import base64
 import hashlib
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +40,7 @@ from tamtree_engine.models import (
     PipelineCallResult,
     PreparePipelineCallInput,
     PrivacyEraseInput,
+    RecordSegmentUsageInput,
     ResumeCrewFromHumanInput,
     RunCodeToolInput,
     SegmentResult,
@@ -86,6 +88,9 @@ def _trigger_item(value: dict[str, Any] | str | None) -> dict[str, Any]:
     else:
         payload = {}
     return Item.model_validate({"json": payload}).model_dump(mode="json", by_alias=True)
+
+
+_log = logging.getLogger(__name__)
 
 
 class WorkspaceHeavyLimiter:
@@ -197,8 +202,18 @@ class CrewActivities:
     async def run_crew_segment(self, inp: CrewSegmentInput) -> SegmentResult:
         """§6.4: one harness segment — up to `turn_budget` turns, returning
         on final answer, interrupt, or budget. Retry-safe: the harness
-        resumes from the last `TenantCheckpointer` checkpoint (§6.4.1)."""
+        resumes from the last `TenantCheckpointer` checkpoint (§6.4.1).
+
+        Crew segment resilience A3: every attempt's spend is ledgered as that
+        attempt's rows. The harness heartbeats its usage rows so far; an
+        attempt that fails while alive records the last of them itself, and
+        one that died (a heartbeat timeout) is recorded by the next attempt
+        from Temporal's last heartbeat details — or, after the final attempt,
+        by the workflow (`record_segment_usage`)."""
         workspace_id = inp.run.workspace_id
+        attempt = activity.info().attempt
+        if attempt > 1:
+            await self._record_heartbeat_usage(inp, activity.info().heartbeat_details)
         if inp.run.input_message_id is not None and self._ctx.runs is not None:
             # Chat midturn message B3: this turn was started to answer one
             # message. Claim it before the model runs; if it was cancelled,
@@ -229,24 +244,28 @@ class CrewActivities:
             if spent >= inp.max_cost_usd:
                 return SegmentResult(kind="cost_cap", turns_used=0, cost_capped=True)
             traced = traced.model_copy(update={"cost_budget_usd": inp.max_cost_usd - spent})
+        last_usage: list[dict[str, Any]] = []
+
+        def beat(*details: Any) -> None:
+            # Stamped with the attempt, so the next one ledgers them as this
+            # attempt's spend — never as its own, and never twice.
+            for detail in details:
+                last_usage[:] = detail.get("usage_steps", [])
+            activity.heartbeat(*({**detail, "attempt": attempt} for detail in details))
+
         self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
-                traced.model_dump(mode="json"), heartbeat=activity.heartbeat
+                traced.model_dump(mode="json"), heartbeat=beat
             )
+        except BaseException:
+            # Alive but failing (a stall, an error, a Stop): this attempt's
+            # spend so far is its own to record.
+            await self._record_usage_safely(inp, last_usage, attempt)
+            raise
         finally:
             self._limiter.release(workspace_id)
-        for raw in result.pop("steps", []) or []:
-            if self._ctx.runs is not None:
-                record = StepRecord.model_validate(raw)
-                if inp.run.step_prefix:
-                    # Nested crew-as-node: namespace the delegation/usage steps
-                    # so they land on the parent run's ledger without colliding
-                    # with the parent's own step ids (P4.10b).
-                    record = record.model_copy(
-                        update={"node_id": inp.run.step_prefix + record.node_id}
-                    )
-                await self._ctx.runs.record_step(record)
+        await self._record_steps(inp, result.pop("steps", []) or [], attempt)
         segment = SegmentResult.model_validate(result)
         if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
             # P4.9 kill-switch: the segment's usage step just ledgered — the
@@ -259,6 +278,52 @@ class CrewActivities:
             # harness, so a pipeline-as-tool child's rows count as well.
             segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    async def _record_steps(
+        self, inp: CrewSegmentInput, raws: list[dict[str, Any]], attempt: int
+    ) -> None:
+        if self._ctx.runs is None:
+            return
+        for raw in raws:
+            record = StepRecord.model_validate(raw).model_copy(update={"attempt": attempt})
+            if inp.run.step_prefix:
+                # Nested crew-as-node: namespace the delegation/usage steps
+                # so they land on the parent run's ledger without colliding
+                # with the parent's own step ids (P4.10b).
+                record = record.model_copy(update={"node_id": inp.run.step_prefix + record.node_id})
+            await self._ctx.runs.record_step(record)
+
+    async def _record_usage_safely(
+        self, inp: CrewSegmentInput, raws: list[dict[str, Any]], attempt: int
+    ) -> None:
+        """Ledger an attempt's usage rows on the way out of a failure. Never
+        raises: the failure being reported matters more than its bookkeeping."""
+        try:
+            await self._record_steps(inp, raws, attempt)
+        except Exception:
+            _log.warning(
+                "could not ledger usage of failed crew segment %s attempt %s (run %s)",
+                inp.segment_seq,
+                attempt,
+                inp.run.run_id,
+                exc_info=True,
+            )
+
+    async def _record_heartbeat_usage(self, inp: CrewSegmentInput, details: Any) -> None:
+        """The usage an earlier attempt heartbeated before it died. Its rows
+        carry that attempt's number, so the ledger's per-attempt guard makes a
+        second recording of the same details (attempt 3 still seeing attempt
+        1's, if 2 never beat) a no-op rather than double spend."""
+        for detail in details or ():
+            if isinstance(detail, dict) and isinstance(detail.get("attempt"), int):
+                await self._record_steps(inp, detail.get("usage_steps") or [], detail["attempt"])
+
+    @activity.defn
+    @run_error_boundary
+    async def record_segment_usage(self, inp: RecordSegmentUsageInput) -> None:
+        """A3: ledger what a segment's dead final attempt had spent, from the
+        heartbeat details the workflow read off its timeout."""
+        await self._record_heartbeat_usage(inp.segment, inp.details)
 
     async def _spent_usd(self, inp: CrewSegmentInput) -> float:
         if self._ctx.runs is None:

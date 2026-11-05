@@ -609,6 +609,16 @@ class CrewSegmentInput(BaseModel):
     cost_budget_usd: float | None = None
 
 
+class RecordSegmentUsageInput(BaseModel):
+    """Crew segment resilience A3: a segment's final attempt died (heartbeat
+    timeout) with nobody left to ledger its spend, so the workflow hands its
+    last heartbeat details — the usage rows that attempt had reached — to
+    `record_segment_usage`."""
+
+    segment: CrewSegmentInput
+    details: list[Any]
+
+
 class SegmentResult(BaseModel):
     """§6.4: why the segment returned. `answer` is set for `final_answer`;
     `prompt` carries the question/approval ask for `awaiting_human`, with

@@ -95,6 +95,12 @@ export interface AwaitingHumanState {
    * `null` for a crew gate, which is answered through its conversation.
    */
   nodeId: string | null;
+  /**
+   * The answers a crew's `request_human_input` offered, for the chat to show
+   * as buttons. Absent when it offered none, or for an approval. The reply is
+   * still free text: a typed answer is as good as a picked one.
+   */
+  choices?: string[];
 }
 
 /**
@@ -356,7 +362,7 @@ interface AwaitingHumanPayload extends WirePayloadBase {
      (`activities/pipeline.py`). Typed as the union rather than as the crew's
      half, which is what silently discarded the pipeline's every field. */
   payload:
-    | { name?: string; args?: Record<string, unknown>; node_id?: string }
+    | { name?: string; args?: Record<string, unknown>; node_id?: string; choices?: unknown }
     | null;
 }
 interface HumanMessagePayload extends WirePayloadBase {
@@ -518,6 +524,16 @@ function pendingToolFromPayload(
 ): PendingTool | null {
   if (!payload?.name) return null;
   return { name: payload.name, args: payload.args ?? {} };
+}
+
+/** The offered answers, as the widget reads them: non-empty strings only, so
+ *  a malformed list reads as no choices rather than as blank buttons. */
+function choicesFromPayload(payload: AwaitingHumanPayload['payload']): string[] | undefined {
+  if (!Array.isArray(payload?.choices)) return undefined;
+  const choices = payload.choices.filter(
+    (choice): choice is string => typeof choice === 'string' && choice.trim() !== '',
+  );
+  return choices.length > 0 ? choices : undefined;
 }
 
 function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
@@ -814,7 +830,8 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
           },
         ],
       };
-    case 'awaiting_human':
+    case 'awaiting_human': {
+      const choices = data.kind === 'input' ? choicesFromPayload(data.payload) : undefined;
       return {
         ...progress,
         status: 'awaiting_human',
@@ -824,9 +841,11 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
           prompt: data.prompt,
           pendingTool: pendingToolFromPayload(data.payload),
           nodeId: typeof data.payload?.node_id === 'string' ? data.payload.node_id : null,
+          ...(choices ? { choices } : {}),
         },
         messages: finalizeAssistantStream(progress.messages),
       };
+    }
     case 'human_message':
       return {
         ...progress,

@@ -40,7 +40,12 @@ def test_retryable_is_derived_from_category(code: str) -> None:
 
 def test_only_transient_is_retryable() -> None:
     retryable = {code for code in CODE_CATEGORIES if RunError.of(code, "x").retryable}
-    assert retryable == {"transient.database", "transient.llm_provider", "transient.network"}
+    assert retryable == {
+        "transient.database",
+        "transient.llm_provider",
+        "transient.network",
+        "transient.segment_stalled",
+    }
 
 
 def test_unknown_code_falls_back_to_its_prefix() -> None:

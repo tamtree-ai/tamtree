@@ -34,6 +34,7 @@ __all__ = [
     "BuiltinToolEntry",
     "BuiltinToolId",
     "builtin_tool_specs",
+    "unavailable_note",
     "with_builtin_tools",
 ]
 
@@ -200,3 +201,23 @@ def with_builtin_tools(tools: list[ToolSpec], entries: list[BuiltinToolEntry]) -
     A built-in whose id a catalog spec already uses is skipped, never doubled."""
     taken = {spec.id for spec in tools}
     return [*tools, *(spec for spec in builtin_tool_specs(entries) if spec.id not in taken)]
+
+
+# Crew segment resilience B1: what an agent is told when a built-in it has
+# switched on is left out because it cannot run here. Without it, a model
+# whose search tool kept failing improvised one by scraping search engines.
+_UNAVAILABLE_NOTES = {
+    "web_search": (
+        "Web search is not set up in this workspace, so you have no web_search"
+        " tool. Do not search the web another way, such as fetching search-engine"
+        " pages with web_fetch. Work from what you have, and say what you could"
+        " not look up."
+    ),
+}
+
+
+def unavailable_note(tool_id: str) -> str:
+    """The prompt line for a switched-on built-in that was left out."""
+    return _UNAVAILABLE_NOTES.get(
+        tool_id, f"The {tool_id} tool is not available in this workspace, so you don't have it."
+    )

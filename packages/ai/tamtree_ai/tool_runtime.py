@@ -51,6 +51,20 @@ class CompositeToolRuntime:
         # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
         self._native = dict(native_runtimes or {})
 
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        """Native entrypoints that cannot run in this workspace, each with the
+        reason (crew segment resilience B1). Only a runtime that defines
+        `unavailable(workspace_id)` is asked; the rest are taken as runnable."""
+        missing: dict[str, str] = {}
+        for entrypoint, runtime in self._native.items():
+            check = getattr(runtime, "unavailable", None)
+            if check is None:
+                continue
+            reason = await check(workspace_id)
+            if reason is not None:
+                missing[entrypoint] = reason
+        return missing
+
     def _store(self, workspace_id: str) -> Any | None:
         if self._idempotency_factory is None:
             return None
@@ -176,6 +190,11 @@ class SimulatedToolRuntime:
     def __init__(self, inner: ToolRuntime | None = None) -> None:
         self._inner = inner
         self.calls: list[RecordedToolCall] = []
+
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        """The wrapped runtime's answer: simulate mode binds the same tools."""
+        check = getattr(self._inner, "unavailable_natives", None)
+        return {} if check is None else dict(await check(workspace_id))
 
     async def execute(
         self,

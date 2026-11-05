@@ -7,6 +7,7 @@ The call-count tests are the §6.4.1 regression net: a retried/rolled-over
 segment resumes from the last checkpoint and never re-invokes completed
 LLM calls."""
 
+import asyncio
 import logging
 import uuid
 from typing import Any, ClassVar
@@ -14,14 +15,20 @@ from unittest.mock import patch
 
 import pytest
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
+from tamtree_ai.builtin_tools import unavailable_note
 from tamtree_ai.events import usage_from_message
-from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.harness import (
+    CrewConfig,
+    CrewSegmentRunner,
+    _drop_unavailable_builtins,
+    crew_config_from_flow,
+)
 from tamtree_ai.models import ModelProfile, build_router
 from tamtree_ai.providers import TamtreeChatModel
 from tamtree_ai.testing import provider_errors
@@ -296,6 +303,7 @@ def _segment(
     untrusted: bool = False,
     simulate: bool = False,
     output_schema: dict[str, Any] | None = None,
+    input_message_id: str | None = None,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -309,6 +317,7 @@ def _segment(
             "start_turns": start_turns,
             "resume_value": None,
             "output_schema": output_schema,
+            "input_message_id": input_message_id,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -316,7 +325,7 @@ def _segment(
     }
 
 
-def _noop_heartbeat() -> None:
+def _noop_heartbeat(*details: Any) -> None:
     return None
 
 
@@ -457,6 +466,195 @@ async def test_retried_segment_resumes_from_checkpoint() -> None:
     assert len(model.calls) == 2  # exactly-once spend for the completed call
 
 
+class _WorkerDied(BaseException):
+    """A worker dying mid-superstep: not an `Exception`, so no tool or
+    middleware handler absorbs it — it ends the attempt, as a kill would."""
+
+
+class _DiesOnceRuntime:
+    """`fast` returns at once; `slow` dies on its first run, after `fast`
+    has finished — a parallel delegation half done when the worker went."""
+
+    def __init__(self) -> None:
+        self.executions: list[str] = []
+        self.died = False
+
+    async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
+        from tamtree_plugin_sdk.tools import ToolResult
+
+        self.executions.append(tool.id)
+        if tool.id == "slow" and not self.died:
+            await asyncio.sleep(0.05)
+            self.died = True
+            raise _WorkerDied
+        return ToolResult(ok=True, output={"tool": tool.id}, error=None, duration_ms=1)
+
+
+def _parallel_tools_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking both.",
+                tool_calls=[
+                    {"name": "fast", "args": {"input": {}}, "id": "call-fast"},
+                    {"name": "slow", "args": {"input": {}}, "id": "call-slow"},
+                ],
+            ),
+            AIMessage(content="Both answered."),
+        ]
+    )
+
+
+async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
+    """Crew segment resilience A2 — the evidence run's failure. A chat turn
+    carries its message as `resume_value` on every attempt; the retry used to
+    append it again, and `PatchToolCallsMiddleware` then answered every call
+    the dead attempt had in flight with "was cancelled", finished or not.
+    Now the message goes in once, the call that had finished is kept, and only
+    the one that had not re-runs."""
+    model = _parallel_tools_model()
+    runtime = _DiesOnceRuntime()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+    turn = _segment(resume_value="research this", input_message_id="msg-1")
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+
+    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Both answered."
+    assert runtime.executions == ["fast", "slow", "slow"]  # `fast` not re-run
+    assert len(model.calls) == 2  # the delegating call is not re-invoked
+
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    graph_state = await runner._threads.saver.aget_tuple(thread)
+    assert graph_state is not None
+    messages = graph_state.checkpoint["channel_values"]["messages"]
+    asks = [m for m in messages if isinstance(m, HumanMessage)]
+    assert [m.id for m in asks] == ["msg-1"]  # the message went in once
+    assert not any("was cancelled" in str(m.content) for m in messages)
+
+
+async def test_patched_history_is_not_counted_again() -> None:
+    """Crew segment resilience A5. A new message on a thread left with
+    dangling calls (a Stop mid-delegation, then the user writes again) makes
+    `PatchToolCallsMiddleware` re-emit the whole history. Before A5 every old
+    `AIMessage` was counted again — the evidence run's "replayed" 31K tokens,
+    its doubled `crew.delegate` rows, and turns it never took."""
+    model = _parallel_tools_model()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(
+            _segment(resume_value="one", input_message_id="msg-1"), heartbeat=_noop_heartbeat
+        )
+
+    result = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="two", input_message_id="msg-2"),
+        heartbeat=_noop_heartbeat,
+    )
+    assert result["kind"] == "final_answer"
+    last_call = model.calls[-1]
+    assert any("was cancelled" in str(m.content) for m in last_call)  # the patch did fire
+    assert result["turns_used"] == 1  # one new lead call, not the replayed one too
+    [usage] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    saved = await runner._threads.saver.aget_tuple(thread)
+    assert saved is not None
+    answer = saved.checkpoint["channel_values"]["messages"][-1]
+    assert isinstance(answer, AIMessage) and answer.usage_metadata is not None
+    assert usage["tokens_in"] == answer.usage_metadata["input_tokens"]
+    assert usage["tokens_out"] == answer.usage_metadata["output_tokens"]
+
+
+async def test_a_killed_attempt_heartbeated_its_spend_and_the_retry_adds_only_its_own() -> None:
+    """Crew segment resilience A3, harness half. The attempt that dies has
+    already heartbeated its usage rows; the retry's own rows cover only the
+    calls it made, so the activity can ledger both without double counting."""
+    model = _parallel_tools_model()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
+    beats: list[dict[str, Any]] = []
+    turn = _segment(resume_value="research this", input_message_id="msg-1")
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(turn, heartbeat=beats.append)
+    [dead] = beats[-1]["usage_steps"]
+    assert dead["node_id"] == "crew-usage:0" and dead["tokens_in"] > 0
+    # Beaten once the chunk is counted, so the superstep that made the lead's
+    # call already carries it — not only the final beat (A4 kill test).
+    assert [dead] in [beat["usage_steps"] for beat in beats[:-1]]
+
+    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    [own] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    saved = await runner._threads.saver.aget_tuple(thread)
+    assert saved is not None
+    replies = [
+        m for m in saved.checkpoint["channel_values"]["messages"] if isinstance(m, AIMessage)
+    ]
+    assert len(replies) == 2  # one model call per attempt
+    for row, reply in zip((dead, own), replies, strict=True):
+        assert reply.usage_metadata is not None
+        assert row["tokens_in"] == reply.usage_metadata["input_tokens"]
+        assert row["tokens_out"] == reply.usage_metadata["output_tokens"]
+
+
+def test_fresh_updates_drops_only_messages_already_seen() -> None:
+    from langchain_core.messages import RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+    from tamtree_ai.events import fresh_updates
+
+    seen = {"old"}
+    interrupt = ("pending",)
+    chunk = {
+        "PatchToolCallsMiddleware.before_agent": {
+            "messages": [
+                RemoveMessage(id=REMOVE_ALL_MESSAGES),
+                AIMessage(content="before", id="old"),
+                AIMessage(content="new", id="new"),
+            ]
+        },
+        "__interrupt__": interrupt,
+    }
+    fresh = fresh_updates(chunk, seen)
+    kept = fresh["PatchToolCallsMiddleware.before_agent"]["messages"]
+    assert [getattr(m, "content", None) for m in kept] == ["", "new"]  # the remover stays
+    assert fresh["__interrupt__"] is interrupt
+    assert seen == {"old", "new"}
+    again = fresh_updates({"model": {"messages": [AIMessage(content="new", id="new")]}}, seen)
+    assert again["model"]["messages"] == []
+    unnamed = AIMessage(content="no id")
+    assert fresh_updates({"model": {"messages": [unnamed]}}, seen)["model"]["messages"] == [unnamed]
+
+
+async def test_a_new_chat_message_on_the_same_thread_still_goes_in() -> None:
+    """The retry check keys on the message's own id, so the next turn of the
+    conversation — a different message on a thread with a checkpoint — is
+    appended as before."""
+    model = FakeModel(responses=[AIMessage(content="First."), AIMessage(content="Second.")])
+    runner, _ = _runner(model, crew_flow())
+    first = _segment(resume_value="one", input_message_id="msg-1")
+    assert (await runner.run_segment(first, heartbeat=_noop_heartbeat))["answer"] == "First."
+    second = _segment(run_id="run-2", resume_value="two", input_message_id="msg-2")
+    assert (await runner.run_segment(second, heartbeat=_noop_heartbeat))["answer"] == "Second."
+    assert [m.text for m in model.calls[1] if isinstance(m, HumanMessage)][-1] == "two"
+
+
 async def test_request_human_input_interrupts_and_resumes() -> None:
     model = FakeModel(
         responses=[
@@ -540,13 +738,48 @@ async def test_request_human_input_threads_choices() -> None:
     assert tool_replies and "actually, let's hold off" in str(tool_replies[-1].content)
 
 
-async def test_request_human_input_rejects_empty_choices() -> None:
-    """T2.1: an empty `choices` list is a caller bug (a prompt with no way
-    to answer) — reject it rather than silently rendering free text."""
-    from tamtree_ai.harness import request_human_input
+async def test_request_human_input_sends_back_choices_with_no_options() -> None:
+    """T2.1: a `choices` list with no real option is a prompt with no way to
+    answer. It goes back to the model to fix, rather than parking the run;
+    blank entries beside real ones are dropped."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {"question": "Which of these fits?", "choices": [""]},
+                        "id": "call-blank",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {
+                            "question": "Which of these fits?",
+                            "choices": ["Consulting", " ", "SaaS"],
+                        },
+                        "id": "call-real",
+                    }
+                ],
+            ),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
-    with pytest.raises(ValueError, match="choices"):
-        request_human_input("Pick one", choices=[])
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"] == {"choices": ["Consulting", "SaaS"]}
+    sent_back = [
+        message
+        for message in model.calls[1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-blank"
+    ]
+    assert sent_back and "Not asked" in str(sent_back[0].content)
 
 
 async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
@@ -1935,6 +2168,127 @@ async def test_untrusted_taint_gates_the_members_own_later_call() -> None:
     assert first["kind"] == "awaiting_human"
     assert first["pending_tool"]["name"] == "deploy"
     assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+# -- crew segment resilience B1: a built-in that can't run is not offered -----
+
+
+class NoSearchToolRuntime(RecordingToolRuntime):
+    """A workspace with no search key: `web_search` reports itself unavailable."""
+
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        return {"builtin.web_search": "Set up web search: add a Tavily API key."}
+
+
+def _search_config() -> CrewConfig:
+    return CrewConfig.model_validate(
+        {
+            "instructions": "You lead.",
+            "builtin_tools": [{"id": "web_fetch"}],
+            "members": [
+                {
+                    "name": "researcher",
+                    "builtin_tools": [{"id": "web_search"}, {"id": "web_fetch"}],
+                },
+                {"name": "writer", "instructions": "You write.", "builtin_tools": []},
+            ],
+        }
+    )
+
+
+async def test_an_unavailable_builtin_is_left_out_and_explained() -> None:
+    config = _search_config()
+    await _drop_unavailable_builtins(config, NoSearchToolRuntime(), "ws-1")
+
+    researcher, writer = config.members
+    assert [entry.id for entry in researcher.builtin_tools] == ["web_fetch"]
+    assert researcher.instructions.startswith("You are researcher.\n\n")
+    assert unavailable_note("web_search") in researcher.instructions
+    # The writer never had it: its prompt is untouched.
+    assert writer.instructions == "You write."
+    # The lead didn't have it either, but a member lost it, so the lead is told.
+    assert [entry.id for entry in config.builtin_tools] == ["web_fetch"]
+    assert config.instructions == f"You lead.\n\n{unavailable_note('web_search')}"
+
+
+async def test_builtins_stay_when_the_runtime_cannot_say() -> None:
+    class Broken(RecordingToolRuntime):
+        async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+            raise RuntimeError("database is down")
+
+    for runtime in (RecordingToolRuntime(), Broken(), None):
+        config = _search_config()
+        await _drop_unavailable_builtins(config, runtime, "ws-1")
+        assert config == _search_config()
+
+
+async def test_simulate_mode_asks_the_wrapped_runtime() -> None:
+    from tamtree_ai.tool_runtime import SimulatedToolRuntime
+
+    assert await SimulatedToolRuntime(NoSearchToolRuntime()).unavailable_natives("ws-1") == {
+        "builtin.web_search": "Set up web search: add a Tavily API key."
+    }
+    assert await SimulatedToolRuntime(RecordingToolRuntime()).unavailable_natives("ws-1") == {}
+
+
+async def test_the_composite_runtime_asks_each_native_that_can_say() -> None:
+    from tamtree_ai.tool_runtime import CompositeToolRuntime
+
+    class NoKey(RecordingToolRuntime):
+        async def unavailable(self, workspace_id: str) -> str | None:
+            return f"no key in {workspace_id}"
+
+    runtime = CompositeToolRuntime(
+        native_runtimes={"builtin.web_search": NoKey(), "builtin.web_fetch": RecordingToolRuntime()}
+    )
+    assert await runtime.unavailable_natives("ws-1") == {"builtin.web_search": "no key in ws-1"}
+
+
+async def test_a_member_without_search_is_never_offered_it() -> None:
+    """End to end: the member's prompt says why, and a `web_search` call it
+    makes anyway never reaches the runtime, because the tool is not bound."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Find the price.", "subagent_type": "researcher"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="Searching.",
+                tool_calls=[{"name": "web_search", "args": {"query": "price"}, "id": "call-s"}],
+            ),
+            AIMessage(content="I could not look the price up."),  # member reply
+            AIMessage(content="The researcher could not find the price."),
+        ]
+    )
+    flow = crew_flow(
+        members=[
+            {
+                "name": "researcher",
+                "description": "Researches.",
+                "instructions": "You research.",
+                "builtin_tools": [{"id": "web_search"}],
+            }
+        ],
+    )
+    runtime = NoSearchToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == []
+    note = unavailable_note("web_search")
+    assert note in str(model.calls[0][0].content)  # the lead
+    member_prompts = [
+        str(call[0].content) for call in model.calls if "You research." in str(call[0].content)
+    ]
+    assert member_prompts and all(note in prompt for prompt in member_prompts)
 
 
 async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
@@ -4255,3 +4609,152 @@ async def test_a_guardrail_decision_carries_the_member_it_was_made_for() -> None
         (None, None, "out"),
         ("Market Researcher", "call-task", "in"),
     ]
+
+
+# -- crew segment resilience C1/C2: think_tool and its cadence -------------------
+
+
+def _calls(*names: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": {}, "id": f"c-{n}"} for n, name in enumerate(names)],
+    )
+
+
+def test_data_calls_count_one_per_call_and_reset_on_reflection() -> None:
+    from tamtree_ai.reflection import data_calls_since_reflection
+
+    assert data_calls_since_reflection([]) == 0
+    # Parallel calls count one each; utilities don't count at all.
+    history = [
+        HumanMessage(content="go"),
+        _calls("web_fetch", "web_fetch", "web_fetch", "write_todos", "current_datetime"),
+        _calls("task", "read_file"),
+    ]
+    assert data_calls_since_reflection(history) == 4
+    # A reflection resets the count; only calls after it count.
+    history += [_calls("think_tool"), _calls("web_fetch", "grep")]
+    assert data_calls_since_reflection(history) == 1
+
+
+def _lookup_calls(count: int) -> AIMessage:
+    return AIMessage(
+        content="Looking up.",
+        tool_calls=[
+            {"name": "lookup", "args": {"input": {"n": n}}, "id": f"call-look-{n}"}
+            for n in range(count)
+        ],
+    )
+
+
+def _think(reflection: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "think_tool", "args": {"reflection": reflection}, "id": "call-think"}],
+    )
+
+
+async def test_the_nudge_follows_the_fifth_data_call_and_stops_after_a_reflection() -> None:
+    model = FakeModel(
+        responses=[
+            _lookup_calls(4),
+            _lookup_calls(1),
+            _think("Five lookups agree; enough to answer."),
+            AIMessage(content="Done."),
+        ]
+    )
+    flow = crew_flow(tools=[{"id": "lookup", "kind": "native", "side_effecting": False}])
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+
+    def nudged(call: list[Any]) -> bool:
+        return isinstance(call[-1], HumanMessage) and "think_tool" in str(call[-1].content)
+
+    # 4 calls: not yet. 5: the very next model input carries it. After the
+    # reflection: gone. The note is never written to the thread.
+    assert [nudged(call) for call in model.calls] == [False, False, True, False]
+    assert "5 data-tool calls" in str(model.calls[2][-1].content)
+    assert not any("[Harness note]" in str(message.content) for message in model.calls[3][:-1])
+
+    # C1: one think event with the reflection, and no act/observe pair for it.
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    thinks = [e for e in events.lifecycle if isinstance(e, ThinkEvent)]
+    assert [e.summary for e in thinks] == ["Five lookups agree; enough to answer."]
+    acts = [e.target for e in events.lifecycle if isinstance(e, ActEvent)]
+    assert acts == ["lookup"] * 5
+    observed = [e for e in events.lifecycle if isinstance(e, ObserveEvent)]
+    assert len(observed) == 5
+    assert not any("Reflection recorded" in e.summary for e in observed)
+
+
+async def test_a_member_can_reflect() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Check.", "subagent_type": "checker"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            _think("Nothing to look up; answer from the brief."),
+            AIMessage(content="Checked."),  # member reply
+            AIMessage(content="All checked."),
+        ]
+    )
+    flow = crew_flow(members=[{"name": "checker", "description": "Checks.", "tools": []}])
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    # The member's second call saw its reflection come back as a tool result.
+    assert any(
+        isinstance(message, ToolMessage) and "Reflection recorded" in str(message.content)
+        for message in model.calls[2]
+    )
+    from tamtree_kernel.events import ActEvent, ThinkEvent
+
+    member_thinks = [
+        e.summary for e in events.lifecycle if isinstance(e, ThinkEvent) and e.member == "checker"
+    ]
+    assert "Nothing to look up; answer from the brief." in member_thinks
+    assert not any(isinstance(e, ActEvent) and e.target == "think_tool" for e in events.lifecycle)
+
+
+async def test_a_member_past_the_event_cap_still_shows_its_reflections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_ai import events as crew_events
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import ThinkEvent
+
+    monkeypatch.setattr(crew_events, "MEMBER_EVENT_CAP", 2)
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    scope = set_delegation(Delegation(delegation_id="call-task", member="looper"))
+    try:
+        for n in range(4):
+            await emitter.on_member_act("looper", "lookup", f"call-{n}")
+        await emitter.on_member_reflect("looper", "Four lookups, nothing new: stop.")
+    finally:
+        reset_delegation(scope)
+
+    thinks = [e for e in recorder.lifecycle if isinstance(e, ThinkEvent)]
+    assert [(e.summary, e.member, e.delegation_id) for e in thinks] == [
+        ("Four lookups, nothing new: stop.", "looper", "call-task")
+    ]
+    # Shown, and not counted toward the cap: only the two acts over it are hidden.
+    assert emitter._member_hidden == {"call-task": 2}

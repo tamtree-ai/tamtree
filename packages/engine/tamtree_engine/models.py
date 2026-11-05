@@ -635,6 +635,11 @@ class SegmentResult(BaseModel):
     # CE13: the run has spent its cost cap — set by `run_crew_segment` after
     # the segment's usage is ledgered. The workflow fails the run, non-retryably.
     cost_capped: bool = False
+    # Chat midturn message B3: the message this turn was started to answer
+    # was cancelled, expired, or answered by another turn before it ran — set
+    # by the first `run_crew_segment` before the model is called. The workflow
+    # cancels the run as `superseded`.
+    superseded: bool = False
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
@@ -1053,6 +1058,15 @@ class FinalizeLoopOutputInput(BaseModel):
     passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
+class ClaimedReply(BaseModel):
+    """Chat midturn message B3: a message that was waiting in the
+    conversation's queue when its crew parked on a question, taken as the
+    reply — what a mid-turn message did before there was a queue."""
+
+    message_id: str
+    message: HumanMessage
+
+
 class ParkCrewForHumanInput(BaseModel):
     """P4.10b: make a crew's `request_human_input` wait legible and
     answerable when that crew is running as a pipeline node.
@@ -1082,6 +1096,10 @@ class ResumeCrewFromHumanInput(BaseModel):
 
     run: CrewRunInput
     timed_out: bool = False
+    # Chat midturn message B3: the `conversation_messages` row the reply came
+    # from (the `send_human_input` update id), marked delivered to this run.
+    # None for a signalled reply or a timeout.
+    message_id: str | None = None
 
 
 class ParkForApprovalInput(BaseModel):

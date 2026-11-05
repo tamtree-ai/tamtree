@@ -293,6 +293,7 @@ SYSTEM_WORKFLOWS: list[type] = [
 #: run with "activity not registered", so the test is the safety net.
 RUNS_ACTIVITIES: frozenset[str] = frozenset(
     {
+        "CrewActivities.advance_conversation",
         "CrewActivities.collect_pipeline_call",
         "CrewActivities.extract_user_memory",
         "CrewActivities.finalize_conversation",
@@ -491,6 +492,7 @@ def worker_activities(
         crew.park_crew_for_human,
         crew.resume_crew_from_human,
         crew.finalize_conversation,
+        crew.advance_conversation,
         crew.extract_user_memory,
         crew.erase_threads,
         crew.prepare_pipeline_call,

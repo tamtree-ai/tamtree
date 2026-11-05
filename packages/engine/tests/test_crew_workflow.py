@@ -11,6 +11,8 @@ from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
+    CONVERSATION_BUSY,
+    SEND_HUMAN_INPUT_UPDATE,
     TQ_DEFAULT,
     CrewActivities,
     CrewRunInput,
@@ -32,7 +34,12 @@ from tamtree_engine.workflows import PrivacyEraseWorkflow
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
+from temporalio.client import (
+    Client,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowUpdateFailedError,
+)
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -140,6 +147,21 @@ class SpyRunStore(PollStoreStubs):
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         self.cleared.append((conversation_id, workflow_id))
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: object
+    ) -> str | None:
+        # Nothing ever waits in this fake's queue: an advance clears the pointer.
+        await self.clear_conversation(workspace_id, conversation_id, workflow_id=workflow_id)
+        return None
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(self, workspace_id: str, message_id: str, *, run_id: str) -> bool:
+        return True
 
     async def create_triggered_run(
         self,
@@ -528,6 +550,97 @@ async def test_failed_run_also_clears_the_conversation_pointer(client: Client) -
             )
     assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-ff")]
     assert ("run-crew-ff", "failed") in runs.transitions
+
+
+async def test_a_busy_crew_refuses_the_update_as_busy(client: Client) -> None:
+    """Chat midturn message B3: mid-segment the crew has nowhere to put a
+    message, so `send_human_input` is rejected as `CONVERSATION_BUSY` — the
+    one answer on which routing queues the message as the next turn."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class HoldingRunner(ScriptedRunner):
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            entered.set()
+            while not release.is_set():
+                heartbeat()
+                await asyncio.sleep(0.02)
+            return await super().run_segment(segment, heartbeat=heartbeat)
+
+    runner = HoldingRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-busy"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-busy", task_queue=TQ_DEFAULT
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        with pytest.raises(WorkflowUpdateFailedError) as refused:
+            await handle.execute_update(
+                SEND_HUMAN_INPUT_UPDATE, HumanMessage(content="hi again"), id="msg-busy"
+            )
+        release.set()
+        output = await handle.result()
+    assert isinstance(refused.value.cause, ApplicationError)
+    assert refused.value.cause.type == CONVERSATION_BUSY
+    assert output.status == "succeeded"
+
+
+async def test_a_parked_crew_accepts_the_update_and_delivers_it(client: Client) -> None:
+    """B3: parked on a question, the crew takes `send_human_input`; the reply
+    resumes it, and its update id is the message marked delivered."""
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow())
+    delivered: list[tuple[str, str]] = []
+
+    async def deliver_message(workspace_id: str, message_id: str, *, run_id: str) -> bool:
+        delivered.append((message_id, run_id))
+        return True
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    run = RUN.model_copy(update={"run_id": "run-crew-upd"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-upd", task_queue=TQ_DEFAULT
+        )
+        for _ in range(200):
+            if runner.calls and not (await handle.describe()).raw_description.pending_activities:
+                break
+            await asyncio.sleep(0.02)
+        await handle.execute_update(
+            SEND_HUMAN_INPUT_UPDATE, HumanMessage(content="eu-west"), id="msg-7"
+        )
+        output = await handle.result()
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == "eu-west"
+    assert delivered == [("msg-7", "run-crew-upd")]
+
+
+async def test_a_turn_whose_message_is_gone_cancels_without_the_model(client: Client) -> None:
+    """B3: a queued turn starts, but its message was cancelled, expired or
+    answered by another turn meanwhile. It ends `cancelled` before a single
+    model call, and the conversation moves on."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+
+    async def deliver_message(workspace_id: str, message_id: str, *, run_id: str) -> bool:
+        return False
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    run = RUN.model_copy(update={"run_id": "run-crew-sup", "input_message_id": "msg-gone"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        output = await client.execute_workflow(
+            CrewWorkflow.run, run, id="conv-conv-1-run-crew-sup", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "cancelled"
+    assert runner.calls == []
+    assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-sup")]
 
 
 async def test_extraction_fires_for_end_user_run(client: Client) -> None:

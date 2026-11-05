@@ -2733,11 +2733,26 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
         except RPCError as error:
             if error.status != RPCStatusCode.NOT_FOUND:
                 raise
-            # Same stale-pointer shape `/human` handles: the row says live but
-            # the execution is gone — tell the caller instead of a silent no-op.
-            raise ApiError(
-                409, "conflict", f"run {run_id}'s execution is no longer running"
-            ) from error
+            # Chat midturn message B3: a turn still waiting in its
+            # conversation's queue has no workflow yet. Cancelling it takes it
+            # and its message out of the queue (migration 1793300000).
+            withdrawn = row.conversation_id is not None and row.status == "queued"
+            if withdrawn:
+                withdrawn = bool(
+                    (
+                        await conn.execute(
+                            text("SELECT tamtree_cancel_queued_turn(CAST(:id AS uuid))"),
+                            {"id": run_id},
+                        )
+                    ).scalar_one()
+                )
+            if not withdrawn:
+                # Same stale-pointer shape `/human` handles: the row says live
+                # but the execution is gone — tell the caller instead of a
+                # silent no-op.
+                raise ApiError(
+                    409, "conflict", f"run {run_id}'s execution is no longer running"
+                ) from error
         await record_audit(
             conn,
             audit_ctx,

@@ -31,6 +31,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import CrewRunInput, CrewWorkflow, HumanMessage
+from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_kernel.ids import uuid7
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -251,8 +252,10 @@ async def advance_conversation(
                 {"id": conversation_id},
             )
             return None
-        if queued.run_id is None or queued.status != "queued":
-            # The person cancelled the queued turn before it could start.
+        if queued.run_id is None or queued.status in TERMINAL_STATUSES:
+            # The person cancelled the queued turn before it could start. (A
+            # run already `running` is this advance's own retry after the
+            # start landed: start it again, which is a no-op.)
             await conn.execute(
                 text(
                     "UPDATE conversation_messages"

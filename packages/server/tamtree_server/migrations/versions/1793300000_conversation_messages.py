@@ -37,6 +37,13 @@ it, and holds the routing writes as well, as it does for `conversations` and
 Neither may rewrite what was sent. The app role also gets the new
 `conversations.next_message_seq` column; the engine role's table-wide
 `conversations` UPDATE (0007) already covers it.
+
+**`tamtree_cancel_queued_turn(run)`**, `SECURITY DEFINER`: a person may cancel
+a turn still waiting in the queue, which has no workflow to cancel. The app
+role is denied `runs.status` on purpose (0053), so the one transition it needs
+— a `queued` chat run whose message is still waiting, in the caller's
+workspace, to `cancelled`, with its message — is this function and nothing
+wider. A run that has started is cancelled through its workflow, as before.
 """
 
 from alembic import op
@@ -45,6 +52,30 @@ revision = "1793300000"
 down_revision = "1793200000"
 branch_labels = None
 depends_on = None
+
+_CANCEL_QUEUED_TURN = """
+CREATE FUNCTION tamtree_cancel_queued_turn(p_run uuid) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_workspace uuid := NULLIF(current_setting('app.workspace_id', true), '')::uuid;
+BEGIN
+  UPDATE conversation_messages
+     SET status = 'cancelled', status_reason = 'stopped'
+   WHERE run_id = p_run AND workspace_id = v_workspace
+     AND status = 'pending' AND disposition = 'queued';
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  UPDATE runs
+     SET status = 'cancelled', completed_at = now(), updated_at = now()
+   WHERE id = p_run AND workspace_id = v_workspace AND status = 'queued';
+  RETURN FOUND;
+END;
+$function$
+"""
 
 _APP_UPDATE = ("disposition", "run_id", "status", "status_reason")
 _ENGINE_UPDATE = (*_APP_UPDATE, "delivered_at")
@@ -103,8 +134,15 @@ def upgrade() -> None:
         f"GRANT UPDATE ({', '.join(_ENGINE_UPDATE)}) ON conversation_messages TO tamtree_engine"
     )
 
+    op.execute(_CANCEL_QUEUED_TURN)
+    op.execute("REVOKE ALL ON FUNCTION tamtree_cancel_queued_turn(uuid) FROM PUBLIC")
+    op.execute(
+        "GRANT EXECUTE ON FUNCTION tamtree_cancel_queued_turn(uuid) TO tamtree_app, tamtree_engine"
+    )
+
 
 def downgrade() -> None:
+    op.execute("DROP FUNCTION tamtree_cancel_queued_turn(uuid)")
     op.execute("DROP TABLE conversation_messages")
     op.execute("REVOKE UPDATE (next_message_seq) ON conversations FROM tamtree_app")
     op.execute("ALTER TABLE conversations DROP COLUMN next_message_seq")

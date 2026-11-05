@@ -6,12 +6,12 @@ an `end_users` row — across every store that holds their data. The fan-out is
 two-part:
 
 1. **Synchronous, API-role**: the subject's runs (+ cascaded `run_steps`),
-   conversations, identity rows, and `end_users` row are deleted in one
-   RLS-scoped transaction (DELETE granted to `tamtree_app` by migration 0022);
-   then the runs' object-store payloads (everything under
-   `ws/{ws}/runs/{run_id}/`), their scope=user `agent_memories` (via the
-   registry `MemoryStore`), and any named KB documents (vectors via the KB's
-   adapter, rows by cascade).
+   conversations (their `conversation_messages` by cascade), identity rows,
+   and `end_users` row are deleted in one RLS-scoped transaction (DELETE
+   granted to `tamtree_app` by migration 0022); then the runs' object-store
+   payloads (everything under `ws/{ws}/runs/{run_id}/`), their scope=user
+   `agent_memories` (via the registry `MemoryStore`), and any named KB
+   documents (vectors via the KB's adapter, rows by cascade).
 2. **Dispatched**: the LangGraph thread store lives in the worker-only
    `threads` schema (§10.3) that the API role cannot reach, so the
    conversations' checkpoints are erased by the tamtree-system

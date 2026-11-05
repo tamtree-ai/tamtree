@@ -67,7 +67,6 @@ from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
-from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT, SubAgent
 from deepagents.middleware.summarization import create_summarization_middleware
 from langchain.agents import create_agent
@@ -128,6 +127,7 @@ from tamtree_ai.events import (
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
+from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.progress import ProgressMiddleware, heartbeating
@@ -1814,7 +1814,8 @@ class CrewSegmentRunner:
                         else None
                     ),
                 ),
-                PatchToolCallsMiddleware(),  # dangling tool-call repair (§5.1)
+                # Dangling tool-call repair (§5.1), saying why (answer delivery B2).
+                InterruptedCallsMiddleware(),
             ]
         )
         # SEC-F3 (§6.8): the approval gate applies to untrusted-channel runs

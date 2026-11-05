@@ -565,7 +565,7 @@ async def test_patched_history_is_not_counted_again() -> None:
     )
     assert result["kind"] == "final_answer"
     last_call = model.calls[-1]
-    assert any("was cancelled" in str(m.content) for m in last_call)  # the patch did fire
+    assert any("was interrupted" in str(m.content) for m in last_call)  # the patch did fire
     assert result["turns_used"] == 1  # one new lead call, not the replayed one too
     [usage] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
     thread = runner._threads.config_for("ws-1", "conv-1")
@@ -4792,3 +4792,70 @@ async def test_a_member_past_the_event_cap_still_shows_its_reflections(
     ]
     # Shown, and not counted toward the cap: only the two acts over it are hidden.
     assert emitter._member_hidden == {"call-task": 2}
+
+
+# -- answer delivery B2: a dangling call says why ------------------------------
+
+
+async def test_a_call_left_by_a_stopped_turn_is_answered_with_the_true_reason() -> None:
+    """A member that fails stops the turn with its `task` call unanswered.
+    The next message must not tell the lead that "another message came in" —
+    the evidence run's lead blamed the user for a cancel they never made."""
+    from tamtree_ai.interrupted_calls import INTERRUPTED_CALL
+
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Model it.", "subagent_type": "modeler"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            # The script ends here: the member's call raises and fails the turn.
+        ]
+    )
+    flow = crew_flow(members=[{"name": "modeler", "description": "Models.", "instructions": "x"}])
+    runner, _ = _runner(model, flow)
+    with pytest.raises(IndexError):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    model.responses.append(AIMessage(content="Starting over."))
+    result = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="Try again"), heartbeat=_noop_heartbeat
+    )
+    assert result["answer"] == "Starting over."
+    [answered] = [
+        message
+        for message in model.calls[-1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-task"
+    ]
+    assert answered.content == INTERRUPTED_CALL
+
+
+def test_a_malformed_dangling_call_keeps_deepagents_wording() -> None:
+    from tamtree_ai.interrupted_calls import INTERRUPTED_CALL, InterruptedCallsMiddleware
+
+    lead = AIMessage(
+        content="",
+        tool_calls=[{"name": "lookup", "args": {}, "id": "call-ok"}],
+        invalid_tool_calls=[
+            {"name": "write", "args": '{"body": "half', "id": "call-bad", "error": None}
+        ],
+    )
+    update = InterruptedCallsMiddleware().before_agent(
+        {"messages": [HumanMessage("hi", id="h1"), lead]},
+        None,  # type: ignore[arg-type]
+    )
+    assert update is not None
+    replies = {
+        message.tool_call_id: str(message.content)
+        for message in update["messages"]
+        if isinstance(message, ToolMessage)
+    }
+    assert replies["call-ok"] == INTERRUPTED_CALL
+    assert "malformed or truncated" in replies["call-bad"]
+    assert InterruptedCallsMiddleware().name == "PatchToolCallsMiddleware"

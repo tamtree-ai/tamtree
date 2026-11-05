@@ -2,6 +2,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 
 import {
   applyRunEvent,
+  continueRunProgress,
   newRunProgress,
   setRunClock,
   waitingLabel,
@@ -294,6 +295,36 @@ describe('applyRunEvent — transcript order survives out-of-order delivery (iss
       { event: 'token', step_id: 'crew', delta: 'Hello' },
     ]);
     expect(progress.messages.map((item) => item.type)).toEqual(['user', 'think', 'assistant']);
+  });
+});
+
+describe('continueRunProgress — the next chat turn is its own run', () => {
+  it('sorts the next turn after the last one, though its wire seq restarts at 1', () => {
+    // One run per turn: turn 2's events carry seq 1, 2, 3 again. Sorted as-is
+    // they landed among turn 1's, and both questions gathered at the top.
+    const turn1 = play([
+      { event: 'human_message', content: 'Hello', seq: 1 },
+      { event: 'token', step_id: 'crew', delta: 'Hi there' },
+      { event: 'guardrail', rule: 'moderation', action: 'allow', detail: null, seq: 2 },
+      { event: 'run_complete', status: 'succeeded', seq: 3 },
+    ]);
+    const asked = {
+      ...turn1,
+      messages: [
+        ...turn1.messages,
+        { id: 'optimistic-2', seq: 5, type: 'user' as const, content: 'how things' },
+      ],
+    };
+    const turn2 = [
+      { event: 'human_message', content: 'how things', seq: 1 },
+      { event: 'token', step_id: 'crew', delta: 'Fine' },
+      { event: 'run_complete', status: 'succeeded', seq: 2 },
+    ].reduce<RunProgress>(applyRunEvent, continueRunProgress('run-2', asked));
+    expect(
+      turn2.messages.map((item) =>
+        item.type === 'user' || item.type === 'assistant' ? item.content : item.type,
+      ),
+    ).toEqual(['Hello', 'Hi there', 'guardrail', 'banner', 'how things', 'Fine', 'banner']);
   });
 });
 

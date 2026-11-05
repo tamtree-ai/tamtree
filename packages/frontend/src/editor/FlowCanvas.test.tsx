@@ -1835,6 +1835,32 @@ describe('the Composer on the canvas (§20.3)', () => {
     await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
+
+  /* V2: a viewed run is shown as it ran. The crew chat talks to the draft, so
+     it has no place beside a past run — the dock goes with the Composer. */
+  it('offers no crew chat while a past run is viewed', () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/flow-1/edit?run=run-old']}>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewLeadOnly()}
+              manifests={CREW_MANIFESTS}
+              readOnly
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Try it' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Chat as a customer')).not.toBeInTheDocument();
+    expect(screen.queryByText('Talk to your draft crew')).not.toBeInTheDocument();
+  });
 });
 
 describe('crew members on the canvas (Task 2.2)', () => {

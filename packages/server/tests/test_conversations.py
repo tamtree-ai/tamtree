@@ -26,6 +26,7 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
+from temporalio.api.enums.v1 import EventType
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -320,15 +321,30 @@ async def _run_status(db: AsyncEngine, workspace_id: str, run_id: str) -> str:
     return str(status)
 
 
-async def _await_parked(handle: Any, runner: Any, segments: int) -> None:
-    """Until the crew has run `segments` segments and sits in its wait: no
-    activity in flight, so `send_human_input` will be accepted."""
-    for _ in range(200):
-        if len(runner.calls) >= segments:
-            description = await handle.describe()
-            if not description.raw_description.pending_activities:
-                return
-        await asyncio.sleep(0.05)
+async def _await_parked(handle: Any) -> None:
+    """Until the crew is in its wait, so `send_human_input` will be accepted:
+    the park activity completed *and* the workflow task that applied it
+    finished. "No activity in flight" alone is also true between the segment
+    and the park, while the crew is still busy."""
+    for _ in range(1500):
+        events = [event async for event in handle.fetch_history_events()]
+        kinds = [EventType.Name(event.event_type) for event in events]
+        scheduled = [
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            for event in events
+            if kinds[events.index(event)] == "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED"
+        ]
+        last = {kind: at for at, kind in enumerate(kinds)}
+        if (
+            "park_crew_for_human" in scheduled
+            and kinds.count("EVENT_TYPE_ACTIVITY_TASK_COMPLETED") == len(scheduled)
+            # The task that applied the park's result has finished; what it
+            # recorded after (the wait's timer) comes later in the history.
+            and last.get("EVENT_TYPE_WORKFLOW_TASK_COMPLETED", -1)
+            > last["EVENT_TYPE_ACTIVITY_TASK_COMPLETED"]
+        ):
+            return
+        await asyncio.sleep(0.02)
     raise AssertionError("the crew never parked")
 
 
@@ -795,7 +811,7 @@ async def test_a_parked_crew_takes_the_message_as_the_update(
         )
         run_id = first.json()["run_id"]
         handle = temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_id}")
-        await _await_parked(handle, runner, segments=1)
+        await _await_parked(handle)
 
         reply = await api.post(
             f"/v1/conversations/{conversation_id}/message", json={"content": "ORD-42"}

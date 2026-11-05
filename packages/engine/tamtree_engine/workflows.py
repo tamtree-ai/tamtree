@@ -24,6 +24,7 @@ from temporalio.exceptions import (
     CancelledError,
     ChildWorkflowError,
     WorkflowAlreadyStartedError,
+    is_cancelled_exception,
 )
 
 # Aliased, never imported under its own name. `temporalio.exceptions.TimeoutError`
@@ -2126,27 +2127,36 @@ class CrewWorkflow:
         """
         try:
             return await self._execute(inp)
-        except (asyncio.CancelledError, CancelledError):
-            # See `PipelineWorkflow.run`'s matching catch: a user-initiated
-            # cancel must still finalize the run row, not just unwind the
-            # workflow. A nested crew shares the parent's run row and reports
-            # upward instead — same rule `_fail_terminally` already follows.
-            if not inp.nested and not self._finalized:
-                run = RunInput(
-                    run_id=inp.run_id,
-                    flow_id=inp.flow_id,
-                    flow_version=inp.flow_version,
-                    workspace_id=inp.workspace_id,
-                    step_prefix=inp.step_prefix,
-                )
-                await asyncio.shield(
-                    self._finalize(
-                        FinalizeRunInput(run=run, status="cancelled"), inp.conversation_id
-                    )
-                )
-            raise  # Temporal's own control flow, never a tenant fault
         except Exception as error:
-            return await self._fail_terminally(inp, error)
+            # A Stop that lands while an activity is in flight reaches here as
+            # that activity's `ActivityError(cause=CancelledError)`, not as a
+            # bare cancel — and was finalized `failed` as an internal error.
+            # A chat crew's park is a DB call since B3, so a Stop now often
+            # lands in one.
+            if not is_cancelled_exception(error):
+                return await self._fail_terminally(inp, error)
+            await self._finalize_cancelled(inp)
+            raise
+        except asyncio.CancelledError:
+            await self._finalize_cancelled(inp)
+            raise  # Temporal's own control flow, never a tenant fault
+
+    async def _finalize_cancelled(self, inp: CrewRunInput) -> None:
+        """See `PipelineWorkflow.run`'s matching catch: a user-initiated
+        cancel must still finalize the run row, not just unwind the workflow.
+        A nested crew shares the parent's run row and reports upward instead
+        — same rule `_fail_terminally` already follows."""
+        if not inp.nested and not self._finalized:
+            run = RunInput(
+                run_id=inp.run_id,
+                flow_id=inp.flow_id,
+                flow_version=inp.flow_version,
+                workspace_id=inp.workspace_id,
+                step_prefix=inp.step_prefix,
+            )
+            await asyncio.shield(
+                self._finalize(FinalizeRunInput(run=run, status="cancelled"), inp.conversation_id)
+            )
 
     async def _fail_terminally(self, inp: CrewRunInput, error: Exception) -> RunOutput:
         """Terminalize, then decide whether the workflow itself failed (D-E9).
@@ -2247,6 +2257,8 @@ class CrewWorkflow:
                     retry_policy=_SEGMENT_RETRY,
                 )
             except ActivityError as error:
+                if is_cancelled_exception(error):
+                    raise  # a Stop, not a failed segment: `run` finalizes it
                 if not inp.nested:  # nested: let the parent finalize the shared run
                     await self._finalize(
                         FinalizeRunInput(run=run, status="failed", error=_run_error(error)),

@@ -34,6 +34,7 @@ from tamtree_engine.workflows import PrivacyEraseWorkflow
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
+from temporalio.api.enums.v1 import EventType
 from temporalio.client import (
     Client,
     WithStartWorkflowOperation,
@@ -597,6 +598,64 @@ async def test_a_busy_crew_refuses_the_update_as_busy(client: Client) -> None:
     assert output.status == "succeeded"
 
 
+async def _await_parked(handle: Any) -> None:
+    """Until the crew is in its wait: the park activity completed *and* the
+    workflow task that applied it finished. "No activity in flight" alone is
+    also true between the segment and the park, when the crew is busy."""
+    for _ in range(1500):
+        events = [event async for event in handle.fetch_history_events()]
+        kinds = [EventType.Name(event.event_type) for event in events]
+        scheduled = [
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            for event in events
+            if kinds[events.index(event)] == "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED"
+        ]
+        last = {kind: at for at, kind in enumerate(kinds)}
+        if (
+            "park_crew_for_human" in scheduled
+            and kinds.count("EVENT_TYPE_ACTIVITY_TASK_COMPLETED") == len(scheduled)
+            # The task that applied the park's result has finished; what it
+            # recorded after (the wait's timer) comes later in the history.
+            and last.get("EVENT_TYPE_WORKFLOW_TASK_COMPLETED", -1)
+            > last["EVENT_TYPE_ACTIVITY_TASK_COMPLETED"]
+        ):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the crew never parked")
+
+
+async def test_a_stop_during_a_segment_ends_cancelled_not_failed(client: Client) -> None:
+    """A Stop that lands while an activity is in flight reaches the workflow
+    as `ActivityError(cause=CancelledError)`. It was finalized `failed`, as an
+    internal error; it is a cancel."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class HoldingRunner(ScriptedRunner):
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            entered.set()
+            while not release.is_set():
+                heartbeat()
+                await asyncio.sleep(0.02)
+            return await super().run_segment(segment, heartbeat=heartbeat)
+
+    runner = HoldingRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-stop"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="conv-conv-1-run-crew-stop", task_queue=TQ_DEFAULT
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+        release.set()
+    assert ("run-crew-stop", "cancelled") in runs.transitions
+    assert ("run-crew-stop", "failed") not in runs.transitions
+
+
 async def test_a_parked_crew_accepts_the_update_and_delivers_it(client: Client) -> None:
     """B3: parked on a question, the crew takes `send_human_input`; the reply
     resumes it, and its update id is the message marked delivered."""
@@ -621,10 +680,7 @@ async def test_a_parked_crew_accepts_the_update_and_delivers_it(client: Client) 
         handle = await client.start_workflow(
             CrewWorkflow.run, run, id="wf-run-crew-upd", task_queue=TQ_DEFAULT
         )
-        for _ in range(200):
-            if runner.calls and not (await handle.describe()).raw_description.pending_activities:
-                break
-            await asyncio.sleep(0.02)
+        await _await_parked(handle)
         await handle.execute_update(
             SEND_HUMAN_INPUT_UPDATE, HumanMessage(content="eu-west"), id="msg-7"
         )

@@ -14,7 +14,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_server.db import create_session_factory, workspace_session
 
 ENGINE_COLUMN_UPDATES = ("disposition", "run_id", "status", "status_reason", "delivered_at")
@@ -47,7 +47,7 @@ async def _seed_chat(admin_engine: AsyncEngine) -> tuple[str, str, str]:
 
 
 async def _insert_message(
-    conn, ws_id: str, conversation_id: str, seq: int, **columns: object
+    conn: AsyncConnection, ws_id: str, conversation_id: str, seq: int, **columns: object
 ) -> str:
     message_id = str(uuid.uuid4())
     values = {

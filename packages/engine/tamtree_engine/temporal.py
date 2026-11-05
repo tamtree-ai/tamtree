@@ -304,6 +304,7 @@ RUNS_ACTIVITIES: frozenset[str] = frozenset(
         "CrewActivities.load_crew",
         "CrewActivities.park_crew_for_human",
         "CrewActivities.prepare_pipeline_call",
+        "CrewActivities.record_segment_usage",
         "CrewActivities.resume_crew_from_human",
         "CrewActivities.run_code_tool",
         "CrewActivities.run_crew_segment",

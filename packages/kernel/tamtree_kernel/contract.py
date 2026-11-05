@@ -556,3 +556,44 @@ def output_schema(raw: Any, *, where: str = "output_schema") -> dict[str, Any] |
             f"{where} has to describe an object (named fields), not {kind!r}",
         )
     return {"type": "object", **schema}
+
+
+#: The shortest string `answer_text` takes as the prose of an answer when the
+#: schema names no markdown field: shorter is a label or an id, not a reply.
+ANSWER_TEXT_MIN: Final = 200
+
+
+def answer_text(structured: Any, schema: Mapping[str, Any] | None = None) -> str:
+    """The chat text of a CE14 structured answer — what a person reads where
+    the next step reads the object.
+
+    1. A top-level string field whose schema `description` mentions markdown:
+       the author said which field is the reply.
+    2. Otherwise the longest top-level string of `ANSWER_TEXT_MIN` characters
+       or more, which is the brief in any shape that carries one.
+    3. Otherwise the object as indented JSON: a record with no prose in it.
+
+    Pure, and shared by the harness (the live chat) and the API (a finished
+    turn's transcript), so both show the same text."""
+    if not isinstance(structured, dict):
+        return json.dumps(structured, indent=2, ensure_ascii=False, default=str)
+    properties = (schema or {}).get("properties")
+    if isinstance(properties, Mapping):
+        for name, spec in properties.items():
+            value = structured.get(name)
+            description = spec.get("description") if isinstance(spec, Mapping) else None
+            if (
+                isinstance(value, str)
+                and value.strip()
+                and isinstance(description, str)
+                and "markdown" in description.lower()
+            ):
+                return value
+    longest = max(
+        (value for value in structured.values() if isinstance(value, str)),
+        key=len,
+        default="",
+    )
+    if len(longest) >= ANSWER_TEXT_MIN:
+        return longest
+    return json.dumps(structured, indent=2, ensure_ascii=False, default=str)

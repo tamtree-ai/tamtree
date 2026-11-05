@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 from tamtree_kernel.contract import (
+    ANSWER_TEXT_MIN,
     MAX_FIELDS,
+    answer_text,
     contract_fields,
     detect_drift,
     infer_schema,
@@ -296,3 +298,45 @@ def test_output_schema_refuses_what_it_cannot_ask_for(raw: Any, says: str) -> No
         output_schema(raw)
     assert raised.value.error.code == "workflow.invalid_definition"
     assert says in raised.value.error.message
+
+
+# -- answer_text (crew chat answer delivery A1) ----------------------------------
+
+_BRIEF = "## Brief\n\n" + "The market moved. " * 20
+
+
+def test_answer_text_prefers_the_field_described_as_markdown() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "notes": {"type": "string"},
+            "brief": {"type": "string", "description": "The brief, in Markdown."},
+        },
+    }
+    answer = {"notes": "x" * 500, "brief": "short brief", "score": 3}
+    assert answer_text(answer, schema) == "short brief"
+
+
+def test_answer_text_skips_an_empty_markdown_field() -> None:
+    schema = {"properties": {"brief": {"type": "string", "description": "markdown"}}}
+    assert answer_text({"brief": "  ", "body": _BRIEF}, schema) == _BRIEF
+
+
+def test_answer_text_takes_the_longest_long_string() -> None:
+    answer = {"title": "Weekly", "body": _BRIEF, "summary": "y" * ANSWER_TEXT_MIN}
+    assert answer_text(answer, {"properties": {"title": {"type": "string"}}}) == _BRIEF
+
+
+def test_answer_text_without_a_schema_falls_back_to_the_longest_string() -> None:
+    assert answer_text({"body": _BRIEF, "count": 2}) == _BRIEF
+
+
+def test_answer_text_with_no_prose_is_the_object_as_json() -> None:
+    answer = {"title": "Weekly", "count": 2, "café": "ü"}
+    assert answer_text(answer) == '{\n  "title": "Weekly",\n  "count": 2,\n  "café": "ü"\n}'
+    assert answer_text({"body": "z" * (ANSWER_TEXT_MIN - 1)}).startswith("{")
+
+
+def test_answer_text_of_a_non_object_is_json() -> None:
+    assert answer_text(["a", "b"]) == '[\n  "a",\n  "b"\n]'
+    assert answer_text("plain") == '"plain"'

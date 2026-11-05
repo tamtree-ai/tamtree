@@ -811,8 +811,17 @@ def request_human_input(question: str, choices: list[str] | None = None) -> str:
     optionally offers a short list of options for the human to pick from
     (e.g. a yes/no or multi-choice question) — the reply is still free
     text: the human may answer with anything, not only a listed choice."""
-    if choices is not None and not choices:
-        raise ValueError("request_human_input: choices must not be empty")
+    if choices is not None:
+        # A model can send `[""]` (seen from minimax on OpenRouter): a question
+        # that says "which of these" with nothing to pick. Asking it would park
+        # the run on a question nobody can answer, so send it back instead.
+        choices = [str(choice).strip() for choice in choices if str(choice).strip()]
+        if not choices:
+            return (
+                "Not asked: `choices` held no options. Call request_human_input again"
+                " with each option written out in `choices`, or leave `choices` out"
+                " and ask an open question."
+            )
     value: dict[str, Any] = {"kind": "input", "prompt": question}
     if choices is not None:
         value["choices"] = choices

@@ -738,13 +738,48 @@ async def test_request_human_input_threads_choices() -> None:
     assert tool_replies and "actually, let's hold off" in str(tool_replies[-1].content)
 
 
-async def test_request_human_input_rejects_empty_choices() -> None:
-    """T2.1: an empty `choices` list is a caller bug (a prompt with no way
-    to answer) — reject it rather than silently rendering free text."""
-    from tamtree_ai.harness import request_human_input
+async def test_request_human_input_sends_back_choices_with_no_options() -> None:
+    """T2.1: a `choices` list with no real option is a prompt with no way to
+    answer. It goes back to the model to fix, rather than parking the run;
+    blank entries beside real ones are dropped."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {"question": "Which of these fits?", "choices": [""]},
+                        "id": "call-blank",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "request_human_input",
+                        "args": {
+                            "question": "Which of these fits?",
+                            "choices": ["Consulting", " ", "SaaS"],
+                        },
+                        "id": "call-real",
+                    }
+                ],
+            ),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
-    with pytest.raises(ValueError, match="choices"):
-        request_human_input("Pick one", choices=[])
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"] == {"choices": ["Consulting", "SaaS"]}
+    sent_back = [
+        message
+        for message in model.calls[1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-blank"
+    ]
+    assert sent_back and "Not asked" in str(sent_back[0].content)
 
 
 async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:

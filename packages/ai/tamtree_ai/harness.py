@@ -973,6 +973,12 @@ def runtime_tool(
     )
 
 
+def _has_message(state: Any, message_id: str) -> bool:
+    """Whether the checkpointed thread already holds the message `message_id`."""
+    values = getattr(state, "values", None) or {}
+    return any(getattr(m, "id", None) == message_id for m in values.get("messages", []))
+
+
 def _envelope_specs(specs: list[ToolSpec]) -> dict[str, ToolSpec]:
     """The specs `runtime_tool` advertises behind the `input` envelope, by
     name — every one but `code_run`, which binds its own flat schema."""
@@ -1024,6 +1030,9 @@ class _SegmentRun(BaseModel):
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
+    # Chat midturn message B3: the message this turn answers, first segment
+    # only. Crew segment resilience A2 reuses it as the user message's id.
+    input_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
 
@@ -1937,6 +1946,12 @@ class CrewSegmentRunner:
         state = await graph.aget_state(thread_cfg)
         pending = self._pending_interrupt(state)
         has_checkpoint = bool(getattr(state, "values", None))
+        # Crew segment resilience A2: the segment's user message carries an id
+        # that is the same on every attempt, so a retry can tell that its
+        # message already went in and resume from the checkpoint instead.
+        # Appending it again made `PatchToolCallsMiddleware` cancel every
+        # delegation the dead attempt had in flight — finished ones included.
+        message_id = run.input_message_id or f"{run.run_id}:{seg.segment_seq}"
         input_: Any
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);
@@ -1955,9 +1970,18 @@ class CrewSegmentRunner:
             text_ = opener or ("" if attachments else await self._initial_message(run))
             input_ = {
                 "messages": [
-                    {"role": "user", "content": await self._user_content(text_, attachments)}
+                    {
+                        "role": "user",
+                        "content": await self._user_content(text_, attachments),
+                        "id": message_id,
+                    }
                 ]
             }
+        elif seg.resume_value is not None and _has_message(state, message_id):
+            # A retry: an earlier attempt already added this segment's message.
+            # `None` re-runs only what the checkpoint left pending — the `task`
+            # calls that had not returned; those that had are pending writes.
+            input_ = None
         elif seg.resume_value is not None:
             attachments = self._resume_attachments(seg.resume_value)
             content_text = (
@@ -1967,7 +1991,11 @@ class CrewSegmentRunner:
             )
             input_ = {
                 "messages": [
-                    {"role": "user", "content": await self._user_content(content_text, attachments)}
+                    {
+                        "role": "user",
+                        "content": await self._user_content(content_text, attachments),
+                        "id": message_id,
+                    }
                 ]
             }
         else:

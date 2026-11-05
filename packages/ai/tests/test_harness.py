@@ -7,6 +7,7 @@ The call-count tests are the §6.4.1 regression net: a retried/rolled-over
 segment resumes from the last checkpoint and never re-invokes completed
 LLM calls."""
 
+import asyncio
 import logging
 import uuid
 from typing import Any, ClassVar
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
 from langchain_core.tools import BaseTool
@@ -296,6 +297,7 @@ def _segment(
     untrusted: bool = False,
     simulate: bool = False,
     output_schema: dict[str, Any] | None = None,
+    input_message_id: str | None = None,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -309,6 +311,7 @@ def _segment(
             "start_turns": start_turns,
             "resume_value": None,
             "output_schema": output_schema,
+            "input_message_id": input_message_id,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -455,6 +458,93 @@ async def test_retried_segment_resumes_from_checkpoint() -> None:
     assert result["answer"] == "Recovered and finished."
     assert model.attempts == 3
     assert len(model.calls) == 2  # exactly-once spend for the completed call
+
+
+class _WorkerDied(BaseException):
+    """A worker dying mid-superstep: not an `Exception`, so no tool or
+    middleware handler absorbs it — it ends the attempt, as a kill would."""
+
+
+class _DiesOnceRuntime:
+    """`fast` returns at once; `slow` dies on its first run, after `fast`
+    has finished — a parallel delegation half done when the worker went."""
+
+    def __init__(self) -> None:
+        self.executions: list[str] = []
+        self.died = False
+
+    async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
+        from tamtree_plugin_sdk.tools import ToolResult
+
+        self.executions.append(tool.id)
+        if tool.id == "slow" and not self.died:
+            await asyncio.sleep(0.05)
+            self.died = True
+            raise _WorkerDied
+        return ToolResult(ok=True, output={"tool": tool.id}, error=None, duration_ms=1)
+
+
+def _parallel_tools_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking both.",
+                tool_calls=[
+                    {"name": "fast", "args": {"input": {}}, "id": "call-fast"},
+                    {"name": "slow", "args": {"input": {}}, "id": "call-slow"},
+                ],
+            ),
+            AIMessage(content="Both answered."),
+        ]
+    )
+
+
+async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
+    """Crew segment resilience A2 — the evidence run's failure. A chat turn
+    carries its message as `resume_value` on every attempt; the retry used to
+    append it again, and `PatchToolCallsMiddleware` then answered every call
+    the dead attempt had in flight with "was cancelled", finished or not.
+    Now the message goes in once, the call that had finished is kept, and only
+    the one that had not re-runs."""
+    model = _parallel_tools_model()
+    runtime = _DiesOnceRuntime()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+    turn = _segment(resume_value="research this", input_message_id="msg-1")
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+
+    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Both answered."
+    assert runtime.executions == ["fast", "slow", "slow"]  # `fast` not re-run
+    assert len(model.calls) == 2  # the delegating call is not re-invoked
+
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    graph_state = await runner._threads.saver.aget_tuple(thread)
+    assert graph_state is not None
+    messages = graph_state.checkpoint["channel_values"]["messages"]
+    asks = [m for m in messages if isinstance(m, HumanMessage)]
+    assert [m.id for m in asks] == ["msg-1"]  # the message went in once
+    assert not any("was cancelled" in str(m.content) for m in messages)
+
+
+async def test_a_new_chat_message_on_the_same_thread_still_goes_in() -> None:
+    """The retry check keys on the message's own id, so the next turn of the
+    conversation — a different message on a thread with a checkpoint — is
+    appended as before."""
+    model = FakeModel(responses=[AIMessage(content="First."), AIMessage(content="Second.")])
+    runner, _ = _runner(model, crew_flow())
+    first = _segment(resume_value="one", input_message_id="msg-1")
+    assert (await runner.run_segment(first, heartbeat=_noop_heartbeat))["answer"] == "First."
+    second = _segment(run_id="run-2", resume_value="two", input_message_id="msg-2")
+    assert (await runner.run_segment(second, heartbeat=_noop_heartbeat))["answer"] == "Second."
+    assert [m.text for m in model.calls[1] if isinstance(m, HumanMessage)][-1] == "two"
 
 
 async def test_request_human_input_interrupts_and_resumes() -> None:

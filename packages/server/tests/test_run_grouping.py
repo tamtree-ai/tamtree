@@ -497,6 +497,60 @@ async def test_a_conversation_reads_as_one_transcript(
     assert {e["run_id"] for e in body["transcript"] if e["turn"] == 2} == {c["turns"][1]}
 
 
+async def test_a_structured_turn_reads_as_its_brief(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """Answer delivery A3: a CE14 answer shows the prose the live chat
+    streamed — the field the schema calls markdown, else the longest long
+    string — not the object as JSON."""
+    crew = await _flow(api, "research crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    schema = {
+        "type": "object",
+        "properties": {
+            "brief": {"type": "string", "description": "The brief, in Markdown."},
+            "notes": {"type": "string"},
+        },
+    }
+    notes = "Raw notes. " * 30
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (workspace_id, flow_id, version, definition)"
+                " VALUES (:ws, :flow, 1, CAST(:definition AS jsonb))"
+            ),
+            {
+                "ws": ws,
+                "flow": crew["id"],
+                "definition": json.dumps(
+                    {"nodes": [{"id": "crew", "type": "crew", "params": {"output_schema": schema}}]}
+                ),
+            },
+        )
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        turn = await seed.run(crew["id"], at=1, conversation_id=chat)
+        await seed.event(turn, 1, "human_message", content="Brief me.")
+        ref = f"ws/{ws}/runs/{turn}/steps/crew/output.json"
+        await object_store.put_json(
+            ref, {"main": [{"json": {"brief": "## Brief", "notes": notes, "count": 2}}]}
+        )
+        await conn.execute(
+            text("UPDATE runs SET output_ref = :ref WHERE id = :id"), {"ref": ref, "id": turn}
+        )
+
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+    assert body["transcript"][-1]["text"] == "## Brief"
+
+    # A version that is gone leaves no schema: the longest long string wins.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM flow_versions WHERE flow_id = :flow"), {"flow": crew["id"]}
+        )
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+    assert body["transcript"][-1]["text"] == notes
+
+
 async def test_a_long_conversation_pages_by_turn(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
 ) -> None:

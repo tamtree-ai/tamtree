@@ -81,6 +81,8 @@ from tamtree_engine.activities.pipeline import (
 from tamtree_engine.digest import digest_settings_from_config, release_due_at
 from tamtree_engine.step_overrides import apply_step_overrides
 from tamtree_kernel import FlowDefinition, WorkspaceContext
+from tamtree_kernel.contract import answer_text, output_schema
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -5554,19 +5556,55 @@ def _user_entry(run_id: str, turn: int, row: Any) -> StudioTranscriptEntry:
     )
 
 
-def _answer_text(doc: Any) -> str | None:
-    """The answer in a crew turn's output: `{"answer": …}`, or a CE14
-    structured object, which reads best as the JSON it is."""
+def _answer_payload(doc: Any) -> tuple[bool, Any]:
+    """A crew turn's output item, if it has one: `{"answer": …}`, or a CE14
+    structured object."""
     try:
-        payload = doc["main"][0]["json"]
+        return True, doc["main"][0]["json"]
     except (KeyError, IndexError, TypeError):
-        return None
+        return False, None
+
+
+def _answer_text(payload: Any, schema: dict[str, Any] | None = None) -> str:
+    """The chat text of a turn's output. A structured object reads as the
+    live chat showed it (answer delivery A3): its prose field, else JSON."""
     if isinstance(payload, dict) and isinstance(payload.get("answer"), str):
         return str(payload["answer"])
-    return json.dumps(payload, indent=2, default=str)
+    return answer_text(payload, schema)
 
 
-async def _turn_ending(deps: V1Deps, run: StudioRunOut, row: Any) -> StudioTranscriptEntry | None:
+async def _turn_answer_schema(
+    deps: V1Deps, workspace_id: str, run: StudioRunOut
+) -> dict[str, Any] | None:
+    """The `output_schema` the turn answered with, from the definition it
+    ran: its published version, or a draft chat's snapshot. None when it can
+    no longer be read — `answer_text` then picks by length alone."""
+    raw: Any = None
+    if run.flow_version > 0:
+        async with _tx(deps, workspace_id) as conn:
+            raw = (
+                await conn.execute(
+                    text(
+                        "SELECT definition FROM flow_versions"
+                        " WHERE flow_id = :fid AND version = :ver AND workspace_id = :ws"
+                    ),
+                    {"fid": run.flow_id, "ver": run.flow_version, "ws": workspace_id},
+                )
+            ).scalar()
+    elif deps.object_store is not None:
+        raw = await deps.object_store.get_json(draft_definition_key(workspace_id, run.id))
+    nodes = raw.get("nodes") if isinstance(raw, dict) else None
+    for node in nodes if isinstance(nodes, list) else ():
+        params = node.get("params") if isinstance(node, dict) else None
+        if isinstance(params, dict) and params.get("output_schema"):
+            with contextlib.suppress(TamtreeRunError):
+                return output_schema(params["output_schema"])
+    return None
+
+
+async def _turn_ending(
+    deps: V1Deps, workspace_id: str, run: StudioRunOut, row: Any
+) -> StudioTranscriptEntry | None:
     """How a turn ended, as its transcript's last line: the answer from its
     output, the error a failed turn broke on, or a notice for a cancel.
     Nothing while the turn is still going — the page streams that one."""
@@ -5578,9 +5616,12 @@ async def _turn_ending(deps: V1Deps, run: StudioRunOut, row: Any) -> StudioTrans
         return StudioTranscriptEntry(run_id=run.id, turn=turn, kind="notice", text="Cancelled.")
     if run.status != "succeeded" or not row.output_ref or deps.object_store is None:
         return None
-    text_ = _answer_text(await deps.object_store.get_json(str(row.output_ref)))
-    if text_ is None:
+    found, payload = _answer_payload(await deps.object_store.get_json(str(row.output_ref)))
+    if not found:
         return None
+    structured = not (isinstance(payload, dict) and isinstance(payload.get("answer"), str))
+    schema = await _turn_answer_schema(deps, workspace_id, run) if structured else None
+    text_ = _answer_text(payload, schema)
     return StudioTranscriptEntry(
         run_id=run.id, turn=turn, kind="answer", text=text_, created_at=run.completed_at
     )
@@ -5672,7 +5713,10 @@ async def get_studio_conversation(
             ).all()
     turns = [_studio_run_out(row) for row in run_rows]
     endings = await asyncio.gather(
-        *(_turn_ending(deps, run, row) for run, row in zip(turns, run_rows, strict=True))
+        *(
+            _turn_ending(deps, ctx.workspace_id, run, row)
+            for run, row in zip(turns, run_rows, strict=True)
+        )
     )
     by_run: dict[str, list[Any]] = {}
     for event in events:

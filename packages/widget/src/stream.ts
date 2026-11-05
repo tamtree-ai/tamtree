@@ -20,6 +20,8 @@ const STREAM_EVENTS = [
   'human_message',
   'guardrail',
   'usage',
+  // Chat midturn message B6: a queued message's outcome.
+  'message_status',
 ] as const;
 
 export interface RunFollower {

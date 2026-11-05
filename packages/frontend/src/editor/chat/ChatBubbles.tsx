@@ -5,7 +5,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Button, Input } from '../../components/ui';
+import { Badge, Button, Input } from '../../components/ui';
+import type { QueuedMessage } from '../../lib/conversations';
 import { cn } from '../../lib/utils';
 import { CodeEditor } from '../CodeEditor';
 import type {
@@ -19,6 +20,23 @@ export function UserBubble({ content }: { content: string }) {
   return (
     <div className="max-w-[78%] self-end rounded rounded-br-[4px] bg-brand px-3.5 py-2.5 text-sm leading-[1.55] text-white">
       {content}
+    </div>
+  );
+}
+
+/** Chat midturn message B6: what the person sent while the crew was still
+ *  answering. Under the transcript, not in it — each waits for the turn in
+ *  front of it, and joins the transcript when its own turn takes it. */
+export function QueuedMessages({ items }: { items: QueuedMessage[] }) {
+  if (!items.length) return null;
+  return (
+    <div aria-label="Queued messages" className="mt-2.5 flex flex-col gap-1.5">
+      {items.map((item) => (
+        <div key={item.messageId} className="flex flex-col items-end gap-1 opacity-70">
+          <UserBubble content={item.content} />
+          <Badge>Queued</Badge>
+        </div>
+      ))}
     </div>
   );
 }

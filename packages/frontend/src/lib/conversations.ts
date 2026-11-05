@@ -16,7 +16,26 @@ export interface Conversation {
 
 export interface MessageAccepted {
   run_id: string;
+  /** Chat midturn message B5: absent from an older server. */
+  message_id?: string;
+  /** `started`, `resumed` or `queued` — an open set: anything unknown is
+   *  treated as `queued`, a message that waits behind the running turn. */
+  disposition?: string;
 }
+
+/** A message sent while the crew was still answering, waiting behind that
+ *  turn under a run of its own (B6). */
+export interface QueuedMessage {
+  messageId: string;
+  runId: string;
+  content: string;
+}
+
+/** One key per send, so a retried POST is the same message to the server. */
+export const newClientMessageId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `msg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export const createConversation = (flowId: string, simulateUntrusted = false) =>
   api<Conversation>('/api/conversations', {
@@ -26,7 +45,12 @@ export const createConversation = (flowId: string, simulateUntrusted = false) =>
 
 export const postConversationMessage = (
   conversationId: string,
-  body: { content?: string; decision?: HumanDecision; edited_args?: Record<string, unknown> },
+  body: {
+    content?: string;
+    decision?: HumanDecision;
+    edited_args?: Record<string, unknown>;
+    client_message_id?: string;
+  },
 ) =>
   api<MessageAccepted>(`/api/conversations/${conversationId}/message`, {
     method: 'POST',

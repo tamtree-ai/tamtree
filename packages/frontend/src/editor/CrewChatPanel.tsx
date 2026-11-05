@@ -1,7 +1,13 @@
 /**
  * Crew editor test chat (P4.6): conversation-backed crew runs over §17.4 SSE.
- * Input is enabled only on `awaiting_human`; approval gates post
- * `decision` / `edited_args` to `POST /api/conversations/{cid}/message`.
+ * Approval gates post `decision` / `edited_args` to
+ * `POST /api/conversations/{cid}/message`.
+ *
+ * Chat midturn message B6: the input stays open while the crew works. A
+ * message sent then comes back `queued` under a run of its own; it waits
+ * below the transcript, and when the turn in front of it ends the panel
+ * follows its run. A queued message the running turn takes as the answer to
+ * its question (`message_status: delivered`) joins the transcript there.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,14 +19,17 @@ import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import {
   createConversation,
+  newClientMessageId,
   postConversationMessage,
   type HumanDecision,
+  type QueuedMessage,
 } from '../lib/conversations';
 import {
   ApprovalCard,
   AwaitingBanner,
   ChatInputBar,
   ChatMessageList,
+  QueuedMessages,
   UsageFooter,
 } from './chat/ChatBubbles';
 import {
@@ -53,6 +62,24 @@ function optimisticUserMessage(content: string, seq: number): ChatItem {
   return { id: `optimistic-${Date.now()}`, seq, type: 'user', content };
 }
 
+/** The transcript with `content` appended as the person's next message. */
+function withUserMessage(current: RunProgress, content: string): RunProgress {
+  return {
+    ...current,
+    messages: [...current.messages, optimisticUserMessage(content, nextChatSeq(current.messages))],
+  };
+}
+
+function isDelivered(data: unknown): data is { message_id: string } {
+  if (typeof data !== 'object' || data === null) return false;
+  const event = data as { event?: unknown; status?: unknown; message_id?: unknown };
+  return (
+    event.event === 'message_status' &&
+    event.status === 'delivered' &&
+    typeof event.message_id === 'string'
+  );
+}
+
 export function CrewChatPanel({
   flowId,
   focusSignal,
@@ -65,7 +92,12 @@ export function CrewChatPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asCustomer, setAsCustomer] = useState(false);
+  const [queued, setQueued] = useState<QueuedMessage[]>([]);
+  const queuedRef = useRef<QueuedMessage[]>([]);
+  queuedRef.current = queued;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const progressRef = useRef<RunProgress | null>(null);
+  progressRef.current = progress;
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
   const asCustomerRef = useRef(false);
@@ -84,12 +116,35 @@ export function CrewChatPanel({
 
   useRunStream(activeRunId, {
     onEvent: (data) => {
+      if (isDelivered(data)) {
+        // The running turn took a queued message as the answer to its
+        // question: it belongs in the transcript now, at this point.
+        const taken = queuedRef.current.find((item) => item.messageId === data.message_id);
+        if (taken) {
+          setQueued((items) => items.filter((item) => item !== taken));
+          setProgress((current) => (current ? withUserMessage(current, taken.content) : current));
+        }
+        return;
+      }
       setProgress((current) => {
         if (!current || current.runId !== activeRunIdRef.current) return current;
         return applyRunEvent(current, data);
       });
     },
-    onTerminal: () => setActiveRunId(null),
+    onTerminal: () => {
+      // The turn in front of the queue ended, so the server is starting the
+      // next one: follow it. Its `human_message` echo replaces this copy.
+      const [next, ...rest] = queuedRef.current;
+      if (!next) {
+        setActiveRunId(null);
+        return;
+      }
+      setQueued(rest);
+      setProgress((current) =>
+        current ? continueRunProgress(next.runId, withUserMessage(current, next.content)) : current,
+      );
+      setActiveRunId(next.runId);
+    },
   });
 
   useEffect(() => {
@@ -110,23 +165,36 @@ export function CrewChatPanel({
     }) => {
       setPending(true);
       setError(null);
+      const content = body.content?.trim() ?? '';
+      // Mid-turn, the crew can't take it yet: it will most likely be queued,
+      // so it isn't put into the transcript until the server says where it went.
+      const midTurn = Boolean(content) && progressRef.current?.chatStatus === 'running';
       try {
         const cid = await ensureConversation();
-        if (body.content?.trim()) {
-          const content = body.content.trim();
+        if (content && !midTurn) {
           setProgress((current) => {
-            const userItem = optimisticUserMessage(content, nextChatSeq(current?.messages ?? []));
-            if (current) {
-              return { ...current, messages: [...current.messages, userItem] };
-            }
+            if (current) return withUserMessage(current, content);
             return {
               ...idleChatProgress(),
               chatStatus: 'running',
-              messages: [userItem],
+              messages: [optimisticUserMessage(content, 1)],
             };
           });
         }
-        const accepted = await postConversationMessage(cid, body);
+        const accepted = await postConversationMessage(cid, {
+          ...body,
+          client_message_id: newClientMessageId(),
+        });
+        const disposition = accepted.disposition ?? 'started';
+        if (disposition !== 'started' && disposition !== 'resumed') {
+          // `queued`, or a disposition this panel doesn't know yet.
+          setQueued((items) => [
+            ...items,
+            { messageId: accepted.message_id ?? accepted.run_id, runId: accepted.run_id, content },
+          ]);
+          return;
+        }
+        if (midTurn) setProgress((current) => (current ? withUserMessage(current, content) : current));
         setActiveRunId(accepted.run_id);
         setProgress((current) => {
           if (!current) return newRunProgress(accepted.run_id);
@@ -146,6 +214,7 @@ export function CrewChatPanel({
     setConversationId(null);
     setProgress(null);
     setActiveRunId(null);
+    setQueued([]);
     setError(null);
   }, []);
 
@@ -156,11 +225,9 @@ export function CrewChatPanel({
   }, [restart]);
 
   const awaiting = progress?.awaitingHuman ?? null;
-  // The crew accepts a message whenever it is not mid-run: awaiting a human,
-  // idle before the first turn, or after a turn completes (a completed run
-  // leaves a stale pointer, so the next message continues the same thread —
-  // §6.9). Only an in-flight run blocks the input.
-  const inputEnabled = progress?.chatStatus !== 'running';
+  // B6: always open. Mid-turn a message waits behind the turn (queued) rather
+  // than being refused; `pending` alone guards a double send.
+  const working = progress?.chatStatus === 'running';
   const canStart = !progress || progress.messages.length === 0;
 
   return (
@@ -201,7 +268,10 @@ export function CrewChatPanel({
       </div>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
         {progress?.messages.length ? (
-          <ChatMessageList items={progress.messages} />
+          <>
+            <ChatMessageList items={progress.messages} />
+            <QueuedMessages items={queued} />
+          </>
         ) : (
           <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
             <h2 className="text-sm font-semibold text-ink">Talk to your draft crew</h2>
@@ -235,7 +305,7 @@ export function CrewChatPanel({
       </div>
       <div className="border-t border-line px-3.5 py-3">
         <ChatInputBar
-          enabled={inputEnabled}
+          enabled
           pending={pending}
           focusSignal={focusSignal}
           /* The member named only in the resting slot. Mid-conversation the
@@ -245,8 +315,8 @@ export function CrewChatPanel({
           placeholder={
             progress?.chatStatus === 'awaiting_human'
               ? 'Reply as the customer, or answer the agent…'
-              : !inputEnabled
-                ? 'Waiting for the agent…'
+              : working
+                ? 'Send a message — it waits until the crew finishes…'
                 : testMember
                   ? `Ask the crew to put ${testMember} to work…`
                   : 'Send a message…'

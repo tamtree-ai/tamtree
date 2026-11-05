@@ -105,8 +105,14 @@ export async function sendMessage(
   conversationId: string,
   content: string,
   attachments: AttachmentRef[] = [],
+  clientMessageId?: string,
 ): Promise<WidgetMessageResult> {
-  const out = await request<{ run_id: string; token: string | null }>(
+  const out = await request<{
+    run_id: string;
+    token: string | null;
+    message_id?: string;
+    disposition?: string;
+  }>(
     endpoint(apiBase, widgetId, 'message'),
     {
       method: 'POST',
@@ -115,10 +121,20 @@ export async function sendMessage(
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({ conversation_id: conversationId, content, attachments }),
+      body: JSON.stringify({
+        conversation_id: conversationId,
+        content,
+        attachments,
+        client_message_id: clientMessageId,
+      }),
     },
   );
-  return { runId: out.run_id, token: out.token };
+  return {
+    runId: out.run_id,
+    token: out.token,
+    messageId: out.message_id,
+    disposition: out.disposition,
+  };
 }
 
 /** Withdraw the visitor's own in-flight request. This is the visitor's "stop",

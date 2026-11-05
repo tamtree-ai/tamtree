@@ -115,7 +115,11 @@ describe('CrewChatPanel', () => {
         ([url, init]) => String(url).includes('/message') && init?.method === 'POST',
       );
       expect(post).toBeTruthy();
-      expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({ content: 'Hello' });
+      // B6: every send carries its own idempotency key.
+      expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
+        content: 'Hello',
+        client_message_id: expect.any(String),
+      });
     });
     /* Wait for the stream too, as every test below does. The POST call is
        recorded before its response resolves, so without this the test can end
@@ -153,15 +157,18 @@ describe('CrewChatPanel', () => {
     );
   });
 
-  it('disables input mid-run and enables reply on awaiting_human', async () => {
+  it('keeps the input open mid-run and asks for a reply on awaiting_human', async () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
-    const input = await screen.findByPlaceholderText('Waiting for the agent…');
-    expect((input as HTMLInputElement).disabled).toBe(true);
+    // B6: a message sent now waits behind the turn rather than being refused.
+    const input = await screen.findByPlaceholderText(
+      'Send a message — it waits until the crew finishes…',
+    );
+    expect((input as HTMLInputElement).disabled).toBe(false);
 
     await waitFor(() =>
       expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
@@ -200,6 +207,87 @@ describe('CrewChatPanel', () => {
     // "Waiting for the agent…".
     const followUp = await screen.findByPlaceholderText('Send a message…');
     expect((followUp as HTMLInputElement).disabled).toBe(false);
+  });
+
+  /** B6: the first message starts run-1; the next one, sent while run-1 is
+   *  still answering, comes back queued under run-2. */
+  function stubQueueingApi() {
+    const fetchMock = stubConversationApi();
+    const base = fetchMock.getMockImplementation()!;
+    let sent = 0;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/message') && init?.method === 'POST') {
+        sent += 1;
+        const body =
+          sent === 1
+            ? { run_id: 'run-1', message_id: 'msg-1', disposition: 'started' }
+            : { run_id: 'run-2', message_id: 'msg-2', disposition: 'queued' };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 202,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return base(input, init);
+    });
+  }
+
+  async function sendWhileWorking(text: string) {
+    const input = await screen.findByPlaceholderText(
+      'Send a message — it waits until the crew finishes…',
+    );
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText('Queued');
+  }
+
+  it('queues a message sent mid-turn and follows its turn when the first one ends', async () => {
+    stubQueueingApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
+    await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true));
+
+    await sendWhileWorking('how things');
+    const queue = screen.getByLabelText('Queued messages');
+    expect(queue.textContent).toContain('how things');
+
+    const first = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    first?.emit('token', { event: 'token', step_id: 'crew', delta: 'Hello!' });
+    first?.emit('run_complete', { event: 'run_complete', status: 'succeeded', seq: 2 });
+
+    // The queued message joins the transcript, after the reply, and the panel
+    // listens to its own run.
+    await waitFor(() => expect(screen.queryByText('Queued')).toBeNull());
+    await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url.includes('run-2'))).toBe(true));
+    const reply = screen.getByText('Hello!');
+    const question = screen.getByText('how things');
+    expect(reply.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('moves a queued message into the transcript when the running turn takes it', async () => {
+    stubQueueingApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
+    await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true));
+    await sendWhileWorking('ORD-42');
+
+    const first = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    first?.emit('message_status', {
+      event: 'message_status',
+      message_id: 'msg-2',
+      status: 'delivered',
+      answered_by: 'run-1',
+    });
+    await waitFor(() => expect(screen.queryByText('Queued')).toBeNull());
+    expect(screen.getByText('ORD-42')).toBeTruthy();
+
+    // Its own queued run was cancelled: run-1 ending starts nothing else.
+    first?.emit('run_complete', { event: 'run_complete', status: 'succeeded', seq: 3 });
+    await screen.findByPlaceholderText('Send a message…');
+    expect(FakeEventSource.instances.some((s) => s.url.includes('run-2'))).toBe(false);
   });
 
   it('posts an approval decision with edited args', async () => {

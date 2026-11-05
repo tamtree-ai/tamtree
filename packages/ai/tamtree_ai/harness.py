@@ -1169,15 +1169,13 @@ async def _drop_unavailable_builtins(
     except Exception:  # an availability probe never fails the segment
         _log.warning("built-in availability check failed", exc_info=True)
         return
-    missing = {
-        tool.id for tool in BUILTIN_TOOLS.values() if tool.entrypoint in missing_entrypoints
-    }
+    missing = {tool.id for tool in BUILTIN_TOOLS.values() if tool.entrypoint in missing_entrypoints}
     if not missing:
         return
 
     def drop(entries: list[BuiltinToolEntry]) -> tuple[list[BuiltinToolEntry], list[str]]:
         kept = [entry for entry in entries if entry.id not in missing]
-        lost = list(dict.fromkeys(entry.id for entry in entries if entry.id in missing))
+        lost: list[str] = list(dict.fromkeys(entry.id for entry in entries if entry.id in missing))
         return kept, lost
 
     def notes(lost: list[str]) -> str:

@@ -21,8 +21,8 @@ from langchain_core.outputs import ChatResult
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
-from tamtree_ai.events import usage_from_message
 from tamtree_ai.builtin_tools import unavailable_note
+from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import (
     CrewConfig,
     CrewSegmentRunner,

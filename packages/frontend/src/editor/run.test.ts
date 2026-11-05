@@ -149,6 +149,23 @@ describe('applyRunEvent', () => {
     expect(progress.status).toBe('awaiting_human');
   });
 
+  it('carries the choices an input question offers, and only real ones', () => {
+    const asked = play([
+      {
+        event: 'awaiting_human',
+        kind: 'input',
+        prompt: 'Which best describes your business?',
+        payload: { choices: ['B2B consulting', '', 7, 'SaaS product'] },
+      },
+    ]);
+    expect(asked.awaitingHuman?.choices).toEqual(['B2B consulting', 'SaaS product']);
+
+    const open = play([
+      { event: 'awaiting_human', kind: 'input', prompt: 'Anything else?', payload: null },
+    ]);
+    expect(open.awaitingHuman).not.toHaveProperty('choices');
+  });
+
   it('keeps the pipeline gate’s node, and returns to running when answered', () => {
     const parked = play([
       {

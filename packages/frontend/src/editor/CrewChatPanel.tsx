@@ -287,7 +287,15 @@ export function CrewChatPanel({
             </Button>
           </div>
         )}
-        {awaiting && <div className="mt-2.5">{<AwaitingBanner state={awaiting} />}</div>}
+        {awaiting && (
+          <div className="mt-2.5">
+            <AwaitingBanner
+              state={awaiting}
+              disabled={pending}
+              onChoose={(choice) => void postMessage({ content: choice })}
+            />
+          </div>
+        )}
         {awaiting?.kind === 'approval' && awaiting.pendingTool && (
           <div className="mt-2.5">
             <ApprovalCard

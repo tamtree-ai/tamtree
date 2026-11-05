@@ -187,6 +187,37 @@ describe('CrewChatPanel', () => {
     expect((enabled as HTMLInputElement).disabled).toBe(false);
   });
 
+  it('offers a question’s choices as buttons that reply with the pick', async () => {
+    const fetchMock = stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    render(<CrewChatPanel flowId="flow-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
+
+    await waitFor(() =>
+      expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
+    );
+    const stream = FakeEventSource.instances.find((s) => s.url.includes('run-1'));
+    stream?.emit('awaiting_human', {
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt: 'Which of these best describes your AI services business?',
+      payload: { choices: ['B2B consulting', 'SaaS product'] },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'SaaS product' }));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).includes('/message') &&
+          init?.method === 'POST' &&
+          String((init as RequestInit).body).includes('"content":"SaaS product"'),
+      );
+      expect(post).toBeTruthy();
+    });
+  });
+
   it('re-enables input to continue the thread after a run completes', async () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);

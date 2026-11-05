@@ -230,15 +230,41 @@ export function FlowEditChip({ op, summary }: { op: string; summary: string }) {
   );
 }
 
-export function AwaitingBanner({ state }: { state: AwaitingHumanState }) {
+export function AwaitingBanner({
+  state,
+  disabled = false,
+  onChoose,
+}: {
+  state: AwaitingHumanState;
+  disabled?: boolean;
+  /** Reply with one of the offered answers. Without it (a transcript read
+   *  back later) the choices aren't shown: there is nothing left to answer. */
+  onChoose?: (choice: string) => void;
+}) {
   const title =
     state.kind === 'approval' && state.pendingTool
       ? `Waiting for approval: ${state.pendingTool.name}`
       : 'Waiting for you';
+  const choices = onChoose ? (state.choices ?? []) : [];
   return (
     <div className="rounded-md border-[1.5px] border-warn bg-warn-soft px-4 py-3 text-sm text-warn-ink">
       <b className="mb-0.5 block">✋ {title}</b>
       {state.prompt}
+      {choices.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {choices.map((choice) => (
+            <Button
+              key={choice}
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onChoose?.(choice)}
+            >
+              {choice}
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -10,6 +10,7 @@ LLM calls."""
 import asyncio
 import logging
 import uuid
+from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import patch
 
@@ -4879,3 +4880,71 @@ def test_a_malformed_dangling_call_keeps_deepagents_wording() -> None:
     assert replies["call-ok"] == INTERRUPTED_CALL
     assert "malformed or truncated" in replies["call-bad"]
     assert InterruptedCallsMiddleware().name == "PatchToolCallsMiddleware"
+
+
+# -- answer delivery C2: unpriced is not free -----------------------------------
+
+
+class _UnpricedProfiles(FixedProfiles):
+    """A model nobody can price: not in the price book, not a free provider,
+    not in LiteLLM's catalog — the evidence run's position."""
+
+    async def resolve_route(
+        self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
+    ) -> list[dict[str, Any]]:
+        return [{**PROFILE, "provider": "openrouter", "model": "nobody/prices-this-model"}]
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return {**PROFILE, "provider": "openrouter", "model": "nobody/prices-this-model"}
+
+
+async def test_an_unpriced_crew_records_no_cost_rather_than_zero() -> None:
+    """`$0` summed in with real spend reads as free; a NULL labelled
+    `unpriced` is what the run views count as "N not priced"."""
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    runner._models = _UnpricedProfiles()
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    rows = _usage_steps(result)
+    assert rows and all(row["cost_source"] == "unpriced" for row in rows.values())
+    assert all(row["cost_usd"] is None for row in rows.values())
+    # No cap was set, so nothing to warn about.
+    assert not [e for e in events.lifecycle if e.event == "guardrail"]
+
+
+async def test_a_cost_cap_over_an_unpriced_model_says_it_is_not_enforced() -> None:
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    runner._models = _UnpricedProfiles()
+    result = await runner.run_segment(_capped_segment(2.0), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"  # warned, not failed
+    [notice] = [e for e in events.lifecycle if e.event == "guardrail"]
+    assert (notice.rule, notice.action) == ("cost limit", "not enforced")
+    assert notice.detail == "no price for openrouter/nobody/prices-this-model"
+
+    # Once per run: a later segment of the same run stays quiet.
+    events.lifecycle.clear()
+    model = FakeModel(responses=[AIMessage(content="Again.")])
+    later, _ = _runner(model, _member_flow(), events=events)
+    later._models = _UnpricedProfiles()
+    await later.run_segment(
+        {**_capped_segment(2.0), "segment_seq": 1, "resume_value": "more"},
+        heartbeat=_noop_heartbeat,
+    )
+    assert not [e for e in events.lifecycle if e.event == "guardrail"]
+
+
+async def test_crew_rows_are_labelled_with_the_rung_that_priced_them() -> None:
+    free, _ = _runner(_delegating_model(), _member_flow())  # the `fake` provider
+    rows = _usage_steps(await free.run_segment(_segment(), heartbeat=_noop_heartbeat))
+    assert {row["cost_source"] for row in rows.values()} == {"free"}
+    assert {Decimal(row["cost_usd"]) for row in rows.values()} == {Decimal(0)}
+
+    listed, _ = _runner(_delegating_model(), _member_flow())
+    listed._models = _PricedProfiles()
+    rows = _usage_steps(await listed.run_segment(_segment(), heartbeat=_noop_heartbeat))
+    assert {row["cost_source"] for row in rows.values()} == {"listed"}

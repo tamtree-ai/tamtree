@@ -393,6 +393,11 @@ class CrewEventEmitter:
         return self._tokens_out
 
     @property
+    def rates(self) -> dict[str, Decimal] | None:
+        """The lead's rates; None when its model is unpriced (C2)."""
+        return self._rates
+
+    @property
     def cost_usd(self) -> Decimal:
         """The **lead's** cost this segment at the configured rates (P4.9).
         Members price separately, at their own rates — see `total_cost_usd`."""

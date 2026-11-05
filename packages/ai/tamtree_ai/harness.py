@@ -92,6 +92,7 @@ from tamtree_kernel.guardrails import (
     GuardrailRunner,
 )
 from tamtree_kernel.ids import uuid7
+from tamtree_kernel.pricing import catalog_rates, resolve_cost
 from tamtree_kernel.tools import accepts_binary_store
 from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
@@ -1079,6 +1080,55 @@ class _SegmentInput(BaseModel):
     usage_base: _UsageBase | None = None
 
 
+async def _crew_rates(models: ProfileSource, provider: str, model: str) -> dict[str, Any] | None:
+    """Answer delivery C2: the rates a crew call prices at, on the ladder a
+    pipeline step's cost walks (`resolve_cost`): the price book, then exactly
+    zero for a provider that never bills, then LiteLLM's catalog. None is
+    **unpriced** — the evidence run's model priced at `$0`, read as free, and
+    its cost cap could never trip. `source` labels the usage rows."""
+    listed = await models.resolve_pricing(provider, model)
+    if listed is not None:
+        return {**listed, "source": listed.get("source") or "listed"}
+    _, source = resolve_cost(tokens_in=1, tokens_out=1, provider=provider, model=model)
+    if source == "free":
+        return {"input_per_1k": Decimal(0), "output_per_1k": Decimal(0), "source": "free"}
+    catalog = catalog_rates(provider, model)
+    if catalog is not None:
+        per_token_in, per_token_out = catalog
+        return {
+            "input_per_1k": per_token_in * 1000,
+            "output_per_1k": per_token_out * 1000,
+            "source": "catalog",
+        }
+    return None
+
+
+async def _warn_unenforced_cap(
+    emitter: CrewEventEmitter, lead_profile: dict[str, Any] | None, rates: dict[str, Any] | None
+) -> None:
+    """C2: a cost cap over a model with no price spends without limit, so
+    say so once per run — beside the moderation line, and without failing
+    the run: the author may want the crew whatever it costs."""
+    unpriced: list[str] = []
+    if lead_profile is not None and rates is None:
+        unpriced.append(f"{lead_profile['provider']}/{lead_profile['model']}")
+    for usage in emitter.member_usage:
+        name = f"{usage.provider}/{usage.model}"
+        if usage.rates is None and usage.provider and name not in unpriced:
+            unpriced.append(name)
+    if unpriced:
+        await emitter.on_guardrail(
+            rule="cost limit", action="not enforced", detail=f"no price for {', '.join(unpriced)}"
+        )
+
+
+def _priced(rates: dict[str, Any] | None, cost: Decimal) -> dict[str, Any]:
+    """A usage row's cost columns: unpriced is a NULL cost, never a zero."""
+    if rates is None:
+        return {"cost_usd": None, "cost_source": "unpriced"}
+    return {"cost_usd": str(cost), "cost_source": str(rates.get("source") or "listed")}
+
+
 def _usage_steps(
     run: _SegmentRun,
     seg: _SegmentInput,
@@ -1126,7 +1176,7 @@ def _usage_steps(
                 "status": "succeeded",
                 "tokens_in": emitter.tokens_in,
                 "tokens_out": emitter.tokens_out,
-                "cost_usd": str(emitter.cost_usd),
+                **_priced(emitter.rates, emitter.cost_usd),
                 "provider": str(lead_profile["provider"]) if lead_profile else "",
                 "model": str(lead_profile["model"]) if lead_profile else "",
             }
@@ -1166,7 +1216,7 @@ def _usage_steps(
                 "status": "succeeded",
                 "tokens_in": usage.tokens_in,
                 "tokens_out": usage.tokens_out,
-                "cost_usd": str(usage.cost_usd),
+                **_priced(usage.rates, usage.cost_usd),
                 "provider": usage.provider,
                 "model": usage.model,
             }
@@ -1893,7 +1943,7 @@ class CrewSegmentRunner:
         model = str(profile["model"])
         key = (provider, model)
         if key not in cache:
-            cache[key] = await self._models.resolve_pricing(provider, model)
+            cache[key] = await _crew_rates(self._models, provider, model)
         emitter.register_member(member, provider=provider, model=model, rates=cache[key])
 
     def _capture_sink(
@@ -2094,8 +2144,8 @@ class CrewSegmentRunner:
         lead_profile = lead_route[0] if lead_route else None
         rates = None
         if lead_profile is not None:
-            rates = await self._models.resolve_pricing(
-                str(lead_profile["provider"]), str(lead_profile["model"])
+            rates = await _crew_rates(
+                self._models, str(lead_profile["provider"]), str(lead_profile["model"])
             )
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
@@ -2125,6 +2175,8 @@ class CrewSegmentRunner:
         graph = await self._build_graph(
             config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
         )
+        if seg.cost_budget_usd is not None and seg.segment_seq == 0:
+            await _warn_unenforced_cap(emitter, lead_profile, rates)
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)

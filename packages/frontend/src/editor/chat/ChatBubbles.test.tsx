@@ -72,6 +72,71 @@ describe('ChatMessageList trace collapse (R2-F-010)', () => {
   });
 });
 
+describe('ChatMessageList — what a chat turn leaves behind', () => {
+  const skipped = (id: string, seq: number, rule: string): ChatItem => ({
+    id,
+    seq,
+    type: 'guardrail',
+    rule,
+    action: 'allow',
+    detail:
+      'detector error (RuntimeError): no guardrail judge model configured (guardrail_model_profile)',
+    iteration: 0,
+  });
+
+  it('shows checks that could not run once, not a row per check per turn', () => {
+    render(
+      <ChatMessageList
+        items={[
+          { id: 'u1', seq: 1, type: 'user', content: 'Hello' },
+          skipped('g1', 2, 'moderation'),
+          skipped('g2', 3, 'policy_compliance'),
+          { id: 'u2', seq: 4, type: 'user', content: 'how things' },
+          skipped('g3', 5, 'moderation'),
+          skipped('g4', 6, 'policy_compliance'),
+        ]}
+      />,
+    );
+    expect(screen.getAllByText(/Not running/)).toHaveLength(1);
+    expect(
+      screen.getByText(
+        'Not running: moderation, policy_compliance — no guardrail judge model configured (guardrail_model_profile)',
+      ),
+    ).toBeInTheDocument();
+    // The individual rows are still there, with the trace.
+    fireEvent.click(screen.getByRole('button', { name: 'Show trace (4 steps)' }));
+    expect(screen.getAllByText(/moderation — allow/)).toHaveLength(2);
+  });
+
+  it('puts a plain allow with the trace and keeps a check that acted', () => {
+    render(
+      <ChatMessageList
+        items={[
+          { id: 'g1', seq: 1, type: 'guardrail', rule: 'pii', action: 'allow', detail: null, iteration: 0 },
+          { id: 'g2', seq: 2, type: 'guardrail', rule: 'pii', action: 'redacted', detail: null, iteration: 0 },
+        ]}
+      />,
+    );
+    expect(screen.queryByText(/pii — allow/)).not.toBeInTheDocument();
+    expect(screen.getByText(/pii — redacted/)).toBeInTheDocument();
+  });
+
+  it('drops the success banner after a reply but keeps a failed or stopped turn', () => {
+    render(
+      <ChatMessageList
+        items={[
+          { id: 'b1', seq: 1, type: 'banner', status: 'succeeded' },
+          { id: 'b2', seq: 2, type: 'banner', status: 'failed' },
+          { id: 'b3', seq: 3, type: 'banner', status: 'cancelled' },
+        ]}
+      />,
+    );
+    expect(screen.queryByText('Run finished successfully')).not.toBeInTheDocument();
+    expect(screen.getByText('Run failed')).toBeInTheDocument();
+    expect(screen.getByText('Run stopped')).toBeInTheDocument();
+  });
+});
+
 describe('ApprovalCard', () => {
   it('shows code_run’s program as code, not a JSON string', () => {
     const { container } = render(

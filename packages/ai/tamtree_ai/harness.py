@@ -84,6 +84,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import WithJsonSchema
 from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.contract import answer_text
 from tamtree_kernel.errors import TamtreeRunError, unresolvable_agent
 from tamtree_kernel.guardrails import (
     GuardrailDecision,
@@ -2314,9 +2315,16 @@ class CrewSegmentRunner:
             structured = structured_answer(messages)
             if structured is not None:
                 # CE14: the object is the step's output; the chat still gets
-                # text — what the lead said with it, or the object itself.
+                # text — what the lead said with it, or its prose field.
                 said = messages[-2].text.strip()
-                answer = said or json.dumps(structured, indent=2, ensure_ascii=False)
+                answer = said or answer_text(
+                    structured, output_schema(run.output_schema or config.output_schema)
+                )
+                if not said:
+                    # Answer delivery A2: nothing streamed with the call, so
+                    # the chat would close an empty bubble. Publish the text
+                    # through the emitter: the segment's token sink is reset.
+                    await emitter.on_token_delta(answer)
                 result |= {"kind": "final_answer", "answer": answer, "structured": structured}
             else:
                 answer = next(

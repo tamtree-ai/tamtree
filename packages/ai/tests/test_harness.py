@@ -4288,6 +4288,40 @@ async def test_structured_answer_without_text_shows_the_object_in_chat() -> None
     assert '"status": "shipped"' in result["answer"]
 
 
+_BRIEF_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "brief": {"type": "string", "description": "The brief, in Markdown."},
+        "sources": {"type": "integer"},
+    },
+    "required": ["brief"],
+}
+
+
+async def test_structured_answer_without_text_streams_its_brief() -> None:
+    """Answer delivery A2: a lead that answers with the call alone said
+    nothing the chat could show, so the brief goes out as the reply."""
+    model = FakeModel(responses=[_answer({"brief": "## Brief\n\nAll green.", "sources": 3})])
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(output_schema=_BRIEF_SCHEMA), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "## Brief\n\nAll green."
+    assert "".join(token.delta for token in events.tokens) == "## Brief\n\nAll green."
+
+
+async def test_structured_answer_with_text_streams_nothing_more() -> None:
+    model = FakeModel(
+        responses=[_answer({"brief": "## Brief", "sources": 3}, text="Here is the brief.")]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(output_schema=_BRIEF_SCHEMA), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "Here is the brief."
+    assert "".join(token.delta for token in events.tokens) == "Here is the brief."
+
+
 async def test_structured_mismatch_gets_one_corrective_turn() -> None:
     model = FakeModel(
         responses=[

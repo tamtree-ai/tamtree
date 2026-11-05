@@ -5,8 +5,8 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.conversation_message_accepted import ConversationMessageAccepted
 from ...models.http_validation_error import HTTPValidationError
-from ...models.message_accepted import MessageAccepted
 from ...models.message_in import MessageIn
 from ...types import Response
 
@@ -33,9 +33,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: Union[AuthenticatedClient, Client], response: httpx.Response
-) -> Optional[Union[HTTPValidationError, MessageAccepted]]:
+) -> Optional[Union[ConversationMessageAccepted, HTTPValidationError]]:
     if response.status_code == 202:
-        response_202 = MessageAccepted.from_dict(response.json())
+        response_202 = ConversationMessageAccepted.from_dict(response.json())
 
         return response_202
     if response.status_code == 422:
@@ -50,7 +50,7 @@ def _parse_response(
 
 def _build_response(
     *, client: Union[AuthenticatedClient, Client], response: httpx.Response
-) -> Response[Union[HTTPValidationError, MessageAccepted]]:
+) -> Response[Union[ConversationMessageAccepted, HTTPValidationError]]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -64,13 +64,14 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: MessageIn,
-) -> Response[Union[HTTPValidationError, MessageAccepted]]:
+) -> Response[Union[ConversationMessageAccepted, HTTPValidationError]]:
     """Post Conversation Message
 
-     §6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread.
+     §6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting.
 
     Args:
         conversation_id (str):
@@ -83,7 +84,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Union[HTTPValidationError, MessageAccepted]]
+        Response[Union[ConversationMessageAccepted, HTTPValidationError]]
     """
 
     kwargs = _get_kwargs(
@@ -103,13 +104,14 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     body: MessageIn,
-) -> Optional[Union[HTTPValidationError, MessageAccepted]]:
+) -> Optional[Union[ConversationMessageAccepted, HTTPValidationError]]:
     """Post Conversation Message
 
-     §6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread.
+     §6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting.
 
     Args:
         conversation_id (str):
@@ -122,7 +124,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Union[HTTPValidationError, MessageAccepted]
+        Union[ConversationMessageAccepted, HTTPValidationError]
     """
 
     return sync_detailed(
@@ -137,13 +139,14 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: MessageIn,
-) -> Response[Union[HTTPValidationError, MessageAccepted]]:
+) -> Response[Union[ConversationMessageAccepted, HTTPValidationError]]:
     """Post Conversation Message
 
-     §6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread.
+     §6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting.
 
     Args:
         conversation_id (str):
@@ -156,7 +159,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Union[HTTPValidationError, MessageAccepted]]
+        Response[Union[ConversationMessageAccepted, HTTPValidationError]]
     """
 
     kwargs = _get_kwargs(
@@ -174,13 +177,14 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     body: MessageIn,
-) -> Optional[Union[HTTPValidationError, MessageAccepted]]:
+) -> Optional[Union[ConversationMessageAccepted, HTTPValidationError]]:
     """Post Conversation Message
 
-     §6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread.
+     §6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting.
 
     Args:
         conversation_id (str):
@@ -193,7 +197,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Union[HTTPValidationError, MessageAccepted]
+        Union[ConversationMessageAccepted, HTTPValidationError]
     """
 
     return (

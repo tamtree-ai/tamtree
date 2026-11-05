@@ -178,6 +178,17 @@ export const WIDGET_STYLES = `
   color: #fff;
   border-bottom-right-radius: 4px;
 }
+/* Chat midturn message B6: sent while the assistant was still answering. */
+.tamtree-widget .tt-msg-queued { opacity: 0.7; }
+.tamtree-widget .tt-queued {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
 .tamtree-widget .tt-msg-assistant {
   align-self: flex-start;
   background: var(--tt-agent-bg);

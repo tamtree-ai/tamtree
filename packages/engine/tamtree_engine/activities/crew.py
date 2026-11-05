@@ -16,7 +16,7 @@ from typing import Any
 from tamtree_exec.code_run_policy import check_code
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.errors import TamtreeRunError
-from tamtree_kernel.events import AwaitingHumanEvent
+from tamtree_kernel.events import AwaitingHumanEvent, MessageStatusEvent
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -26,12 +26,14 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.models import (
+    ClaimedReply,
     CollectPipelineCallInput,
     CrewRunInput,
     CrewSegmentInput,
     CrewSpec,
     ExtractUserMemoryInput,
     FinalizeConversationInput,
+    HumanMessage,
     ParkCrewForHumanInput,
     PipelineCallPlan,
     PipelineCallResult,
@@ -41,6 +43,7 @@ from tamtree_engine.models import (
     RunCodeToolInput,
     SegmentResult,
     StepRecord,
+    TakeTurnInputInput,
 )
 from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import (
@@ -196,6 +199,19 @@ class CrewActivities:
         on final answer, interrupt, or budget. Retry-safe: the harness
         resumes from the last `TenantCheckpointer` checkpoint (§6.4.1)."""
         workspace_id = inp.run.workspace_id
+        if inp.run.input_message_id is not None and self._ctx.runs is not None:
+            # Chat midturn message B3: this turn was started to answer one
+            # message. Claim it before the model runs; if it was cancelled,
+            # expired or answered elsewhere meanwhile, there is nothing to do.
+            delivered = await self._ctx.runs.deliver_message(
+                workspace_id,
+                inp.run.conversation_id,
+                inp.run.input_message_id,
+                run_id=inp.run.run_id,
+            )
+            if not delivered:
+                return SegmentResult(kind="turn_budget", turns_used=0, superseded=True)
+            await self._delivered(inp.run, inp.run.input_message_id)
         # OB-T2: resolve prompt capture here, in the activity — never in a
         # workflow body (§19), and never at boot, so a workspace that toggles
         # it on sees it from the next segment. Simulate runs (eval fan-out,
@@ -264,6 +280,61 @@ class CrewActivities:
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
         )
 
+    async def _delivered(self, run: CrewRunInput, message_id: str) -> None:
+        """B5 `message_status`: this run has the message, so a client showing
+        it as **Queued** can stop. Best-effort, like every lifecycle event."""
+        if self._ctx.events is None:
+            return
+        await self._ctx.events.publish(
+            MessageStatusEvent(
+                run_id=run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                message_id=message_id,
+                status="delivered",
+                answered_by=run.run_id,
+            ),
+            workspace_id=run.workspace_id,
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def take_turn_input(self, inp: TakeTurnInputInput) -> HumanMessage | None:
+        """O9 (design §4.1): the Update-with-Start that opened this turn didn't
+        deliver its message within the first-input wait, so read it from
+        Postgres, which always has it. None: the turn has nothing to answer."""
+        if self._ctx.runs is None:
+            raise worker_misconfigured("a run store")
+        if inp.run.input_message_id is None:
+            return None
+        taken = await self._ctx.runs.take_message(
+            inp.run.workspace_id,
+            inp.run.conversation_id,
+            inp.run.input_message_id,
+            run_id=inp.run.run_id,
+        )
+        if taken is not None:
+            await self._delivered(inp.run, inp.run.input_message_id)
+        return taken
+
+    @activity.defn
+    @run_error_boundary
+    async def advance_conversation(self, inp: FinalizeConversationInput) -> str | None:
+        """Chat midturn message B3, in place of `finalize_conversation` at
+        every ending of a chat turn — success, failure, budget cancel and a
+        person's Stop (O6: a stopped turn doesn't take the queue with it).
+        Starts the conversation's oldest queued turn on this worker's own
+        Temporal client, or clears the pointer when nothing waits. The same
+        compare-and-swap on the workflow id makes a retry a no-op."""
+        if self._ctx.runs is None:
+            raise worker_misconfigured("a run store")
+        return await self._ctx.runs.advance_conversation(
+            inp.workspace_id,
+            inp.conversation_id,
+            workflow_id=inp.workflow_id,
+            temporal=activity.client(),
+        )
+
     @activity.defn
     @run_error_boundary
     async def extract_user_memory(self, inp: ExtractUserMemoryInput) -> None:
@@ -290,7 +361,7 @@ class CrewActivities:
 
     @activity.defn
     @run_error_boundary
-    async def park_crew_for_human(self, inp: ParkCrewForHumanInput) -> None:
+    async def park_crew_for_human(self, inp: ParkCrewForHumanInput) -> ClaimedReply | None:
         """P4.10b: make a crew-as-node's human wait visible and addressable.
 
         The pipeline's own approval gate has done this since Phase 4
@@ -307,9 +378,22 @@ class CrewActivities:
 
         Top-level crews (chat) are untouched: they have a conversation to reply
         on, and their run-row lifecycle is the conversation router's.
+
+        Chat midturn message B3: a chat crew asking a question takes the
+        message already waiting in its conversation's queue, if any, as the
+        reply (`ClaimedReply`) — the person sent it while the crew was still
+        working, which before the queue was exactly what answered this park.
+        Not for an approval gate: a waiting message is not a verdict.
         """
         if not inp.run.nested:
-            return
+            if inp.kind != "input" or self._ctx.runs is None:
+                return None
+            claimed = await self._ctx.runs.claim_queued_reply(
+                inp.run.workspace_id, inp.run.conversation_id, run_id=inp.run.run_id
+            )
+            if claimed is not None:
+                await self._delivered(inp.run, claimed.message_id)
+            return claimed
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, "awaiting_human"
@@ -331,14 +415,27 @@ class CrewActivities:
                 ),
                 workspace_id=inp.run.workspace_id,
             )
+        return None
 
     @activity.defn
     @run_error_boundary
     async def resume_crew_from_human(self, inp: ResumeCrewFromHumanInput) -> None:
         """P4.10b: the reply landed (or the wait timed out) — put the shared
         run row back to `running` so the rest of the pipeline reads as live
-        again. Idempotent: the §6.2 validator no-ops a repeat."""
-        if not inp.run.nested or self._ctx.runs is None:
+        again. Idempotent: the §6.2 validator no-ops a repeat.
+
+        Chat midturn message B3: a reply that came as the `send_human_input`
+        Update is marked delivered to this run first."""
+        if self._ctx.runs is None:
+            return
+        if inp.message_id is not None and await self._ctx.runs.deliver_message(
+            inp.run.workspace_id,
+            inp.run.conversation_id,
+            inp.message_id,
+            run_id=inp.run.run_id,
+        ):
+            await self._delivered(inp.run, inp.message_id)
+        if not inp.run.nested:
             return
         await self._ctx.runs.transition_run(inp.run.workspace_id, inp.run.run_id, "running")
 

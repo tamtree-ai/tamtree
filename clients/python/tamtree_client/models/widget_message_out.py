@@ -13,15 +13,25 @@ T = TypeVar("T", bound="WidgetMessageOut")
 class WidgetMessageOut:
     """
     Attributes:
+        disposition (str): How the message was handled: `started` (it began a turn), `resumed` (it answered the turn
+            waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set
+            — treat an unknown value like `queued`.
+        message_id (str):
         run_id (str):
         token (Union[None, Unset, str]):
     """
 
+    disposition: str
+    message_id: str
     run_id: str
     token: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        disposition = self.disposition
+
+        message_id = self.message_id
+
         run_id = self.run_id
 
         token: Union[None, Unset, str]
@@ -34,6 +44,8 @@ class WidgetMessageOut:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "disposition": disposition,
+                "message_id": message_id,
                 "run_id": run_id,
             }
         )
@@ -45,6 +57,10 @@ class WidgetMessageOut:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        disposition = d.pop("disposition")
+
+        message_id = d.pop("message_id")
+
         run_id = d.pop("run_id")
 
         def _parse_token(data: object) -> Union[None, Unset, str]:
@@ -57,6 +73,8 @@ class WidgetMessageOut:
         token = _parse_token(d.pop("token", UNSET))
 
         widget_message_out = cls(
+            disposition=disposition,
+            message_id=message_id,
             run_id=run_id,
             token=token,
         )

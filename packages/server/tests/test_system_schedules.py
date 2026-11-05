@@ -19,7 +19,9 @@ from tamtree_server.settings import Settings
 from tamtree_server.system_schedules import (
     APP_BUILD_SCHEDULE_ID,
     APP_RUNTIME_SCHEDULE_ID,
+    CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID,
     ensure_app_build_schedule,
+    ensure_conversation_queue_sweep_schedule,
     remove_schedule,
     sync_app_build_schedule,
     sync_app_runtime_schedule,
@@ -231,3 +233,13 @@ async def test_an_update_keeps_a_pause_an_operator_set() -> None:
     await ensure_app_build_schedule(client, interval_s=600)  # type: ignore[arg-type]
     assert client.schedules[APP_BUILD_SCHEDULE_ID].state == paused
     assert _every(client, APP_BUILD_SCHEDULE_ID) == [timedelta(seconds=600)]
+
+
+async def test_the_conversation_queue_is_swept_every_minute() -> None:
+    """Chat midturn message B4: a queued turn whose advance was missed waits
+    at most a minute, and a slow tick is skipped rather than doubled."""
+    client = _FakeClient()
+    await ensure_conversation_queue_sweep_schedule(client)  # type: ignore[arg-type]
+    schedule = client.schedules[CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID]
+    assert _every(client, CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID) == [timedelta(seconds=60)]
+    assert schedule.policy.overlap.name == "SKIP"

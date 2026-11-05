@@ -127,6 +127,7 @@ from .connector_patch import ConnectorPatch
 from .connector_patch_options_type_0 import ConnectorPatchOptionsType0
 from .contract_field import ContractField
 from .conversation_create import ConversationCreate
+from .conversation_message_accepted import ConversationMessageAccepted
 from .conversation_out import ConversationOut
 from .credential_create import CredentialCreate
 from .credential_create_data import CredentialCreateData
@@ -946,6 +947,7 @@ __all__ = (
     "ConnectorPatchOptionsType0",
     "ContractField",
     "ConversationCreate",
+    "ConversationMessageAccepted",
     "ConversationOut",
     "CredentialCreate",
     "CredentialCreateData",

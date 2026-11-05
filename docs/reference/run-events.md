@@ -5,7 +5,7 @@
 
 The events a live run streams over server-sent events (SSE), generated from the `RunEvent` union. The app, the embeddable widget and `tamtree run --watch` all read this stream.
 
-**16 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
+**17 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
 
 | `event` | Type | Extra fields |
 |---|---|---|
@@ -16,8 +16,8 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `act` | `ActEvent` | `iteration`, `act_type`, `target`, `member`, `delegation_id`, `call_id` |
 | `observe` | `ObserveEvent` | `iteration`, `summary`, `member`, `delegation_id`, `call_id` |
 | `awaiting_human` | `AwaitingHumanEvent` | `kind`, `prompt`, `payload` |
-| `human_message` | `HumanMessageEvent` | `content` |
-| `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id` |
+| `human_message` | `HumanMessageEvent` | `content`, `message_id` |
+| `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id`, `member`, `delegation_id`, `direction` |
 | `usage` | `UsageEvent` | `tokens_in`, `tokens_out`, `cost_usd` |
 | `run_complete` | `RunCompleteEvent` | `status`, `output_ref`, `duration_ms`, `total_cost_usd` |
 | `run_failed` | `RunFailedEvent` | `error_code`, `message`, `category`, `ref`, `node_id`, `attempt`, `field` |
@@ -25,6 +25,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
 | `step_waiting` | `StepWaitingEvent` | `step_id`, `kind`, `deadline`, `step_path` |
+| `message_status` | `MessageStatusEvent` | `message_id`, `status`, `answered_by` |
 
 !!! note "Delivery is not uniform"
     `token` rides a best-effort pub/sub channel and is **excluded from replay**. Every other event rides a durable stream with `Last-Event-ID` replay, so a reconnecting consumer misses nothing but tokens.
@@ -117,6 +118,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | Field | Type | Required |
 |---|---|---|
 | `content` | `str` | yes |
+| `message_id` | `str \| None` | no |
 
 ### `guardrail`
 
@@ -126,6 +128,9 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `action` | `str` | yes |
 | `detail` | `str \| None` | yes |
 | `retracted_step_id` | `str \| None` | no |
+| `member` | `str \| None` | no |
+| `delegation_id` | `str \| None` | no |
+| `direction` | `Optional` | no |
 
 ### `usage`
 
@@ -208,3 +213,13 @@ Composer: the terminal *payload* of one composer turn — the full     definitio
 | `kind` | `Literal` | yes |
 | `deadline` | `datetime` | yes |
 | `step_path` | `str \| None` | no |
+
+### `message_status`
+
+Chat midturn message B5: what became of a message queued behind a     running turn, on the run routing returned for it — so the editor and the     widget move a **Queued** bubble along without polling. `delivered` names     the run that answered it, which is not always this one: a waiting message     can answer the question the turn in front of it parks on.
+
+| Field | Type | Required |
+|---|---|---|
+| `message_id` | `str` | yes |
+| `status` | `Literal` | yes |
+| `answered_by` | `str \| None` | no |

@@ -19,6 +19,7 @@ from tamtree_engine import (
     AppImageGcInput,
     AssetTrashPurgeInput,
     BinaryGcInput,
+    ConversationQueueSweepInput,
     DigestSweepInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
@@ -33,6 +34,7 @@ from tamtree_engine.workflows import (
     AppImageGcWorkflow,
     AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
+    ConversationQueueSweepWorkflow,
     DigestSweepWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
@@ -64,6 +66,7 @@ __all__ = [
     "APP_RUNTIME_SCHEDULE_ID",
     "ASSET_TRASH_PURGE_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
+    "CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID",
     "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
@@ -76,6 +79,7 @@ __all__ = [
     "ensure_app_runtime_schedule",
     "ensure_asset_trash_purge_schedule",
     "ensure_binary_gc_schedule",
+    "ensure_conversation_queue_sweep_schedule",
     "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
@@ -389,6 +393,35 @@ async def ensure_kb_sync_schedule(client: Client) -> None:
             ),
             spec=ScheduleSpec(
                 intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID = "tamtree-conversation-queue-sweep"
+# Chat midturn message B4 (design §5, confirmed 2026-11-05): a minute is the
+# longest a person waits on a queued turn whose advance was missed.
+_CONVERSATION_QUEUE_SWEEP_INTERVAL = timedelta(seconds=60)
+
+
+async def ensure_conversation_queue_sweep_schedule(client: Client) -> None:
+    """Create the conversation-queue recovery Schedule if it does not exist
+    yet. Overlap SKIP: each tick re-reads what is still waiting, so a skipped
+    one loses nothing, and the advance's compare-and-swap makes a tick that
+    races a turn's own ending harmless."""
+    await _ensure_schedule(
+        client,
+        CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                ConversationQueueSweepWorkflow.run,
+                ConversationQueueSweepInput(),
+                id="conversation-queue-sweep",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=_CONVERSATION_QUEUE_SWEEP_INTERVAL)]
             ),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
         ),

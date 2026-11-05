@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from tamtree_kernel.events import RunEvent, TokenEvent
     from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
     from tamtree_plugin_sdk.http_client import SafeHttpClient
+    from temporalio.client import Client
 
     from tamtree_engine.digest import DigestRunSpec
     from tamtree_engine.models import (
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
         AppBuildTarget,
         AppDeploymentReconcileResult,
         CaseRunRefused,
+        ClaimedReply,
         CodePackageResolveResult,
         DigestAdded,
         DigestEntry,
@@ -55,7 +57,9 @@ if TYPE_CHECKING:
         ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
+        ExpiredMessage,
         GuardrailDriftTarget,
+        HumanMessage,
         IngestPlan,
         IngestResult,
         KbSyncDueKb,
@@ -73,6 +77,7 @@ if TYPE_CHECKING:
         RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
+        StrandedConversation,
         TriggeredRun,
         UsageTotals,
     )
@@ -81,6 +86,7 @@ __all__ = [
     "AgentSource",
     "CallbackDirectory",
     "CodePackageGateway",
+    "ConversationQueueSweeper",
     "DigestStore",
     "ErrorReporter",
     "EvalGateway",
@@ -413,6 +419,46 @@ class RunStore(Protocol):
         """§6.9 `finalize_conversation`: NULL `current_workflow_id` iff it
         still equals `workflow_id` — compare-and-swap so a finishing workflow
         never clobbers the pointer a racing message just re-wrote."""
+        ...
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: "Client"
+    ) -> str | None:
+        """Chat midturn message B3, at every ending of a chat turn: start the
+        conversation's oldest queued turn on `temporal`, or clear the pointer
+        when nothing waits. A compare-and-swap on `workflow_id` like
+        `clear_conversation`, which it replaces. Returns the run started."""
+        ...
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> "ClaimedReply | None":
+        """Chat midturn message B3: when a chat crew parks on a question,
+        take the conversation's oldest waiting message as the reply —
+        delivered to `run_id`, its own queued run cancelled. None when
+        nothing waits."""
+        ...
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> "HumanMessage | None":
+        """O9 (design §4.1): a turn's first message, read from
+        `conversation_messages` when the Update that should have carried it
+        never landed — and marked delivered to `run_id`, as `deliver_message`
+        does. None when it is no longer this turn's to answer."""
+        ...
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        """Chat midturn message B3: mark a `conversation_messages` row
+        delivered to `run_id`, from `pending`. True when this run has it (now,
+        or on a retry); False when it was cancelled, expired or delivered to
+        another run, and the turn has nothing to answer.
+
+        Serialized on the conversation's row lock, which routing holds while it
+        offers the message: the crew can accept it before routing commits, and
+        the row only becomes visible then."""
         ...
 
     async def create_triggered_run(
@@ -1206,6 +1252,32 @@ class AppBuilder(Protocol):
 
 
 @runtime_checkable
+class ConversationQueueSweeper(Protocol):
+    """Chat midturn message B4 (design §5): the recovery half of the
+    conversation queue, swept in `tamtree-system`. The normal path is a turn's
+    own `advance_conversation`; this finds the conversations it missed. Like
+    `KbSyncScanner` it reads across workspaces, and every row it returns
+    carries the workspace it belongs to."""
+
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> list["ExpiredMessage"]:
+        """Mark messages waiting longer than `older_than_s` `expired` and
+        cancel their queued runs. Returns what expired."""
+        ...
+
+    async def stranded(self, *, older_than_s: int, limit: int) -> list["StrandedConversation"]:
+        """Conversations with a message waiting longer than `older_than_s`,
+        oldest first — whether or not their turn is still running; the sweep
+        asks Temporal that."""
+        ...
+
+    async def recover(
+        self, conversation: "StrandedConversation", *, temporal: "Client"
+    ) -> str | None:
+        """Run the advance for `conversation` against the pointer it was read
+        with. Returns the run started, if any."""
+        ...
+
+
 class KbSyncScanner(Protocol):
     """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
     re-sync, and which of their documents can actually be re-fetched.

@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
         AppBuildActivities,
         CodePackageActivities,
         ComposerActivities,
+        ConversationQueueActivities,
         CrewActivities,
         DigestActivities,
         EvalActivities,
@@ -52,6 +53,7 @@ with workflow.unsafe.imports_passed_through():
         CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
+        ConversationQueueSweepWorkflow,
         CrewWorkflow,
         DigestSweepWorkflow,
         DigestWorkflow,
@@ -229,6 +231,7 @@ WORKFLOWS: list[type] = [
     GuardrailDriftWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -276,6 +279,7 @@ SYSTEM_WORKFLOWS: list[type] = [
     EvalRunWorkflow,
     GuardrailDriftWorkflow,
     KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -293,6 +297,7 @@ SYSTEM_WORKFLOWS: list[type] = [
 #: run with "activity not registered", so the test is the safety net.
 RUNS_ACTIVITIES: frozenset[str] = frozenset(
     {
+        "CrewActivities.advance_conversation",
         "CrewActivities.collect_pipeline_call",
         "CrewActivities.extract_user_memory",
         "CrewActivities.finalize_conversation",
@@ -302,6 +307,7 @@ RUNS_ACTIVITIES: frozenset[str] = frozenset(
         "CrewActivities.resume_crew_from_human",
         "CrewActivities.run_code_tool",
         "CrewActivities.run_crew_segment",
+        "CrewActivities.take_turn_input",
         "DigestActivities.digest_status",
         "DigestActivities.release_digest",
         "GuardrailActivities.run_async_guardrails",
@@ -363,6 +369,7 @@ SYSTEM_ACTIVITIES: frozenset[str] = frozenset(
         "KbIngestActivities.mark_kbs_synced",
         "KbIngestActivities.prepare_ingest",
         "KbIngestActivities.run_ingest",
+        "ConversationQueueActivities.sweep_conversation_queues",
         "KbIngestActivities.scan_due_kbs",
         "PipelineActivities.ensure_partitions",
         "PipelineActivities.purge_asset_trash",
@@ -435,6 +442,9 @@ def worker_activities(
     pipeline = PipelineActivities(ctx, digest_signaller=digest_signaller)
     digest = DigestActivities(ctx, signaller=digest_signaller)
     crew = CrewActivities(ctx)
+    conversations = ConversationQueueActivities(
+        ctx, runs_client=_eval_runs_client if eval_runs_client is not None else _connect_runs
+    )
     composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
@@ -491,6 +501,8 @@ def worker_activities(
         crew.park_crew_for_human,
         crew.resume_crew_from_human,
         crew.finalize_conversation,
+        crew.advance_conversation,
+        crew.take_turn_input,
         crew.extract_user_memory,
         crew.erase_threads,
         crew.prepare_pipeline_call,
@@ -503,6 +515,7 @@ def worker_activities(
         kb_ingest.complete_ingest,
         kb_ingest.fail_ingest,
         kb_ingest.scan_due_kbs,
+        conversations.sweep_conversation_queues,
         kb_ingest.mark_kbs_synced,
         workspace_runtimes.scan_runtimes,
         workspace_runtimes.reconcile_egress_gateway,

@@ -46,12 +46,19 @@ export const BUDGET_EXCEEDED_MESSAGE = 'Monthly budget reached';
  */
 export const UNPRICED_BLOCKED_MESSAGE = 'Too much unpriced spend to run safely';
 
+/** Chat midturn message B6: five messages already wait behind the turn. */
+export const QUEUE_FULL_MESSAGE =
+  'Five messages are already waiting for the crew. Send this one once it catches up.';
+
 export function runTriggerErrorMessage(cause: unknown): string {
   if (cause instanceof ApiError && cause.code === 'budget_exceeded') {
     return BUDGET_EXCEEDED_MESSAGE;
   }
   if (cause instanceof ApiError && cause.code === 'unpriced_spend_blocked') {
     return UNPRICED_BLOCKED_MESSAGE;
+  }
+  if (cause instanceof ApiError && cause.code === 'conversation_queue_full') {
+    return QUEUE_FULL_MESSAGE;
   }
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }

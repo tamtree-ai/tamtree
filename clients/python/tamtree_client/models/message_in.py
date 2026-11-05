@@ -21,11 +21,14 @@ class MessageIn:
     `edited_args` substitutes the tool arguments for `edit`).
 
         Attributes:
+            client_message_id (Union[None, Unset, str]): Your idempotency key for this message, unique within the
+                conversation. A retry with the same key returns the first outcome instead of a second turn.
             content (Union[Unset, str]):  Default: ''.
             decision (Union[MessageInDecisionType0, None, Unset]):
             edited_args (Union['MessageInEditedArgsType0', None, Unset]):
     """
 
+    client_message_id: Union[None, Unset, str] = UNSET
     content: Union[Unset, str] = ""
     decision: Union[MessageInDecisionType0, None, Unset] = UNSET
     edited_args: Union["MessageInEditedArgsType0", None, Unset] = UNSET
@@ -33,6 +36,12 @@ class MessageIn:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.message_in_edited_args_type_0 import MessageInEditedArgsType0
+
+        client_message_id: Union[None, Unset, str]
+        if isinstance(self.client_message_id, Unset):
+            client_message_id = UNSET
+        else:
+            client_message_id = self.client_message_id
 
         content = self.content
 
@@ -55,6 +64,8 @@ class MessageIn:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if client_message_id is not UNSET:
+            field_dict["client_message_id"] = client_message_id
         if content is not UNSET:
             field_dict["content"] = content
         if decision is not UNSET:
@@ -69,6 +80,16 @@ class MessageIn:
         from ..models.message_in_edited_args_type_0 import MessageInEditedArgsType0
 
         d = dict(src_dict)
+
+        def _parse_client_message_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        client_message_id = _parse_client_message_id(d.pop("client_message_id", UNSET))
+
         content = d.pop("content", UNSET)
 
         def _parse_decision(data: object) -> Union[MessageInDecisionType0, None, Unset]:
@@ -106,6 +127,7 @@ class MessageIn:
         edited_args = _parse_edited_args(d.pop("edited_args", UNSET))
 
         message_in = cls(
+            client_message_id=client_message_id,
             content=content,
             decision=decision,
             edited_args=edited_args,

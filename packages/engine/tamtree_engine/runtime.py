@@ -21,6 +21,7 @@ from tamtree_engine.stores import (
     CallbackDirectory,
     CodePackageGateway,
     ComposerRunner,
+    ConversationQueueSweeper,
     DeclarativeNodeGate,
     DigestStore,
     ErrorReporter,
@@ -150,6 +151,9 @@ class RuntimeContext:
     # one document. None ⇒ the sweep reports zero, exactly like the partition and
     # retention ticks on a worker booted without their seams.
     kb_sync: KbSyncScanner | None = None
+    # Chat midturn message B4: the conversation-queue recovery sweep, read
+    # across workspaces in `tamtree-system`. None ⇒ the sweep reports zero.
+    conversation_queue: ConversationQueueSweeper | None = None
     # D16 batch 3: the App Runtime's actuator, swept in `tamtree-system`. Like
     # `kb_sync` it reads across workspaces rather than acting on one. None ⇒ this
     # deployment has no App Runtime fleet to reconcile (self-host, the CLI local

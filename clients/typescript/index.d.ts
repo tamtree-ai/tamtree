@@ -197,10 +197,11 @@ export interface paths {
         put?: never;
         /**
          * Post Conversation Message
-         * @description §6.9 conversation routing, implemented exactly: the row lock
-         *     serializes racing messages; a live workflow gets the `human_input`
-         *     signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-         *     the same thread.
+         * @description §6.9 conversation routing: the row lock serializes racing messages.
+         *     A crew waiting on a person takes the message; a crew still working
+         *     queues it as the next turn, under its own run; with no live workflow it
+         *     starts a fresh turn bound to the same thread. `429
+         *     conversation_queue_full` once five messages are already waiting.
          */
         post: operations["post_conversation_message_v1_conversations__conversation_id__message_post"];
         delete?: never;
@@ -3277,6 +3278,22 @@ export interface components {
              * @default false
              */
             simulate_untrusted: boolean;
+        };
+        /**
+         * ConversationMessageAccepted
+         * @description `run_id` is the run that answers the message — for a `queued` message,
+         *     its own run, which starts when the turn in front of it ends.
+         */
+        ConversationMessageAccepted: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string;
         };
         /** ConversationOut */
         ConversationOut: {
@@ -6540,6 +6557,11 @@ export interface components {
          *     `edited_args` substitutes the tool arguments for `edit`).
          */
         MessageIn: {
+            /**
+             * Client Message Id
+             * @description Your idempotency key for this message, unique within the conversation. A retry with the same key returns the first outcome instead of a second turn.
+             */
+            client_message_id?: string | null;
             /**
              * Content
              * @default
@@ -10896,6 +10918,8 @@ export interface components {
              * @default []
              */
             attachments: components["schemas"]["AttachmentRef"][];
+            /** Client Message Id */
+            client_message_id?: string | null;
             /**
              * Content
              * @default
@@ -10906,6 +10930,13 @@ export interface components {
         };
         /** WidgetMessageOut */
         WidgetMessageOut: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
             /** Run Id */
             run_id: string;
             /** Token */
@@ -11503,7 +11534,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageAccepted"];
+                    "application/json": components["schemas"]["ConversationMessageAccepted"];
                 };
             };
             /** @description Validation Error */

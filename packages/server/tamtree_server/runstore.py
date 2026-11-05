@@ -28,11 +28,14 @@ from tamtree_engine import (
     validate_transition,
 )
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
+from tamtree_engine.models import ClaimedReply, HumanMessage
 from tamtree_kernel.ids import uuid7
+from temporalio.client import Client
 
 from tamtree_server import telemetry
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
+from tamtree_server.conversation_queue import advance_conversation
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
 
@@ -579,6 +582,109 @@ class PostgresRunStore:
                 ),
                 {"id": conversation_id, "workflow_id": workflow_id},
             )
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: Client
+    ) -> str | None:
+        """Chat midturn message B3: `conversation_queue.advance_conversation`
+        in its own workspace-scoped transaction, for the worker's activity."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            return await advance_conversation(
+                conn, temporal, conversation_id, expected_workflow_id=workflow_id
+            )
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> ClaimedReply | None:
+        """Chat midturn message B3: the oldest message waiting behind this
+        turn becomes the reply to the question it parked on. Delivered here
+        rather than started as its own turn; `deliver_message` cancels the
+        queued run that was holding its place."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT id, payload FROM conversation_messages"
+                        " WHERE conversation_id = :c AND status = 'pending'"
+                        " AND disposition = 'queued' ORDER BY seq LIMIT 1"
+                    ),
+                    {"c": conversation_id},
+                )
+            ).first()
+        if row is None:
+            return None
+        if not await self.deliver_message(
+            workspace_id, conversation_id, str(row.id), run_id=run_id
+        ):
+            return None  # cancelled or expired a moment ago
+        return ClaimedReply(
+            message_id=str(row.id), message=HumanMessage.model_validate(row.payload)
+        )
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> HumanMessage | None:
+        """O9 (design §4.1): the message a turn was started for, when the
+        Update that should have carried it never landed. Postgres is the
+        source of truth; the delivered mark is `deliver_message`'s."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            payload = (
+                await conn.execute(
+                    text("SELECT payload FROM conversation_messages WHERE id = :id"),
+                    {"id": message_id},
+                )
+            ).scalar_one_or_none()
+        if payload is None or not await self.deliver_message(
+            workspace_id, conversation_id, message_id, run_id=run_id
+        ):
+            return None
+        return HumanMessage.model_validate(payload)
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        """Chat midturn message B3: the consumer's compare-and-swap from
+        `pending` (design §2) — the only place a message becomes `delivered`.
+
+        A message routing queued on another run after an Update that timed out
+        but was in fact accepted is answered here instead; that queued run has
+        nothing left to answer, so it is cancelled (design §3)."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            # Routing holds this lock from inserting the message until it
+            # commits, across the Update it offers the message with — and the
+            # crew may accept that before the commit. Waiting here is what
+            # makes the row visible rather than "gone".
+            await conn.execute(
+                text("SELECT 1 FROM conversations WHERE id = :c FOR UPDATE"),
+                {"c": conversation_id},
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT status, run_id FROM conversation_messages WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": message_id},
+                )
+            ).first()
+            if row is None:
+                return False  # erased with its conversation
+            if row.status != "pending":
+                return row.status == "delivered" and str(row.run_id) == run_id
+            await conn.execute(
+                text(
+                    "UPDATE conversation_messages SET status = 'delivered',"
+                    " delivered_at = now(), run_id = :run_id WHERE id = :id"
+                ),
+                {"id": message_id, "run_id": run_id},
+            )
+        superseded = str(row.run_id) if row.run_id is not None else None
+        if superseded is not None and superseded != run_id:
+            await self.transition_run(workspace_id, superseded, "cancelled")
+        return True
 
     async def create_triggered_run(
         self,

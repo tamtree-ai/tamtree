@@ -5,6 +5,7 @@ safe under at-least-once execution."""
 from tamtree_engine.activities.app_builds import AppBuildActivities
 from tamtree_engine.activities.codepackages import CodePackageActivities
 from tamtree_engine.activities.composer import ComposerActivities
+from tamtree_engine.activities.conversations import ConversationQueueActivities
 from tamtree_engine.activities.crew import CrewActivities, WorkspaceHeavyLimiter
 from tamtree_engine.activities.digest import DigestActivities
 from tamtree_engine.activities.evals import EvalActivities
@@ -21,6 +22,7 @@ __all__ = [
     "AppBuildActivities",
     "CodePackageActivities",
     "ComposerActivities",
+    "ConversationQueueActivities",
     "CrewActivities",
     "DigestActivities",
     "EvalActivities",

@@ -460,6 +460,10 @@ class CrewRunInput(RunInput):
     end_user_id: str | None = None
     start_turns: int = 0
     resume_value: ResumeValue = None
+    # Chat midturn message B2: the `conversation_messages` row `resume_value`
+    # came from, so the turn that consumes it can mark it delivered. None for
+    # a run no message started (and for workflows started before the column).
+    input_message_id: str | None = None
     # P14 F1: binary refs (never bytes, §6.2) a tool emitted in earlier
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.
@@ -500,6 +504,15 @@ class AttachmentRef(BaseModel):
     content_type: str
     size: int
     key: str
+
+
+# Chat midturn message (design `02-message-queue-design.md` §3-§4): routing
+# offers a message to a live `CrewWorkflow` as this Update, with the message
+# id as the update id. The validator accepts only while the crew is parked on
+# a person; a crew that is busy or closing rejects with `CONVERSATION_BUSY`,
+# and routing queues the message as the next turn instead.
+SEND_HUMAN_INPUT_UPDATE = "send_human_input"
+CONVERSATION_BUSY = "ConversationBusy"
 
 
 class HumanMessage(BaseModel):
@@ -622,6 +635,11 @@ class SegmentResult(BaseModel):
     # CE13: the run has spent its cost cap — set by `run_crew_segment` after
     # the segment's usage is ledgered. The workflow fails the run, non-retryably.
     cost_capped: bool = False
+    # Chat midturn message B3: the message this turn was started to answer
+    # was cancelled, expired, or answered by another turn before it ran — set
+    # by the first `run_crew_segment` before the model is called. The workflow
+    # cancels the run as `superseded`.
+    superseded: bool = False
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
@@ -1040,6 +1058,22 @@ class FinalizeLoopOutputInput(BaseModel):
     passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
+class ClaimedReply(BaseModel):
+    """Chat midturn message B3: a message that was waiting in the
+    conversation's queue when its crew parked on a question, taken as the
+    reply — what a mid-turn message did before there was a queue."""
+
+    message_id: str
+    message: HumanMessage
+
+
+class TakeTurnInputInput(BaseModel):
+    """O9 (design §4.1): a turn started by Update-with-Start whose Update
+    never landed reads its message from Postgres, the source of truth."""
+
+    run: CrewRunInput
+
+
 class ParkCrewForHumanInput(BaseModel):
     """P4.10b: make a crew's `request_human_input` wait legible and
     answerable when that crew is running as a pipeline node.
@@ -1069,6 +1103,10 @@ class ResumeCrewFromHumanInput(BaseModel):
 
     run: CrewRunInput
     timed_out: bool = False
+    # Chat midturn message B3: the `conversation_messages` row the reply came
+    # from (the `send_human_input` update id), marked delivered to this run.
+    # None for a signalled reply or a timeout.
+    message_id: str | None = None
 
 
 class ParkForApprovalInput(BaseModel):
@@ -1708,6 +1746,47 @@ class KbSyncScan(BaseModel):
     `manual` — the expected result on most installations."""
 
     kbs: list[KbSyncDueKb] = Field(default_factory=list)
+
+
+class ConversationQueueSweepInput(BaseModel):
+    """`ConversationQueueSweepWorkflow` argument (tamtree-system, chat midturn
+    message B4, design §5).
+
+    A waiting message older than `stranded_after_s` whose conversation has no
+    running turn missed its advance — the workflow was terminated, the advance
+    ran out of retries, or the worker died between start and commit — and is
+    started here. One older than `ttl_s` (confirmed 2026-11-05: one hour) is
+    expired instead: a queued turn shouldn't wake up a day later. `limit`
+    bounds each tick; the rest stay for the next."""
+
+    stranded_after_s: int = Field(default=30, gt=0)
+    ttl_s: int = Field(default=3600, gt=0)
+    limit: int = Field(default=100, gt=0)
+
+
+class ConversationQueueSweepResult(BaseModel):
+    expired: int = 0
+    recovered: int = 0
+    # Waiting behind a turn that is still running: nothing to do yet.
+    still_running: int = 0
+
+
+class ExpiredMessage(BaseModel):
+    """A queued message the sweep expired, and the run that was holding its
+    place — where its `message_status` goes."""
+
+    workspace_id: str
+    run_id: str
+    message_id: str
+
+
+class StrandedConversation(BaseModel):
+    """A conversation with a message waiting longer than it should, and the
+    pointer as the sweep read it (the advance's compare-and-swap)."""
+
+    workspace_id: str
+    conversation_id: str
+    pointer: str | None = None
 
 
 class KbSyncSweepInput(BaseModel):

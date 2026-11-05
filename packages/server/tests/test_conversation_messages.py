@@ -17,8 +17,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_server.db import create_session_factory, workspace_session
 
-ENGINE_COLUMN_UPDATES = ("run_id", "status", "status_reason", "delivered_at")
-ENGINE_DENIED_UPDATES = ("payload", "seq", "disposition", "workspace_id")
+ENGINE_COLUMN_UPDATES = ("disposition", "run_id", "status", "status_reason", "delivered_at")
+ENGINE_DENIED_UPDATES = ("payload", "seq", "workspace_id")
 
 
 async def _seed_chat(admin_engine: AsyncEngine) -> tuple[str, str, str]:

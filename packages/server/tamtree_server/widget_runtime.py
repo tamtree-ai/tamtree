@@ -536,9 +536,10 @@ async def post_widget_message(
         ).first()
         if owns is None:
             raise ApiError(404, "not_found", "conversation not found")
-        run_id = await route_conversation_message(
+        routed = await route_conversation_message(
             conn, scoped, body.conversation_id, message, audit_ctx, surface="widget"
         )
+    run_id = routed.run_id
     await _publish_human_message(scoped, run_id, message)
     refreshed = None
     if visitor_token_needs_refresh(claims):

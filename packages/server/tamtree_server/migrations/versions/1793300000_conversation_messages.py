@@ -32,7 +32,9 @@ Grants (§10.1): the **app role** routes messages — it inserts them, reads
 them, and sets the outcome columns on queue and cancel. The **engine role**
 (the worker's `RunStore`, which `CrewActivities` uses) marks a message
 delivered, cancelled or expired when a turn consumes, supersedes or outlives
-it. Neither may rewrite what was sent. The app role also gets the new
+it, and holds the routing writes as well, as it does for `conversations` and
+`runs` (0002, 0007): routing runs under it wherever one role serves both.
+Neither may rewrite what was sent. The app role also gets the new
 `conversations.next_message_seq` column; the engine role's table-wide
 `conversations` UPDATE (0007) already covers it.
 """
@@ -45,7 +47,7 @@ branch_labels = None
 depends_on = None
 
 _APP_UPDATE = ("disposition", "run_id", "status", "status_reason")
-_ENGINE_UPDATE = ("run_id", "status", "status_reason", "delivered_at")
+_ENGINE_UPDATE = (*_APP_UPDATE, "delivered_at")
 
 
 def upgrade() -> None:
@@ -96,7 +98,7 @@ def upgrade() -> None:
     )
     op.execute("GRANT SELECT, INSERT ON conversation_messages TO tamtree_app")
     op.execute(f"GRANT UPDATE ({', '.join(_APP_UPDATE)}) ON conversation_messages TO tamtree_app")
-    op.execute("GRANT SELECT ON conversation_messages TO tamtree_engine")
+    op.execute("GRANT SELECT, INSERT ON conversation_messages TO tamtree_engine")
     op.execute(
         f"GRANT UPDATE ({', '.join(_ENGINE_UPDATE)}) ON conversation_messages TO tamtree_engine"
     )

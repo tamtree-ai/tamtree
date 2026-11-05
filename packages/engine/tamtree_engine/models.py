@@ -460,6 +460,10 @@ class CrewRunInput(RunInput):
     end_user_id: str | None = None
     start_turns: int = 0
     resume_value: ResumeValue = None
+    # Chat midturn message B2: the `conversation_messages` row `resume_value`
+    # came from, so the turn that consumes it can mark it delivered. None for
+    # a run no message started (and for workflows started before the column).
+    input_message_id: str | None = None
     # P14 F1: binary refs (never bytes, §6.2) a tool emitted in earlier
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.
@@ -500,6 +504,15 @@ class AttachmentRef(BaseModel):
     content_type: str
     size: int
     key: str
+
+
+# Chat midturn message (design `02-message-queue-design.md` §3-§4): routing
+# offers a message to a live `CrewWorkflow` as this Update, with the message
+# id as the update id. The validator accepts only while the crew is parked on
+# a person; a crew that is busy or closing rejects with `CONVERSATION_BUSY`,
+# and routing queues the message as the next turn instead.
+SEND_HUMAN_INPUT_UPDATE = "send_human_input"
+CONVERSATION_BUSY = "ConversationBusy"
 
 
 class HumanMessage(BaseModel):

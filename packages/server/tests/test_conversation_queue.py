@@ -1,0 +1,367 @@
+"""Chat midturn message B2: routing records every message, then resumes a
+parked crew, starts a fresh turn, or queues behind the running one (design
+`02-message-queue-design.md` §3), and `advance_conversation` starts the oldest
+queued turn (§4).
+
+`test_conversations.py` drives the real vertical through a Temporal test
+server. These drive `route_conversation_message` directly against Postgres
+with a Temporal double, because each path hangs on one Temporal outcome —
+accepted, busy, timed out, no handler, gone — that a live worker can't be made
+to produce on demand.
+"""
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any, cast
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine import CONVERSATION_BUSY, HumanMessage, InMemoryObjectStore
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
+from tamtree_server.api_errors import ApiError
+from tamtree_server.conversation_queue import QUEUE_MAX, advance_conversation
+from tamtree_server.v1 import V1Deps, route_conversation_message
+from temporalio.client import (
+    Client,
+    WorkflowUpdateFailedError,
+    WorkflowUpdateRPCTimeoutOrCancelledError,
+)
+from temporalio.exceptions import ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
+
+CREW = {
+    "flow_type": "crew",
+    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
+    "connections": [],
+    "nodes_in_order": ["lead"],
+}
+
+
+def _gone() -> RPCError:
+    return RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+
+class FakeHandle:
+    def __init__(self, temporal: "FakeTemporal", workflow_id: str) -> None:
+        self._temporal = temporal
+        self._workflow_id = workflow_id
+
+    async def execute_update(self, name: str, arg: Any, *, id: str, rpc_timeout: Any) -> None:
+        self._temporal.updates.append((self._workflow_id, name, id))
+        if self._temporal.update_error is not None:
+            raise self._temporal.update_error
+
+    async def signal(self, signal: Any, arg: Any) -> None:
+        self._temporal.signals.append((self._workflow_id, arg))
+        if self._temporal.signal_error is not None:
+            raise self._temporal.signal_error
+
+
+class FakeTemporal:
+    """Answers every Update with `update_error` (None: accepted)."""
+
+    def __init__(self) -> None:
+        self.update_error: BaseException | None = None
+        self.signal_error: BaseException | None = None
+        self.updates: list[tuple[str, str, str]] = []
+        self.signals: list[tuple[str, Any]] = []
+        self.started: list[tuple[str, Any]] = []
+
+    def get_workflow_handle(self, workflow_id: str) -> FakeHandle:
+        return FakeHandle(self, workflow_id)
+
+    async def start_workflow(self, workflow: Any, arg: Any, *, id: str, task_queue: str) -> None:
+        self.started.append((id, arg))
+
+
+class Chat:
+    """One conversation on a draft crew, and the means to message it."""
+
+    def __init__(self, engine: AsyncEngine, workspace_id: str, flow_id: str, cid: str) -> None:
+        self.engine = engine
+        self.workspace_id = workspace_id
+        self.flow_id = flow_id
+        self.id = cid
+        self.temporal = FakeTemporal()
+        self.client = cast(Client, self.temporal)
+        self.deps = V1Deps(
+            db=engine,
+            registry=PluginRegistry(),
+            workspace_id=workspace_id,
+            temporal=self.client,
+            object_store=InMemoryObjectStore(),
+        )
+        self.audit = WorkspaceContext(
+            workspace_id=workspace_id, principal="user:tester", role="owner", scopes=["*"]
+        )
+
+    async def _scoped(self, conn: AsyncConnection) -> None:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": self.workspace_id}
+        )
+
+    async def send(self, content: str, *, client_message_id: str | None = None) -> Any:
+        async with self.engine.begin() as conn:
+            await self._scoped(conn)
+            return await route_conversation_message(
+                conn,
+                self.deps,
+                self.id,
+                HumanMessage(content=content),
+                self.audit,
+                surface="studio",
+                client_message_id=client_message_id,
+            )
+
+    async def point_at_running_turn(self) -> str:
+        """Bind the conversation to a turn that is still running."""
+        run_id = str(uuid7())
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                    " trigger_type, conversation_id)"
+                    " VALUES (:id, :ws, :flow, 0, 'running', 'chat', :c)"
+                ),
+                {"id": run_id, "ws": self.workspace_id, "flow": self.flow_id, "c": self.id},
+            )
+            await conn.execute(
+                text("UPDATE conversations SET current_workflow_id = :wf WHERE id = :id"),
+                {"wf": f"conv-{self.id}-{run_id}", "id": self.id},
+            )
+        return run_id
+
+    async def pointer(self) -> str | None:
+        async with self.engine.connect() as conn:
+            pointer = (
+                await conn.execute(
+                    text("SELECT current_workflow_id FROM conversations WHERE id = :id"),
+                    {"id": self.id},
+                )
+            ).scalar_one()
+        return str(pointer) if pointer is not None else None
+
+    async def messages(self) -> list[Any]:
+        async with self.engine.connect() as conn:
+            return list(
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT id, seq, status, disposition, run_id, payload"
+                            " FROM conversation_messages WHERE conversation_id = :c ORDER BY seq"
+                        ),
+                        {"c": self.id},
+                    )
+                ).all()
+            )
+
+    async def run_status(self, run_id: str) -> str:
+        async with self.engine.connect() as conn:
+            status = (
+                await conn.execute(text("SELECT status FROM runs WHERE id = :id"), {"id": run_id})
+            ).scalar_one()
+        return str(status)
+
+
+@pytest.fixture
+async def chat(admin_engine: AsyncEngine) -> AsyncIterator[Chat]:
+    ws_id, flow_id, cid = (str(uuid.uuid4()) for _ in range(3))
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": ws_id, "slug": f"queue-{ws_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " VALUES (:id, :ws, 'crew', 'crew', 'tq-crew', CAST(:d AS jsonb))"
+            ),
+            {"id": flow_id, "ws": ws_id, "d": json.dumps(CREW)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, workspace_id, flow_id, preview_untrusted)"
+                " VALUES (:id, :ws, :flow, false)"
+            ),
+            {"id": cid, "ws": ws_id, "flow": flow_id},
+        )
+    yield Chat(admin_engine, ws_id, flow_id, cid)
+
+
+def _busy() -> WorkflowUpdateFailedError:
+    return WorkflowUpdateFailedError(ApplicationError("crew is busy", type=CONVERSATION_BUSY))
+
+
+async def test_the_first_message_starts_a_turn(chat: Chat) -> None:
+    routed = await chat.send("Hello")
+
+    assert routed.disposition == "started"
+    [(workflow_id, started)] = chat.temporal.started
+    assert workflow_id == f"conv-{chat.id}-{routed.run_id}"
+    assert started.input_message_id == routed.message_id
+    assert started.resume_value == "Hello"
+    assert await chat.pointer() == workflow_id
+    [message] = await chat.messages()
+    assert (message.seq, message.status, message.disposition) == (1, "pending", "started")
+    assert str(message.run_id) == routed.run_id
+    assert message.payload["content"] == "Hello"
+
+
+async def test_a_parked_crew_takes_the_message_as_an_update(chat: Chat) -> None:
+    running = await chat.point_at_running_turn()
+
+    routed = await chat.send("ORD-42")
+
+    assert (routed.disposition, routed.run_id) == ("resumed", running)
+    [(_, name, update_id)] = chat.temporal.updates
+    assert (name, update_id) == ("send_human_input", routed.message_id)
+    assert chat.temporal.started == []
+    assert chat.temporal.signals == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_busy, WorkflowUpdateRPCTimeoutOrCancelledError],
+    ids=["busy", "update-timed-out"],
+)
+async def test_a_busy_crew_queues_the_message_as_the_next_turn(chat: Chat, answer: Any) -> None:
+    running = await chat.point_at_running_turn()
+    pointer = await chat.pointer()
+    chat.temporal.update_error = answer()
+
+    routed = await chat.send("how things")
+
+    # Its own run, not the running turn's — and nothing started yet.
+    assert routed.disposition == "queued"
+    assert routed.run_id != running
+    assert await chat.run_status(routed.run_id) == "queued"
+    assert chat.temporal.started == []
+    assert await chat.pointer() == pointer
+    [message] = await chat.messages()
+    assert (message.status, message.disposition) == ("pending", "queued")
+    assert str(message.run_id) == routed.run_id
+
+
+async def test_a_crew_without_the_update_handler_gets_the_signal(chat: Chat) -> None:
+    """A workflow started before the handler shipped rejects the unknown
+    Update; it gets the `human_input` signal it always did."""
+    running = await chat.point_at_running_turn()
+    chat.temporal.update_error = WorkflowUpdateFailedError(
+        ApplicationError("Update handler for 'send_human_input' expected but not found")
+    )
+
+    routed = await chat.send("ORD-42")
+
+    assert (routed.disposition, routed.run_id) == ("resumed", running)
+    [(_, sent)] = chat.temporal.signals
+    assert sent.content == "ORD-42"
+
+
+async def test_a_stale_pointer_starts_a_fresh_turn(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    chat.temporal.update_error = _gone()
+
+    routed = await chat.send("again")
+
+    assert routed.disposition == "started"
+    [(workflow_id, _)] = chat.temporal.started
+    assert await chat.pointer() == workflow_id
+
+
+async def test_a_dead_turn_with_messages_waiting_starts_the_oldest(chat: Chat) -> None:
+    """The turn in front of a queued message died before its advance; the
+    next message to arrive queues behind it and starts it."""
+    await chat.point_at_running_turn()
+    chat.temporal.update_error = _busy()
+    first = await chat.send("first")
+    chat.temporal.update_error = _gone()
+
+    second = await chat.send("second")
+
+    assert second.disposition == "queued"
+    [(workflow_id, started)] = chat.temporal.started
+    assert workflow_id == f"conv-{chat.id}-{first.run_id}"
+    assert started.input_message_id == first.message_id
+    assert started.resume_value == "first"
+    assert await chat.pointer() == workflow_id
+    assert [(m.seq, str(m.run_id)) for m in await chat.messages()] == [
+        (1, first.run_id),
+        (2, second.run_id),
+    ]
+
+
+async def test_the_queue_holds_at_most_queue_max(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    chat.temporal.update_error = _busy()
+    for n in range(QUEUE_MAX):
+        await chat.send(f"message {n}")
+
+    with pytest.raises(ApiError) as refused:
+        await chat.send("one too many")
+
+    assert (refused.value.status, refused.value.code) == (429, "conversation_queue_full")
+    # The refused message left nothing behind.
+    assert len(await chat.messages()) == QUEUE_MAX
+
+
+async def test_a_retried_message_gets_its_first_outcome(chat: Chat) -> None:
+    first = await chat.send("Hello", client_message_id="tab-1:1")
+
+    again = await chat.send("Hello", client_message_id="tab-1:1")
+
+    assert again == first
+    assert len(chat.temporal.started) == 1
+    assert len(await chat.messages()) == 1
+
+
+async def test_advance_starts_the_next_turn_and_skips_a_cancelled_one(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    pointer = await chat.pointer()
+    chat.temporal.update_error = _busy()
+    cancelled = await chat.send("never mind")
+    waiting = await chat.send("this one")
+    async with chat.engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'cancelled' WHERE id = :id"), {"id": cancelled.run_id}
+        )
+
+    async with chat.engine.begin() as conn:
+        started = await advance_conversation(
+            conn, chat.client, chat.id, expected_workflow_id=pointer
+        )
+
+    assert started == waiting.run_id
+    assert await chat.pointer() == f"conv-{chat.id}-{waiting.run_id}"
+    statuses = [(m.status, str(m.run_id)) for m in await chat.messages()]
+    assert statuses == [("cancelled", cancelled.run_id), ("pending", waiting.run_id)]
+
+
+async def test_advance_clears_the_pointer_when_nothing_waits(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    pointer = await chat.pointer()
+
+    async with chat.engine.begin() as conn:
+        started = await advance_conversation(
+            conn, chat.client, chat.id, expected_workflow_id=pointer
+        )
+
+    assert started is None
+    assert await chat.pointer() is None
+
+
+async def test_advance_leaves_a_pointer_someone_else_moved(chat: Chat) -> None:
+    await chat.point_at_running_turn()
+    pointer = await chat.pointer()
+
+    async with chat.engine.begin() as conn:
+        started = await advance_conversation(
+            conn, chat.client, chat.id, expected_workflow_id="conv-somebody-else"
+        )
+
+    assert started is None
+    assert await chat.pointer() == pointer

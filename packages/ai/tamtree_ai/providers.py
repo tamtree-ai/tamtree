@@ -16,6 +16,7 @@ the primary one; the FakeModel cascade suite is the regression net.
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from types import SimpleNamespace
 from typing import Any, cast
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
@@ -180,6 +181,58 @@ def _usage_chunk(usage: UsageMetadata) -> ChatGenerationChunk:
     return ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
 
 
+class _StreamAssembly:
+    """A streamed completion put back together in the non-streamed shape
+    `_to_result` reads (answer delivery B1): content and each tool call's
+    argument text concatenated, the last finish reason, and the last usage
+    frame (LL1: last-wins, never summed)."""
+
+    def __init__(self) -> None:
+        self._content: list[str] = []
+        self._calls: dict[int, dict[str, Any]] = {}
+        self._finish: str | None = None
+        self._usage: Any = None
+        self._model = ""
+
+    def add(self, raw: Any) -> None:
+        usage = getattr(raw, "usage", None)
+        if usage is not None:
+            self._usage = usage
+        self._model = getattr(raw, "model", None) or self._model
+        if not raw.choices:
+            return
+        choice = raw.choices[0]
+        self._finish = getattr(choice, "finish_reason", None) or self._finish
+        delta = choice.delta
+        if getattr(delta, "content", None):
+            self._content.append(delta.content)
+        for position, call in enumerate(getattr(delta, "tool_calls", None) or []):
+            index = call.index if call.index is not None else position
+            slot = self._calls.setdefault(index, {"id": None, "name": "", "arguments": ""})
+            slot["id"] = slot["id"] or call.id
+            function = call.function
+            if function is not None:
+                slot["name"] = slot["name"] or (function.name or "")
+                slot["arguments"] += function.arguments or ""
+
+    def response(self) -> Any:
+        message = SimpleNamespace(
+            content="".join(self._content) or None,
+            tool_calls=[
+                SimpleNamespace(
+                    id=slot["id"],
+                    function=SimpleNamespace(name=slot["name"], arguments=slot["arguments"]),
+                )
+                for _, slot in sorted(self._calls.items())
+            ],
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message, finish_reason=self._finish)],
+            usage=self._usage,
+            model=self._model,
+        )
+
+
 class TamtreeChatModel(BaseChatModel):
     """Chat-model surface over one Router profile (routed by profile name).
 
@@ -261,14 +314,44 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        from tamtree_ai.events import streams_activity
+
         started = time.monotonic()
-        with translating(self.model, self.provider):
-            response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
+        if streams_activity():
+            response = await self._streamed_completion(messages, stop, **kwargs)
+        else:
+            with translating(self.model, self.provider):
+                response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
         result = _to_result(response)
         reply = _reply_message(result)
         if reply is not None:
             await _capture(messages, reply, self.model, self._llm_type, started)
         return result
+
+    async def _streamed_completion(
+        self, messages: list[BaseMessage], stop: list[str] | None, **kwargs: Any
+    ) -> Any:
+        """Answer delivery B1: a crew call, whole, but read as a stream.
+
+        A member's call never streamed (`stream_mode="updates"` attaches no
+        streaming handler), so a long reasoning call was silent until it
+        ended and the segment took it for a hang. Streaming from LiteLLM
+        lets every frame stamp progress (`note_stream_activity`), and the
+        frames are reassembled into the response `_to_result` already reads,
+        so the reply, LL6's argument repair and the usage are as before."""
+        from tamtree_ai.events import note_stream_activity
+
+        kwargs.setdefault("stream_options", {"include_usage": True})
+        assembly = _StreamAssembly()
+        # A stream raises on iteration as well as on the call.
+        with translating(self.model, self.provider):
+            stream = await self.router.acompletion(
+                **self._request(messages, stop, stream=True, **kwargs)
+            )
+            async for raw in stream:
+                note_stream_activity()
+                assembly.add(raw)
+        return assembly.response()
 
     def _stream(
         self,
@@ -305,6 +388,8 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
+        from tamtree_ai.events import note_stream_activity
+
         kwargs.setdefault("stream_options", {"include_usage": True})
         started = time.monotonic()
         last_usage: UsageMetadata | None = None
@@ -314,6 +399,7 @@ class TamtreeChatModel(BaseChatModel):
                 **self._request(messages, stop, stream=True, **kwargs)
             )
             async for raw in response:
+                note_stream_activity()
                 usage = _usage_metadata(getattr(raw, "usage", None))
                 if usage is not None:
                     last_usage = usage
@@ -809,11 +895,12 @@ class ScriptedToolModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
-        from tamtree_ai.events import emit_token_delta
+        from tamtree_ai.events import emit_token_delta, note_stream_activity
 
         started = time.monotonic()
         reply = self._reply(messages)
         for chunk in self._chunks(reply):
+            note_stream_activity()
             content = chunk.message.content
             if isinstance(content, str) and content:
                 await emit_token_delta(content)

@@ -17,9 +17,10 @@ segment that stops beating never hears it was given up on and runs on beside
 its own retry, on the same thread.
 
 Progress is any model or tool call starting or ending, for the lead or any
-member (`ProgressMiddleware`), and any event or token the emitter sees —
+member (`ProgressMiddleware`), any event or token the emitter sees —
 stamped before `MEMBER_EVENT_CAP` hides it, since a member that loops on a
-tool is exactly the one past the cap.
+tool is exactly the one past the cap — and, as of answer delivery B1, any
+frame a model call streams, reasoning included (`note_stream_activity`).
 """
 
 import asyncio
@@ -46,8 +47,10 @@ __all__ = [
 HEARTBEAT_INTERVAL_S = 15.0
 #: How long a segment may go with no progress at all. Not "the longest call
 #: timeout + margin": model calls have none of their own (LiteLLM's default
-#: `request_timeout` is 6000 s), so a fixed budget is the only bound. A single
-#: call quieter than this is treated as hung — members do not stream tokens.
+#: `request_timeout` is 6000 s), so a fixed budget is the only bound. Every
+#: crew call streams its frames into progress (B1), so this is now how long a
+#: call may send nothing at all — a provider that holds back reasoning still
+#: looks hung.
 STALL_S = 300.0
 
 ToolHandler = Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]

@@ -93,6 +93,37 @@ async def emit_token_delta(delta: str) -> None:
         await sink(delta)
 
 
+# -- Answer delivery B1: stream activity ---------------------------------------
+
+ActivityHook = Callable[[], None]
+_activity_hook: ContextVar[ActivityHook | None] = ContextVar("crew_activity_hook", default=None)
+
+
+def set_activity_hook(hook: ActivityHook | None) -> Token[ActivityHook | None]:
+    return _activity_hook.set(hook)
+
+
+def reset_activity_hook(token: Token[ActivityHook | None]) -> None:
+    _activity_hook.reset(token)
+
+
+def streams_activity() -> bool:
+    """Whether a crew segment is listening for stream activity — the lead
+    and every member, which run in its task context. A model call then
+    streams from the provider even when it answers whole, so a long call
+    shows it is alive."""
+    return _activity_hook.get() is not None
+
+
+def note_stream_activity() -> None:
+    """Called on every raw frame a provider streams — content, reasoning or
+    a tool-call delta. Stamps the segment's progress and emits nothing, so a
+    member's call keeps the segment alive without reaching the chat."""
+    hook = _activity_hook.get()
+    if hook is not None:
+        hook()
+
+
 # -- CE1 delegation scope --------------------------------------------------------
 
 

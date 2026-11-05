@@ -119,8 +119,10 @@ from tamtree_ai.events import (
     capture_payload,
     fresh_updates,
     map_stream_chunk,
+    reset_activity_hook,
     reset_capture_sink,
     reset_token_sink,
+    set_activity_hook,
     set_capture_sink,
     set_token_sink,
 )
@@ -2198,6 +2200,9 @@ class CrewSegmentRunner:
         }
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
+        # Answer delivery B1: every frame a lead or member call streams stamps
+        # progress, so a long silent-looking call is not taken for a hang.
+        activity_token = set_activity_hook(emitter.progress.touch)
         capture_token = (
             set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
             if seg.capture_prompts
@@ -2254,6 +2259,7 @@ class CrewSegmentRunner:
                 # The freshest totals: an attempt that fails records these.
                 beat()
                 reset_token_sink(token_token)
+                reset_activity_hook(activity_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
                 # Breaking at the budget must not leave the run loop (and its

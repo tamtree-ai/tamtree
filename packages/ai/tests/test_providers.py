@@ -195,6 +195,136 @@ async def test_astream_surfaces_final_usage_frame(monkeypatch: pytest.MonkeyPatc
     assert with_usage == [{"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}]
 
 
+# -- answer delivery B1: a crew call streams into progress ----------------------
+
+
+def _frame(
+    *,
+    content: str | None = None,
+    reasoning: str | None = None,
+    call: tuple[int, str | None, str | None, str] | None = None,
+    finish: str | None = None,
+) -> Any:
+    """One streamed frame. `call` is (index, id, name, argument text)."""
+    tool_calls = None
+    if call is not None:
+        index, call_id, name, arguments = call
+        tool_calls = [
+            SimpleNamespace(
+                index=index, id=call_id, function=SimpleNamespace(name=name, arguments=arguments)
+            )
+        ]
+    delta = SimpleNamespace(content=content, reasoning_content=reasoning, tool_calls=tool_calls)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish)], usage=None, model="m/x"
+    )
+
+
+async def _crew_call(
+    model: TamtreeChatModel, frames: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> tuple[AIMessage, int, list[str]]:
+    """`ainvoke` inside a crew segment: the activity hook and the token
+    sink both set. Returns the reply, the stamps and the tokens published."""
+    from tamtree_ai.events import (
+        reset_activity_hook,
+        reset_token_sink,
+        set_activity_hook,
+        set_token_sink,
+    )
+
+    async def frames_of() -> Any:
+        for frame in frames:
+            yield frame
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        assert kwargs["stream"] is True
+        assert kwargs["stream_options"] == {"include_usage": True}
+        return frames_of()
+
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
+    stamps: list[None] = []
+    tokens: list[str] = []
+
+    async def sink(delta: str) -> None:
+        tokens.append(delta)
+
+    hook = set_activity_hook(lambda: stamps.append(None))
+    sink_token = set_token_sink(sink)
+    try:
+        reply = await model.ainvoke([HumanMessage("ping")])
+    finally:
+        reset_token_sink(sink_token)
+        reset_activity_hook(hook)
+    return reply, len(stamps), tokens
+
+
+async def test_a_crew_call_stamps_every_frame_and_answers_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reasoning-only and tool-call frames count as activity, the reply is
+    reassembled as the non-streamed call would return it, and nothing reaches
+    the chat as tokens — the lead's text still goes out with its message."""
+    frames = [
+        _frame(reasoning="Let me think"),
+        _frame(reasoning=" about margins."),
+        _frame(content="Checking."),
+        _frame(call=(0, "call_1", "lookup", '{"order')),
+        _frame(call=(0, None, None, '_id": "42"}')),
+        _frame(finish="tool_calls"),
+        _usage_frame(11, 4),
+    ]
+    reply, stamps, tokens = await _crew_call(_litellm_model(_fake_profile()), frames, monkeypatch)
+
+    assert stamps == len(frames)
+    assert tokens == []
+    assert reply.content == "Checking."
+    assert reply.tool_calls == [
+        {"name": "lookup", "args": {"order_id": "42"}, "id": "call_1", "type": "tool_call"}
+    ]
+    assert reply.usage_metadata == {"input_tokens": 11, "output_tokens": 4, "total_tokens": 15}
+
+
+async def test_a_crew_call_cut_mid_arguments_is_marked_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LL6 still applies to the reassembled reply: half-written arguments
+    on a `length` finish are marked, not raised."""
+    frames = [_frame(call=(0, "call_1", "write", '{"body": "half')), _frame(finish="length")]
+    reply, _, _ = await _crew_call(_litellm_model(_fake_profile()), frames, monkeypatch)
+
+    [call] = reply.tool_calls
+    assert call["args"] == {INVALID_ARGUMENTS: '{"body": "half', TRUNCATED: True}
+
+
+async def test_a_crew_call_streams_through_the_real_router() -> None:
+    """LiteLLM's own stream objects reassemble too (mock_response, no network)."""
+    from tamtree_ai.events import reset_activity_hook, set_activity_hook
+
+    stamps: list[None] = []
+    hook = set_activity_hook(lambda: stamps.append(None))
+    try:
+        reply = await get_chat_model(_fake_profile()).ainvoke([HumanMessage("ping")])
+    finally:
+        reset_activity_hook(hook)
+    assert reply.content == FAKE_RESPONSE
+    assert stamps
+
+
+async def test_outside_a_crew_a_call_does_not_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pipeline `ai` nodes keep today's request: no hook, no `stream`."""
+    model = _litellm_model(_fake_profile())
+    seen: dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        message = SimpleNamespace(content="ok", tool_calls=None)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None, model="")
+
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
+    assert (await model.ainvoke([HumanMessage("ping")])).content == "ok"
+    assert "stream" not in seen
+
+
 def test_shared_router_is_reused() -> None:
     """Workers build one Router from the DB and hand it to every profile."""
     profile = _fake_profile()

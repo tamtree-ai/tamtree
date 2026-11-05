@@ -102,6 +102,7 @@ import {
 import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+import { useConversationTurns } from '../lib/run-grouping';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
    editor's drawer reports the same cost this page does rather than a second
    arithmetic that agrees until it doesn't. */
@@ -961,6 +962,14 @@ export function RunDetailPage() {
                  is exactly the case a single badge would misreport. */
               <TrustStatusBadge key="trust" status={run.trust_status} />,
               `Started by ${startedByLabel(run)}`,
+              /* A5: a chat turn says which, and links to the chat it is in. */
+              run.conversation_id ? (
+                <TurnOfConversation
+                  key="turn"
+                  conversationId={run.conversation_id}
+                  turn={run.turn ?? null}
+                />
+              ) : null,
               formatTimestamp(run.created_at),
               <span key="id" className="font-mono">
                 run_{run.id.slice(0, 8)}
@@ -989,7 +998,11 @@ export function RunDetailPage() {
                 navigation between records rather than an action on this one,
                 which is the quietest thing here and belongs furthest from the
                 primary. */}
-            <RunSwitcher flowId={run.flow_id} runId={run.id} />
+            <RunSwitcher
+              flowId={run.flow_id}
+              runId={run.id}
+              conversationId={run.conversation_id}
+            />
             {/* §5: a parked run can still be stopped, but stopping is not what
                 the page is for while it is holding a question — the decision
                 is. So Stop keeps its place among the secondaries here and takes
@@ -1441,3 +1454,27 @@ export function RunDetailPage() {
     </div>
   );
 }
+
+/** A5: "Turn 3 of 12 · conversation", the last word linking to the chat. The
+ *  total is the newest turn's own number, so it stays right past the window
+ *  the turns query loads. */
+function TurnOfConversation({
+  conversationId,
+  turn,
+}: {
+  conversationId: string;
+  turn: number | null;
+}) {
+  const { turns } = useConversationTurns(conversationId);
+  const total = turns.at(-1)?.turn;
+  return (
+    <span>
+      {turn ? `Turn ${turn}` : 'Turn'}
+      {total ? ` of ${total}` : ''} ·{' '}
+      <Link to={`/conversations/${conversationId}`} className="font-medium text-brand-ink hover:underline">
+        conversation
+      </Link>
+    </span>
+  );
+}
+

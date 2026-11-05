@@ -108,6 +108,7 @@ class NullRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         return None
 

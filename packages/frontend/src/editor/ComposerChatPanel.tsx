@@ -63,6 +63,7 @@ import {
 import { starterGroups } from './composer/starters';
 import {
   applyRunEvent,
+  continueRunProgress,
   idleChatProgress,
   newRunProgress,
   nextChatSeq,
@@ -571,11 +572,11 @@ export function ComposerChatPanel({
           context_node_ids: contextIdsRef.current,
           model_profile_id: activeProfileId,
         });
-        setProgress((current) => ({
-          ...newRunProgress(accepted.turn_id),
-          messages: current ? current.messages : [userItem],
-          usage: current?.usage ?? null,
-        }));
+        setProgress((current) =>
+          current
+            ? continueRunProgress(accepted.turn_id, current)
+            : { ...newRunProgress(accepted.turn_id), messages: [userItem] },
+        );
         setTurnId(accepted.turn_id);
         onTurnActiveRef.current?.(true, stop);
       } catch (cause: unknown) {

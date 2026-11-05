@@ -556,6 +556,9 @@ export interface EditorSidePanelProps {
    *  left edge) — it is still what suppresses the inspector's **Run from here**,
    *  which a crew has no per-step run for. */
   showCrewChat: boolean;
+  /** A crew's member drawer carries the crew chat. Off while a past run is
+   *  viewed: the chat talks to the draft, not to the run on the canvas. */
+  memberChat?: boolean;
   /** B2: the pending proposal's before/after for the selected step, when it
    *  has one — the inspector prints it above the fields it is about. */
   proposedEdit?: NodeEdit;
@@ -1184,6 +1187,7 @@ export function EditorSidePanel({
   overlayHost,
   inboundSources,
   showCrewChat,
+  memberChat = showCrewChat,
   proposedEdit,
   composerBusy,
   readOnlyNote,
@@ -1470,7 +1474,7 @@ export function EditorSidePanel({
               flowName={belongsToFlow ?? flowName}
               onClose={onMemberClose}
               chat={
-                showCrewChat &&
+                memberChat &&
                 flowId && (
                   <CrewChatPanel
                     flowId={flowId}
@@ -5632,6 +5636,10 @@ function FlowCanvasInner({
   }, [selectedMember, onTestChat]);
 
   const showCrewChat = isCrew;
+  /* A viewed run (V2) is shown as it ran, read-only. The crew chat talks to
+     the *draft*, so beside a past run it is a conversation with something the
+     canvas is not showing — the dock and the member drawer's chat both go. */
+  const crewChatOffered = showCrewChat && editorRun.mode !== 'view';
 
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
@@ -6614,6 +6622,8 @@ function FlowCanvasInner({
      was — pressing Run pins the new run (A2), so the drawer lands on it. */
   const runList = useRunList({
     flowId,
+    // A4: a crew's runs are chat turns, so its list groups them by conversation.
+    groupable: isCrew,
     pageSize: runListPageSize(runDrawer.height),
     /* A surface nobody can see must not fetch, and must not poll — `RunDrawer`
        unmounts its body while collapsed. **And detail view no longer counts as
@@ -6748,6 +6758,8 @@ function FlowCanvasInner({
               <RunSwitcher
                 flowId={flowId}
                 runId={pinnedRunId}
+                // A5: a chat turn walks its conversation, not the flow.
+                conversationId={pinnedRun.data?.conversation_id}
                 size="sm"
                 onGo={(id) => editorRun.pin(id)}
               />
@@ -6924,12 +6936,12 @@ function FlowCanvasInner({
              so opening it moves the canvas by the dock's width and no more. */
           '--editor-cols': editorGridColumns({
             chatDockOpen: dockOpen,
-            crew: showCrewChat,
+            crew: crewChatOffered,
             /* Nothing docks right any more: the step panel and the member
                drawer float, and the agent drawer that did dock was removed. */
             rightDock: false,
             // `EditorChatDock` renders nothing with neither chat to show.
-            noDock: readOnly && !showCrewChat,
+            noDock: readOnly && !crewChatOffered,
           }),
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
@@ -6943,7 +6955,7 @@ function FlowCanvasInner({
              clamp with nothing. Undefined leaves `tokens.css` in charge, which
              is what "never dragged" means. */
           '--inspector-w': inspectorWidth === null ? undefined : `${inspectorWidth}px`,
-          '--editor-left': `${editorLeftTrackPx({ chatDockOpen: dockOpen, crew: showCrewChat })}px`,
+          '--editor-left': `${editorLeftTrackPx({ chatDockOpen: dockOpen, crew: crewChatOffered })}px`,
         } as React.CSSProperties
       }
     >
@@ -6952,7 +6964,7 @@ function FlowCanvasInner({
           you are describing — the canvas and the step panel are both to its
           right and neither displaces it. */}
       <EditorChatDock
-        showCrewChat={showCrewChat}
+        showCrewChat={crewChatOffered}
         /* A viewed run is not a draft: there is nothing for the Composer to
            change (V2). */
         showComposer={!readOnly}
@@ -7587,6 +7599,7 @@ function FlowCanvasInner({
         overlayHost={overlayHost}
         inboundSources={inboundSources}
         showCrewChat={showCrewChat}
+        memberChat={crewChatOffered}
         proposedEdit={panelId ? proposalView?.edits.get(panelId) : undefined}
         composerBusy={frozen}
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
@@ -7616,7 +7629,7 @@ function FlowCanvasInner({
            panel at all, but the guard is on the thing the button *reaches*
            rather than on the flow type, so a canvas that stops mounting the
            chat stops offering the verb rather than offering a dead one. */
-        onMemberTest={showCrewChat ? onMemberTest : undefined}
+        onMemberTest={crewChatOffered ? onMemberTest : undefined}
         onMemberClose={closePanelNow}
         onRunFrom={onRunFrom}
         /* A child is run *by its parent*, never from here — and the call would

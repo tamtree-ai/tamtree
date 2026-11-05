@@ -62,6 +62,7 @@ class DispatchingRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         if validate_transition(self.statuses.get(run_id, "queued"), status):
             self.statuses[run_id] = status

@@ -298,6 +298,10 @@ _STAND_IN: dict[str, Literal["recorded", "case", "pinned"]] = {
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
 
+#: Where a top-level crew turn's answer is kept (chat run grouping A7): the
+#: lead's step id, which its `llm_call` events already carry as `step_id`.
+CREW_ANSWER_NODE_ID = "crew"
+
 # V4.3: an approval gate lists at most this many attachments for its reviewer
 # to inspect, and a `subject` line at most this long — both ride the
 # `awaiting_human` event and the decision's audit row, so both are bounded.
@@ -3991,6 +3995,22 @@ class PipelineActivities:
                 )
         return released
 
+    async def _persist_run_answer(self, inp: FinalizeRunInput) -> str | None:
+        """Chat run grouping A7: a succeeded crew turn's answer, written as
+        the run's output in the item shape a crew node already emits
+        (`persist_crew_node_output`), so `GET …/runs/{id}/output` and the
+        conversation view read it like any run's. Keyed per run, so a retried
+        finalize overwrites the same doc. `None` — and the run's output is
+        assembled from its steps as before — when there is no answer."""
+        if inp.status != "succeeded" or (inp.answer is None and inp.structured is None):
+            return None
+        if self._ctx.object_store is None:
+            return None
+        ref = self._output_key(inp.run, CREW_ANSWER_NODE_ID)
+        payload = inp.structured if inp.structured is not None else {"answer": inp.answer}
+        await self._store().put_json(ref, {"main": [{"json": payload}]})
+        return ref
+
     @activity.defn
     @run_error_boundary
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
@@ -4024,9 +4044,14 @@ class PipelineActivities:
         elif inp.status == "cancelled" and inp.cancel_reason:
             error = {"message": inp.cancel_reason, "node_id": inp.failed_node_id or ""}
         run_output_ref: str | None = None
+        answer_ref = await self._persist_run_answer(inp)
         if self._ctx.runs is not None:
             run_output_ref = await self._ctx.runs.transition_run(
-                inp.run.workspace_id, inp.run.run_id, inp.status, error=error
+                inp.run.workspace_id,
+                inp.run.run_id,
+                inp.status,
+                error=error,
+                output_ref=answer_ref,
             )
         if inp.status == "cancelled" and inp.cancel_reason == "budget_exceeded":
             await self._audit_budget_kill(inp)

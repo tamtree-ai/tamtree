@@ -234,6 +234,14 @@ export interface RunProgress {
    * event. Absent on a progress built outside a stream.
    */
   connection?: 'live' | 'lost';
+  /**
+   * What this run's wire `seq` is shifted by before it becomes a sort key.
+   * §17.4's `seq` restarts at 1 on every run, and a chat turn is its own run,
+   * so a transcript carried into the next turn holds items from several runs.
+   * Unshifted, turn 2's events sorted in among turn 1's and every user message
+   * gathered at the top. Set by `continueRunProgress`; absent means 0.
+   */
+  seqBase?: number;
 }
 
 /** §17.4's per-run monotonic ordering — every wire event carries it except
@@ -449,6 +457,18 @@ export function newRunProgress(
   };
 }
 
+/** The next turn of a chat whose transcript is already on screen: a fresh run
+ *  that keeps `previous`'s messages and usage, with its wire `seq` shifted past
+ *  everything already there so its items sort after them (see `seqBase`). */
+export function continueRunProgress(runId: string, previous: RunProgress): RunProgress {
+  return {
+    ...newRunProgress(runId),
+    messages: previous.messages,
+    usage: previous.usage,
+    seqBase: nextChatSeq(previous.messages) - 1,
+  };
+}
+
 /** Idle chat transcript before the first crew test message lands. */
 export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
   return {
@@ -609,10 +629,18 @@ function blameNode(
  *  an SSE reconnect/retry/replay can hand this one event's payload to the
  *  reducer out of the order the worker actually produced it in. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
-  const next = applyRunEventUnsorted(progress, data);
+  const next = applyRunEventUnsorted(progress, shiftWireSeq(data, progress.seqBase ?? 0));
   return next.messages === progress.messages
     ? next
     : { ...next, messages: sortChatItems(next.messages) };
+}
+
+/** A real wire `seq` moved past the turns before this run; a token's `0`
+ *  stays `0`, so `nextChatSeq` still appends it. */
+function shiftWireSeq(data: unknown, base: number): unknown {
+  if (base === 0 || typeof data !== 'object' || data === null) return data;
+  const seq = (data as { seq?: unknown }).seq;
+  return typeof seq === 'number' && seq > 0 ? { ...data, seq: seq + base } : data;
 }
 
 function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgress {

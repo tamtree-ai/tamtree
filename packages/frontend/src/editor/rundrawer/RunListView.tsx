@@ -18,10 +18,15 @@
  * server `order` param plus a per-column cursor. `RunsPage.tsx` documents the
  * same trade-off from the other side. Newest-first, and "See all in Runs →" is
  * the escape hatch.
+ *
+ * **A crew's chats are one row each (A4).** The row expands in place to its
+ * turns, oldest first, and picking a turn pins that run exactly as picking a
+ * run does — so `?run=` links keep working. "Open conversation" opens the
+ * conversation view in a new tab and leaves the canvas where it is.
  */
 
-import { ArrowRight, ArrowUp } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, ArrowUp, ChevronRight, ExternalLink } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
@@ -31,7 +36,9 @@ import {
   RUN_WINDOW_DEFAULT_DAYS,
 } from '../../components/runs/run-filters';
 import {
+  Badge,
   Button,
+  Checkbox,
   EmptyState,
   FilterButton,
   FilterChip,
@@ -39,11 +46,23 @@ import {
   Pager,
   Table,
   TableSkeleton,
+  Td,
   Th,
   Tr,
 } from '../../components/ui';
-import type { StudioRun } from '../../lib/flows';
+import { RunFailureChip } from '../../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
+import { formatRunVersion, formatTimestamp } from '../../lib/format';
+import type { StudioConversationGroup, StudioRunGroupItem } from '../../lib/flows';
+import { parseRunFailure } from '../../lib/run-errors';
+import {
+  chatTurnsLabel,
+  matchCountLabel,
+  useConversationTurns,
+} from '../../lib/run-grouping';
+import { cn } from '../../lib/utils';
 import { shortRunId } from '../use-editor-run';
+import { runRowTone } from './run-list';
 import { RunRow } from './RunRow';
 import type { RunListController } from './useRunList';
 
@@ -78,6 +97,14 @@ export function RunListView({
 }: RunListViewProps) {
   const { filters } = list;
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleExpanded = (id: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const activeCount =
     (filters.status ? 1 : 0) +
     (filters.trust ? 1 : 0) +
@@ -110,10 +137,16 @@ export function RunListView({
             className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand-ink hover:opacity-80"
           >
             <ArrowUp className="h-3 w-3" aria-hidden />
-            {list.newer.length === 1
-              ? `1 new run · #${shortRunId(list.newer[0].id)}`
-              : `${list.newer.length} new runs`}
+            {newerLabel(list.newer)}
           </button>
+        )}
+        {list.grouping.available && (
+          <Checkbox
+            className="ml-auto"
+            label={<span className="text-xs">Group chats</span>}
+            checked={list.grouping.on}
+            onChange={(event) => list.grouping.set(event.target.checked)}
+          />
         )}
       </div>
 
@@ -225,14 +258,35 @@ export function RunListView({
               </Tr>
             </thead>
             <tbody>
-              {list.items.map((run: StudioRun) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  pinned={run.id === pinnedRunId}
-                  onSelect={onSelect}
-                />
-              ))}
+              {list.items.map((item) =>
+                item.kind === 'run' ? (
+                  <RunRow
+                    key={item.run.id}
+                    run={item.run}
+                    pinned={item.run.id === pinnedRunId}
+                    onSelect={onSelect}
+                  />
+                ) : (
+                  <Fragment key={item.conversation.conversation_id}>
+                    <ConversationRow
+                      group={item.conversation}
+                      expanded={expanded.has(item.conversation.conversation_id)}
+                      onToggle={() => toggleExpanded(item.conversation.conversation_id)}
+                      matchCount={matchCountLabel(item.conversation, {
+                        status: filters.status,
+                        trustStatus: filters.trust,
+                      })}
+                    />
+                    {expanded.has(item.conversation.conversation_id) && (
+                      <ConversationTurns
+                        conversationId={item.conversation.conversation_id}
+                        pinnedRunId={pinnedRunId}
+                        onSelect={onSelect}
+                      />
+                    )}
+                  </Fragment>
+                ),
+              )}
             </tbody>
           </Table>
         )}
@@ -261,5 +315,141 @@ export function RunListView({
         />
       </div>
     </div>
+  );
+}
+
+/** B6's offer, for a run or a chat that rose above the anchor. */
+function newerLabel(newer: StudioRunGroupItem[]): string {
+  if (newer.length > 1) return `${newer.length} new runs`;
+  const [item] = newer;
+  return item.kind === 'run'
+    ? `1 new run · #${shortRunId(item.run.id)}`
+    : `1 chat updated · #${shortRunId(item.conversation.latest.id)}`;
+}
+
+/**
+ * A whole chat as one row of the drawer (A4), at the drawer's density and in
+ * its columns. The status is the **latest** turn's; the row itself expands,
+ * because a conversation is not a run and has nothing to pin. The last cell
+ * opens the conversation view in a new tab.
+ */
+function ConversationRow({
+  group,
+  expanded,
+  onToggle,
+  matchCount,
+}: {
+  group: StudioConversationGroup;
+  expanded: boolean;
+  onToggle: () => void;
+  matchCount: string | null;
+}) {
+  const latest = group.latest;
+  const failure = latest.status === 'failed' ? parseRunFailure(latest.error) : null;
+  return (
+    <Tr
+      interactive
+      aria-expanded={expanded}
+      aria-label={`${group.flow_name} chat, ${chatTurnsLabel(group.turns)}`}
+      onClick={onToggle}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onToggle();
+      }}
+    >
+      <Td tone={runRowTone(latest.status)}>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge dense status={latest.status} />
+          {failure && <RunFailureChip dense failure={failure} />}
+        </span>
+      </Td>
+      <Td className="whitespace-nowrap">
+        <span className="flex items-center gap-1.5">
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              'h-3.5 w-3.5 shrink-0 text-ink-3 transition-transform duration-short ease-standard',
+              expanded && 'rotate-90',
+            )}
+          />
+          <Badge tone="neutral">{chatTurnsLabel(group.turns)}</Badge>
+        </span>
+      </Td>
+      <Td
+        className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}
+      >
+        {formatRunVersion(latest.flow_version)}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-3" title="Last active">
+        {formatTimestamp(group.last_active_at)}
+      </Td>
+      {/* Duration and steps are per turn; a chat has no one figure for either. */}
+      <Td numeric className="text-ink-3">
+        —
+      </Td>
+      <Td numeric className="text-ink-3">
+        —
+      </Td>
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
+      <Td className="max-w-0">
+        {/* Under a filter, why the chat is listed (O1); otherwise whether any
+            turn before the latest broke — the latest's status cannot say. */}
+        <span className="block truncate text-ink-3">
+          {matchCount ??
+            (group.failed_turns > 0
+              ? `${group.failed_turns} of ${group.turns} turns failed`
+              : null)}
+        </span>
+      </Td>
+      <Td numeric className="w-6" onClick={(event) => event.stopPropagation()}>
+        <a
+          href={`/conversations/${group.conversation_id}`}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open conversation"
+          title="Open conversation"
+          className="ml-auto flex items-center justify-center rounded-btn p-0.5 text-ink-3 hover:bg-hover hover:text-ink"
+        >
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+        </a>
+      </Td>
+    </Tr>
+  );
+}
+
+/** An expanded chat's turns, oldest first. Picking one pins it, as picking any
+ *  run does. */
+function ConversationTurns({
+  conversationId,
+  pinnedRunId,
+  onSelect,
+}: {
+  conversationId: string;
+  pinnedRunId: string | null;
+  onSelect: (runId: string) => void;
+}) {
+  const { turns, loading, error, truncated } = useConversationTurns(conversationId);
+  const note = loading
+    ? 'Loading turns…'
+    : error
+      ? 'Couldn’t load this chat’s turns.'
+      : truncated
+        ? 'Showing the latest turns — open the conversation for all of them.'
+        : null;
+  return (
+    <>
+      {note && (
+        <Tr>
+          <Td colSpan={COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
+            <span className="pl-3">{note}</span>
+          </Td>
+        </Tr>
+      )}
+      {turns.map((run) => (
+        <RunRow key={run.id} run={run} turnRow pinned={run.id === pinnedRunId} onSelect={onSelect} />
+      ))}
+    </>
   );
 }

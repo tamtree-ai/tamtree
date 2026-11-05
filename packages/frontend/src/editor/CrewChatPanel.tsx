@@ -25,6 +25,7 @@ import {
 } from './chat/ChatBubbles';
 import {
   applyRunEvent,
+  continueRunProgress,
   idleChatProgress,
   newRunProgress,
   nextChatSeq,
@@ -128,10 +129,9 @@ export function CrewChatPanel({
         const accepted = await postConversationMessage(cid, body);
         setActiveRunId(accepted.run_id);
         setProgress((current) => {
-          const base = newRunProgress(accepted.run_id);
-          if (!current) return base;
+          if (!current) return newRunProgress(accepted.run_id);
           if (current.runId === accepted.run_id) return current;
-          return { ...base, messages: current.messages, usage: current.usage };
+          return continueRunProgress(accepted.run_id, current);
         });
       } catch (cause: unknown) {
         setError(runTriggerErrorMessage(cause));

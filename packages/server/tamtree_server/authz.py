@@ -143,6 +143,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- studio conversations (P4.6 crew chat) --------------------------------
     ("POST", "/api/conversations"): _EDITOR,
     ("POST", "/api/conversations/{conversation_id}/message"): _EDITOR,
+    # Chat run grouping A7: reading a chat is reading its runs.
+    ("GET", "/api/conversations/{conversation_id}"): _VIEWER,
     # -- workflow composer (§20.3) --------------------------------------------
     # `editor`, including the stream: a composer turn is part of an editing
     # session — it delivers a definition the client applies to the draft — so
@@ -531,6 +533,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/observability/runs/{run_id}/trace-links"): _VIEWER,
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): _VIEWER,
+    # Chat run grouping A2: the same list with each conversation folded into a row.
+    ("GET", "/api/runs/grouped"): _VIEWER,
     ("GET", "/api/runs/{run_id}"): _VIEWER,
     # OB-T1: the persisted trace reads like the step list it belongs to.
     ("GET", "/api/runs/{run_id}/events"): _VIEWER,

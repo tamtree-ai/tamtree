@@ -12,7 +12,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioRun } from '../../lib/flows';
+import type { StudioConversationGroup, StudioRun } from '../../lib/flows';
 import { RunListView } from './RunListView';
 import { useRunList } from './useRunList';
 
@@ -96,13 +96,15 @@ function Harness({
   pinnedRunId = null,
   onSelect = () => {},
   canTestRun = false,
+  groupable = false,
 }: {
   pageSize?: number;
   pinnedRunId?: string | null;
   onSelect?: (runId: string) => void;
   canTestRun?: boolean;
+  groupable?: boolean;
 }) {
-  const list = useRunList({ flowId: 'flow-1', pageSize, enabled: true, visible: true });
+  const list = useRunList({ flowId: 'flow-1', groupable, pageSize, enabled: true, visible: true });
   return (
     <RunListView
       flowId="flow-1"
@@ -125,6 +127,7 @@ function mount(ui: ReactNode, entry = '/flows/flow-1/edit') {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe('RunListView — rows', () => {
@@ -468,3 +471,105 @@ describe('RunListView — a run that arrives while you are reading', () => {
     expect(await screen.findByText('#cccccc')).toBeInTheDocument();
   });
 });
+
+describe('RunListView — a crew groups its chats (A4)', () => {
+  const chat: StudioConversationGroup = {
+    conversation_id: '01a00f00-0000-7000-8000-0000000c0001',
+    flow_id: 'flow-1',
+    flow_name: 'Support crew',
+    turns: 3,
+    matching_turns: 3,
+    failed_turns: 1,
+    first_at: '2026-08-17T08:00:00Z',
+    last_active_at: '2026-08-17T09:00:00Z',
+    latest: run({ id: '01a00f00-0000-7000-8000-0000000a0003', trigger_type: 'chat', turn: 3 }),
+    total_cost_usd: 0,
+    tokens_in: 0,
+    tokens_out: 0,
+  };
+  const turnId = (turn: number) => `01a00f00-0000-7000-8000-0000000a000${turn}`;
+
+  /** Routes the grouped list, a chat's turns, and the flat list apart. */
+  function stubCrew() {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        const body = url.includes('/api/runs/grouped')
+          ? { items: [{ kind: 'conversation', conversation: chat }], next_cursor: null }
+          : url.includes('conversation_id=')
+            ? {
+                items: [3, 2, 1].map((turn) =>
+                  run({ id: turnId(turn), trigger_type: 'chat', turn }),
+                ),
+                next_cursor: null,
+              }
+            : { items: [run({ trigger_type: 'chat', turn: 3 })], next_cursor: null };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+    return calls;
+  }
+
+  it('lists a chat as one row that expands to its turns, oldest first', async () => {
+    const calls = stubCrew();
+    const onSelect = vi.fn();
+    mount(<Harness groupable onSelect={onSelect} />);
+
+    const row = await screen.findByRole('row', { name: /Support crew chat/ });
+    expect(within(row).getByText('Chat · 3 turns')).toBeInTheDocument();
+    expect(calls.some((url) => url.includes('/api/runs/grouped'))).toBe(true);
+    // The latest turn passed; the row still says a turn before it broke.
+    expect(within(row).getByText('1 of 3 turns failed')).toBeInTheDocument();
+
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    const labels = await screen.findAllByText(/^Turn \d$/);
+    expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+
+    // Picking a turn pins that run, exactly as picking a run does.
+    fireEvent.click(labels[0]);
+    expect(onSelect).toHaveBeenCalledWith(turnId(1));
+  });
+
+  it('opens the conversation in a new tab without expanding the row', async () => {
+    stubCrew();
+    mount(<Harness groupable />);
+
+    const row = await screen.findByRole('row', { name: /Support crew chat/ });
+    const open = within(row).getByRole('link', { name: 'Open conversation' });
+    expect(open).toHaveAttribute('href', `/conversations/${chat.conversation_id}`);
+    expect(open).toHaveAttribute('target', '_blank');
+
+    fireEvent.click(open);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('lists every turn flat once "Group chats" is off', async () => {
+    const calls = stubCrew();
+    mount(<Harness groupable />);
+    await screen.findByText('Chat · 3 turns');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Group chats' }));
+
+    expect(await screen.findByText('Turn 3')).toBeInTheDocument();
+    expect(calls.at(-1)).toMatch(/\/api\/runs\?/);
+  });
+
+  it('never groups, nor offers to, for a pipeline', async () => {
+    const calls = stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(<Harness />);
+    await screen.findAllByText(/^#/);
+
+    expect(screen.queryByRole('checkbox', { name: 'Group chats' })).not.toBeInTheDocument();
+    expect(calls.every((url) => !url.includes('/grouped'))).toBe(true);
+  });
+});
+

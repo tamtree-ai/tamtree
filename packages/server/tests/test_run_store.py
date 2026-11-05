@@ -467,6 +467,33 @@ async def test_succeeded_transition_prefers_the_authored_respond_step(
     assert row["output_ref"] == "ref-authored"
 
 
+async def test_an_explicit_output_ref_wins_over_every_step(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """Chat run grouping A7: a crew turn's answer is the run's output and no
+    step's — a `code_run` step's doc must not be mistaken for what the crew
+    said."""
+    ws_id, run_id = seeded_run
+    await store.transition_run(ws_id, run_id, "running")
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="crew.code_run:0",
+            node_type="crew.code_run",
+            step_index=0,
+            status="succeeded",
+            output_ref="ref-code-run",
+        )
+    )
+
+    returned = await store.transition_run(ws_id, run_id, "succeeded", output_ref="ref-answer")
+
+    assert returned == "ref-answer"
+    row = await _run_row(admin_engine, run_id)
+    assert row["output_ref"] == "ref-answer"
+
+
 async def test_failed_transition_leaves_output_ref_null(
     store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
 ) -> None:

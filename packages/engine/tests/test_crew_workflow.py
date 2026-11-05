@@ -104,6 +104,7 @@ class SpyRunStore(PollStoreStubs):
         self.steps: list[StepRecord] = []
         self.transitions: list[tuple[str, RunLifecycleStatus]] = []
         self.cleared: list[tuple[str, str]] = []  # (conversation_id, workflow_id)
+        self.output_refs: dict[str, str | None] = {}
 
     async def transition_run(
         self,
@@ -112,8 +113,10 @@ class SpyRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         self.transitions.append((run_id, status))
+        self.output_refs[run_id] = output_ref
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
@@ -217,6 +220,38 @@ async def test_final_answer_finishes_the_run(client: Client) -> None:
     assert seg["turn_budget"] == 10  # segment_max_turns default (§6.4)
     assert seg["resume_value"] is None
     assert ("run-crew-1", "succeeded") in runs.transitions
+
+
+async def test_a_turns_answer_is_kept_as_the_runs_output(client: Client) -> None:
+    """Chat run grouping A7: no crew step writes the answer, so without this
+    a chat turn ended with no output at all and nothing but its expired stream
+    had ever held what the crew said."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "Hi, Ada."}])
+    ctx, runs = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-ans"})
+    await _execute(client, ctx, run)
+
+    ref = runs.output_refs["run-crew-ans"]
+    assert ref == "ws/ws-1/runs/run-crew-ans/steps/crew/output.json"
+    assert ctx.object_store is not None
+    assert await ctx.object_store.get_json(ref) == {"main": [{"json": {"answer": "Hi, Ada."}}]}
+
+
+async def test_a_failed_turn_keeps_no_answer(client: Client) -> None:
+    class ExplodingRunner:
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            raise ApplicationError("harness blew up", non_retryable=True)
+
+    ctx, runs = _runtime(ExplodingRunner(), crew_flow())  # type: ignore[arg-type]
+    run = RUN.model_copy(update={"run_id": "run-crew-noans"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                CrewWorkflow.run, run, id="wf-run-crew-noans", task_queue=TQ_DEFAULT
+            )
+    assert runs.output_refs["run-crew-noans"] is None
 
 
 async def test_turn_budget_rolls_into_a_fresh_segment(client: Client) -> None:

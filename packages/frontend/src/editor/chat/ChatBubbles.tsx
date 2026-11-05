@@ -413,6 +413,42 @@ export function OpenItemsList({
  *  raw internals. */
 const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
 
+/** A guardrail that let the message through found nothing to act on, and
+ *  every check on every turn printed one: it goes with the trace. Only a check
+ *  that blocked, redacted or retracted stays a finding. */
+function isTraceItem(item: ChatItem): boolean {
+  return (
+    TRACE_ITEM_TYPES.has(item.type) || (item.type === 'guardrail' && item.action === 'allow')
+  );
+}
+
+/** The error behind a fail-open allow — the check never ran — or null. */
+function detectorError(item: ChatItem): string | null {
+  if (item.type !== 'guardrail' || item.action !== 'allow') return null;
+  const match = item.detail?.match(/^detector error \([^)]*\): (.+)$/s);
+  return match ? match[1] : null;
+}
+
+/** One line for every check that could not run, in place of a row per check
+ *  per turn — the same missing judge model, repeated, said nothing new. */
+function SkippedChecksNotice({ items }: { items: ChatItem[] }) {
+  const rulesByError = new Map<string, Set<string>>();
+  for (const item of items) {
+    const error = detectorError(item);
+    if (error === null || item.type !== 'guardrail') continue;
+    rulesByError.set(error, (rulesByError.get(error) ?? new Set()).add(item.rule));
+  }
+  return (
+    <>
+      {[...rulesByError].map(([error, rules]) => (
+        <TraceBubble key={error} tag="CHECK" className="bg-warn-soft text-warn-ink">
+          Not running: {[...rules].join(', ')} — {error}
+        </TraceBubble>
+      ))}
+    </>
+  );
+}
+
 export function ChatMessageList({
   items,
   onSelectNode,
@@ -423,8 +459,14 @@ export function ChatMessageList({
   onSelectNode?: (nodeId: string) => void;
 }) {
   const [showTrace, setShowTrace] = useState(false);
-  const hiddenCount = items.filter((item) => TRACE_ITEM_TYPES.has(item.type)).length;
-  const visible = showTrace ? items : items.filter((item) => !TRACE_ITEM_TYPES.has(item.type));
+  const hiddenCount = items.filter(isTraceItem).length;
+  // A chat turn is its own run, so a success banner closed every reply; the
+  // reply is the evidence. Failed and stopped turns keep theirs.
+  const shown = items.filter((item) => item.type !== 'banner' || item.status !== 'succeeded');
+  const firstSkipped = showTrace ? undefined : items.find((item) => detectorError(item) !== null);
+  const visible = showTrace
+    ? shown
+    : shown.filter((item) => !isTraceItem(item) || item === firstSkipped);
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -466,6 +508,7 @@ export function ChatMessageList({
           case 'observe':
             return <ObserveBubble key={item.id} summary={item.summary} member={item.member} />;
           case 'guardrail':
+            if (item === firstSkipped) return <SkippedChecksNotice key={item.id} items={items} />;
             return (
               <GuardrailBadge
                 key={item.id}

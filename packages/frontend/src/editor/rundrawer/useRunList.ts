@@ -22,13 +22,25 @@
  *   you are reading does not shove the page down; it becomes a quiet
  *   affordance you click. That affordance is the honest version of the
  *   substitution the editor used to perform silently.
+ * - **A4 — a crew's chats are grouped.** A crew leaves one run per chat turn,
+ *   so for a `groupable` flow (and while the viewer has "Group chats" on, the
+ *   preference `/runs` shares) the list asks `/api/runs/grouped` and a row is
+ *   a whole conversation. Both endpoints come back as `StudioRunGroupItem`s,
+ *   so the view has one shape to draw. A chat written to mid-read rises above
+ *   the anchor and is offered like a new run, never inserted (B6).
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { RUN_WINDOW_DEFAULT_DAYS } from '../../components/runs/run-filters';
-import { listRuns, type StudioRun } from '../../lib/flows';
+import {
+  listRuns,
+  listRunsGrouped,
+  type StudioRunGroupItem,
+  type StudioRunGroupPage,
+} from '../../lib/flows';
+import { useGroupChats } from '../../lib/run-grouping';
 import { useCursorPager } from '../../lib/use-cursor-pager';
 import { useEditorParams } from '../use-editor-run';
 import { MOVING_STATUSES } from './run-list';
@@ -74,8 +86,16 @@ export interface RunListFilterState {
   clear: () => void;
 }
 
+/** A row's identity: its run, or its conversation (A4). */
+export function runListItemKey(item: StudioRunGroupItem): string {
+  return item.kind === 'run' ? item.run.id : item.conversation.conversation_id;
+}
+
 export interface UseRunListArgs {
   flowId: string;
+  /** Whether this flow's runs can be chats — a crew. A pipeline has no
+   *  conversations, so it is never grouped and offers no toggle. */
+  groupable?: boolean;
   /** How many rows the drawer has room for — `runListPageSize`. */
   pageSize: number;
   /** Off while the drawer is collapsed: a surface nobody can see must not
@@ -88,7 +108,7 @@ export interface UseRunListArgs {
 }
 
 export interface RunListController {
-  items: StudioRun[];
+  items: StudioRunGroupItem[];
   /** First load only. A page *change* keeps the rows it has. */
   loading: boolean;
   isFetching: boolean;
@@ -106,19 +126,24 @@ export interface RunListController {
    * than inserted. Empty unless you are on the first page — every other page
    * is fixed by its cursor and cannot move.
    */
-  newer: StudioRun[];
+  newer: StudioRunGroupItem[];
   /** Let the held-back runs in. */
   showNewer: () => void;
+  /** A4: `available` only for a groupable flow; `on` is the shared preference. */
+  grouping: { available: boolean; on: boolean; set: (grouped: boolean) => void };
 }
 
 export function useRunList({
   flowId,
+  groupable = false,
   pageSize,
   enabled,
   visible,
 }: UseRunListArgs): RunListController {
   const { params, setParams } = useEditorParams();
   const pager = useCursorPager();
+  const [groupChats, setGroupChats] = useGroupChats();
+  const grouped = groupable && groupChats;
 
   const status = params.get(STATUS_PARAM) ?? '';
   const trust = params.get(TRUST_PARAM) ?? '';
@@ -132,19 +157,35 @@ export function useRunList({
      honest response — `reset` is `useCallback`-stable precisely so it can sit
      in a dependency array without firing every render. */
   const { reset } = pager;
-  useEffect(() => reset(), [pageSize, flowId, status, trust, since, reset]);
+  useEffect(() => reset(), [pageSize, flowId, status, trust, since, grouped, reset]);
 
   const runs = useQuery({
-    queryKey: ['editor-runs', flowId, pageSize, status, trust, since, pager.cursor ?? null],
-    queryFn: () =>
-      listRuns({
+    queryKey: [
+      'editor-runs',
+      flowId,
+      grouped ? 'grouped' : 'flat',
+      pageSize,
+      status,
+      trust,
+      since,
+      pager.cursor ?? null,
+    ],
+    queryFn: async (): Promise<StudioRunGroupPage> => {
+      const filters = {
         flowId,
         limit: pageSize,
         cursor: pager.cursor,
         status: status || undefined,
         trustStatus: trust || undefined,
         since: since ?? undefined,
-      }),
+      };
+      if (grouped) return listRunsGrouped(filters);
+      const page = await listRuns(filters);
+      return {
+        items: page.items.map((run) => ({ kind: 'run' as const, run })),
+        next_cursor: page.next_cursor,
+      };
+    },
     enabled: enabled && Boolean(flowId),
     /* A key of its own rather than `/runs`'s: that page pages with
        `useInfiniteQuery` over a different shape, and two consumers sharing a
@@ -158,8 +199,8 @@ export function useRunList({
        reader is looking at a settled list, not at all while the list is only
        backing Newer/Older behind a run. */
     refetchInterval: (query) => {
-      const moving = (query.state.data?.items ?? []).some((run) =>
-        MOVING_STATUSES.has(run.status),
+      const moving = (query.state.data?.items ?? []).some((item) =>
+        MOVING_STATUSES.has(item.kind === 'run' ? item.run.status : item.conversation.latest.status),
       );
       if (moving) return LIVE_POLL_MS;
       return visible ? IDLE_POLL_MS : false;
@@ -171,7 +212,7 @@ export function useRunList({
      — and blanking the table because one request failed throws away the thing
      the reader was looking at. Written during render the way `FlowEditorPage`
      already tracks the active run: idempotent, and nothing subscribes to it. */
-  const lastGood = useRef<StudioRun[]>([]);
+  const lastGood = useRef<StudioRunGroupItem[]>([]);
   if (runs.data) lastGood.current = runs.data.items;
   const fetched = runs.data?.items ?? (runs.isError ? lastGood.current : []);
 
@@ -192,7 +233,8 @@ export function useRunList({
      Deeper pages need none of this: a cursor fixes its window by definition. */
   const onFirstPage = pager.cursor === undefined;
   const [anchorId, setAnchorId] = useState<string | null>(null);
-  const anchorAt = onFirstPage && anchorId ? fetched.findIndex((run) => run.id === anchorId) : 0;
+  const anchorAt =
+    onFirstPage && anchorId ? fetched.findIndex((item) => runListItemKey(item) === anchorId) : 0;
   /* An anchor that is no longer on the page — paged past, purged, or filtered
      out — cannot hold anything back, so the fresh page is adopted whole. */
   const holding = anchorAt > 0;
@@ -206,7 +248,7 @@ export function useRunList({
     if (!enabled) setAnchorId(null);
   }, [enabled]);
   useEffect(() => {
-    if (enabled && anchorId === null && fetched.length > 0) setAnchorId(fetched[0].id);
+    if (enabled && anchorId === null && fetched.length > 0) setAnchorId(runListItemKey(fetched[0]));
   }, [enabled, anchorId, fetched]);
 
   const next = useCallback(() => pager.next(runs.data?.next_cursor), [pager, runs.data]);
@@ -240,6 +282,7 @@ export function useRunList({
       clear: () => setParams({ [STATUS_PARAM]: null, [TRUST_PARAM]: null, [SINCE_PARAM]: null }),
     },
     newer,
-    showNewer: () => setAnchorId(fetched[0]?.id ?? null),
+    showNewer: () => setAnchorId(fetched[0] ? runListItemKey(fetched[0]) : null),
+    grouping: { available: groupable, on: grouped, set: setGroupChats },
   };
 }

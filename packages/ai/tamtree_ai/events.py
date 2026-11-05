@@ -59,6 +59,9 @@ __all__ = [
 
 _CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
 _WRITE_TODOS = "write_todos"
+# Crew segment resilience C1: `reflection.THINK_TOOL`, spelled here because
+# `reflection` imports the middleware types this module stays free of.
+_THINK_TOOL = "think_tool"
 _DELEGATE_TOOL = "task"
 _OBSERVE_MAX = 500
 # CE2: one delegation streams at most this many member events. A member that
@@ -491,6 +494,18 @@ class CrewEventEmitter:
                     )
                 )
                 continue
+            if name == _THINK_TOOL:
+                # C1: a reflection reads as reasoning in the trace, not a tool row.
+                await self._publish(
+                    ThinkEvent(
+                        run_id=self._run_id,
+                        seq=0,
+                        ts=_now(),
+                        iteration=self._iteration,
+                        summary=_observe_summary(_reflection(call)),
+                    )
+                )
+                continue
             act_type: Literal["tool", "delegate"] = "delegate" if name == _DELEGATE_TOOL else "tool"
             target = (
                 str(call.get("args", {}).get("subagent_type", name))
@@ -518,6 +533,8 @@ class CrewEventEmitter:
         # CW5: a `task` result is the member's returned work — attribute it.
         # The member's own steps streamed while it ran (CE1, `on_member_*`);
         # this is the delegation closing.
+        if getattr(message, "name", None) == _THINK_TOOL:
+            return  # C1: shown once, as the think event when it was called
         call_id = str(getattr(message, "tool_call_id", "")) or None
         member = self._member_by_call.get(call_id or "")
         hidden = self._member_hidden.pop(call_id or "", 0)
@@ -576,6 +593,24 @@ class CrewEventEmitter:
                 ts=_now(),
                 iteration=self._iteration,
                 summary=_observe_summary(summary),
+                member=member,
+                delegation_id=delegation.delegation_id if delegation is not None else None,
+            )
+        )
+
+    async def on_member_reflect(self, member: str, reflection: str) -> None:
+        """C1: a member's `think_tool` call. Never hidden by the event cap and
+        never counted toward it: a member deep in a loop is the one whose
+        reflections matter most."""
+        self.progress.touch()
+        delegation = _delegation.get()
+        await self._publish(
+            ThinkEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=_observe_summary(reflection or "reflected"),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
             )
@@ -707,6 +742,11 @@ class CrewEventEmitter:
                 direction=direction,
             )
         )
+
+
+def _reflection(call: Any) -> str:
+    reflection = call.get("args", {}).get("reflection")
+    return str(reflection) if reflection else "reflected"
 
 
 def fresh_updates(chunk: Any, seen: set[str]) -> Any:

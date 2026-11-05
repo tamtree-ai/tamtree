@@ -130,6 +130,7 @@ from tamtree_ai.models import ModelProfile
 from tamtree_ai.progress import ProgressMiddleware, heartbeating
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
+from tamtree_ai.reflection import ReflectionCadenceMiddleware, think_tool
 from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.structured_answer import (
     StructuredAnswerMiddleware,
@@ -1566,6 +1567,7 @@ class CrewSegmentRunner:
         return [
             _human_input_tool(),
             _run_pipeline_tool(),
+            think_tool(),  # crew segment resilience C1
             *self._runtime_tools(
                 with_builtin_tools(config.tools, config.builtin_tools),
                 run,
@@ -1698,7 +1700,10 @@ class CrewSegmentRunner:
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
             member_specs = member_specs_by_name[member.name]
-            member_tools = self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink)
+            member_tools = [
+                *self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink),
+                think_tool(),  # crew segment resilience C1
+            ]
             # CE1: first = outermost, so it reports what the guardrail let
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
@@ -1726,6 +1731,8 @@ class CrewSegmentRunner:
                     )
                     if member_taint_gate is not None:
                         member_middleware.append(member_taint_gate)
+            # C2: inside the guardrail, so the nudge is never checked as input.
+            member_middleware.append(ReflectionCadenceMiddleware())
             # T4: last = innermost, so it wraps the model call itself and
             # counts a guardrail `regenerate`'s second call too. This is the
             # only place a member's spend is visible — its messages never
@@ -1819,6 +1826,9 @@ class CrewSegmentRunner:
                     middleware.append(taint_gate)
         # CE14: last, so its `after_model` runs first and an accepted answer
         # ends the turn before any other hook sees it.
+        # C2: after summarization, so it counts the history the model gets,
+        # and inside the guardrail, so the nudge is never checked as input.
+        middleware.append(ReflectionCadenceMiddleware())
         schema = output_schema(run.output_schema or config.output_schema)
         if schema is not None:
             middleware.append(StructuredAnswerMiddleware(schema))

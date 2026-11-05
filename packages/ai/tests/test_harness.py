@@ -4574,3 +4574,152 @@ async def test_a_guardrail_decision_carries_the_member_it_was_made_for() -> None
         (None, None, "out"),
         ("Market Researcher", "call-task", "in"),
     ]
+
+
+# -- crew segment resilience C1/C2: think_tool and its cadence -------------------
+
+
+def _calls(*names: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": {}, "id": f"c-{n}"} for n, name in enumerate(names)],
+    )
+
+
+def test_data_calls_count_one_per_call_and_reset_on_reflection() -> None:
+    from tamtree_ai.reflection import data_calls_since_reflection
+
+    assert data_calls_since_reflection([]) == 0
+    # Parallel calls count one each; utilities don't count at all.
+    history = [
+        HumanMessage(content="go"),
+        _calls("web_fetch", "web_fetch", "web_fetch", "write_todos", "current_datetime"),
+        _calls("task", "read_file"),
+    ]
+    assert data_calls_since_reflection(history) == 4
+    # A reflection resets the count; only calls after it count.
+    history += [_calls("think_tool"), _calls("web_fetch", "grep")]
+    assert data_calls_since_reflection(history) == 1
+
+
+def _lookup_calls(count: int) -> AIMessage:
+    return AIMessage(
+        content="Looking up.",
+        tool_calls=[
+            {"name": "lookup", "args": {"input": {"n": n}}, "id": f"call-look-{n}"}
+            for n in range(count)
+        ],
+    )
+
+
+def _think(reflection: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "think_tool", "args": {"reflection": reflection}, "id": "call-think"}],
+    )
+
+
+async def test_the_nudge_follows_the_fifth_data_call_and_stops_after_a_reflection() -> None:
+    model = FakeModel(
+        responses=[
+            _lookup_calls(4),
+            _lookup_calls(1),
+            _think("Five lookups agree; enough to answer."),
+            AIMessage(content="Done."),
+        ]
+    )
+    flow = crew_flow(tools=[{"id": "lookup", "kind": "native", "side_effecting": False}])
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+
+    def nudged(call: list[Any]) -> bool:
+        return isinstance(call[-1], HumanMessage) and "think_tool" in str(call[-1].content)
+
+    # 4 calls: not yet. 5: the very next model input carries it. After the
+    # reflection: gone. The note is never written to the thread.
+    assert [nudged(call) for call in model.calls] == [False, False, True, False]
+    assert "5 data-tool calls" in str(model.calls[2][-1].content)
+    assert not any("[Harness note]" in str(message.content) for message in model.calls[3][:-1])
+
+    # C1: one think event with the reflection, and no act/observe pair for it.
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    thinks = [e for e in events.lifecycle if isinstance(e, ThinkEvent)]
+    assert [e.summary for e in thinks] == ["Five lookups agree; enough to answer."]
+    acts = [e.target for e in events.lifecycle if isinstance(e, ActEvent)]
+    assert acts == ["lookup"] * 5
+    observed = [e for e in events.lifecycle if isinstance(e, ObserveEvent)]
+    assert len(observed) == 5
+    assert not any("Reflection recorded" in e.summary for e in observed)
+
+
+async def test_a_member_can_reflect() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Check.", "subagent_type": "checker"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            _think("Nothing to look up; answer from the brief."),
+            AIMessage(content="Checked."),  # member reply
+            AIMessage(content="All checked."),
+        ]
+    )
+    flow = crew_flow(members=[{"name": "checker", "description": "Checks.", "tools": []}])
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    # The member's second call saw its reflection come back as a tool result.
+    assert any(
+        isinstance(message, ToolMessage) and "Reflection recorded" in str(message.content)
+        for message in model.calls[2]
+    )
+    from tamtree_kernel.events import ActEvent, ThinkEvent
+
+    member_thinks = [
+        e.summary for e in events.lifecycle if isinstance(e, ThinkEvent) and e.member == "checker"
+    ]
+    assert "Nothing to look up; answer from the brief." in member_thinks
+    assert not any(isinstance(e, ActEvent) and e.target == "think_tool" for e in events.lifecycle)
+
+
+async def test_a_member_past_the_event_cap_still_shows_its_reflections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_ai import events as crew_events
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import ThinkEvent
+
+    monkeypatch.setattr(crew_events, "MEMBER_EVENT_CAP", 2)
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    scope = set_delegation(Delegation(delegation_id="call-task", member="looper"))
+    try:
+        for n in range(4):
+            await emitter.on_member_act("looper", "lookup", f"call-{n}")
+        await emitter.on_member_reflect("looper", "Four lookups, nothing new: stop.")
+    finally:
+        reset_delegation(scope)
+
+    thinks = [e for e in recorder.lifecycle if isinstance(e, ThinkEvent)]
+    assert [(e.summary, e.member, e.delegation_id) for e in thinks] == [
+        ("Four lookups, nothing new: stop.", "looper", "call-task")
+    ]
+    # Shown, and not counted toward the cap: only the two acts over it are hidden.
+    assert emitter._member_hidden == {"call-task": 2}

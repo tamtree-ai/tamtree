@@ -41,6 +41,7 @@ from tamtree_kernel.errors import TamtreeRunError
 
 from tamtree_ai.events import Delegation, reset_delegation, set_delegation
 from tamtree_ai.model_types import PROVIDER_FAILURE_CODES
+from tamtree_ai.reflection import THINK_TOOL
 
 __all__ = ["DelegationScopeMiddleware", "MemberEventMiddleware", "MemberEventSink"]
 
@@ -56,6 +57,8 @@ class MemberEventSink(Protocol):
     async def on_member_think(self, member: str, summary: str) -> None: ...
 
     async def on_member_act(self, member: str, tool: str, call_id: str | None) -> None: ...
+
+    async def on_member_reflect(self, member: str, reflection: str) -> None: ...
 
     async def on_member_observe(self, member: str, content: Any, call_id: str | None) -> None: ...
 
@@ -115,6 +118,10 @@ class MemberEventMiddleware(AgentMiddleware[Any, Any, Any]):
                     summary = json.dumps(todos, default=str) if todos else "updated todos"
                     await self._sink.on_member_think(self._member, summary)
                     continue
+                if call.get("name") == THINK_TOOL:
+                    reflection = call.get("args", {}).get("reflection")
+                    await self._sink.on_member_reflect(self._member, str(reflection or ""))
+                    continue
                 await self._sink.on_member_act(self._member, str(call.get("name", "")), call_id)
         return response
 
@@ -122,7 +129,7 @@ class MemberEventMiddleware(AgentMiddleware[Any, Any, Any]):
         self, request: ToolCallRequest, handler: ToolHandler
     ) -> ToolMessage | Command[Any]:
         result = await handler(request)
-        if request.tool_call.get("name") == _WRITE_TODOS:
+        if request.tool_call.get("name") in (_WRITE_TODOS, THINK_TOOL):
             return result  # reported as a think when it was called
         message = _tool_message(result)
         if message is not None:

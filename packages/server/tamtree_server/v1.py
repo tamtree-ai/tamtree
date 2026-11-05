@@ -76,6 +76,7 @@ from tamtree_server.conversation_queue import (
     RoutedMessage,
     advance_conversation,
     count_queued,
+    crew_workflow_id,
     find_routed,
     insert_message,
     settle,
@@ -2406,7 +2407,18 @@ async def route_conversation_message(
     run_id, version = await _admit_chat_run(
         conn, deps, row, conversation_id, audit_ctx, surface=surface
     )
-    workflow_id = await start_crew_turn(
+    # The pointer first: a start that never reaches Temporal then leaves a
+    # pending message behind a pointer to no open workflow, which the sweeper
+    # finishes (O9, design §4.1).
+    await conn.execute(
+        text(
+            "UPDATE conversations SET current_workflow_id = :workflow_id,"
+            " last_active_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"workflow_id": crew_workflow_id(conversation_id, run_id), "id": conversation_id},
+    )
+    routed = await settle(conn, message_id, disposition="started", run_id=run_id)
+    await start_crew_turn(
         deps.temporal,
         run_id=run_id,
         flow_id=str(row.flow_id),
@@ -2419,14 +2431,7 @@ async def route_conversation_message(
         message=message,
         message_id=message_id,
     )
-    await conn.execute(
-        text(
-            "UPDATE conversations SET current_workflow_id = :workflow_id,"
-            " last_active_at = now(), updated_at = now() WHERE id = :id"
-        ),
-        {"workflow_id": workflow_id, "id": conversation_id},
-    )
-    return await settle(conn, message_id, disposition="started", run_id=run_id)
+    return routed
 
 
 @router.post(

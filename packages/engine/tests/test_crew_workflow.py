@@ -36,10 +36,13 @@ from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio.client import (
     Client,
+    WithStartWorkflowOperation,
     WorkflowExecutionStatus,
     WorkflowFailureError,
     WorkflowUpdateFailedError,
+    WorkflowUpdateStage,
 )
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -160,7 +163,14 @@ class SpyRunStore(PollStoreStubs):
     ) -> None:
         return None
 
-    async def deliver_message(self, workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         return True
 
     async def create_triggered_run(
@@ -599,7 +609,9 @@ async def test_a_parked_crew_accepts_the_update_and_delivers_it(client: Client) 
     ctx, runs = _runtime(runner, crew_flow())
     delivered: list[tuple[str, str]] = []
 
-    async def deliver_message(workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         delivered.append((message_id, run_id))
         return True
 
@@ -629,11 +641,17 @@ async def test_a_turn_whose_message_is_gone_cancels_without_the_model(client: Cl
     runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
     ctx, runs = _runtime(runner, crew_flow())
 
-    async def deliver_message(workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         return False
 
     runs.deliver_message = deliver_message  # type: ignore[method-assign]
-    run = RUN.model_copy(update={"run_id": "run-crew-sup", "input_message_id": "msg-gone"})
+    # Started the pre-O9 way, with the message as its input: the first
+    # segment's delivered mark is the check.
+    run = RUN.model_copy(
+        update={"run_id": "run-crew-sup", "input_message_id": "msg-gone", "resume_value": "hi"}
+    )
     async with create_worker(client, ctx, TQ_DEFAULT):
         output = await client.execute_workflow(
             CrewWorkflow.run, run, id="conv-conv-1-run-crew-sup", task_queue=TQ_DEFAULT
@@ -641,6 +659,75 @@ async def test_a_turn_whose_message_is_gone_cancels_without_the_model(client: Cl
     assert output.status == "cancelled"
     assert runner.calls == []
     assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-sup")]
+
+
+async def test_a_turn_started_with_its_message_as_the_update_runs_on_it(client: Client) -> None:
+    """O9 (design §4.1): routing starts a turn with one Update-with-Start. The
+    turn's first message enters through `send_human_input`, like every
+    other, and the first segment answers it."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    delivered: list[str] = []
+
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        delivered.append(message_id)
+        return True
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    run = RUN.model_copy(update={"run_id": "run-crew-uws", "input_message_id": "msg-1"})
+    start = WithStartWorkflowOperation(
+        CrewWorkflow.run,
+        run,
+        id="conv-conv-1-run-crew-uws",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        task_queue=TQ_DEFAULT,
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.start_update_with_start_workflow(
+            SEND_HUMAN_INPUT_UPDATE,
+            HumanMessage(content="hello"),
+            id="msg-1",
+            start_workflow_operation=start,
+            wait_for_stage=WorkflowUpdateStage.ACCEPTED,
+        )
+        output = await (await start.workflow_handle()).result()
+    assert output.status == "succeeded"
+    assert runner.calls[0]["resume_value"] == "hello"
+    assert delivered == ["msg-1"]
+
+
+async def test_a_turn_whose_update_never_lands_reads_its_message_from_postgres(
+    client: Client,
+) -> None:
+    """O9: Postgres is the source of truth. A turn started for a message
+    whose Update was lost reads it after the first-input wait."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+
+    async def take_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> HumanMessage:
+        assert (conversation_id, message_id, run_id) == ("conv-1", "msg-lost", "run-crew-lost")
+        return HumanMessage(content="from postgres")
+
+    runs.take_message = take_message  # type: ignore[method-assign, assignment]
+    run = RUN.model_copy(update={"run_id": "run-crew-lost", "input_message_id": "msg-lost"})
+    output = await _execute(client, ctx, run)
+    assert output.status == "succeeded"
+    assert runner.calls[0]["resume_value"] == "from postgres"
+
+
+async def test_a_turn_whose_lost_message_is_gone_cancels(client: Client) -> None:
+    """O9: the same fallback, but the message was cancelled meanwhile — the
+    fake store's `take_message` answers None — so there is nothing to answer."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-gone", "input_message_id": "msg-gone"})
+    output = await _execute(client, ctx, run)
+    assert output.status == "cancelled"
+    assert runner.calls == []
 
 
 async def test_extraction_fires_for_end_user_run(client: Client) -> None:

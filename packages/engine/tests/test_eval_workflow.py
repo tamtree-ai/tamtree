@@ -138,7 +138,14 @@ class NullRunStore(PollStoreStubs):
     ) -> None:
         return None
 
-    async def deliver_message(self, workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         return True
 
     async def create_triggered_run(

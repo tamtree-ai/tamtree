@@ -615,13 +615,37 @@ class PostgresRunStore:
             ).first()
         if row is None:
             return None
-        if not await self.deliver_message(workspace_id, str(row.id), run_id=run_id):
+        if not await self.deliver_message(
+            workspace_id, conversation_id, str(row.id), run_id=run_id
+        ):
             return None  # cancelled or expired a moment ago
         return ClaimedReply(
             message_id=str(row.id), message=HumanMessage.model_validate(row.payload)
         )
 
-    async def deliver_message(self, workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> HumanMessage | None:
+        """O9 (design §4.1): the message a turn was started for, when the
+        Update that should have carried it never landed. Postgres is the
+        source of truth; the delivered mark is `deliver_message`'s."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            payload = (
+                await conn.execute(
+                    text("SELECT payload FROM conversation_messages WHERE id = :id"),
+                    {"id": message_id},
+                )
+            ).scalar_one_or_none()
+        if payload is None or not await self.deliver_message(
+            workspace_id, conversation_id, message_id, run_id=run_id
+        ):
+            return None
+        return HumanMessage.model_validate(payload)
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         """Chat midturn message B3: the consumer's compare-and-swap from
         `pending` (design §2) — the only place a message becomes `delivered`.
 
@@ -630,6 +654,14 @@ class PostgresRunStore:
         nothing left to answer, so it is cancelled (design §3)."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
+            # Routing holds this lock from inserting the message until it
+            # commits, across the Update it offers the message with — and the
+            # crew may accept that before the commit. Waiting here is what
+            # makes the row visible rather than "gone".
+            await conn.execute(
+                text("SELECT 1 FROM conversations WHERE id = :c FOR UPDATE"),
+                {"c": conversation_id},
+            )
             row = (
                 await conn.execute(
                     text(

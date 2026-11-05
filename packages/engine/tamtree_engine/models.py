@@ -1067,6 +1067,13 @@ class ClaimedReply(BaseModel):
     message: HumanMessage
 
 
+class TakeTurnInputInput(BaseModel):
+    """O9 (design §4.1): a turn started by Update-with-Start whose Update
+    never landed reads its message from Postgres, the source of truth."""
+
+    run: CrewRunInput
+
+
 class ParkCrewForHumanInput(BaseModel):
     """P4.10b: make a crew's `request_human_input` wait legible and
     answerable when that crew is running as a pipeline node.

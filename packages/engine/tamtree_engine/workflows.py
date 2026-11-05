@@ -170,6 +170,7 @@ with workflow.unsafe.imports_passed_through():
         StepTestOutcome,
         StepTestRun,
         SuspensionInfo,
+        TakeTurnInputInput,
         TraceRetentionInput,
         TraceRetentionResult,
         WaitingStepInput,
@@ -319,6 +320,9 @@ _CREW_TURN_LIMIT_PATCH = "crew-turn-limit"
 # queued turn (`advance_conversation`) instead of only clearing the pointer
 # (`finalize_conversation`). Runs already in flight replay the old activity.
 _CREW_ADVANCE_PATCH = "crew-advance-conversation"
+# O9 (design §4.1): how long a turn started by Update-with-Start waits for the
+# Update carrying its message before reading it from Postgres instead.
+_FIRST_INPUT_WAIT = timedelta(seconds=30)
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -1936,14 +1940,25 @@ class CrewWorkflow:
     `max_iterations`.
     """
 
-    def __init__(self) -> None:
+    @workflow.init
+    def __init__(self, inp: CrewRunInput) -> None:
         self._inbox: list[HumanMessage] = []
         # Chat midturn message B3: each inbox entry's `conversation_messages`
         # id — the update id for `send_human_input`, None for a signal.
         self._inbox_ids: list[str | None] = []
-        # True only while the crew is parked waiting on a person: the one
-        # state in which `send_human_input` takes a message.
+        # True only while the crew is parked waiting on a person: one of the
+        # two states in which `send_human_input` takes a message.
         self._parked = False
+        # O9 (design §4.1): the other — a turn started by Update-with-Start,
+        # before it has its first message. Read from the input here, because
+        # that Update is applied before `run` executes a line. A turn started
+        # the old way (`resume_value`, or a Continue-As-New) has its input.
+        self._first_input_open = (
+            inp.input_message_id is not None
+            and inp.resume_value is None
+            and inp.start_turns == 0
+            and not inp.nested
+        )
         # T2.1: see `PipelineWorkflow._finalized`.
         self._finalized = False
         # CE15: `code_run` calls since the last human reply (capped), and in
@@ -1966,10 +1981,11 @@ class CrewWorkflow:
         self._inbox_ids.append(info.id if info is not None else None)
 
     @send_human_input.validator
-    def _accept_only_while_parked(self, msg: HumanMessage) -> None:
+    def _accept_only_while_waiting(self, msg: HumanMessage) -> None:
         """Mid-segment or closing, the crew has nowhere to put a message: say
         so, and routing queues it as the next turn instead."""
-        if not self._parked or self._inbox:
+        waiting = self._parked or self._first_input_open
+        if not waiting or self._inbox:
             raise ApplicationError("the crew is not waiting for a reply", type=CONVERSATION_BUSY)
 
     async def _finalize(self, fin: FinalizeRunInput, conversation_id: str) -> RunOutput:
@@ -2180,6 +2196,26 @@ class CrewWorkflow:
             retry_policy=_TRANSIENT_RETRY,  # a crew load is a DB read
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
+        if self._first_input_open:
+            # O9: the Update-with-Start that opened this turn carries its
+            # message. Postgres always has it too, so a lost Update costs
+            # `_FIRST_INPUT_WAIT`, never the turn.
+            with contextlib.suppress(TimeoutError):  # the builtin, as below
+                await workflow.wait_condition(lambda: bool(self._inbox), timeout=_FIRST_INPUT_WAIT)
+            self._first_input_open = False
+            if self._inbox:
+                self._inbox_ids.pop(0)
+                resume = self._inbox.pop(0).resume_payload()
+            else:
+                taken = await workflow.execute_activity_method(
+                    CrewActivities.take_turn_input,
+                    TakeTurnInputInput(run=inp),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+                if taken is None:
+                    return await self._finish(inp, run, "cancelled", cancel_reason="superseded")
+                resume = taken.resume_payload()
         answer: str | None = None
         structured: dict[str, Any] | None = None  # CE14
         answered = False

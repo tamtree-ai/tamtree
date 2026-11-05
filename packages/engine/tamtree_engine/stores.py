@@ -58,6 +58,7 @@ if TYPE_CHECKING:
         EvalCaseOutcome,
         EvalPlan,
         GuardrailDriftTarget,
+        HumanMessage,
         IngestPlan,
         IngestResult,
         KbSyncDueKb,
@@ -437,11 +438,26 @@ class RunStore(Protocol):
         nothing waits."""
         ...
 
-    async def deliver_message(self, workspace_id: str, message_id: str, *, run_id: str) -> bool:
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> "HumanMessage | None":
+        """O9 (design §4.1): a turn's first message, read from
+        `conversation_messages` when the Update that should have carried it
+        never landed — and marked delivered to `run_id`, as `deliver_message`
+        does. None when it is no longer this turn's to answer."""
+        ...
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
         """Chat midturn message B3: mark a `conversation_messages` row
         delivered to `run_id`, from `pending`. True when this run has it (now,
         or on a retry); False when it was cancelled, expired or delivered to
-        another run, and the turn has nothing to answer."""
+        another run, and the turn has nothing to answer.
+
+        Serialized on the conversation's row lock, which routing holds while it
+        offers the message: the crew can accept it before routing commits, and
+        the row only becomes visible then."""
         ...
 
     async def create_triggered_run(

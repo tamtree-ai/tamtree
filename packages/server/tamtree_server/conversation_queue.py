@@ -24,20 +24,31 @@ makes the ambiguous Update timeout safe (design §3).
 """
 
 import contextlib
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine import CrewRunInput, CrewWorkflow, HumanMessage
+from tamtree_engine import SEND_HUMAN_INPUT_UPDATE, CrewRunInput, CrewWorkflow, HumanMessage
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_engine.models import StrandedConversation
 from tamtree_kernel.ids import uuid7
-from temporalio.client import Client
+from temporalio.client import (
+    Client,
+    WithStartWorkflowOperation,
+    WorkflowUpdateFailedError,
+    WorkflowUpdateRPCTimeoutOrCancelledError,
+    WorkflowUpdateStage,
+)
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.api_errors import ApiError
+
+logger = logging.getLogger("tamtree.conversation_queue")
 
 # Design §3, confirmed 2026-11-05: at most this many messages wait behind a
 # conversation's running turn. The one cap bounds every per-conversation cost.
@@ -156,6 +167,16 @@ async def settle(
     return RoutedMessage(run_id=run_id, message_id=message_id, disposition=disposition)
 
 
+# O9 (design §4.1): False once this process has met a Temporal cluster with no
+# Update-with-Start (a BYO server older than the bundled 1.28, or one with
+# `frontend.enableExecuteMultiOperation` off). Turns then start the old way.
+_update_with_start = True
+
+
+def _without_update_with_start(error: RPCError) -> bool:
+    return error.status == RPCStatusCode.UNIMPLEMENTED or "multioperation" in str(error).lower()
+
+
 async def start_crew_turn(
     temporal: Client,
     *,
@@ -171,31 +192,74 @@ async def start_crew_turn(
     message_id: str,
 ) -> str:
     """Start the `CrewWorkflow` that answers `message` as run `run_id`, and
-    return its workflow id. A retry finds it already started, which is fine:
-    the id is deterministic."""
+    return its workflow id.
+
+    O9 (design §4.1): one Update-with-Start call, so a turn's first message
+    enters the crew through `send_human_input` like every other message. It
+    is idempotent by construction — the workflow id is deterministic per run
+    (`USE_EXISTING` attaches a retry, or an advance racing the sweeper, to the
+    workflow already running) and the update id is the message id. It
+    returns once the crew has accepted the message, or after
+    `UPDATE_TIMEOUT`; either way the turn reads the message from Postgres if
+    the Update never lands, and the caller has already committed the pointer
+    the sweeper recovers a start that never happened by."""
+    global _update_with_start
     workflow_id = crew_workflow_id(conversation_id, run_id)
+    turn = CrewRunInput(
+        run_id=run_id,
+        flow_id=flow_id,
+        flow_version=flow_version,
+        workspace_id=workspace_id,
+        conversation_id=conversation_id,
+        # SEC-F3: an end-user identity (a real customer channel) or the
+        # editor-preview marker makes the run untrusted-channel; API-key
+        # traffic is trusted.
+        untrusted_channel=end_user_id is not None or preview_untrusted,
+        # P6.4: carry the end user so the crew recalls their memory (block ⑤)
+        # and extraction runs at finalize.
+        end_user_id=str(end_user_id) if end_user_id is not None else None,
+        input_message_id=message_id,
+    )
+    if _update_with_start:
+        start = WithStartWorkflowOperation(
+            CrewWorkflow.run,
+            turn,
+            id=workflow_id,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            task_queue=task_queue,
+        )
+        try:
+            await temporal.start_update_with_start_workflow(
+                SEND_HUMAN_INPUT_UPDATE,
+                message,
+                id=message_id,
+                start_workflow_operation=start,
+                wait_for_stage=WorkflowUpdateStage.ACCEPTED,
+                rpc_timeout=UPDATE_TIMEOUT,
+            )
+            return workflow_id
+        except WorkflowUpdateRPCTimeoutOrCancelledError:
+            return workflow_id  # the turn falls back to Postgres (design §4.1)
+        except WorkflowUpdateFailedError:
+            # A fresh run's crew has no reason to refuse its first message.
+            # The turn still has it: it reads it from Postgres after the wait.
+            logger.error("turn %s refused its first message %s", run_id, message_id)
+            return workflow_id
+        except RPCError as error:
+            if not _without_update_with_start(error):
+                raise
+            _update_with_start = False
+            logger.warning(
+                "Temporal has no Update-with-Start (%s); chat turns start without it."
+                " Upgrade the cluster, or enable frontend.enableExecuteMultiOperation.",
+                error,
+            )
     with contextlib.suppress(WorkflowAlreadyStartedError):
         await temporal.start_workflow(
             CrewWorkflow.run,
-            CrewRunInput(
-                run_id=run_id,
-                flow_id=flow_id,
-                flow_version=flow_version,
-                workspace_id=workspace_id,
-                conversation_id=conversation_id,
-                # SEC-F3: an end-user identity (a real customer channel) or
-                # the editor-preview marker makes the run untrusted-channel;
-                # API-key traffic is trusted.
-                untrusted_channel=end_user_id is not None or preview_untrusted,
-                # P6.4: carry the end user so the crew recalls their memory
-                # (block ⑤) and extraction runs at finalize.
-                end_user_id=str(end_user_id) if end_user_id is not None else None,
-                # §6.12 scenario 3: if the thread holds a pending interrupt
-                # from a torn-down workflow, the fresh workflow resumes it
-                # with this payload.
-                resume_value=message.resume_payload(),
-                input_message_id=message_id,
-            ),
+            # §6.12 scenario 3: if the thread holds a pending interrupt from a
+            # torn-down workflow, the fresh workflow resumes it with this.
+            turn.model_copy(update={"resume_value": message.resume_payload()}),
             id=workflow_id,
             task_queue=task_queue,
         )
@@ -238,7 +302,9 @@ async def advance_conversation(
                     " LEFT JOIN runs r ON r.id = m.run_id"
                     " LEFT JOIN flows f ON f.id = r.flow_id"
                     " WHERE m.conversation_id = :c AND m.status = 'pending'"
-                    " AND m.disposition = 'queued'"
+                    # A `started` message is here only when its start never
+                    # reached Temporal (O9, design §4.1): the sweeper's case.
+                    " AND m.disposition IN ('queued', 'started')"
                     " ORDER BY m.seq LIMIT 1"
                 ),
                 {"c": conversation_id},
@@ -267,7 +333,16 @@ async def advance_conversation(
             )
             continue
         run_id = str(queued.run_id)
-        workflow_id = await start_crew_turn(
+        # The pointer first, so a start that never reaches Temporal leaves a
+        # conversation the sweeper can see and finish (design §4.1).
+        await conn.execute(
+            text(
+                "UPDATE conversations SET current_workflow_id = :workflow_id,"
+                " last_active_at = now(), updated_at = now() WHERE id = :id"
+            ),
+            {"workflow_id": crew_workflow_id(conversation_id, run_id), "id": conversation_id},
+        )
+        await start_crew_turn(
             temporal,
             run_id=run_id,
             flow_id=str(queued.flow_id),
@@ -279,13 +354,6 @@ async def advance_conversation(
             task_queue=str(queued.task_queue),
             message=HumanMessage.model_validate(queued.payload),
             message_id=str(queued.id),
-        )
-        await conn.execute(
-            text(
-                "UPDATE conversations SET current_workflow_id = :workflow_id,"
-                " last_active_at = now(), updated_at = now() WHERE id = :id"
-            ),
-            {"workflow_id": workflow_id, "id": conversation_id},
         )
         return run_id
 
@@ -364,7 +432,7 @@ class PgConversationQueueSweeper:
                             " FROM conversation_messages m"
                             " JOIN conversations c ON c.id = m.conversation_id"
                             " WHERE m.workspace_id = :ws AND m.status = 'pending'"
-                            " AND m.disposition = 'queued'"
+                            " AND m.disposition IN ('queued', 'started')"
                             " AND m.created_at < now() - make_interval(secs => :age)"
                             " GROUP BY c.id, c.current_workflow_id"
                             " ORDER BY oldest LIMIT :limit"

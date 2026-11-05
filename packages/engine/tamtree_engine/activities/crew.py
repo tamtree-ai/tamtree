@@ -33,6 +33,7 @@ from tamtree_engine.models import (
     CrewSpec,
     ExtractUserMemoryInput,
     FinalizeConversationInput,
+    HumanMessage,
     ParkCrewForHumanInput,
     PipelineCallPlan,
     PipelineCallResult,
@@ -42,6 +43,7 @@ from tamtree_engine.models import (
     RunCodeToolInput,
     SegmentResult,
     StepRecord,
+    TakeTurnInputInput,
 )
 from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import (
@@ -202,7 +204,10 @@ class CrewActivities:
             # message. Claim it before the model runs; if it was cancelled,
             # expired or answered elsewhere meanwhile, there is nothing to do.
             delivered = await self._ctx.runs.deliver_message(
-                workspace_id, inp.run.input_message_id, run_id=inp.run.run_id
+                workspace_id,
+                inp.run.conversation_id,
+                inp.run.input_message_id,
+                run_id=inp.run.run_id,
             )
             if not delivered:
                 return SegmentResult(kind="turn_budget", turns_used=0, superseded=True)
@@ -272,6 +277,23 @@ class CrewActivities:
             raise worker_misconfigured("a run store")
         await self._ctx.runs.clear_conversation(
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def take_turn_input(self, inp: TakeTurnInputInput) -> HumanMessage | None:
+        """O9 (design §4.1): the Update-with-Start that opened this turn didn't
+        deliver its message within the first-input wait, so read it from
+        Postgres, which always has it. None: the turn has nothing to answer."""
+        if self._ctx.runs is None:
+            raise worker_misconfigured("a run store")
+        if inp.run.input_message_id is None:
+            return None
+        return await self._ctx.runs.take_message(
+            inp.run.workspace_id,
+            inp.run.conversation_id,
+            inp.run.input_message_id,
+            run_id=inp.run.run_id,
         )
 
     @activity.defn
@@ -384,7 +406,10 @@ class CrewActivities:
             return
         if inp.message_id is not None:
             await self._ctx.runs.deliver_message(
-                inp.run.workspace_id, inp.message_id, run_id=inp.run.run_id
+                inp.run.workspace_id,
+                inp.run.conversation_id,
+                inp.message_id,
+                run_id=inp.run.run_id,
             )
         if not inp.run.nested:
             return

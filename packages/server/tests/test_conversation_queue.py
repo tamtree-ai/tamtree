@@ -22,6 +22,7 @@ from tamtree_engine import CONVERSATION_BUSY, HumanMessage, InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
+from tamtree_server import conversation_queue
 from tamtree_server.api_errors import ApiError
 from tamtree_server.conversation_queue import (
     QUEUE_MAX,
@@ -71,15 +72,27 @@ class FakeTemporal:
     def __init__(self) -> None:
         self.update_error: BaseException | None = None
         self.signal_error: BaseException | None = None
+        self.update_with_start_error: BaseException | None = None
         self.updates: list[tuple[str, str, str]] = []
         self.signals: list[tuple[str, Any]] = []
-        self.started: list[tuple[str, Any]] = []
+        # (workflow id, CrewRunInput, the first message's Update arg or None).
+        self.started: list[tuple[str, Any, Any]] = []
 
     def get_workflow_handle(self, workflow_id: str) -> FakeHandle:
         return FakeHandle(self, workflow_id)
 
     async def start_workflow(self, workflow: Any, arg: Any, *, id: str, task_queue: str) -> None:
-        self.started.append((id, arg))
+        self.started.append((id, arg, None))
+
+    async def start_update_with_start_workflow(
+        self, update: str, arg: Any, *, id: str, start_workflow_operation: Any, **_: Any
+    ) -> None:
+        """O9: a turn starts with its first message as the Update."""
+        if self.update_with_start_error is not None:
+            raise self.update_with_start_error
+        start = start_workflow_operation._start_workflow_input
+        self.started.append((start.id, start.args[0], arg))
+        self.updates.append((start.id, update, id))
 
 
 class Chat:
@@ -205,10 +218,13 @@ async def test_the_first_message_starts_a_turn(chat: Chat) -> None:
     routed = await chat.send("Hello")
 
     assert routed.disposition == "started"
-    [(workflow_id, started)] = chat.temporal.started
+    [(workflow_id, started, first)] = chat.temporal.started
     assert workflow_id == f"conv-{chat.id}-{routed.run_id}"
+    # O9: the message rides the Update-with-Start, under its own id.
     assert started.input_message_id == routed.message_id
-    assert started.resume_value == "Hello"
+    assert started.resume_value is None
+    assert first.content == "Hello"
+    assert chat.temporal.updates == [(workflow_id, "send_human_input", routed.message_id)]
     assert await chat.pointer() == workflow_id
     [message] = await chat.messages()
     assert (message.seq, message.status, message.disposition) == (1, "pending", "started")
@@ -273,7 +289,7 @@ async def test_a_stale_pointer_starts_a_fresh_turn(chat: Chat) -> None:
     routed = await chat.send("again")
 
     assert routed.disposition == "started"
-    [(workflow_id, _)] = chat.temporal.started
+    [(workflow_id, _, _)] = chat.temporal.started
     assert await chat.pointer() == workflow_id
 
 
@@ -288,10 +304,10 @@ async def test_a_dead_turn_with_messages_waiting_starts_the_oldest(chat: Chat) -
     second = await chat.send("second")
 
     assert second.disposition == "queued"
-    [(workflow_id, started)] = chat.temporal.started
+    [(workflow_id, started, sent)] = chat.temporal.started
     assert workflow_id == f"conv-{chat.id}-{first.run_id}"
     assert started.input_message_id == first.message_id
-    assert started.resume_value == "first"
+    assert sent.content == "first"
     assert await chat.pointer() == workflow_id
     assert [(m.seq, str(m.run_id)) for m in await chat.messages()] == [
         (1, first.run_id),
@@ -429,3 +445,22 @@ async def test_the_sweep_ignores_a_message_queued_a_moment_ago(chat: Chat) -> No
     stranded = await PgConversationQueueSweeper(chat.engine).stranded(older_than_s=30, limit=100)
 
     assert chat.id not in {s.conversation_id for s in stranded}
+
+
+async def test_a_cluster_without_update_with_start_starts_turns_the_old_way(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """O9 compatibility: a BYO Temporal with no Update-with-Start gets the
+    message as the workflow's `resume_value`, as before — once noticed, for
+    every later turn in the process."""
+    monkeypatch.setattr(conversation_queue, "_update_with_start", True)
+    chat.temporal.update_with_start_error = RPCError(
+        "ExecuteMultiOperation is not implemented", RPCStatusCode.UNIMPLEMENTED, b""
+    )
+
+    routed = await chat.send("Hello")
+
+    assert routed.disposition == "started"
+    [(_, started, first)] = chat.temporal.started
+    assert (started.resume_value, first) == ("Hello", None)
+    assert conversation_queue._update_with_start is False

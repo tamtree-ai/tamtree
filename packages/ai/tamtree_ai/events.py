@@ -33,6 +33,8 @@ from tamtree_kernel.events import (
 )
 from tamtree_kernel.pricing import step_cost_usd
 
+from tamtree_ai.progress import SegmentProgress
+
 __all__ = [
     "CAPTURE_MAX_BYTES",
     "MEMBER_EVENT_CAP",
@@ -330,6 +332,9 @@ class CrewEventEmitter:
         # CE2: delegation id -> member events streamed / held back over the cap.
         self._member_events: dict[str, int] = {}
         self._member_hidden: dict[str, int] = {}
+        # Crew segment resilience A1: what the heartbeat ticker reads. Every
+        # event counts as progress, including the ones the cap holds back.
+        self.progress = SegmentProgress()
 
     @property
     def model_calls(self) -> int:
@@ -436,11 +441,13 @@ class CrewEventEmitter:
             )
 
     async def _publish(self, event: RunEvent) -> None:
+        self.progress.touch()
         if self._sink is None:
             return
         await self._sink.publish(event, workspace_id=self._workspace_id)
 
     async def _publish_token(self, event: TokenEvent) -> None:
+        self.progress.touch()
         if self._sink is None:
             return
         await self._sink.publish_token(event)
@@ -546,6 +553,9 @@ class CrewEventEmitter:
     # from the lead's own `AIMessage`s in the harness loop.
 
     def _admit_member_event(self, delegation: Delegation | None, member: str) -> bool:
+        # Before the cap: a member looping on a tool is still alive, and it is
+        # the one most likely to be over it.
+        self.progress.touch()
         key = delegation.delegation_id if delegation is not None else member
         count = self._member_events.get(key, 0) + 1
         self._member_events[key] = count

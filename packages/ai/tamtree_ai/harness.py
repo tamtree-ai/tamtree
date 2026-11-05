@@ -121,6 +121,7 @@ from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
+from tamtree_ai.progress import ProgressMiddleware, heartbeating
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import skill_bodies
@@ -1504,6 +1505,10 @@ class CrewSegmentRunner:
             # First = outermost (§5.1): the guardrail wrap sees the final
             # request and the final response of every lead model call.
             middleware.insert(0, guard)
+        # Crew segment resilience A1: outermost of all, so every call — even
+        # one the guardrail regenerates — keeps the heartbeat ticker live.
+        progress = ProgressMiddleware(emitter.progress)
+        middleware.insert(0, progress)
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
@@ -1543,6 +1548,7 @@ class CrewSegmentRunner:
             # CE1: first = outermost, so it reports what the guardrail let
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
+                progress,
                 MemberEventMiddleware(member=member.name, sink=emitter),
                 ToolArgumentsMiddleware(_envelope_specs(member_specs)),
                 *base_member_middleware,
@@ -1604,6 +1610,7 @@ class CrewSegmentRunner:
                         "model": lead_model,
                         "tools": [],
                         "middleware": [
+                            progress,
                             MemberEventMiddleware(member=general, sink=emitter),
                             ToolArgumentsMiddleware({}),
                             *base_member_middleware,
@@ -1995,43 +2002,48 @@ class CrewSegmentRunner:
             if seg.capture_prompts
             else None
         )
-        try:
-            async for update in stream:
-                heartbeat()  # per superstep (§6.5)
-                if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
-                    interrupted = True
-                    break
-                for payload in update.values():
-                    messages = payload.get("messages") if isinstance(payload, dict) else None
-                    for message in messages or []:
-                        if isinstance(message, AIMessage):
-                            turns_used += 1  # one lead model call = one turn
-                            clock.turn += 1
-                            for call in message.tool_calls:
-                                if call.get("name") == "task":
-                                    member = str(
-                                        call.get("args", {}).get("subagent_type", "unknown")
-                                    )
-                                    delegations.append(member)
-                if backend.dirty:
-                    await self._store.put_json(fs_key, backend.files)
-                    backend.dirty = False
-                if turns_used >= seg.turn_budget:
-                    break
-                if emitter.over_cost_budget:
-                    # CE13: stop at this superstep. Members stopped calling
-                    # their models the moment the cap was crossed; this ends
-                    # the lead's loop too. The usage rows below still record
-                    # everything that was spent.
-                    cost_capped = True
-                    break
-        finally:
-            reset_token_sink(token_token)
-            if capture_token is not None:
-                reset_capture_sink(capture_token)
-            # Breaking at the budget must not leave the run loop (and its
-            # pending checkpoint write) dangling on the saver connection.
-            await stream.aclose()
+        # Crew segment resilience A1: the per-superstep beat below is not
+        # enough on its own — a parallel delegation is one superstep, as long
+        # as its slowest member — so a ticker beats while anything moves, and
+        # fails the segment itself when nothing does (`progress.py`).
+        async with heartbeating(heartbeat, emitter.progress):
+            try:
+                async for update in stream:
+                    heartbeat()  # per superstep (§6.5)
+                    if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
+                        interrupted = True
+                        break
+                    for payload in update.values():
+                        messages = payload.get("messages") if isinstance(payload, dict) else None
+                        for message in messages or []:
+                            if isinstance(message, AIMessage):
+                                turns_used += 1  # one lead model call = one turn
+                                clock.turn += 1
+                                for call in message.tool_calls:
+                                    if call.get("name") == "task":
+                                        member = str(
+                                            call.get("args", {}).get("subagent_type", "unknown")
+                                        )
+                                        delegations.append(member)
+                    if backend.dirty:
+                        await self._store.put_json(fs_key, backend.files)
+                        backend.dirty = False
+                    if turns_used >= seg.turn_budget:
+                        break
+                    if emitter.over_cost_budget:
+                        # CE13: stop at this superstep. Members stopped calling
+                        # their models the moment the cap was crossed; this ends
+                        # the lead's loop too. The usage rows below still record
+                        # everything that was spent.
+                        cost_capped = True
+                        break
+            finally:
+                reset_token_sink(token_token)
+                if capture_token is not None:
+                    reset_capture_sink(capture_token)
+                # Breaking at the budget must not leave the run loop (and its
+                # pending checkpoint write) dangling on the saver connection.
+                await stream.aclose()
 
         if backend.dirty:
             await self._store.put_json(fs_key, backend.files)

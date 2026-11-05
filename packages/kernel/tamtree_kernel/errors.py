@@ -115,6 +115,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     "transient.database": ErrorCategory.TRANSIENT,
     "transient.llm_provider": ErrorCategory.TRANSIENT,
     "transient.network": ErrorCategory.TRANSIENT,
+    # A crew segment that made no progress for its stall budget, cancelled by
+    # its own watchdog (`tamtree_ai.progress`) so the retry is not raced
+    "transient.segment_stalled": ErrorCategory.TRANSIENT,
 }
 
 #: Default when nothing matches. Non-retryable on purpose (D-E2).

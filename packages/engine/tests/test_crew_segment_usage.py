@@ -165,3 +165,34 @@ async def test_the_workflow_ledgers_a_dead_final_attempt() -> None:
     )
     assert _ledger(runs) == [("crew-usage:0", 3, 70)]
     assert runs.steps[0].cost_usd == Decimal(0)
+
+
+class SeeingRunner(ScriptedRunner):
+    """Keeps the segment it was handed."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.seen: list[dict[str, Any]] = []
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+    ) -> dict[str, Any]:
+        self.seen.append(segment)
+        return await super().run_segment(segment, heartbeat=heartbeat)
+
+
+async def test_the_harness_gets_the_runs_spend_before_this_attempt() -> None:
+    """Answer delivery C1: segment 0 finished, segment 1's first attempt died.
+    Its retry is handed both — the dead attempt ledgered first — so the live
+    `usage` figure it publishes starts from the run's total, not zero."""
+    runner = SeeingRunner(steps=[_usage_row(60, 6, "crew-usage:1")])
+    activities, runs = _activities(runner)
+    await runs.record_step(StepRecord.model_validate(_usage_row(7, 1, "crew-usage:0")))
+    dead = [{"attempt": 1, "usage_steps": [_usage_row(100, 10, "crew-usage:1")]}]
+    second = SEGMENT.model_copy(update={"segment_seq": 1})
+    await _env(attempt=2, details=dead).run(activities.run_crew_segment, second)
+
+    base = runner.seen[-1]["usage_base"]
+    assert (base["tokens_in"], base["tokens_out"]) == (107, 11)
+    # The retry's own rows are still its own: nothing counted twice.
+    assert sum(r.tokens_in for r in runs.steps) == 167

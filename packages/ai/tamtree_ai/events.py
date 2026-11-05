@@ -346,6 +346,7 @@ class CrewEventEmitter:
         sink: EventSink | None,
         rates: dict[str, Decimal] | None = None,
         cost_budget_usd: Decimal | None = None,
+        usage_base: tuple[int, int, Decimal] | None = None,
     ) -> None:
         self._run_id = run_id
         self._workspace_id = workspace_id
@@ -353,6 +354,10 @@ class CrewEventEmitter:
         self._rates = rates
         # CE13: what this segment may still spend before the run's cost cap.
         self._cost_budget_usd = cost_budget_usd
+        # Answer delivery C1: (tokens in, tokens out, cost) the run recorded
+        # before this attempt. Added to the published `usage` event only —
+        # the segment's own usage rows must not count it again.
+        self._usage_base = usage_base or (0, 0, Decimal(0))
         self._iteration = 0
         self._tokens_in = 0
         self._tokens_out = 0
@@ -464,16 +469,21 @@ class CrewEventEmitter:
         usage.tokens_in += tokens_in
         usage.tokens_out += tokens_out
         if tokens_in or tokens_out:
-            await self._publish(
-                UsageEvent(
-                    run_id=self._run_id,
-                    seq=0,
-                    ts=_now(),
-                    tokens_in=self.total_tokens_in,
-                    tokens_out=self.total_tokens_out,
-                    cost_usd=float(self.total_cost_usd),
-                )
-            )
+            await self._publish(self._usage_event())
+
+    def _usage_event(self) -> UsageEvent:
+        """The run's live spend readout: totals, not the lead's own (a crew
+        that delegates spends most of it inside its members), on top of what
+        the run recorded before this attempt (C1)."""
+        base_in, base_out, base_cost = self._usage_base
+        return UsageEvent(
+            run_id=self._run_id,
+            seq=0,
+            ts=_now(),
+            tokens_in=base_in + self.total_tokens_in,
+            tokens_out=base_out + self.total_tokens_out,
+            cost_usd=float(base_cost + self.total_cost_usd),
+        )
 
     async def _publish(self, event: RunEvent) -> None:
         self.progress.touch()
@@ -497,19 +507,7 @@ class CrewEventEmitter:
         if tokens_in or tokens_out:
             self._tokens_in += tokens_in
             self._tokens_out += tokens_out
-            await self._publish(
-                UsageEvent(
-                    run_id=self._run_id,
-                    seq=0,
-                    ts=_now(),
-                    # Totals, not the lead's own: this event is the run's live
-                    # spend readout, and a crew that delegates spends most of
-                    # it inside its members.
-                    tokens_in=self.total_tokens_in,
-                    tokens_out=self.total_tokens_out,
-                    cost_usd=float(self.total_cost_usd),
-                )
-            )
+            await self._publish(self._usage_event())
         for call in message.tool_calls or []:
             name = str(call.get("name", ""))
             if name == _WRITE_TODOS:

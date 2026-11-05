@@ -584,6 +584,15 @@ class CrewSpec(BaseModel):
     max_cost_usd: float | None = Field(default=None, gt=0)
 
 
+class UsageTotals(BaseModel):
+    """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
+    `record_usage`): the SUM over the run's `run_steps` usage columns."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: Decimal = Decimal(0)
+
+
 class CrewSegmentInput(BaseModel):
     """§6.4: one `run_crew_segment` activity invocation. `thread_id` is the
     conversation id — the harness derives the tenant-scoped thread key
@@ -607,6 +616,10 @@ class CrewSegmentInput(BaseModel):
     # `cost_budget_usd`, so a long segment stops at its next superstep.
     max_cost_usd: float | None = None
     cost_budget_usd: float | None = None
+    # Answer delivery C1: what the run's earlier segments and attempts have
+    # already recorded, read by the activity. The live `usage` event adds it,
+    # so the chat footer shows the run's total, not this attempt's alone.
+    usage_base: UsageTotals | None = None
 
 
 class RecordSegmentUsageInput(BaseModel):
@@ -1515,15 +1528,6 @@ class ResumeTokenSweepResult(BaseModel):
     revoked: int = 0
     deleted: int = 0
     bodies_deleted: int = 0
-
-
-class UsageTotals(BaseModel):
-    """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
-    `record_usage`): the SUM over the run's `run_steps` usage columns."""
-
-    tokens_in: int = 0
-    tokens_out: int = 0
-    total_cost_usd: Decimal = Decimal(0)
 
 
 class PlanNode(BaseModel):

@@ -1105,6 +1105,26 @@ async def test_member_tokens_reach_the_live_usage_event() -> None:
     assert max(event.tokens_in for event in usage_events) == total_in
 
 
+async def test_the_live_usage_event_adds_what_the_run_spent_before() -> None:
+    """Answer delivery C1: the footer replaces its figure with each event, so
+    an event carrying this attempt alone reset it every segment. The base is
+    added to the event and never to the segment's own usage rows, or the
+    run row would count the earlier segments twice."""
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    seg = _segment()
+    seg["usage_base"] = {"tokens_in": 7_623, "tokens_out": 300, "total_cost_usd": "0.25"}
+    result = await runner.run_segment(seg, heartbeat=_noop_heartbeat)
+
+    steps = _usage_steps(result)
+    own_in = sum(step["tokens_in"] for step in steps.values())
+    own_out = sum(step["tokens_out"] for step in steps.values())
+    assert 0 < own_in < 7_623  # the rows are this segment's alone
+    last = [e for e in events.lifecycle if e.event == "usage"][-1]
+    assert (last.tokens_in, last.tokens_out) == (7_623 + own_in, 300 + own_out)
+    assert last.cost_usd >= 0.25
+
+
 async def test_member_delegation_records_trace() -> None:
     model = FakeModel(
         responses=[

@@ -1056,6 +1056,14 @@ class _SegmentRun(BaseModel):
     output_schema: dict[str, Any] | None = None
 
 
+class _UsageBase(BaseModel):
+    """The engine's `UsageTotals`, as the segment input carries it."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: Decimal = Decimal(0)
+
+
 class _SegmentInput(BaseModel):
     run: _SegmentRun
     thread_id: str
@@ -1067,6 +1075,8 @@ class _SegmentInput(BaseModel):
     capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
     # CE13: what this segment may spend before the run's cost cap; None = no cap.
     cost_budget_usd: float | None = None
+    # Answer delivery C1: the run's recorded spend before this attempt.
+    usage_base: _UsageBase | None = None
 
 
 def _usage_steps(
@@ -2096,6 +2106,11 @@ class CrewSegmentRunner:
             rates=rates,
             cost_budget_usd=(
                 Decimal(str(seg.cost_budget_usd)) if seg.cost_budget_usd is not None else None
+            ),
+            usage_base=(
+                (seg.usage_base.tokens_in, seg.usage_base.tokens_out, seg.usage_base.total_cost_usd)
+                if seg.usage_base is not None
+                else None
             ),
         )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return

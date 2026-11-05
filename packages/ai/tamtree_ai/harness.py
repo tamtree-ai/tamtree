@@ -1051,6 +1051,101 @@ class _SegmentInput(BaseModel):
     cost_budget_usd: float | None = None
 
 
+def _usage_steps(
+    run: _SegmentRun,
+    seg: _SegmentInput,
+    emitter: CrewEventEmitter,
+    lead_profile: dict[str, Any] | None,
+    *,
+    warn: bool,
+) -> list[dict[str, Any]]:
+    """The segment's usage rows so far: the lead's, then one per member that
+    ran. Built on return (`warn=True`), and on every heartbeat as its details
+    (crew segment resilience A3), so an attempt that dies still has its spend
+    recorded — by the next attempt, or by the workflow."""
+    steps: list[dict[str, Any]] = []
+    if emitter.model_calls:
+        # P4.9: the segment's spend as one usage step — keyed by the
+        # workflow's deterministic `segment_seq` so at-least-once retries
+        # upsert (and ledger) exactly once per segment.
+        #
+        # Gated on *calls made*, not tokens counted. The old gate was
+        # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
+        # bug indistinguishable from a segment that did no work: when
+        # `usage_from_message` was reading a TypedDict with `getattr` and
+        # returning `(0, 0)` for everything, this branch simply never ran
+        # and two months of crew spend left no trace anywhere to notice.
+        # A segment that called a model and counted nothing is now recorded
+        # with zero tokens and shouted about, so the next occurrence shows
+        # up in a day rather than a quarter.
+        if warn and not (emitter.tokens_in or emitter.tokens_out):
+            _log.warning(
+                "crew segment %s made %d model call(s) but reported no tokens "
+                "(provider=%s model=%s) — usage capture is broken for this provider; "
+                "the run's cost will read as zero",
+                seg.segment_seq,
+                emitter.model_calls,
+                lead_profile["provider"] if lead_profile else "?",
+                lead_profile["model"] if lead_profile else "?",
+            )
+        steps.append(
+            {
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "node_id": f"crew-usage:{seg.segment_seq}",
+                "node_type": "crew.usage",
+                "step_index": seg.segment_seq,
+                "status": "succeeded",
+                "tokens_in": emitter.tokens_in,
+                "tokens_out": emitter.tokens_out,
+                "cost_usd": str(emitter.cost_usd),
+                "provider": str(lead_profile["provider"]) if lead_profile else "",
+                "model": str(lead_profile["model"]) if lead_profile else "",
+            }
+        )
+    # T4: one more usage row per member that actually ran, keyed
+    # `crew-usage:{segment_seq}:{member}` — deterministic per segment, so
+    # an at-least-once activity retry upserts (and ledgers) each member
+    # exactly once, and distinct from the lead's key, so the two never
+    # collide. The rows do not overlap: `emitter.tokens_*` above is the
+    # lead's own spend, and a member's messages never reach the stream it
+    # is built from, so a rollup may sum lead and members freely.
+    #
+    # Per member, not per delegation, on purpose. A replayed segment may
+    # delegate a different number of times — per-call keys would either
+    # duplicate spend or lose it, and the ledger has no way to tell which.
+    for usage in emitter.member_usage:
+        if not usage.model_calls:
+            continue  # a member the lead never called costs nothing
+        if warn and not (usage.tokens_in or usage.tokens_out):
+            _log.warning(
+                "crew member %r in segment %s made %d model call(s) but reported no "
+                "tokens (provider=%s model=%s) — usage capture is broken for this "
+                "provider; the member's spend will read as zero",
+                usage.member,
+                seg.segment_seq,
+                usage.model_calls,
+                usage.provider or "?",
+                usage.model or "?",
+            )
+        steps.append(
+            {
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
+                "node_type": "crew.usage",
+                "step_index": seg.segment_seq,
+                "status": "succeeded",
+                "tokens_in": usage.tokens_in,
+                "tokens_out": usage.tokens_out,
+                "cost_usd": str(usage.cost_usd),
+                "provider": usage.provider,
+                "model": usage.model,
+            }
+        )
+    return steps
+
+
 # -- the runner ---------------------------------------------------------------
 
 
@@ -1890,7 +1985,7 @@ class CrewSegmentRunner:
         return Command(resume={"decisions": [dict(decision) for _ in requests]})
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
     ) -> dict[str, Any]:
         seg = _SegmentInput.model_validate(segment)
         run = seg.run
@@ -2038,14 +2133,21 @@ class CrewSegmentRunner:
             if seg.capture_prompts
             else None
         )
+
+        def beat() -> None:
+            # A3: every beat carries the usage so far. Temporal keeps the last
+            # details across attempts, so an attempt that dies without
+            # returning still has its spend recorded (`run_crew_segment`).
+            heartbeat({"usage_steps": _usage_steps(run, seg, emitter, lead_profile, warn=False)})
+
         # Crew segment resilience A1: the per-superstep beat below is not
         # enough on its own — a parallel delegation is one superstep, as long
         # as its slowest member — so a ticker beats while anything moves, and
         # fails the segment itself when nothing does (`progress.py`).
-        async with heartbeating(heartbeat, emitter.progress):
+        async with heartbeating(beat, emitter.progress):
             try:
                 async for chunk in stream:
-                    heartbeat()  # per superstep (§6.5)
+                    beat()  # per superstep (§6.5)
                     update = fresh_updates(chunk, seen)
                     if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
                         interrupted = True
@@ -2075,6 +2177,8 @@ class CrewSegmentRunner:
                         cost_capped = True
                         break
             finally:
+                # The freshest totals: an attempt that fails records these.
+                beat()
                 reset_token_sink(token_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
@@ -2172,83 +2276,5 @@ class CrewSegmentRunner:
             }
             for index, member in enumerate(delegations)
         ]
-        if emitter.model_calls:
-            # P4.9: the segment's spend as one usage step — keyed by the
-            # workflow's deterministic `segment_seq` so at-least-once retries
-            # upsert (and ledger) exactly once per segment.
-            #
-            # Gated on *calls made*, not tokens counted. The old gate was
-            # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
-            # bug indistinguishable from a segment that did no work: when
-            # `usage_from_message` was reading a TypedDict with `getattr` and
-            # returning `(0, 0)` for everything, this branch simply never ran
-            # and two months of crew spend left no trace anywhere to notice.
-            # A segment that called a model and counted nothing is now recorded
-            # with zero tokens and shouted about, so the next occurrence shows
-            # up in a day rather than a quarter.
-            if not (emitter.tokens_in or emitter.tokens_out):
-                _log.warning(
-                    "crew segment %s made %d model call(s) but reported no tokens "
-                    "(provider=%s model=%s) — usage capture is broken for this provider; "
-                    "the run's cost will read as zero",
-                    seg.segment_seq,
-                    emitter.model_calls,
-                    lead_profile["provider"] if lead_profile else "?",
-                    lead_profile["model"] if lead_profile else "?",
-                )
-            result["steps"].append(
-                {
-                    "run_id": run.run_id,
-                    "workspace_id": run.workspace_id,
-                    "node_id": f"crew-usage:{seg.segment_seq}",
-                    "node_type": "crew.usage",
-                    "step_index": seg.segment_seq,
-                    "status": "succeeded",
-                    "tokens_in": emitter.tokens_in,
-                    "tokens_out": emitter.tokens_out,
-                    "cost_usd": str(emitter.cost_usd),
-                    "provider": str(lead_profile["provider"]) if lead_profile else "",
-                    "model": str(lead_profile["model"]) if lead_profile else "",
-                }
-            )
-        # T4: one more usage row per member that actually ran, keyed
-        # `crew-usage:{segment_seq}:{member}` — deterministic per segment, so
-        # an at-least-once activity retry upserts (and ledgers) each member
-        # exactly once, and distinct from the lead's key, so the two never
-        # collide. The rows do not overlap: `emitter.tokens_*` above is the
-        # lead's own spend, and a member's messages never reach the stream it
-        # is built from, so a rollup may sum lead and members freely.
-        #
-        # Per member, not per delegation, on purpose. A replayed segment may
-        # delegate a different number of times — per-call keys would either
-        # duplicate spend or lose it, and the ledger has no way to tell which.
-        for usage in emitter.member_usage:
-            if not usage.model_calls:
-                continue  # a member the lead never called costs nothing
-            if not (usage.tokens_in or usage.tokens_out):
-                _log.warning(
-                    "crew member %r in segment %s made %d model call(s) but reported no "
-                    "tokens (provider=%s model=%s) — usage capture is broken for this "
-                    "provider; the member's spend will read as zero",
-                    usage.member,
-                    seg.segment_seq,
-                    usage.model_calls,
-                    usage.provider or "?",
-                    usage.model or "?",
-                )
-            result["steps"].append(
-                {
-                    "run_id": run.run_id,
-                    "workspace_id": run.workspace_id,
-                    "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
-                    "node_type": "crew.usage",
-                    "step_index": seg.segment_seq,
-                    "status": "succeeded",
-                    "tokens_in": usage.tokens_in,
-                    "tokens_out": usage.tokens_out,
-                    "cost_usd": str(usage.cost_usd),
-                    "provider": usage.provider,
-                    "model": usage.model,
-                }
-            )
+        result["steps"].extend(_usage_steps(run, seg, emitter, lead_profile, warn=True))
         return result

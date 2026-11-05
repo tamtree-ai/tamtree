@@ -498,6 +498,7 @@ def worker_activities(
         pipeline.finalize_run,
         crew.load_crew,
         crew.run_crew_segment,
+        crew.record_segment_usage,
         crew.park_crew_for_human,
         crew.resume_crew_from_human,
         crew.finalize_conversation,

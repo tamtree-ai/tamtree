@@ -65,7 +65,7 @@ def _runner(model: FakeModel, threads: TenantCheckpointer) -> CrewSegmentRunner:
     )
 
 
-def _noop() -> None:
+def _noop(*details: object) -> None:
     return None
 
 

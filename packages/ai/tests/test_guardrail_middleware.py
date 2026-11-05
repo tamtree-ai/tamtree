@@ -218,7 +218,7 @@ def _segment(resume_value: str | dict[str, Any] | None = None) -> dict[str, Any]
     }
 
 
-def _hb() -> None:
+def _hb(*details: Any) -> None:
     return None
 
 

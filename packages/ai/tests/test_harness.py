@@ -319,7 +319,7 @@ def _segment(
     }
 
 
-def _noop_heartbeat() -> None:
+def _noop_heartbeat(*details: Any) -> None:
     return None
 
 
@@ -569,6 +569,40 @@ async def test_patched_history_is_not_counted_again() -> None:
     assert isinstance(answer, AIMessage) and answer.usage_metadata is not None
     assert usage["tokens_in"] == answer.usage_metadata["input_tokens"]
     assert usage["tokens_out"] == answer.usage_metadata["output_tokens"]
+
+
+async def test_a_killed_attempt_heartbeated_its_spend_and_the_retry_adds_only_its_own() -> None:
+    """Crew segment resilience A3, harness half. The attempt that dies has
+    already heartbeated its usage rows; the retry's own rows cover only the
+    calls it made, so the activity can ledger both without double counting."""
+    model = _parallel_tools_model()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
+    beats: list[dict[str, Any]] = []
+    turn = _segment(resume_value="research this", input_message_id="msg-1")
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(turn, heartbeat=beats.append)
+    [dead] = beats[-1]["usage_steps"]
+    assert dead["node_id"] == "crew-usage:0" and dead["tokens_in"] > 0
+
+    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    [own] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    saved = await runner._threads.saver.aget_tuple(thread)
+    assert saved is not None
+    replies = [
+        m for m in saved.checkpoint["channel_values"]["messages"] if isinstance(m, AIMessage)
+    ]
+    assert len(replies) == 2  # one model call per attempt
+    for row, reply in zip((dead, own), replies, strict=True):
+        assert reply.usage_metadata is not None
+        assert row["tokens_in"] == reply.usage_metadata["input_tokens"]
+        assert row["tokens_out"] == reply.usage_metadata["output_tokens"]
 
 
 def test_fresh_updates_drops_only_messages_already_seen() -> None:

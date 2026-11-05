@@ -143,6 +143,7 @@ with workflow.unsafe.imports_passed_through():
         PromotionInput,
         PromotionOutcome,
         RecordPollErrorInput,
+        RecordSegmentUsageInput,
         ResumeCrewFromHumanInput,
         ResumeFromApprovalInput,
         ResumeSignal,
@@ -2238,20 +2239,21 @@ class CrewWorkflow:
         # output item carries the full set — not just the last generation's.
         binary: dict[str, BinaryRef] = dict(inp.carried_binary)
         while turns < crew.max_iterations:
+            segment_input = CrewSegmentInput(
+                run=inp,
+                thread_id=inp.conversation_id,
+                resume_value=resume,
+                turn_budget=min(
+                    crew.segment_max_turns,  # default 10
+                    crew.max_iterations - turns,
+                ),
+                segment_seq=turns,  # deterministic usage-step key (P4.9)
+                max_cost_usd=crew.max_cost_usd,
+            )
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
                     CrewActivities.run_crew_segment,
-                    CrewSegmentInput(
-                        run=inp,
-                        thread_id=inp.conversation_id,
-                        resume_value=resume,
-                        turn_budget=min(
-                            crew.segment_max_turns,  # default 10
-                            crew.max_iterations - turns,
-                        ),
-                        segment_seq=turns,  # deterministic usage-step key (P4.9)
-                        max_cost_usd=crew.max_cost_usd,
-                    ),
+                    segment_input,
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=90),
                     retry_policy=_SEGMENT_RETRY,
@@ -2259,6 +2261,19 @@ class CrewWorkflow:
             except ActivityError as error:
                 if is_cancelled_exception(error):
                     raise  # a Stop, not a failed segment: `run` finalizes it
+                cause = error.cause
+                if isinstance(cause, ActivityTimeoutError) and cause.last_heartbeat_details:
+                    # Crew segment resilience A3: the final attempt died with
+                    # its spend unrecorded; its last heartbeat carried it. No
+                    # patch marker: no earlier history has heartbeat details.
+                    await workflow.execute_activity_method(
+                        CrewActivities.record_segment_usage,
+                        RecordSegmentUsageInput(
+                            segment=segment_input, details=list(cause.last_heartbeat_details)
+                        ),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
                 if not inp.nested:  # nested: let the parent finalize the shared run
                     await self._finalize(
                         FinalizeRunInput(run=run, status="failed", error=_run_error(error)),

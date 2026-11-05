@@ -113,7 +113,7 @@ class LazyCrewSegmentRunner:
         return self._runner
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
     ) -> dict[str, Any]:
         return await (await self._get()).run_segment(segment, heartbeat=heartbeat)
 

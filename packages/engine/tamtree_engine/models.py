@@ -1771,6 +1771,15 @@ class ConversationQueueSweepResult(BaseModel):
     still_running: int = 0
 
 
+class ExpiredMessage(BaseModel):
+    """A queued message the sweep expired, and the run that was holding its
+    place — where its `message_status` goes."""
+
+    workspace_id: str
+    run_id: str
+    message_id: str
+
+
 class StrandedConversation(BaseModel):
     """A conversation with a message waiting longer than it should, and the
     pointer as the sweep read it (the advance's compare-and-swap)."""

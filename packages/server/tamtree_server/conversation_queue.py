@@ -33,7 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import SEND_HUMAN_INPUT_UPDATE, CrewRunInput, CrewWorkflow, HumanMessage
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
-from tamtree_engine.models import StrandedConversation
+from tamtree_engine.models import ExpiredMessage, StrandedConversation
 from tamtree_kernel.ids import uuid7
 from temporalio.client import (
     Client,
@@ -383,10 +383,10 @@ class PgConversationQueueSweeper:
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
         )
 
-    async def expire_waiting(self, *, older_than_s: int, limit: int) -> int:
-        expired = 0
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> list[ExpiredMessage]:
+        expired: list[ExpiredMessage] = []
         for workspace_id in await self._workspaces():
-            if expired >= limit:
+            if len(expired) >= limit:
                 break
             async with self._engine.begin() as conn:
                 await self._scoped(conn, workspace_id)
@@ -400,9 +400,9 @@ class PgConversationQueueSweeper:
                             "   AND disposition = 'queued'"
                             "   AND created_at < now() - make_interval(secs => :age)"
                             "   ORDER BY created_at LIMIT :limit)"
-                            " RETURNING run_id"
+                            " RETURNING id, run_id"
                         ),
-                        {"ws": workspace_id, "age": older_than_s, "limit": limit - expired},
+                        {"ws": workspace_id, "age": older_than_s, "limit": limit - len(expired)},
                     )
                 ).all()
                 run_ids = [str(row.run_id) for row in runs if row.run_id is not None]
@@ -417,7 +417,13 @@ class PgConversationQueueSweeper:
                         ),
                         {"ids": run_ids},
                     )
-            expired += len(runs)
+            expired.extend(
+                ExpiredMessage(
+                    workspace_id=workspace_id, run_id=str(row.run_id), message_id=str(row.id)
+                )
+                for row in runs
+                if row.run_id is not None
+            )
         return expired
 
     async def stranded(self, *, older_than_s: int, limit: int) -> list[StrandedConversation]:

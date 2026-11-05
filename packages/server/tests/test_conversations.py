@@ -710,6 +710,10 @@ async def test_a_message_sent_mid_turn_becomes_the_next_turn(
         assert second.status_code == 202, second.text
         run_2 = second.json()["run_id"]
         assert run_2 != run_1  # its own run, not the busy turn's
+        # B5: the caller is told, and can match the message by its id.
+        assert first.json()["disposition"] == "started"
+        assert second.json()["disposition"] == "queued"
+        assert second.json()["message_id"] != first.json()["message_id"]
         assert await _run_status(engine_role_engine, workspace_id, run_2) == "queued"
         waiting = (await _messages(engine_role_engine, workspace_id, conversation_id))[1]
         assert (waiting.status, waiting.disposition) == ("pending", "queued")
@@ -797,6 +801,7 @@ async def test_a_parked_crew_takes_the_message_as_the_update(
             f"/v1/conversations/{conversation_id}/message", json={"content": "ORD-42"}
         )
         assert reply.json()["run_id"] == run_id
+        assert reply.json()["disposition"] == "resumed"
         output = await handle.result()
         assert output["answer"] == "echo:ORD-42"
         messages = await _messages(engine_role_engine, workspace_id, conversation_id)
@@ -844,3 +849,31 @@ async def test_a_queued_turn_can_be_cancelled_before_it_starts(
             ("delivered", run_1),
             ("cancelled", run_2),
         ]
+
+
+async def test_a_retried_message_is_one_turn(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    workspace_id: str,
+    lead_agent: str,
+) -> None:
+    """B5: a client that retries after a network error sends the same
+    `client_message_id` and gets the first answer back — not a second turn."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(temporal_env, registry, engine_role_engine, workspace_id, runner)
+    async with (
+        await _client(app) as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        conversation_id = await _create_crew_conversation(api, lead_agent)
+        body = {"content": "hello", "client_message_id": "tab-1:1"}
+        first = await api.post(f"/v1/conversations/{conversation_id}/message", json=body)
+        again = await api.post(f"/v1/conversations/{conversation_id}/message", json=body)
+
+        assert first.status_code == again.status_code == 202
+        assert again.json() == first.json()
+        run_id = first.json()["run_id"]
+        await temporal_env.client.get_workflow_handle(f"conv-{conversation_id}-{run_id}").result()
+        assert len(runner.calls) == 1
+        assert len(await _messages(engine_role_engine, workspace_id, conversation_id)) == 1

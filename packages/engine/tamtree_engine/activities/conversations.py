@@ -10,7 +10,9 @@ path: a nonzero `recovered` is worth a look.
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 
+from tamtree_kernel.events import MessageStatusEvent
 from temporalio import activity
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.service import RPCError, RPCStatusCode
@@ -56,7 +58,21 @@ class ConversationQueueActivities:
         sweeper = self._ctx.conversation_queue
         if sweeper is None:
             return ConversationQueueSweepResult()
-        expired = await sweeper.expire_waiting(older_than_s=inp.ttl_s, limit=inp.limit)
+        gone = await sweeper.expire_waiting(older_than_s=inp.ttl_s, limit=inp.limit)
+        if self._ctx.events is not None:
+            for message in gone:
+                # B5: a client still showing it as **Queued** can say so.
+                await self._ctx.events.publish(
+                    MessageStatusEvent(
+                        run_id=message.run_id,
+                        seq=0,
+                        ts=datetime.now(UTC),
+                        message_id=message.message_id,
+                        status="expired",
+                    ),
+                    workspace_id=message.workspace_id,
+                )
+        expired = len(gone)
         stranded = await sweeper.stranded(older_than_s=inp.stranded_after_s, limit=inp.limit)
         if not stranded:
             return ConversationQueueSweepResult(expired=expired)

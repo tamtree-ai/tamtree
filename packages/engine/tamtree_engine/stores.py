@@ -57,6 +57,7 @@ if TYPE_CHECKING:
         ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
+        ExpiredMessage,
         GuardrailDriftTarget,
         HumanMessage,
         IngestPlan,
@@ -1258,9 +1259,9 @@ class ConversationQueueSweeper(Protocol):
     `KbSyncScanner` it reads across workspaces, and every row it returns
     carries the workspace it belongs to."""
 
-    async def expire_waiting(self, *, older_than_s: int, limit: int) -> int:
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> list["ExpiredMessage"]:
         """Mark messages waiting longer than `older_than_s` `expired` and
-        cancel their queued runs. Returns how many expired."""
+        cancel their queued runs. Returns what expired."""
         ...
 
     async def stranded(self, *, older_than_s: int, limit: int) -> list["StrandedConversation"]:

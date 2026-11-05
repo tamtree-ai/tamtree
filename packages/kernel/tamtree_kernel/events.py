@@ -179,6 +179,23 @@ class AwaitingHumanEvent(_Base):
 class HumanMessageEvent(_Base):
     event: Literal["human_message"] = "human_message"
     content: str
+    # Additive (chat midturn message B5): the `conversation_messages` row this
+    # is, so a client can match it to the message it sent. `None` from an
+    # older server, and for a reply that isn't a chat message.
+    message_id: str | None = None
+
+
+class MessageStatusEvent(_Base):
+    """Chat midturn message B5: what became of a message queued behind a
+    running turn, on the run routing returned for it — so the editor and the
+    widget move a **Queued** bubble along without polling. `delivered` names
+    the run that answered it, which is not always this one: a waiting message
+    can answer the question the turn in front of it parks on."""
+
+    event: Literal["message_status"] = "message_status"
+    message_id: str
+    status: Literal["delivered", "cancelled", "expired"]
+    answered_by: str | None = None
 
 
 class GuardrailEvent(_Base):
@@ -337,7 +354,9 @@ RunEvent = Annotated[
     | FlowEditEvent
     | ComposerDoneEvent
     # Additive (cloud-functions F2): a suspended step's wait.
-    | StepWaitingEvent,
+    | StepWaitingEvent
+    # Additive (chat midturn message B5): a queued chat message's outcome.
+    | MessageStatusEvent,
     Field(discriminator="event"),
 ]
 

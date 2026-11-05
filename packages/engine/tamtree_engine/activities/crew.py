@@ -16,7 +16,7 @@ from typing import Any
 from tamtree_exec.code_run_policy import check_code
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.errors import TamtreeRunError
-from tamtree_kernel.events import AwaitingHumanEvent
+from tamtree_kernel.events import AwaitingHumanEvent, MessageStatusEvent
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -211,6 +211,7 @@ class CrewActivities:
             )
             if not delivered:
                 return SegmentResult(kind="turn_budget", turns_used=0, superseded=True)
+            await self._delivered(inp.run, inp.run.input_message_id)
         # OB-T2: resolve prompt capture here, in the activity — never in a
         # workflow body (§19), and never at boot, so a workspace that toggles
         # it on sees it from the next segment. Simulate runs (eval fan-out,
@@ -279,6 +280,23 @@ class CrewActivities:
             inp.workspace_id, inp.conversation_id, workflow_id=inp.workflow_id
         )
 
+    async def _delivered(self, run: CrewRunInput, message_id: str) -> None:
+        """B5 `message_status`: this run has the message, so a client showing
+        it as **Queued** can stop. Best-effort, like every lifecycle event."""
+        if self._ctx.events is None:
+            return
+        await self._ctx.events.publish(
+            MessageStatusEvent(
+                run_id=run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                message_id=message_id,
+                status="delivered",
+                answered_by=run.run_id,
+            ),
+            workspace_id=run.workspace_id,
+        )
+
     @activity.defn
     @run_error_boundary
     async def take_turn_input(self, inp: TakeTurnInputInput) -> HumanMessage | None:
@@ -289,12 +307,15 @@ class CrewActivities:
             raise worker_misconfigured("a run store")
         if inp.run.input_message_id is None:
             return None
-        return await self._ctx.runs.take_message(
+        taken = await self._ctx.runs.take_message(
             inp.run.workspace_id,
             inp.run.conversation_id,
             inp.run.input_message_id,
             run_id=inp.run.run_id,
         )
+        if taken is not None:
+            await self._delivered(inp.run, inp.run.input_message_id)
+        return taken
 
     @activity.defn
     @run_error_boundary
@@ -367,9 +388,12 @@ class CrewActivities:
         if not inp.run.nested:
             if inp.kind != "input" or self._ctx.runs is None:
                 return None
-            return await self._ctx.runs.claim_queued_reply(
+            claimed = await self._ctx.runs.claim_queued_reply(
                 inp.run.workspace_id, inp.run.conversation_id, run_id=inp.run.run_id
             )
+            if claimed is not None:
+                await self._delivered(inp.run, claimed.message_id)
+            return claimed
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, "awaiting_human"
@@ -404,13 +428,13 @@ class CrewActivities:
         Update is marked delivered to this run first."""
         if self._ctx.runs is None:
             return
-        if inp.message_id is not None:
-            await self._ctx.runs.deliver_message(
-                inp.run.workspace_id,
-                inp.run.conversation_id,
-                inp.message_id,
-                run_id=inp.run.run_id,
-            )
+        if inp.message_id is not None and await self._ctx.runs.deliver_message(
+            inp.run.workspace_id,
+            inp.run.conversation_id,
+            inp.message_id,
+            run_id=inp.run.run_id,
+        ):
+            await self._delivered(inp.run, inp.message_id)
         if not inp.run.nested:
             return
         await self._ctx.runs.transition_run(inp.run.workspace_id, inp.run.run_id, "running")

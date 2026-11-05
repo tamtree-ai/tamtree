@@ -5147,6 +5147,31 @@
         "title": "ConversationCreate",
         "type": "object"
       },
+      "ConversationMessageAccepted": {
+        "description": "`run_id` is the run that answers the message \u2014 for a `queued` message,\nits own run, which starts when the turn in front of it ends.",
+        "properties": {
+          "disposition": {
+            "description": "How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set \u2014 treat an unknown value like `queued`.",
+            "title": "Disposition",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "message_id",
+          "disposition"
+        ],
+        "title": "ConversationMessageAccepted",
+        "type": "object"
+      },
       "ConversationOut": {
         "properties": {
           "created_at": {
@@ -13608,6 +13633,20 @@
       "MessageIn": {
         "description": "A chat reply, or \u2014 for a run parked on a \u00a76.8 approval gate \u2014 an\nexplicit decision (`content` doubles as the reject/respond message,\n`edited_args` substitutes the tool arguments for `edit`).",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your idempotency key for this message, unique within the conversation. A retry with the same key returns the first outcome instead of a second turn.",
+            "title": "Client Message Id"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -24187,6 +24226,19 @@
             "title": "Attachments",
             "type": "array"
           },
+          "client_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Message Id"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -24205,6 +24257,15 @@
       },
       "WidgetMessageOut": {
         "properties": {
+          "disposition": {
+            "description": "How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set \u2014 treat an unknown value like `queued`.",
+            "title": "Disposition",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"
@@ -24222,7 +24283,9 @@
           }
         },
         "required": [
-          "run_id"
+          "run_id",
+          "message_id",
+          "disposition"
         ],
         "title": "WidgetMessageOut",
         "type": "object"
@@ -25402,7 +25465,7 @@
     },
     "/v1/conversations/{conversation_id}/message": {
       "post": {
-        "description": "\u00a76.9 conversation routing, implemented exactly: the row lock\nserializes racing messages; a live workflow gets the `human_input`\nsignal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to\nthe same thread.",
+        "description": "\u00a76.9 conversation routing: the row lock serializes racing messages.\nA crew waiting on a person takes the message; a crew still working\nqueues it as the next turn, under its own run; with no live workflow it\nstarts a fresh turn bound to the same thread. `429\nconversation_queue_full` once five messages are already waiting.",
         "operationId": "post_conversation_message_v1_conversations__conversation_id__message_post",
         "parameters": [
           {
@@ -25430,7 +25493,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageAccepted"
+                  "$ref": "#/components/schemas/ConversationMessageAccepted"
                 }
               }
             },

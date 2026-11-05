@@ -411,7 +411,7 @@ async def test_the_sweep_expires_a_message_that_waited_past_the_ttl(chat: Chat) 
         older_than_s=3600, limit=100
     )
 
-    assert expired == 1
+    assert [(e.run_id, e.message_id) for e in expired] == [(stale.run_id, stale.message_id)]
     assert await chat.run_status(stale.run_id) == "cancelled"
     assert await chat.run_status(fresh.run_id) == "queued"
     assert [m.status for m in await chat.messages()] == ["expired", "pending"]

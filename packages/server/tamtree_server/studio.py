@@ -197,6 +197,7 @@ from tamtree_server.v1 import (
     MAX_PAGE_LIMIT,
     ApiError,
     ConversationCreate,
+    ConversationMessageAccepted,
     ConversationOut,
     DepsDep,
     FlowPublishIn,
@@ -5513,7 +5514,7 @@ async def studio_cancel_run(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Me
 @studio_flows_router.post("/conversations/{conversation_id}/message", status_code=202)
 async def studio_post_conversation_message(
     conversation_id: str, body: MessageIn, ctx: WorkspaceDep, deps: DepsDep
-) -> MessageAccepted:
+) -> ConversationMessageAccepted:
     # The session context rides along so a message that starts a run audits
     # `run.trigger` under the real user (the route is HANDLER_OWNED — the
     # sweep skips it; a signal into a live run is not a trigger).

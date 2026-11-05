@@ -19,6 +19,7 @@ falls back to the injected `V1Deps.workspace_id` exactly as before.
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -56,7 +57,7 @@ from tamtree_engine import (
 )
 from tamtree_kernel import RESOURCE_API_VERSION, FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import unresolvable_agent
-from tamtree_kernel.events import HumanMessageEvent
+from tamtree_kernel.events import HumanMessageEvent, MessageStatusEvent
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.manifest import NodeManifest
@@ -107,6 +108,9 @@ except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK instal
 
 # Kept for the modules that import the old private name (D7, MO7).
 _base_deps = base_deps
+
+
+logger = logging.getLogger("tamtree.v1")
 
 __all__ = [
     "APPROVAL_SELECT",
@@ -2102,10 +2106,36 @@ class MessageIn(BaseModel):
     content: str = ""
     decision: HumanDecision | None = None
     edited_args: dict[str, Any] | None = None
+    client_message_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description=(
+            "Your idempotency key for this message, unique within the conversation. A retry"
+            " with the same key returns the first outcome instead of a second turn."
+        ),
+    )
 
 
 class MessageAccepted(BaseModel):
     run_id: str
+
+
+#: How routing handled a message (chat midturn message B5). An open set: clients
+#: must tolerate values they don't know, because steering (design §8) adds one.
+MESSAGE_DISPOSITION_DESCRIPTION = (
+    "How the message was handled: `started` (it began a turn), `resumed` (it answered the"
+    " turn waiting on it) or `queued` (it waits behind the turn still running, as a turn"
+    " of its own, `run_id`). An open set — treat an unknown value like `queued`."
+)
+
+
+class ConversationMessageAccepted(MessageAccepted):
+    """`run_id` is the run that answers the message — for a `queued` message,
+    its own run, which starts when the turn in front of it ends."""
+
+    message_id: str
+    disposition: str = Field(description=MESSAGE_DISPOSITION_DESCRIPTION)
 
 
 def _conversation_out(row: Any) -> ConversationOut:
@@ -2173,7 +2203,9 @@ async def get_conversation(conversation_id: str, deps: DepsDep) -> ConversationO
     return _conversation_out(row)
 
 
-async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessage) -> None:
+async def _publish_human_message(
+    deps: V1Deps, run_id: str, message: HumanMessage, *, message_id: str | None = None
+) -> None:
     """§17.4 `human_message` on the lifecycle stream when a human replies."""
     if deps.events is None:
         return
@@ -2194,6 +2226,7 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
             seq=0,
             ts=datetime.now(UTC),
             content=content,
+            message_id=message_id,
         ),
         workspace_id=deps.workspace_id,
     )
@@ -2302,9 +2335,13 @@ async def _offer_to_live_crew(
         if isinstance(error.cause, ApplicationError) and error.cause.type == CONVERSATION_BUSY:
             return "busy"
     except RPCError as error:
-        if error.status != RPCStatusCode.NOT_FOUND:
+        if error.status == RPCStatusCode.UNIMPLEMENTED:
+            # B5: a BYO Temporal too old for Updates. The signal works there.
+            logger.warning("Temporal has no workflow Updates; chat replies fall back to signals")
+        elif error.status != RPCStatusCode.NOT_FOUND:
             raise
-        return "gone"
+        else:
+            return "gone"
     try:
         await handle.signal(CrewWorkflow.human_input, message)
     except RPCError as error:
@@ -2441,11 +2478,12 @@ async def route_conversation_message(
 )
 async def post_conversation_message(
     conversation_id: str, body: MessageIn, deps: DepsDep, context: V1AuthDep
-) -> MessageAccepted:
-    """§6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread."""
+) -> ConversationMessageAccepted:
+    """§6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting."""
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
     message = HumanMessage(
@@ -2455,10 +2493,18 @@ async def post_conversation_message(
     surface = "studio" if audit_ctx.principal.startswith("user:") else "v1"
     async with _tx(deps) as conn:
         routed = await route_conversation_message(
-            conn, deps, conversation_id, message, audit_ctx, surface=surface
+            conn,
+            deps,
+            conversation_id,
+            message,
+            audit_ctx,
+            surface=surface,
+            client_message_id=body.client_message_id,
         )
-    await _publish_human_message(deps, routed.run_id, message)
-    return MessageAccepted(run_id=routed.run_id)
+    await _publish_human_message(deps, routed.run_id, message, message_id=routed.message_id)
+    return ConversationMessageAccepted(
+        run_id=routed.run_id, message_id=routed.message_id, disposition=routed.disposition
+    )
 
 
 class RunDecisionIn(BaseModel):
@@ -2733,6 +2779,7 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             if row.conversation_id is not None
             else f"run-{run_id}"
         )
+        queued_message = None
         try:
             await deps.temporal.get_workflow_handle(workflow_id).cancel()
         except RPCError as error:
@@ -2743,6 +2790,12 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             # and its message out of the queue (migration 1793300000).
             withdrawn = row.conversation_id is not None and row.status == "queued"
             if withdrawn:
+                queued_message = (
+                    await conn.execute(
+                        text("SELECT id FROM conversation_messages WHERE run_id = :id"),
+                        {"id": run_id},
+                    )
+                ).scalar_one_or_none()
                 withdrawn = bool(
                     (
                         await conn.execute(
@@ -2765,6 +2818,18 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             target_type="run",
             target_id=run_id,
             metadata={},
+        )
+    if queued_message is not None and deps.events is not None:
+        # B5: the queued bubble's `message_status`, on the run it sat under.
+        await deps.events.publish(
+            MessageStatusEvent(
+                run_id=run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                message_id=str(queued_message),
+                status="cancelled",
+            ),
+            workspace_id=deps.workspace_id,
         )
     return MessageAccepted(run_id=run_id)
 

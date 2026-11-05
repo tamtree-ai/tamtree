@@ -14,6 +14,7 @@ from tamtree_engine import (
     StrandedConversation,
 )
 from tamtree_engine.activities import ConversationQueueActivities
+from tamtree_engine.models import ExpiredMessage
 from tamtree_kernel import PluginRegistry
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.service import RPCError, RPCStatusCode
@@ -26,8 +27,11 @@ class FakeSweeper:
         self._expired = expired
         self.recovered: list[str] = []
 
-    async def expire_waiting(self, *, older_than_s: int, limit: int) -> int:
-        return self._expired
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> list[ExpiredMessage]:
+        return [
+            ExpiredMessage(workspace_id="ws-1", run_id=f"run-{n}", message_id=f"msg-{n}")
+            for n in range(self._expired)
+        ]
 
     async def stranded(self, *, older_than_s: int, limit: int) -> list[StrandedConversation]:
         return self._stranded

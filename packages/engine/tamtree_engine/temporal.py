@@ -547,6 +547,14 @@ def worker_activities(
     return [fn for fn in activities if fn.__qualname__ in wanted]
 
 
+#: Crew segment resilience A3: a crew segment's heartbeat carries its usage so
+#: far, and Temporal keeps only what reached the server. The SDK's default
+#: throttle (min(0.8 x heartbeat_timeout, 60 s)) held a 40 s-old dead attempt to
+#: its first, empty beat in the A4 kill test; 15 s bounds what a dead attempt can
+#: leave unledgered, for one heartbeat RPC per 15 s per long activity.
+_HEARTBEAT_THROTTLE = timedelta(seconds=15)
+
+
 def create_worker(
     client: Client,
     ctx: RuntimeContext,
@@ -571,6 +579,7 @@ def create_worker(
         workflows=workflows_for(namespace),
         activities=worker_activities(ctx, eval_runs_client=eval_runs_client, namespace=namespace),
         workflow_runner=_WORKFLOW_RUNNER,
+        max_heartbeat_throttle_interval=_HEARTBEAT_THROTTLE,
     )
 
 

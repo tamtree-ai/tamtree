@@ -2147,9 +2147,13 @@ class CrewSegmentRunner:
         async with heartbeating(beat, emitter.progress):
             try:
                 async for chunk in stream:
-                    beat()  # per superstep (§6.5)
                     update = fresh_updates(chunk, seen)
-                    if await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt):
+                    stopped = await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt)
+                    # Per superstep (§6.5), once the chunk is counted: the SDK
+                    # sends the first beat at once and throttles the rest (to
+                    # 60 s here), so the first must already carry the spend.
+                    beat()
+                    if stopped:
                         interrupted = True
                         break
                     for payload in update.values():

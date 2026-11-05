@@ -589,6 +589,9 @@ async def test_a_killed_attempt_heartbeated_its_spend_and_the_retry_adds_only_it
         await runner.run_segment(turn, heartbeat=beats.append)
     [dead] = beats[-1]["usage_steps"]
     assert dead["node_id"] == "crew-usage:0" and dead["tokens_in"] > 0
+    # Beaten once the chunk is counted, so the superstep that made the lead's
+    # call already carries it — not only the final beat (A4 kill test).
+    assert [dead] in [beat["usage_steps"] for beat in beats[:-1]]
 
     result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
     [own] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]

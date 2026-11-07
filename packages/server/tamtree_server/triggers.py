@@ -311,8 +311,11 @@ async def rearm_published_triggers(
     )
     if registered == 0:
         await conn.execute(
-            text("UPDATE flows SET is_active = false, updated_at = now() WHERE id = :id"),
-            {"id": flow_id},
+            text(
+                "UPDATE flows SET is_active = false, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"id": flow_id, "ws": workspace_id},
         )
 
 

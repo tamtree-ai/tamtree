@@ -677,9 +677,10 @@ class PostgresRunStore:
             await conn.execute(
                 text(
                     "UPDATE conversation_messages SET status = 'delivered',"
-                    " delivered_at = now(), run_id = :run_id WHERE id = :id"
+                    " delivered_at = now(), run_id = :run_id"
+                    " WHERE id = :id AND workspace_id = :ws"
                 ),
-                {"id": message_id, "run_id": run_id},
+                {"id": message_id, "run_id": run_id, "ws": workspace_id},
             )
         superseded = str(row.run_id) if row.run_id is not None else None
         if superseded is not None and superseded != run_id:

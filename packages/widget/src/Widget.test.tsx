@@ -221,6 +221,9 @@ describe('Widget file upload (P8.7)', () => {
       ),
     );
     expect(target.querySelector('.tt-attachments')).toBeNull();
+    // The send also follows its run: let that stream open while EventSource is
+    // still stubbed, or it opens after teardown and rejects unhandled.
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
   });
 
   it('surfaces the server reject reason when an upload fails', async () => {

@@ -10,6 +10,7 @@ LLM calls."""
 import asyncio
 import logging
 import uuid
+from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import patch
 
@@ -565,7 +566,7 @@ async def test_patched_history_is_not_counted_again() -> None:
     )
     assert result["kind"] == "final_answer"
     last_call = model.calls[-1]
-    assert any("was cancelled" in str(m.content) for m in last_call)  # the patch did fire
+    assert any("was interrupted" in str(m.content) for m in last_call)  # the patch did fire
     assert result["turns_used"] == 1  # one new lead call, not the replayed one too
     [usage] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
     thread = runner._threads.config_for("ws-1", "conv-1")
@@ -1103,6 +1104,26 @@ async def test_member_tokens_reach_the_live_usage_event() -> None:
     steps = _usage_steps(result)
     total_in = sum(step["tokens_in"] for step in steps.values())
     assert max(event.tokens_in for event in usage_events) == total_in
+
+
+async def test_the_live_usage_event_adds_what_the_run_spent_before() -> None:
+    """Answer delivery C1: the footer replaces its figure with each event, so
+    an event carrying this attempt alone reset it every segment. The base is
+    added to the event and never to the segment's own usage rows, or the
+    run row would count the earlier segments twice."""
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    seg = _segment()
+    seg["usage_base"] = {"tokens_in": 7_623, "tokens_out": 300, "total_cost_usd": "0.25"}
+    result = await runner.run_segment(seg, heartbeat=_noop_heartbeat)
+
+    steps = _usage_steps(result)
+    own_in = sum(step["tokens_in"] for step in steps.values())
+    own_out = sum(step["tokens_out"] for step in steps.values())
+    assert 0 < own_in < 7_623  # the rows are this segment's alone
+    last = [e for e in events.lifecycle if e.event == "usage"][-1]
+    assert (last.tokens_in, last.tokens_out) == (7_623 + own_in, 300 + own_out)
+    assert last.cost_usd >= 0.25
 
 
 async def test_member_delegation_records_trace() -> None:
@@ -4288,6 +4309,40 @@ async def test_structured_answer_without_text_shows_the_object_in_chat() -> None
     assert '"status": "shipped"' in result["answer"]
 
 
+_BRIEF_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "brief": {"type": "string", "description": "The brief, in Markdown."},
+        "sources": {"type": "integer"},
+    },
+    "required": ["brief"],
+}
+
+
+async def test_structured_answer_without_text_streams_its_brief() -> None:
+    """Answer delivery A2: a lead that answers with the call alone said
+    nothing the chat could show, so the brief goes out as the reply."""
+    model = FakeModel(responses=[_answer({"brief": "## Brief\n\nAll green.", "sources": 3})])
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(output_schema=_BRIEF_SCHEMA), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "## Brief\n\nAll green."
+    assert "".join(token.delta for token in events.tokens) == "## Brief\n\nAll green."
+
+
+async def test_structured_answer_with_text_streams_nothing_more() -> None:
+    model = FakeModel(
+        responses=[_answer({"brief": "## Brief", "sources": 3}, text="Here is the brief.")]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, crew_flow(output_schema=_BRIEF_SCHEMA), events=events)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "Here is the brief."
+    assert "".join(token.delta for token in events.tokens) == "Here is the brief."
+
+
 async def test_structured_mismatch_gets_one_corrective_turn() -> None:
     model = FakeModel(
         responses=[
@@ -4758,3 +4813,138 @@ async def test_a_member_past_the_event_cap_still_shows_its_reflections(
     ]
     # Shown, and not counted toward the cap: only the two acts over it are hidden.
     assert emitter._member_hidden == {"call-task": 2}
+
+
+# -- answer delivery B2: a dangling call says why ------------------------------
+
+
+async def test_a_call_left_by_a_stopped_turn_is_answered_with_the_true_reason() -> None:
+    """A member that fails stops the turn with its `task` call unanswered.
+    The next message must not tell the lead that "another message came in" —
+    the evidence run's lead blamed the user for a cancel they never made."""
+    from tamtree_ai.interrupted_calls import INTERRUPTED_CALL
+
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Model it.", "subagent_type": "modeler"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            # The script ends here: the member's call raises and fails the turn.
+        ]
+    )
+    flow = crew_flow(members=[{"name": "modeler", "description": "Models.", "instructions": "x"}])
+    runner, _ = _runner(model, flow)
+    with pytest.raises(IndexError):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    model.responses.append(AIMessage(content="Starting over."))
+    result = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="Try again"), heartbeat=_noop_heartbeat
+    )
+    assert result["answer"] == "Starting over."
+    [answered] = [
+        message
+        for message in model.calls[-1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-task"
+    ]
+    assert answered.content == INTERRUPTED_CALL
+
+
+def test_a_malformed_dangling_call_keeps_deepagents_wording() -> None:
+    from tamtree_ai.interrupted_calls import INTERRUPTED_CALL, InterruptedCallsMiddleware
+
+    lead = AIMessage(
+        content="",
+        tool_calls=[{"name": "lookup", "args": {}, "id": "call-ok"}],
+        invalid_tool_calls=[
+            {"name": "write", "args": '{"body": "half', "id": "call-bad", "error": None}
+        ],
+    )
+    update = InterruptedCallsMiddleware().before_agent(
+        {"messages": [HumanMessage("hi", id="h1"), lead]},
+        None,  # type: ignore[arg-type]
+    )
+    assert update is not None
+    replies = {
+        message.tool_call_id: str(message.content)
+        for message in update["messages"]
+        if isinstance(message, ToolMessage)
+    }
+    assert replies["call-ok"] == INTERRUPTED_CALL
+    assert "malformed or truncated" in replies["call-bad"]
+    assert InterruptedCallsMiddleware().name == "PatchToolCallsMiddleware"
+
+
+# -- answer delivery C2: unpriced is not free -----------------------------------
+
+
+class _UnpricedProfiles(FixedProfiles):
+    """A model nobody can price: not in the price book, not a free provider,
+    not in LiteLLM's catalog — the evidence run's position."""
+
+    async def resolve_route(
+        self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
+    ) -> list[dict[str, Any]]:
+        return [{**PROFILE, "provider": "openrouter", "model": "nobody/prices-this-model"}]
+
+    async def resolve_profile(
+        self, workspace_id: str, name: str | None = None
+    ) -> dict[str, Any] | None:
+        return {**PROFILE, "provider": "openrouter", "model": "nobody/prices-this-model"}
+
+
+async def test_an_unpriced_crew_records_no_cost_rather_than_zero() -> None:
+    """`$0` summed in with real spend reads as free; a NULL labelled
+    `unpriced` is what the run views count as "N not priced"."""
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    runner._models = _UnpricedProfiles()
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    rows = _usage_steps(result)
+    assert rows and all(row["cost_source"] == "unpriced" for row in rows.values())
+    assert all(row["cost_usd"] is None for row in rows.values())
+    # No cap was set, so nothing to warn about.
+    assert not [e for e in events.lifecycle if e.event == "guardrail"]
+
+
+async def test_a_cost_cap_over_an_unpriced_model_says_it_is_not_enforced() -> None:
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    runner._models = _UnpricedProfiles()
+    result = await runner.run_segment(_capped_segment(2.0), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"  # warned, not failed
+    [notice] = [e for e in events.lifecycle if e.event == "guardrail"]
+    assert (notice.rule, notice.action) == ("cost limit", "not enforced")
+    assert notice.detail == "no price for openrouter/nobody/prices-this-model"
+
+    # Once per run: a later segment of the same run stays quiet.
+    events.lifecycle.clear()
+    model = FakeModel(responses=[AIMessage(content="Again.")])
+    later, _ = _runner(model, _member_flow(), events=events)
+    later._models = _UnpricedProfiles()
+    await later.run_segment(
+        {**_capped_segment(2.0), "segment_seq": 1, "resume_value": "more"},
+        heartbeat=_noop_heartbeat,
+    )
+    assert not [e for e in events.lifecycle if e.event == "guardrail"]
+
+
+async def test_crew_rows_are_labelled_with_the_rung_that_priced_them() -> None:
+    free, _ = _runner(_delegating_model(), _member_flow())  # the `fake` provider
+    rows = _usage_steps(await free.run_segment(_segment(), heartbeat=_noop_heartbeat))
+    assert {row["cost_source"] for row in rows.values()} == {"free"}
+    assert {Decimal(row["cost_usd"]) for row in rows.values()} == {Decimal(0)}
+
+    listed, _ = _runner(_delegating_model(), _member_flow())
+    listed._models = _PricedProfiles()
+    rows = _usage_steps(await listed.run_segment(_segment(), heartbeat=_noop_heartbeat))
+    assert {row["cost_source"] for row in rows.values()} == {"listed"}

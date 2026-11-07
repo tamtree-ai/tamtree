@@ -244,6 +244,12 @@ class CrewActivities:
             if spent >= inp.max_cost_usd:
                 return SegmentResult(kind="cost_cap", turns_used=0, cost_capped=True)
             traced = traced.model_copy(update={"cost_budget_usd": inp.max_cost_usd - spent})
+        if self._ctx.runs is not None:
+            # Answer delivery C1: the run's spend before this attempt — its
+            # earlier segments, and the attempts recorded above — so the live
+            # figure is the run's. Read here, not in the workflow (§19).
+            usage_base = await self._ctx.runs.usage_totals(workspace_id, inp.run.run_id)
+            traced = traced.model_copy(update={"usage_base": usage_base})
         last_usage: list[dict[str, Any]] = []
 
         def beat(*details: Any) -> None:

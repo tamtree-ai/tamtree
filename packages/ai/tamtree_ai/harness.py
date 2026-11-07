@@ -67,7 +67,6 @@ from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
-from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT, SubAgent
 from deepagents.middleware.summarization import create_summarization_middleware
 from langchain.agents import create_agent
@@ -84,6 +83,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import WithJsonSchema
 from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.contract import answer_text
 from tamtree_kernel.errors import TamtreeRunError, unresolvable_agent
 from tamtree_kernel.guardrails import (
     GuardrailDecision,
@@ -92,6 +92,7 @@ from tamtree_kernel.guardrails import (
     GuardrailRunner,
 )
 from tamtree_kernel.ids import uuid7
+from tamtree_kernel.pricing import catalog_rates, resolve_cost
 from tamtree_kernel.tools import accepts_binary_store
 from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
@@ -118,13 +119,16 @@ from tamtree_ai.events import (
     capture_payload,
     fresh_updates,
     map_stream_chunk,
+    reset_activity_hook,
     reset_capture_sink,
     reset_token_sink,
+    set_activity_hook,
     set_capture_sink,
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
+from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.progress import ProgressMiddleware, heartbeating
@@ -1053,6 +1057,14 @@ class _SegmentRun(BaseModel):
     output_schema: dict[str, Any] | None = None
 
 
+class _UsageBase(BaseModel):
+    """The engine's `UsageTotals`, as the segment input carries it."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: Decimal = Decimal(0)
+
+
 class _SegmentInput(BaseModel):
     run: _SegmentRun
     thread_id: str
@@ -1064,6 +1076,57 @@ class _SegmentInput(BaseModel):
     capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
     # CE13: what this segment may spend before the run's cost cap; None = no cap.
     cost_budget_usd: float | None = None
+    # Answer delivery C1: the run's recorded spend before this attempt.
+    usage_base: _UsageBase | None = None
+
+
+async def _crew_rates(models: ProfileSource, provider: str, model: str) -> dict[str, Any] | None:
+    """Answer delivery C2: the rates a crew call prices at, on the ladder a
+    pipeline step's cost walks (`resolve_cost`): the price book, then exactly
+    zero for a provider that never bills, then LiteLLM's catalog. None is
+    **unpriced** — the evidence run's model priced at `$0`, read as free, and
+    its cost cap could never trip. `source` labels the usage rows."""
+    listed = await models.resolve_pricing(provider, model)
+    if listed is not None:
+        return {**listed, "source": listed.get("source") or "listed"}
+    _, source = resolve_cost(tokens_in=1, tokens_out=1, provider=provider, model=model)
+    if source == "free":
+        return {"input_per_1k": Decimal(0), "output_per_1k": Decimal(0), "source": "free"}
+    catalog = catalog_rates(provider, model)
+    if catalog is not None:
+        per_token_in, per_token_out = catalog
+        return {
+            "input_per_1k": per_token_in * 1000,
+            "output_per_1k": per_token_out * 1000,
+            "source": "catalog",
+        }
+    return None
+
+
+async def _warn_unenforced_cap(
+    emitter: CrewEventEmitter, lead_profile: dict[str, Any] | None, rates: dict[str, Any] | None
+) -> None:
+    """C2: a cost cap over a model with no price spends without limit, so
+    say so once per run — beside the moderation line, and without failing
+    the run: the author may want the crew whatever it costs."""
+    unpriced: list[str] = []
+    if lead_profile is not None and rates is None:
+        unpriced.append(f"{lead_profile['provider']}/{lead_profile['model']}")
+    for usage in emitter.member_usage:
+        name = f"{usage.provider}/{usage.model}"
+        if usage.rates is None and usage.provider and name not in unpriced:
+            unpriced.append(name)
+    if unpriced:
+        await emitter.on_guardrail(
+            rule="cost limit", action="not enforced", detail=f"no price for {', '.join(unpriced)}"
+        )
+
+
+def _priced(rates: dict[str, Any] | None, cost: Decimal) -> dict[str, Any]:
+    """A usage row's cost columns: unpriced is a NULL cost, never a zero."""
+    if rates is None:
+        return {"cost_usd": None, "cost_source": "unpriced"}
+    return {"cost_usd": str(cost), "cost_source": str(rates.get("source") or "listed")}
 
 
 def _usage_steps(
@@ -1113,7 +1176,7 @@ def _usage_steps(
                 "status": "succeeded",
                 "tokens_in": emitter.tokens_in,
                 "tokens_out": emitter.tokens_out,
-                "cost_usd": str(emitter.cost_usd),
+                **_priced(emitter.rates, emitter.cost_usd),
                 "provider": str(lead_profile["provider"]) if lead_profile else "",
                 "model": str(lead_profile["model"]) if lead_profile else "",
             }
@@ -1153,7 +1216,7 @@ def _usage_steps(
                 "status": "succeeded",
                 "tokens_in": usage.tokens_in,
                 "tokens_out": usage.tokens_out,
-                "cost_usd": str(usage.cost_usd),
+                **_priced(usage.rates, usage.cost_usd),
                 "provider": usage.provider,
                 "model": usage.model,
             }
@@ -1811,7 +1874,8 @@ class CrewSegmentRunner:
                         else None
                     ),
                 ),
-                PatchToolCallsMiddleware(),  # dangling tool-call repair (§5.1)
+                # Dangling tool-call repair (§5.1), saying why (answer delivery B2).
+                InterruptedCallsMiddleware(),
             ]
         )
         # SEC-F3 (§6.8): the approval gate applies to untrusted-channel runs
@@ -1879,7 +1943,7 @@ class CrewSegmentRunner:
         model = str(profile["model"])
         key = (provider, model)
         if key not in cache:
-            cache[key] = await self._models.resolve_pricing(provider, model)
+            cache[key] = await _crew_rates(self._models, provider, model)
         emitter.register_member(member, provider=provider, model=model, rates=cache[key])
 
     def _capture_sink(
@@ -2080,8 +2144,8 @@ class CrewSegmentRunner:
         lead_profile = lead_route[0] if lead_route else None
         rates = None
         if lead_profile is not None:
-            rates = await self._models.resolve_pricing(
-                str(lead_profile["provider"]), str(lead_profile["model"])
+            rates = await _crew_rates(
+                self._models, str(lead_profile["provider"]), str(lead_profile["model"])
             )
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
@@ -2092,6 +2156,11 @@ class CrewSegmentRunner:
             rates=rates,
             cost_budget_usd=(
                 Decimal(str(seg.cost_budget_usd)) if seg.cost_budget_usd is not None else None
+            ),
+            usage_base=(
+                (seg.usage_base.tokens_in, seg.usage_base.tokens_out, seg.usage_base.total_cost_usd)
+                if seg.usage_base is not None
+                else None
             ),
         )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
@@ -2106,6 +2175,8 @@ class CrewSegmentRunner:
         graph = await self._build_graph(
             config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
         )
+        if seg.cost_budget_usd is not None and seg.segment_seq == 0:
+            await _warn_unenforced_cap(emitter, lead_profile, rates)
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)
@@ -2197,6 +2268,9 @@ class CrewSegmentRunner:
         }
         stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
         token_token = set_token_sink(emitter.on_token_delta)
+        # Answer delivery B1: every frame a lead or member call streams stamps
+        # progress, so a long silent-looking call is not taken for a hang.
+        activity_token = set_activity_hook(emitter.progress.touch)
         capture_token = (
             set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
             if seg.capture_prompts
@@ -2253,6 +2327,7 @@ class CrewSegmentRunner:
                 # The freshest totals: an attempt that fails records these.
                 beat()
                 reset_token_sink(token_token)
+                reset_activity_hook(activity_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
                 # Breaking at the budget must not leave the run loop (and its
@@ -2314,9 +2389,16 @@ class CrewSegmentRunner:
             structured = structured_answer(messages)
             if structured is not None:
                 # CE14: the object is the step's output; the chat still gets
-                # text — what the lead said with it, or the object itself.
+                # text — what the lead said with it, or its prose field.
                 said = messages[-2].text.strip()
-                answer = said or json.dumps(structured, indent=2, ensure_ascii=False)
+                answer = said or answer_text(
+                    structured, output_schema(run.output_schema or config.output_schema)
+                )
+                if not said:
+                    # Answer delivery A2: nothing streamed with the call, so
+                    # the chat would close an empty bubble. Publish the text
+                    # through the emitter: the segment's token sink is reset.
+                    await emitter.on_token_delta(answer)
                 result |= {"kind": "final_answer", "answer": answer, "structured": structured}
             else:
                 answer = next(

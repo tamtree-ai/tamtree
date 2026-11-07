@@ -119,3 +119,61 @@ async def test_a_call_that_raises_still_stamps_on_the_way_out() -> None:
     with pytest.raises(RuntimeError):
         await middleware.awrap_model_call(Any, handler)  # type: ignore[arg-type]
     assert progress.idle_s() == 0
+
+
+async def test_a_member_call_streaming_only_reasoning_is_not_a_stall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Answer delivery B1: the evidence run's stall was a member's reasoning
+    call, silent until it ended. Its frames now stamp progress, so one that
+    reasons for longer than the stall budget finishes, and its reply is not
+    streamed as the lead's."""
+    from types import SimpleNamespace
+
+    from langchain_core.messages import HumanMessage
+    from tamtree_ai.events import (
+        reset_activity_hook,
+        reset_token_sink,
+        set_activity_hook,
+        set_token_sink,
+    )
+    from tamtree_ai.models import FAKE_PROVIDER, ModelProfile
+    from tamtree_ai.providers import get_chat_model
+
+    def frame(**delta: Any) -> Any:
+        delta = {"content": None, "reasoning_content": None, "tool_calls": None, **delta}
+        choice = SimpleNamespace(delta=SimpleNamespace(**delta), finish_reason=None)
+        return SimpleNamespace(choices=[choice], usage=None, model="m")
+
+    async def frames() -> Any:
+        for _ in range(30):  # ~3x the stall budget of reasoning alone
+            await asyncio.sleep(_TICK)
+            yield frame(reasoning_content="…")
+        yield frame(content="The margin is 35.6%.")
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        return frames()
+
+    profile = ModelProfile(
+        id="11111111-1111-1111-1111-111111111111", name="dev", provider=FAKE_PROVIDER, model="m"
+    )
+    model = get_chat_model(profile)
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)  # type: ignore[attr-defined]
+    tokens: list[str] = []
+
+    async def sink(delta: str) -> None:
+        tokens.append(delta)
+
+    progress = SegmentProgress()
+    hook = set_activity_hook(progress.touch)
+    sink_token = set_token_sink(sink)
+    scope = set_delegation(Delegation(delegation_id="call-task", member="Financial Modeler"))
+    try:
+        async with heartbeating(lambda: None, progress, interval_s=_TICK, stall_s=_STALL):
+            reply = await model.ainvoke([HumanMessage("model it")])
+    finally:
+        reset_delegation(scope)
+        reset_token_sink(sink_token)
+        reset_activity_hook(hook)
+    assert reply.content == "The margin is 35.6%."
+    assert tokens == []

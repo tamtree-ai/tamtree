@@ -361,6 +361,21 @@ describe('CrewChatPanel', () => {
     expect(progress.messages[0]).toMatchObject({ type: 'assistant', content: 'Hi there' });
   });
 
+  it('shows a structured answer’s brief as one reply below the narration (answer delivery A4)', () => {
+    // The harness publishes the brief as a single delta after the lead's
+    // `final_answer` call, so it arrives after the last think/observe.
+    const messages = [
+      { event: 'think', iteration: 1, summary: 'plan', seq: 1 },
+      { event: 'observe', iteration: 1, summary: '3 sources', seq: 2 },
+      { event: 'token', step_id: 'crew', delta: '## Brief\n\nAll green.' },
+      { event: 'run_complete', status: 'succeeded', seq: 3 },
+    ].reduce(applyRunEvent, newRunProgress('run-1')).messages;
+    expect(messages.map((item) => item.type)).toEqual(['think', 'observe', 'assistant', 'banner']);
+    expect(messages.filter((item) => item.type === 'assistant')).toEqual([
+      expect.objectContaining({ content: '## Brief\n\nAll green.', streaming: false }),
+    ]);
+  });
+
   it('attributes a member-labelled observe result and renders its chip (CW5)', () => {
     const progress = applyRunEvent(newRunProgress('run-1'), {
       event: 'observe',

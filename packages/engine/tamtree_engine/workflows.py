@@ -2076,6 +2076,9 @@ class CrewMemberWorkflow:
                 start_to_close_timeout=_STEP_TIMEOUT,
                 heartbeat_timeout=_STEP_HEARTBEAT,
                 retry_policy=_SEGMENT_RETRY,
+                # O18: steps are spread across workspaces by the queue's
+                # fairness, not held to a per-worker cap (as `run_tool`, O13).
+                priority=Priority(fairness_key=inp.run.workspace_id),
             )
             turns += seg.turns_used
             binary.update({name: ref.model_dump(mode="json") for name, ref in seg.binary.items()})
@@ -2530,6 +2533,11 @@ class CrewWorkflow:
                     start_to_close_timeout=_STEP_TIMEOUT if step_mode else timedelta(minutes=30),
                     heartbeat_timeout=_STEP_HEARTBEAT if step_mode else timedelta(seconds=90),
                     retry_policy=_SEGMENT_RETRY,
+                    # O18: a step's workspace fairness; an in-process run keeps
+                    # the default (and MS4's per-worker cap) until it drains.
+                    priority=(
+                        Priority(fairness_key=inp.workspace_id) if step_mode else Priority.default
+                    ),
                 )
             except ActivityError as error:
                 if is_cancelled_exception(error):

@@ -331,7 +331,14 @@ class CrewActivities:
         extra: dict[str, Any] = {}
         if reservation is not None:
             extra["reserve"] = self._reserver(inp, reservation)
-        self._limiter.acquire(workspace_id)
+        # O18: a step (one model call) is not held to MS4's per-worker cap. A
+        # rejection used one of the step's three attempts, so a workspace with
+        # two crews delegating at once failed turns (the H-6 load test).
+        # Steps are spread by the workspace `fairness_key` instead. A run
+        # started in process (`step_mode` unset) keeps the cap until it drains.
+        capped = not inp.run.step_mode
+        if capped:
+            self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
                 traced.model_dump(mode="json"), heartbeat=beat, **extra
@@ -343,7 +350,8 @@ class CrewActivities:
             await self._release_safely(inp, reservation)
             raise
         finally:
-            self._limiter.release(workspace_id)
+            if capped:
+                self._limiter.release(workspace_id)
         await self._record_steps(inp, result.pop("steps", []) or [], attempt)
         await self._release_safely(inp, reservation)
         segment = SegmentResult.model_validate(result)

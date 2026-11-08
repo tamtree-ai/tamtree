@@ -211,6 +211,7 @@ from tamtree_server.v1 import (
     RunOut,
     RunOutputOut,
     StepOut,
+    TurnRetryAccepted,
     V1Deps,
     _check_skill_attachments,
     _page_query,
@@ -221,6 +222,7 @@ from tamtree_server.v1 import (
     check_concurrency,
     create_conversation,
     post_conversation_message,
+    post_conversation_turn_retry,
     post_run_decision,
     read_run_events,
     read_run_output,
@@ -5522,6 +5524,18 @@ async def studio_post_conversation_message(
     # sweep skips it; a signal into a live run is not a trigger).
     return await post_conversation_message(
         conversation_id, body, _studio_deps(deps, ctx.workspace_id), ctx
+    )
+
+
+@studio_flows_router.post("/conversations/{conversation_id}/turns/{run_id}/retry", status_code=202)
+async def studio_retry_conversation_turn(
+    conversation_id: str, run_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> TurnRetryAccepted:
+    """The chat's "Retry from where it failed" (answer delivery R1). The
+    session context rides along so the retry audits `run.trigger` under the
+    real user, as a message does."""
+    return await post_conversation_turn_retry(
+        conversation_id, run_id, _studio_deps(deps, ctx.workspace_id), ctx
     )
 
 

@@ -6,7 +6,9 @@
  * the page one turn is debugged on, and every turn marker links there.
  *
  * **Read-only by construction.** It renders the editor's chat bubbles with no
- * input bar, so there is nothing to type into and no band to explain why.
+ * input bar, so there is nothing to type into and no band to explain why. The
+ * one action is on a failed latest turn: **Retry from where it failed**
+ * (answer delivery R1), which resumes that turn as a new run.
  *
  * Where each line comes from (server `GET /api/conversations/{id}`): the
  * person's words and the crew's mid-turn questions are persisted trace
@@ -52,6 +54,7 @@ import {
 import { useRunStream } from '../hooks/useRunStream';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
+import { retryConversationTurn } from '../lib/conversations';
 import {
   getConversation,
   type StudioConversation,
@@ -148,6 +151,7 @@ function ConversationView({
   const live = latest && MOVING.has(latest.status) ? latest : null;
   const streamed = useStreamedAnswer(live?.id ?? null, onTurnEnded);
   const byRun = groupByRun(transcript);
+  const retry = useTurnRetry(head.conversation_id, onTurnEnded);
   const who = head.end_user_name ?? (head.end_user_id ? 'End user' : 'Manual test');
 
   return (
@@ -225,6 +229,7 @@ function ConversationView({
                     entries={byRun.get(run.id) ?? []}
                     trimmed={trimmed.has(run.id)}
                     streamed={run.id === live?.id ? streamed : null}
+                    retry={run === latest && run.status === 'failed' ? retry : undefined}
                   />
                 ))}
               </div>
@@ -265,16 +270,51 @@ function ConversationView({
 }
 
 /** One turn: its lines, then the marker that says how it went and opens it. */
+/** Answer delivery R1: retry a failed latest turn, then refetch so the new
+ *  run appears as the latest turn and streams. */
+function useTurnRetry(conversationId: string, onStarted: () => void): TurnRetry {
+  const [state, setState] = useState<{ pending: boolean; error: string | null }>({
+    pending: false,
+    error: null,
+  });
+  const run = useCallback(
+    (runId: string) => {
+      setState({ pending: true, error: null });
+      retryConversationTurn(conversationId, runId).then(
+        () => {
+          setState({ pending: false, error: null });
+          onStarted();
+        },
+        (cause: unknown) =>
+          setState({
+            pending: false,
+            error: cause instanceof Error ? cause.message : 'Couldn’t retry this turn.',
+          }),
+      );
+    },
+    [conversationId, onStarted],
+  );
+  return { run, ...state };
+}
+
+interface TurnRetry {
+  run: (runId: string) => void;
+  pending: boolean;
+  error: string | null;
+}
+
 function TurnBlock({
   run,
   entries,
   trimmed,
   streamed,
+  retry,
 }: {
   run: StudioRun;
   entries: TranscriptEntry[];
   trimmed: boolean;
   streamed: string | null;
+  retry?: TurnRetry;
 }) {
   const turn = run.turn ?? 0;
   const answered = entries.some((entry) => entry.kind === 'answer');
@@ -284,8 +324,13 @@ function TurnBlock({
         <p className="self-center text-xs text-ink-3">Transcript no longer kept for this turn.</p>
       )}
       {entries.map((entry) => (
-        <TranscriptLine key={`${entry.kind}-${entry.seq ?? 'end'}`} entry={entry} />
+        <TranscriptLine
+          key={`${entry.kind}-${entry.seq ?? 'end'}`}
+          entry={entry}
+          retry={retry ? { ...retry, run: () => retry.run(run.id) } : undefined}
+        />
       ))}
+      {retry?.error && <p className="self-start text-xs text-danger-ink">{retry.error}</p>}
       {streamed !== null && <AssistantBubble content={streamed} streaming />}
       {!answered && run.status === 'succeeded' && !trimmed && (
         <p className="self-start text-xs text-ink-3">
@@ -297,7 +342,13 @@ function TurnBlock({
   );
 }
 
-function TranscriptLine({ entry }: { entry: TranscriptEntry }) {
+function TranscriptLine({
+  entry,
+  retry,
+}: {
+  entry: TranscriptEntry;
+  retry?: { run: () => void; pending: boolean };
+}) {
   switch (entry.kind) {
     case 'user':
       if (entry.decision) {
@@ -325,7 +376,14 @@ function TranscriptLine({ entry }: { entry: TranscriptEntry }) {
       );
     case 'error':
       // Inline, at the point where the conversation broke.
-      return <RunBanner status="failed" message={entry.text} />;
+      return (
+        <RunBanner
+          status="failed"
+          message={entry.text}
+          onRetry={retry?.run}
+          retrying={retry?.pending}
+        />
+      );
     case 'notice':
       return <p className="self-center text-xs text-ink-3">{entry.text}</p>;
     default:

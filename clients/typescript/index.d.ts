@@ -210,6 +210,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/turns/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Conversation Turn Retry
+         * @description Retry a conversation's failed latest turn from where it failed (answer
+         *     delivery R1). A new run resumes the turn's last checkpoint on the same
+         *     thread: what it finished is kept, and only the unfinished work runs
+         *     again. `409 conflict` unless the turn is the latest, failed, and failed on
+         *     a retryable or platform error, with no turn in progress.
+         */
+        post: operations["post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/credential-types": {
         parameters: {
             query?: never;
@@ -10526,6 +10550,16 @@ export interface components {
             items: components["schemas"]["TriggerHealthOut"][];
         };
         /**
+         * TurnRetryAccepted
+         * @description `run_id` is the new run that resumes the failed turn.
+         */
+        TurnRetryAccepted: {
+            /** Replay Of Run Id */
+            replay_of_run_id: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /**
          * UnpricedModel
          * @description T15: a `(provider, model)` pair that spent tokens nothing could price.
          *
@@ -11535,6 +11569,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationMessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnRetryAccepted"];
                 };
             };
             /** @description Validation Error */

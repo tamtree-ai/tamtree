@@ -272,14 +272,21 @@ export function AwaitingBanner({
 export function RunBanner({
   status,
   message,
+  onRetry,
+  retrying = false,
 }: {
   status: 'succeeded' | 'failed' | 'cancelled';
   message?: string;
+  /** Answer delivery R1: offered on a chat's failed latest turn only. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
+  const retry = status === 'failed' && onRetry;
   return (
     <div
       className={cn(
         'rounded-md px-4 py-3 text-sm font-semibold',
+        retry && 'flex flex-wrap items-center justify-between gap-2',
         status === 'succeeded' && 'bg-good-soft text-good-ink',
         status === 'failed' && 'bg-danger-soft text-danger-ink',
         // Neutral, not danger: someone asked for this, it is not a fault.
@@ -291,6 +298,11 @@ export function RunBanner({
         : status === 'cancelled'
           ? 'Run stopped'
           : (message ?? 'Run failed')}
+      {retry && (
+        <Button variant="secondary" size="sm" disabled={retrying} onClick={onRetry}>
+          {retrying ? 'Retrying…' : 'Retry from where it failed'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -496,11 +508,16 @@ function SkippedChecksNotice({ items }: { items: ChatItem[] }) {
 export function ChatMessageList({
   items,
   onSelectNode,
+  onRetry,
+  retrying,
 }: {
   items: ChatItem[];
   /** §20.3: makes open-item chips actionable. Absent for every other panel,
    *  which renders the same items as plain text. */
   onSelectNode?: (nodeId: string) => void;
+  /** Answer delivery R1: shown on the last item when it is a failed banner. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const [showTrace, setShowTrace] = useState(false);
   const hiddenCount = items.filter(isTraceItem).length;
@@ -562,7 +579,15 @@ export function ChatMessageList({
               />
             );
           case 'banner':
-            return <RunBanner key={item.id} status={item.status} message={item.message} />;
+            return (
+              <RunBanner
+                key={item.id}
+                status={item.status}
+                message={item.message}
+                onRetry={item === items.at(-1) ? onRetry : undefined}
+                retrying={retrying}
+              />
+            );
           case 'retracted':
             return <RetractedBubble key={item.id} />;
           case 'flow_edit':

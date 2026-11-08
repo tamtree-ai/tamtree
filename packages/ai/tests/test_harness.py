@@ -1441,6 +1441,102 @@ async def test_a_worker_dying_mid_tool_still_ends_the_segment() -> None:
         await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
 
+class _CountingFanOut(FanOutModel):
+    """FanOutModel that counts each role's calls."""
+
+    counts: dict[str, int] = Field(default_factory=dict)
+
+    async def _agenerate(self, messages: list[Any], *a: Any, **k: Any) -> Any:
+        role = self._role(messages)
+        self.counts[role] = self.counts.get(role, 0) + 1
+        return await super()._agenerate(messages, *a, **k)
+
+
+async def test_a_retry_run_resumes_the_failed_turn_and_reruns_only_its_unfinished_work() -> None:
+    """Answer delivery R1. A turn delegates to `alpha` (fast) and `beta`
+    (slow), and dies while `beta` is still working (a worker going away, so
+    R2 does not absorb it). "Retry from where it failed" starts a *new run*
+    carrying the failed turn's message as `retry_message_id`: the message is
+    not added twice, the lead's delegating call is not repeated, `alpha`'s
+    finished result is kept, and only `beta` runs again."""
+    model = _CountingFanOut(
+        member_delay=0.0,
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both halves are done."),
+        ],
+    )
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "Half A.", "instructions": "You are MEMBER-ALPHA."},
+            {"name": "beta", "description": "Half B.", "instructions": "You are MEMBER-BETA."},
+        ]
+    )
+    runner, _ = _runner(model, flow)
+    failed_turn = _segment(run_id="run-1", resume_value="research this", input_message_id="msg-1")
+
+    original = model._agenerate
+
+    async def beta_hangs(messages: list[Any], *a: Any, **k: Any) -> Any:
+        if model._role(messages) == "beta":
+            model.counts["beta"] = model.counts.get("beta", 0) + 1
+            await asyncio.sleep(10)
+        return await original(messages, *a, **k)
+
+    object.__setattr__(model, "_agenerate", beta_hangs)
+    attempt = asyncio.create_task(runner.run_segment(failed_turn, heartbeat=_noop_heartbeat))
+    while model.counts.get("beta", 0) < 1 or model.counts.get("alpha", 0) < 1:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)  # alpha's result is written
+    attempt.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await attempt
+    object.__setattr__(model, "_agenerate", original)
+
+    retry = _segment(run_id="run-2", resume_value="research this")
+    retry["run"]["retry_message_id"] = "msg-1"
+    result = await runner.run_segment(retry, heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Both halves are done."
+    assert model.counts == {"lead": 2, "alpha": 1, "beta": 2}
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    state = await runner._threads.saver.aget_tuple(thread)
+    assert state is not None
+    asks = [
+        m for m in state.checkpoint["channel_values"]["messages"] if isinstance(m, HumanMessage)
+    ]
+    assert [m.id for m in asks] == ["msg-1"]
+
+
+async def test_a_retry_run_adds_the_message_when_the_failed_turn_never_did() -> None:
+    """R1, the other half: a turn that failed before its message reached
+    the thread. The retry adds it, under the original message's id."""
+    model = FakeModel(responses=[AIMessage(content="Answered on the retry.")])
+    runner, _ = _runner(model, crew_flow())
+    retry = _segment(run_id="run-2", resume_value="the question")
+    retry["run"]["retry_message_id"] = "msg-1"
+    result = await runner.run_segment(retry, heartbeat=_noop_heartbeat)
+    assert result["answer"] == "Answered on the retry."
+    asks = [m for m in model.calls[0] if isinstance(m, HumanMessage)]
+    assert [m.id for m in asks] == ["msg-1"]
+    assert "the question" in str(asks[0].content)
+
+
 async def test_member_result_observe_event_is_attributed() -> None:
     """CW5: a member's returned result (the `task` tool result) streams as an
     `observe` event carrying the member's name, so the chat panel can label

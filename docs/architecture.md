@@ -513,6 +513,8 @@ POST /v1/conversations/{cid}/message:
 ```
 `finalize_conversation` (activity, runs at workflow end) clears `current_workflow_id`. The row lock plus the stale-pointer fallback covers both races (message-vs-message and message-vs-completion).
 
+**Retry from where it failed (answer delivery R1).** `POST /v1/conversations/{cid}/turns/{run_id}/retry` (and the studio twin) admits a new `chat` run on the same conversation and thread, under the same row lock, when `run_id` is the conversation's **latest** turn, it **failed**, its error is retryable or `platform.*` (a `tenant.*` fault would fail again: `409`), and no turn is running or queued. The run is pinned to the failed run's version (a draft chat's snapshot is copied), records `replay_of_run_id` / `replay_scope = 'from'` / `replay_step` (the failed error's `node_id`), and starts `CrewWorkflow` with the failed turn's message as `resume_value` and its id as `retry_message_id`. That id is the thread message's id, so the message is added only if the failed turn never did. Otherwise the segment's input is `None`, and LangGraph resumes the last checkpoint: what the turn finished is kept (its writes), and only its unfinished tasks run again. The message is never claimed: it was delivered to the failed run.
+
 ### 6.10 Streaming (two channels: lifecycle vs. tokens)
 
 Events (schema §17.4) split by delivery guarantee (TD3 — one shared channel and a 512-event list buffer would wrap within seconds of a real agent run and break the resumability story):
@@ -1184,6 +1186,7 @@ GET  /v1/usage/summary                 month-to-date spend in three cost bands +
 GET  /v1/runs/{id}/assets · /v1/assets/{id}/content   files a run saved; attachment-only bytes (read:assets)
 PUT|GET|DELETE /v1/flows/{id}/callback · POST …/callback/rotate   signed run.completed / run.awaiting_human POSTs (write:flows)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
+POST /v1/conversations/{cid}/turns/{run_id}/retry   Retry from where it failed: a new run resumes the failed latest turn (run:flow, §6.9)
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)
 GET  /v1/mcp                          MCP server: authoring + management tools, each the in-process twin of one /v1 route below (same scope, same audit); per-flow run tools for keys with mcp_flow_tools
 GET  /v1/node-types[?q] · /v1/node-types/{type} · /v1/credential-types · /v1/templates[?q]   catalog (read:workspace)

@@ -464,6 +464,12 @@ class CrewRunInput(RunInput):
     # came from, so the turn that consumes it can mark it delivered. None for
     # a run no message started (and for workflows started before the column).
     input_message_id: str | None = None
+    # Answer delivery R1: "Retry from where it failed". This run re-runs the
+    # failed turn that answered this message: `resume_value` carries the
+    # message, and the segment adds it only if that turn never did, then
+    # resumes the turn's last checkpoint. Unlike `input_message_id`, nothing
+    # claims it: the message was delivered to the failed run.
+    retry_message_id: str | None = None
     # P14 F1: binary refs (never bytes, §6.2) a tool emitted in earlier
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.

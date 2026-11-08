@@ -1055,6 +1055,11 @@ class _SegmentRun(BaseModel):
     # Chat midturn message B3: the message this turn answers, first segment
     # only. Crew segment resilience A2 reuses it as the user message's id.
     input_message_id: str | None = None
+    # Answer delivery R1: a retry run re-runs this message's failed turn. It
+    # is the user message's id, so a message the failed turn already added is
+    # not added again, and the graph resumes what that turn left unfinished.
+    # Never claimed: the message was delivered to the failed run.
+    retry_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
 
@@ -2196,7 +2201,9 @@ class CrewSegmentRunner:
         # message already went in and resume from the checkpoint instead.
         # Appending it again made `PatchToolCallsMiddleware` cancel every
         # delegation the dead attempt had in flight — finished ones included.
-        message_id = run.input_message_id or f"{run.run_id}:{seg.segment_seq}"
+        message_id = (
+            run.input_message_id or run.retry_message_id or f"{run.run_id}:{seg.segment_seq}"
+        )
         input_: Any
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);

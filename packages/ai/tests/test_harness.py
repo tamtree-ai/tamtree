@@ -5467,24 +5467,261 @@ async def test_a_parked_tool_s_big_result_is_read_from_its_ref() -> None:
     assert json.loads(str(reply.content))["output"] == {"page": "big"}
 
 
-async def test_in_step_mode_a_member_s_tools_still_run_in_process() -> None:
-    """S3 covers the lead's tools only. A member runs inside the `task` call
-    until S4 makes members child workflows, so its tools cannot park."""
-    model = _member_tool_model("lookup")
-    runtime = RecordingToolRuntime()
-    flow = crew_flow(
+# -- Phase H S4b: members as child workflows ----------------------------------
+
+
+def _specialist_with_lookup(**member: Any) -> FlowDefinition:
+    return crew_flow(
         members=[
             {
                 "name": "specialist",
                 "description": "Looks things up.",
                 "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+                **member,
             }
         ]
     )
-    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+
+def _lead_delegating(*then: AIMessage) -> FakeModel:
+    """The lead's own calls only: it hands `specialist` a task, then `then`."""
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating to the specialist.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Look it up.", "subagent_type": "specialist"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            *(then or (AIMessage(content="The launch was in May."),)),
+        ]
+    )
+
+
+def _member_segment(
+    *, resume_value: Any = None, segment_seq: int = 0, **step: Any
+) -> dict[str, Any]:
+    """One step of the `specialist`'s delegation `call-task`, as its
+    `CrewMemberWorkflow` child would run it."""
+    segment = _segment(step_mode=True, resume_value=resume_value, segment_seq=segment_seq)
+    segment["thread_id"] = "conv-1/call-task"
+    segment["member"] = {
+        "name": "specialist",
+        "call_id": "call-task",
+        "brief": "Look it up.",
+        "lead_turn": 1,
+        **step,
+    }
+    return segment
+
+
+async def test_in_step_mode_a_delegation_parks_instead_of_running_the_member() -> None:
+    """S4b: the lead's `task` call parks as a `delegate` request; no member
+    model call is made in the lead's step. The resume is the member's reply,
+    which the lead reads as the `task` result, attributed to the member."""
+    model = _lead_delegating()
+    runtime = RecordingToolRuntime()
+    events = RecordingEvents()
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=runtime, events=events)
+
+    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "tool_calls"
+    (call,) = first["tool_calls"]
+    assert call["kind"] == "delegate"
+    assert call["delegate"] == {
+        "member": "specialist",
+        "brief": "Look it up.",
+        "call_id": "call-task",
+    }
+    assert len(model.calls) == 1  # the lead's own call only
+    assert runtime.executions == []
+
+    resume = {call["id"]: {"ok": True, "reply": "May."}}
+    second = await runner.run_segment(
+        _segment(step_mode=True, segment_seq=1, resume_value=resume), heartbeat=_noop_heartbeat
+    )
+    assert second["kind"] == "final_answer"
+    (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
+    assert (reply.tool_call_id, reply.name, reply.content) == ("call-task", "task", "May.")
+    # CW5 across steps: the step that closes the delegation names its member.
+    closing = [
+        event
+        for event in events.lifecycle
+        if getattr(event, "call_id", None) == "call-task" and event.event == "observe"
+    ]
+    assert [event.member for event in closing] == ["specialist"]
+
+
+async def test_a_failed_or_big_member_reply_reaches_the_lead_as_its_result() -> None:
+    """R2 in step mode: a member that failed for good is the lead's result to
+    read, not a crash. A reply too big for history comes back by ref."""
+    for answer, expected in (
+        (
+            {"ok": False, "error": "specialist failed: timed out. No result came back."},
+            "specialist failed: timed out. No result came back.",
+        ),
+        (
+            {"ok": True, "reply_ref": "ws/ws-1/runs/run-1/member-replies/call-task.json"},
+            "A very long reply.",
+        ),
+    ):
+        model = _lead_delegating(AIMessage(content="Done."))
+        runner, store = _runner(
+            model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime()
+        )
+        await store.put_json(
+            "ws/ws-1/runs/run-1/member-replies/call-task.json", {"reply": "A very long reply."}
+        )
+        first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+        (call,) = first["tool_calls"]
+        await runner.run_segment(
+            _segment(step_mode=True, segment_seq=1, resume_value={call["id"]: answer}),
+            heartbeat=_noop_heartbeat,
+        )
+        (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
+        assert reply.content == expected
+
+
+async def test_an_unknown_member_is_refused_without_parking() -> None:
+    """The in-process tool's refusal, as the call's result: nothing parks."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Do it.", "subagent_type": "nobody"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="I will do it myself."),
+        ]
+    )
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
     result = await _drive_steps(runner)
     assert result["kind"] == "final_answer"
-    assert runtime.executions == [("lookup", {"q": "launch"})]
+    (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
+    assert "does not exist" in str(reply.content)
+
+
+async def test_a_member_step_runs_on_its_own_thread_and_parks_its_tools() -> None:
+    """S4b: the member's child runs its step loop on `<conversation>/<call
+    id>`: its brief opens the thread, its tools park like the lead's (S3)
+    with keys scoped to the delegation, and its spend is keyed per
+    delegation. Its events carry the delegation and the lead's turn."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Looking it up.",
+                tool_calls=[
+                    {"name": "lookup", "args": {"input": {"q": "launch"}}, "id": "call-tool"}
+                ],
+            ),
+            AIMessage(content="It launched in May."),
+        ]
+    )
+    runtime = RecordingToolRuntime()
+    events = RecordingEvents()
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=runtime, events=events)
+
+    first = await runner.run_segment(_member_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "tool_calls"
+    (call,) = first["tool_calls"]
+    assert call["kind"] == "tool"
+    assert call["tool"]["idempotency_key"] == "run-1:m:call-task:1:call-tool"
+    assert runtime.executions == []
+    assert [type(m).__name__ for m in model.calls[0]][-1] == "HumanMessage"
+    assert model.calls[0][-1].content == "Look it up."
+
+    second = await runner.run_segment(
+        _member_segment(
+            segment_seq=1,
+            resume_value={call["id"]: {"ok": True, "output": {"month": "May"}}},
+            **{"events_shown": first["member_events"]["shown"]},
+        ),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert second["answer"] == "It launched in May."
+    assert second["read_untrusted"] is False
+    assert len(model.calls) == 2
+    assert set(_usage_steps(second)) == {"crew-usage:m:call-task:1:specialist"}
+    assert not any(step["node_type"] == "crew.delegate" for step in second["steps"])
+    acts = [event for event in events.lifecycle if event.event == "act"]
+    assert [(e.target, e.member, e.delegation_id, e.iteration) for e in acts] == [
+        ("lookup", "specialist", "call-task", 1)
+    ]
+    assert events.tokens == []  # a member's words are never the lead's answer
+
+
+async def test_a_member_s_held_back_steps_are_told_on_its_last_step() -> None:
+    """CE2 across a member's steps: the cap's counts come in from the step
+    before, and its last step says how many were held back."""
+    from tamtree_ai.events import MEMBER_EVENT_CAP
+
+    model = FakeModel(responses=[AIMessage(content="It launched in May.")])
+    events = RecordingEvents()
+    runner, _ = _runner(
+        model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime(), events=events
+    )
+    result = await runner.run_segment(
+        _member_segment(events_shown=MEMBER_EVENT_CAP, events_hidden=2), heartbeat=_noop_heartbeat
+    )
+    assert result["kind"] == "final_answer"
+    notes = [e.summary for e in events.lifecycle if e.event == "think"]
+    assert notes == ["2 more steps hidden"]
+
+
+async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
+    """CE5 across child workflows: a member that read outside content says
+    so with its reply, and the lead's next side-effecting call parks on
+    approval, as it would have in process. Without the flag it parks as a
+    plain tool call (S3)."""
+    flow = crew_flow(
+        tools=[{"id": "deploy", "kind": "native", "side_effecting": True}],
+        members=[
+            {
+                "name": "specialist",
+                "description": "Reads the web.",
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    for tainted, expected in ((True, "awaiting_human"), (False, "tool_calls")):
+        model = FakeModel(
+            responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "task",
+                            "args": {"description": "Read it.", "subagent_type": "specialist"},
+                            "id": "call-task",
+                        }
+                    ],
+                ),
+                AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+                AIMessage(content="Deployed."),
+            ]
+        )
+        runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime())
+        first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+        (call,) = first["tool_calls"]
+        answer = {"ok": True, "reply": "Read.", "read_untrusted": tainted}
+        second = await runner.run_segment(
+            _segment(step_mode=True, segment_seq=1, resume_value={call["id"]: answer}),
+            heartbeat=_noop_heartbeat,
+        )
+        assert second["kind"] == expected, tainted
+        if tainted:
+            assert second["human_kind"] == "approval"
+            assert second["pending_tool"]["name"] == "deploy"
 
 
 async def _drive_steps(runner: Any, **segment: Any) -> dict[str, Any]:

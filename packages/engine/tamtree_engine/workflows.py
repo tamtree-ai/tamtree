@@ -2479,6 +2479,13 @@ class CrewWorkflow:
         for index, call in enumerate(seg.tool_calls):
             if call.get("kind") == "tool":
                 continue
+            if call.get("kind") == "delegate":
+                # S4b-2 runs a member as its own `CrewMemberWorkflow` child.
+                # Until then a parked delegation is refused, never misread.
+                message = "Step mode cannot run crew members yet."
+                raise ApplicationError(
+                    message, RunError.of("platform.unexpected", message), non_retryable=True
+                )
             if call.get("kind") == "pipeline_call":
                 outcome = await self._pipeline_call_resume(
                     inp, run, call.get("pipeline_call") or {}, f"{turns}-{index}"

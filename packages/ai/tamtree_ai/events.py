@@ -632,6 +632,52 @@ class CrewEventEmitter:
     # delegated. None of them counts toward the turn budget — that is counted
     # from the lead's own `AIMessage`s in the harness loop.
 
+    def remember_delegations(self, messages: list[Any]) -> None:
+        """Crew step mode S4b: name the member behind each `task` call already
+        on the thread. In step mode the step that made the call is not the
+        step its result comes back in, so the emitter that closes the
+        delegation (CW5) never saw it made."""
+        for message in messages:
+            if not isinstance(message, AIMessage):
+                continue
+            for call in message.tool_calls:
+                call_id = call.get("id")
+                if call.get("name") == _DELEGATE_TOOL and isinstance(call_id, str) and call_id:
+                    member = str(call.get("args", {}).get("subagent_type", ""))
+                    self._member_by_call.setdefault(call_id, member)
+
+    def carry_member_events(self, delegation_id: str, shown: int, hidden: int) -> None:
+        """S4b: a member stepping in its own child gets a new emitter each
+        step. The CE2 cap counts the whole delegation, so its counts come in
+        from the step before."""
+        self._member_events[delegation_id] = shown + hidden
+        if hidden:
+            self._member_hidden[delegation_id] = hidden
+
+    def member_events(self, delegation_id: str) -> tuple[int, int]:
+        """S4b: (shown, held back) for a delegation, for its next step."""
+        hidden = self._member_hidden.get(delegation_id, 0)
+        return self._member_events.get(delegation_id, 0) - hidden, hidden
+
+    async def close_member_delegation(self, delegation: Delegation) -> None:
+        """S4b: in step mode the member's own last step says how many of its
+        steps the cap held back (in process the lead's `task` result does,
+        `on_tool_message`, but the lead's emitter never counted them)."""
+        hidden = self._member_hidden.pop(delegation.delegation_id, 0)
+        if not hidden:
+            return
+        await self._publish(
+            ThinkEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration_base + self._iteration,
+                summary=f"{hidden} more {'step' if hidden == 1 else 'steps'} hidden",
+                member=delegation.member,
+                delegation_id=delegation.delegation_id,
+            )
+        )
+
     def _admit_member_event(self, delegation: Delegation | None, member: str) -> bool:
         # Before the cap: a member looping on a tool is still alive, and it is
         # the one most likely to be over it.

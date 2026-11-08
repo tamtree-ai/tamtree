@@ -64,6 +64,7 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -112,20 +113,24 @@ from tamtree_ai.code_run import (
     code_run_tool,
     code_run_view,
 )
+from tamtree_ai.delegate import delegate_call_view, parking_task_tool
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
     CapturedLlmCall,
     CrewEventEmitter,
+    Delegation,
     EventSink,
     capture_payload,
     fresh_updates,
     map_stream_chunk,
     reset_activity_hook,
     reset_capture_sink,
+    reset_delegation,
     reset_provider_retries,
     reset_token_sink,
     set_activity_hook,
     set_capture_sink,
+    set_delegation,
     set_provider_retries,
     set_token_sink,
 )
@@ -966,6 +971,7 @@ def runtime_tool(
     object_store: "ObjectStore | None" = None,
     binary_sink: dict[str, BinaryRef] | None = None,
     park: bool = False,
+    key_scope: str = "",
 ) -> BaseTool:
     """A langchain tool that executes through the `ToolRuntime` (§17.6) —
     never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
@@ -979,7 +985,11 @@ def runtime_tool(
     a `tool` request (`tool_interrupt`), the workflow runs it as a `run_tool`
     activity on `tq-tool`, and the resume value is that activity's result.
     The idempotency key is minted here, at the call's own turn, and travels
-    with the request."""
+    with the request.
+
+    `key_scope` (S4b): a member stepping in its own child workflow counts its
+    own turns, so its keys carry its delegation (`m:<call id>:`) and never
+    meet the lead's at the same turn number."""
 
     async def _execute(
         input: dict[str, Any],
@@ -991,7 +1001,7 @@ def runtime_tool(
                     spec,
                     input,
                     call_id=tool_call_id,
-                    idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
+                    idempotency_key=f"{run_id}:{key_scope}{clock.turn}:{tool_call_id}",
                     limits=limits or ToolLimits(),
                 )
             )
@@ -1012,7 +1022,7 @@ def runtime_tool(
             spec,
             input,
             workspace_id=workspace_id,
-            idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
+            idempotency_key=f"{run_id}:{key_scope}{clock.turn}:{tool_call_id}",
             limits=limits or ToolLimits(),
             **extra,
         )
@@ -1093,6 +1103,15 @@ async def _parked_tool_reply(
     return json.dumps(
         {"output": result.get("output"), "deduplicated": bool(result.get("deduplicated"))}
     )
+
+
+async def _interrupt_only(chunk: Any, on_interrupt: Callable[[], Awaitable[None]]) -> bool:
+    """`map_stream_chunk` for a member's step (S4b): it only notices the
+    stop. Returns True when interrupted."""
+    if isinstance(chunk, dict) and "__interrupt__" in chunk:
+        await on_interrupt()
+        return True
+    return False
 
 
 def _has_message(state: Any, message_id: str) -> bool:
@@ -1176,6 +1195,22 @@ class _UsageBase(BaseModel):
     total_cost_usd: Decimal = Decimal(0)
 
 
+class _MemberStep(BaseModel):
+    """Crew step mode S4b: this segment is one step of a member, run by its
+    `CrewMemberWorkflow` child on the thread `<conversation>/<call_id>`."""
+
+    name: str
+    call_id: str  # the lead's `task` call: the delegation's id
+    brief: str
+    # The lead's turn that delegated. The member's events carry it as their
+    # `iteration`, as they do in process.
+    lead_turn: int = 0
+    # CE2: the delegation's event cap, carried from step to step (the
+    # emitter is new each step). Shown, then held back.
+    events_shown: int = 0
+    events_hidden: int = 0
+
+
 class _SegmentInput(BaseModel):
     run: _SegmentRun
     thread_id: str
@@ -1189,6 +1224,8 @@ class _SegmentInput(BaseModel):
     cost_budget_usd: float | None = None
     # Answer delivery C1: the run's recorded spend before this attempt.
     usage_base: _UsageBase | None = None
+    # Crew step mode S4b: set when the segment is a member's step.
+    member: _MemberStep | None = None
 
 
 async def _crew_rates(models: ProfileSource, provider: str, model: str) -> dict[str, Any] | None:
@@ -1240,6 +1277,12 @@ def _priced(rates: dict[str, Any] | None, cost: Decimal) -> dict[str, Any]:
     return {"cost_usd": str(cost), "cost_source": str(rates.get("source") or "listed")}
 
 
+def _usage_scope(seg: "_SegmentInput") -> str:
+    """S4b: a member's step counts its own steps, so its usage keys carry its
+    delegation (`m:<call id>:`) and never meet the lead's or another's."""
+    return f"m:{seg.member.call_id}:" if seg.member is not None else ""
+
+
 def _usage_steps(
     run: _SegmentRun,
     seg: _SegmentInput,
@@ -1281,7 +1324,7 @@ def _usage_steps(
             {
                 "run_id": run.run_id,
                 "workspace_id": run.workspace_id,
-                "node_id": f"crew-usage:{seg.segment_seq}",
+                "node_id": f"crew-usage:{_usage_scope(seg)}{seg.segment_seq}",
                 "node_type": "crew.usage",
                 "step_index": seg.segment_seq,
                 "status": "succeeded",
@@ -1321,7 +1364,7 @@ def _usage_steps(
             {
                 "run_id": run.run_id,
                 "workspace_id": run.workspace_id,
-                "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
+                "node_id": f"crew-usage:{_usage_scope(seg)}{seg.segment_seq}:{usage.member}",
                 "node_type": "crew.usage",
                 "step_index": seg.segment_seq,
                 "status": "succeeded",
@@ -1380,6 +1423,37 @@ async def _drop_unavailable_builtins(
 
 
 # -- the runner ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _MemberKit:
+    """What every member's stack shares with the lead's in one segment (CW3):
+    the lead's model (a member with no profile of its own uses it), the
+    heartbeat ticker, the R2 failure wrap, the guardrail, and the CE5 ledger."""
+
+    lead_model: BaseChatModel
+    lead_profile: dict[str, Any]
+    progress: ProgressMiddleware
+    failures: ToolFailureMiddleware
+    guard: GuardrailMiddleware | None
+    untrusted_ids: set[str]
+    ledger: UntrustedLedger
+    # T4: each member profile's rates, looked up once per segment.
+    rates_by_profile: dict[tuple[str, str], dict[str, Any] | None]
+
+
+def _untrusted_ids(config: CrewConfig) -> set[str]:
+    """CE5: the ids of every `untrusted_source` tool in the crew, the lead's
+    and each member's."""
+    specs = [
+        *with_builtin_tools(config.tools, config.builtin_tools),
+        *(
+            spec
+            for member in config.members
+            for spec in with_builtin_tools(member.tools, member.builtin_tools)
+        ),
+    ]
+    return {spec.id for spec in specs if spec.untrusted_source}
 
 
 class CrewSegmentRunner:
@@ -1710,6 +1784,7 @@ class CrewSegmentRunner:
         binary_sink: dict[str, BinaryRef] | None = None,
         *,
         park: bool = False,
+        key_scope: str = "",
     ) -> list[BaseTool]:
         """Materialize a list of `ToolSpec`s into langchain tools through the
         `ToolRuntime` seam (§17.6) — shared by the lead and every member (CW3),
@@ -1736,6 +1811,7 @@ class CrewSegmentRunner:
                     # S3: a simulate run keeps its tools in process, where the
                     # recorder mocks them (P7.4).
                     park=park and not run.simulate,
+                    key_scope=key_scope,
                 )
             )
         return tools
@@ -1762,7 +1838,7 @@ class CrewSegmentRunner:
                 clock,
                 runtime,
                 binary_sink,
-                park=run.step_mode,  # S3: the lead's tools only, until S4
+                park=run.step_mode,  # S3
             ),
         ]
 
@@ -1859,129 +1935,44 @@ class CrewSegmentRunner:
         # instead of cancelling its siblings and failing the segment.
         failures = ToolFailureMiddleware()
         middleware.insert(1, failures)
-        base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
-            [guard] if guard is not None else []
-        )
         # CE5: once an agent reads output from an `untrusted_source` tool, its
         # later side-effecting calls park on approval even on a trusted
         # channel. The ledger carries a member's reading back to the lead.
         lead_specs = with_builtin_tools(config.tools, config.builtin_tools)
-        member_specs_by_name = {
-            member.name: with_builtin_tools(member.tools, member.builtin_tools)
-            for member in config.members
-        }
         # Before any gate, so a gate reads the arguments the tool will get.
         middleware.append(ToolArgumentsMiddleware(_envelope_specs(lead_specs)))
-        untrusted_ids = {
-            spec.id
-            for specs in (lead_specs, *member_specs_by_name.values())
-            for spec in specs
-            if spec.untrusted_source
-        }
+        untrusted_ids = _untrusted_ids(config)
         ledger = UntrustedLedger()
-        subagents: list[SubAgent] = []
-        rates_by_profile: dict[tuple[str, str], dict[str, Any] | None] = {}
-        for member in config.members:
-            if member.model_profile or member.model_tier:
-                member_model, member_profile = await self._routed_model(
-                    run.workspace_id, member.model_profile, member.model_tier
-                )
-            else:
-                member_model, member_profile = lead_model, lead_profile
-            # CW3: a member is a full subagent — its own tools (materialized
-            # through the same ToolRuntime seam as the lead) and skills (slot ④
-            # in its system prompt). The approval gate wraps a member's
-            # side-effecting tools on an untrusted channel too (§6.8), so a
-            # member tool never fires unapproved.
-            member_specs = member_specs_by_name[member.name]
-            member_tools = [
-                *self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink),
-                think_tool(),  # crew segment resilience C1
-            ]
-            # CE1: first = outermost, so it reports what the guardrail let
-            # through, not a draft a `regenerate` replaced.
-            member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
-                progress,
-                failures,
-                MemberEventMiddleware(member=member.name, sink=emitter),
-                ToolArgumentsMiddleware(_envelope_specs(member_specs)),
-                *base_member_middleware,
-            ]
-            member_always = (
-                None if run.untrusted_channel else always_gate(member.builtin_tools, member_specs)
-            )
-            if run.untrusted_channel:
-                member_gate = self._approval_gate(member_specs)
-                if member_gate is not None:
-                    member_middleware.append(member_gate)
-            elif member_always is not None:
-                member_middleware.append(member_always)
-            if any(spec.untrusted_source for spec in member_specs):
-                member_middleware.append(
-                    UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
-                )
-                if not run.untrusted_channel:
-                    member_taint_gate = untrusted_gate(
-                        _without_always_gated(member_specs, member_always)
-                    )
-                    if member_taint_gate is not None:
-                        member_middleware.append(member_taint_gate)
-            # C2: inside the guardrail, so the nudge is never checked as input.
-            member_middleware.append(ReflectionCadenceMiddleware())
-            # T4: last = innermost, so it wraps the model call itself and
-            # counts a guardrail `regenerate`'s second call too. This is the
-            # only place a member's spend is visible — its messages never
-            # reach the lead's `updates` stream (see `usage_middleware`).
-            await self._register_member_usage(
-                emitter, member.name, member_profile, rates_by_profile
-            )
-            member_middleware.append(
-                MemberUsageMiddleware(
-                    member=member.name,
-                    report=emitter.on_member_usage,
-                    over_budget=lambda: emitter.over_cost_budget,
-                )
-            )
-            subagents.append(
-                SubAgent(
-                    name=member.name,
-                    description=member.description or f"Crew member {member.name}.",
-                    system_prompt=await self._member_prompt(run.workspace_id, member),
-                    model=member_model,
-                    tools=member_tools,
-                    middleware=member_middleware,
-                )
-            )
+        kit = _MemberKit(
+            lead_model=lead_model,
+            lead_profile=lead_profile,
+            progress=progress,
+            failures=failures,
+            guard=guard,
+            untrusted_ids=untrusted_ids,
+            ledger=ledger,
+            rates_by_profile={},
+        )
+        subagents: list[SubAgent] = [
+            await self._member_subagent(member, run, clock, emitter, tool_runtime, binary_sink, kit)
+            for member in config.members
+        ]
         if config.allow_general_subagents:  # per-crew opt-in (§5.1)
-            # T4: the ad-hoc subagent spends the lead's model on the lead's
-            # rate but is no more visible on the stream than a named member,
-            # so it is metered under its own name rather than left as the one
-            # remaining hole in the segment's accounting.
-            general = str(GENERAL_PURPOSE_SUBAGENT["name"])
-            await self._register_member_usage(emitter, general, lead_profile, rates_by_profile)
-            subagents.append(
-                SubAgent(
-                    {
-                        **GENERAL_PURPOSE_SUBAGENT,
-                        "model": lead_model,
-                        "tools": [],
-                        "middleware": [
-                            progress,
-                            failures,
-                            MemberEventMiddleware(member=general, sink=emitter),
-                            ToolArgumentsMiddleware({}),
-                            *base_member_middleware,
-                            MemberUsageMiddleware(
-                                member=general,
-                                report=emitter.on_member_usage,
-                                over_budget=lambda: emitter.over_cost_budget,
-                            ),
-                        ],
-                    }
-                )
-            )
+            subagents.append(await self._general_subagent(emitter, kit))
         if subagents:
-            middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
+            delegation = SubAgentMiddleware(backend=backend, subagents=subagents)
+            if run.step_mode:
+                # S4b: the same `task` tool, parking as a `delegate` request.
+                # The workflow runs the member as its own child workflow.
+                delegation.tools = [
+                    parking_task_tool(
+                        delegation.tools[0],
+                        delegation.subagent_names,
+                        object_store=self._store,
+                        tracks_untrusted=bool(untrusted_ids),
+                    )
+                ]
+            middleware.append(delegation)
         if untrusted_ids:
             # Ahead of summarization, so the evidence is seen before compaction.
             middleware.append(
@@ -2049,6 +2040,187 @@ class CrewSegmentRunner:
             middleware=middleware,
             checkpointer=self._threads.saver,
         )
+
+    async def _member_subagent(
+        self,
+        member: MemberConfig,
+        run: _SegmentRun,
+        clock: _TurnClock,
+        emitter: CrewEventEmitter,
+        tool_runtime: ToolRuntime | None,
+        binary_sink: dict[str, BinaryRef] | None,
+        kit: _MemberKit,
+        *,
+        key_scope: str = "",
+    ) -> SubAgent:
+        """One named member's whole stack (CW3), as a deepagents `SubAgent`:
+        run in process by the lead's `task` tool, or compiled on its own by a
+        member's step (S4b, `_member_graph`). In a member's own step its tools
+        park like the lead's (S3); in process they never do, because in step
+        mode the lead's `task` parks and no member runs in process."""
+        if member.model_profile or member.model_tier:
+            member_model, member_profile = await self._routed_model(
+                run.workspace_id, member.model_profile, member.model_tier
+            )
+        else:
+            member_model, member_profile = kit.lead_model, kit.lead_profile
+        # CW3: a member is a full subagent — its own tools (materialized
+        # through the same ToolRuntime seam as the lead) and skills (slot ④
+        # in its system prompt). The approval gate wraps a member's
+        # side-effecting tools on an untrusted channel too (§6.8), so a
+        # member tool never fires unapproved.
+        member_specs = with_builtin_tools(member.tools, member.builtin_tools)
+        member_tools = [
+            *self._runtime_tools(
+                member_specs,
+                run,
+                clock,
+                tool_runtime,
+                binary_sink,
+                park=run.step_mode,
+                key_scope=key_scope,
+            ),
+            think_tool(),  # crew segment resilience C1
+        ]
+        # CE1: first = outermost, so it reports what the guardrail let
+        # through, not a draft a `regenerate` replaced.
+        member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
+            kit.progress,
+            kit.failures,
+            MemberEventMiddleware(member=member.name, sink=emitter),
+            ToolArgumentsMiddleware(_envelope_specs(member_specs)),
+            *([kit.guard] if kit.guard is not None else []),
+        ]
+        member_always = (
+            None if run.untrusted_channel else always_gate(member.builtin_tools, member_specs)
+        )
+        if run.untrusted_channel:
+            member_gate = self._approval_gate(member_specs)
+            if member_gate is not None:
+                member_middleware.append(member_gate)
+        elif member_always is not None:
+            member_middleware.append(member_always)
+        if any(spec.untrusted_source for spec in member_specs):
+            member_middleware.append(
+                UntrustedContentMiddleware(untrusted_tools=kit.untrusted_ids, ledger=kit.ledger)
+            )
+            if not run.untrusted_channel:
+                member_taint_gate = untrusted_gate(
+                    _without_always_gated(member_specs, member_always)
+                )
+                if member_taint_gate is not None:
+                    member_middleware.append(member_taint_gate)
+        # C2: inside the guardrail, so the nudge is never checked as input.
+        member_middleware.append(ReflectionCadenceMiddleware())
+        # T4: last = innermost, so it wraps the model call itself and
+        # counts a guardrail `regenerate`'s second call too. This is the
+        # only place a member's spend is visible — its messages never
+        # reach the lead's `updates` stream (see `usage_middleware`).
+        await self._register_member_usage(
+            emitter, member.name, member_profile, kit.rates_by_profile
+        )
+        member_middleware.append(
+            MemberUsageMiddleware(
+                member=member.name,
+                report=emitter.on_member_usage,
+                over_budget=lambda: emitter.over_cost_budget,
+            )
+        )
+        return SubAgent(
+            name=member.name,
+            description=member.description or f"Crew member {member.name}.",
+            system_prompt=await self._member_prompt(run.workspace_id, member),
+            model=member_model,
+            tools=member_tools,
+            middleware=member_middleware,
+        )
+
+    async def _general_subagent(self, emitter: CrewEventEmitter, kit: _MemberKit) -> SubAgent:
+        """The ad-hoc general-purpose member (§5.1, per-crew opt-in).
+
+        T4: it spends the lead's model on the lead's rate but is no more
+        visible on the stream than a named member, so it is metered under its
+        own name rather than left as the one remaining hole in the segment's
+        accounting."""
+        general = str(GENERAL_PURPOSE_SUBAGENT["name"])
+        await self._register_member_usage(emitter, general, kit.lead_profile, kit.rates_by_profile)
+        return SubAgent(
+            {
+                **GENERAL_PURPOSE_SUBAGENT,
+                "model": kit.lead_model,
+                "tools": [],
+                "middleware": [
+                    kit.progress,
+                    kit.failures,
+                    MemberEventMiddleware(member=general, sink=emitter),
+                    ToolArgumentsMiddleware({}),
+                    *([kit.guard] if kit.guard is not None else []),
+                    MemberUsageMiddleware(
+                        member=general,
+                        report=emitter.on_member_usage,
+                        over_budget=lambda: emitter.over_cost_budget,
+                    ),
+                ],
+            }
+        )
+
+    async def _member_graph(
+        self,
+        config: CrewConfig,
+        run: _SegmentRun,
+        step: _MemberStep,
+        clock: _TurnClock,
+        emitter: CrewEventEmitter,
+        tool_runtime: ToolRuntime | None,
+        binary_sink: dict[str, BinaryRef],
+    ) -> tuple[Any, UntrustedLedger]:
+        """Crew step mode S4b: one member's agent as its own checkpointed
+        graph, for a step its `CrewMemberWorkflow` child runs. The stack is the
+        one the lead's `task` tool runs in process (`_member_subagent`), so the
+        two paths cannot drift. Returns the ledger too: whether the member read
+        outside content goes back to the lead with its reply (CE5)."""
+        lead_model, lead_profile = await self._routed_model(
+            run.workspace_id, config.model_profile, config.model_tier
+        )
+        kit = _MemberKit(
+            lead_model=lead_model,
+            lead_profile=lead_profile,
+            progress=ProgressMiddleware(emitter.progress),
+            failures=ToolFailureMiddleware(),
+            guard=await self._guardrail_middleware(run, emitter),
+            untrusted_ids=_untrusted_ids(config),
+            ledger=UntrustedLedger(),
+            rates_by_profile={},
+        )
+        member = next((m for m in config.members if m.name == step.name), None)
+        if member is not None:
+            spec = await self._member_subagent(
+                member,
+                run,
+                clock,
+                emitter,
+                tool_runtime,
+                binary_sink,
+                kit,
+                key_scope=f"m:{step.call_id}:",
+            )
+        elif config.allow_general_subagents and step.name == GENERAL_PURPOSE_SUBAGENT["name"]:
+            spec = await self._general_subagent(emitter, kit)
+        else:
+            # The lead's parking `task` refuses an unknown member, so only a
+            # crew edited mid-run gets here.
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition", f"the crew has no member named {step.name!r}"
+            )
+        graph = create_agent(
+            model=spec["model"],
+            tools=spec["tools"],
+            system_prompt=spec["system_prompt"],
+            middleware=spec.get("middleware", []),
+            name=spec["name"],
+            checkpointer=self._threads.saver,
+        )
+        return graph, kit.ledger
 
     async def _register_member_usage(
         self,
@@ -2186,6 +2358,7 @@ class CrewSegmentRunner:
             cls._pipeline_call_view(pending) is not None
             or code_run_view(pending) is not None
             or tool_call_view(pending) is not None
+            or delegate_call_view(pending) is not None
         )
 
     @classmethod
@@ -2213,6 +2386,9 @@ class CrewSegmentRunner:
         tool = tool_call_view(pending)
         if tool is not None:
             return {"id": pending.id, "kind": "tool", "tool": tool}
+        delegate = delegate_call_view(pending)
+        if delegate is not None:
+            return {"id": pending.id, "kind": "delegate", "delegate": delegate}
         return {"id": pending.id, "kind": "code_run", "code_run": code_run_view(pending)}
 
     @staticmethod
@@ -2359,7 +2535,7 @@ class CrewSegmentRunner:
         # the lead and every member (like `clock`); attached to the crew's
         # final-answer output so a downstream Save Asset can persist them.
         binary_sink: dict[str, BinaryRef] = {}
-        recall_query = await self._current_user_message(seg, run)
+        member_step = seg.member  # S4b: a member's step in its own child workflow
         # P4.9: everything in the segment prices at the lead profile's rate —
         # the primary (first) candidate of the lead's route (P6.6). A cascade
         # that fails over to a cheaper/pricier profile mid-segment is a flat
@@ -2388,8 +2564,12 @@ class CrewSegmentRunner:
                 if seg.usage_base is not None
                 else None
             ),
-            iteration_base=first_turn,
+            iteration_base=member_step.lead_turn if member_step is not None else first_turn,
         )
+        if member_step is not None:
+            emitter.carry_member_events(
+                member_step.call_id, member_step.events_shown, member_step.events_hidden
+            )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
         # mocks (never real effects) and every call is recorded for the
         # eval assertions.
@@ -2399,10 +2579,17 @@ class CrewSegmentRunner:
             recorder = SimulatedToolRuntime(inner=tool_runtime)
             tool_runtime = recorder
         await _drop_unavailable_builtins(config, tool_runtime, run.workspace_id)
-        graph = await self._build_graph(
-            config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
-        )
-        if seg.cost_budget_usd is not None and seg.segment_seq == 0:
+        ledger: UntrustedLedger | None = None
+        if member_step is not None:
+            graph, ledger = await self._member_graph(
+                config, run, member_step, clock, emitter, tool_runtime, binary_sink
+            )
+        else:
+            recall_query = await self._current_user_message(seg, run)
+            graph = await self._build_graph(
+                config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
+            )
+        if seg.cost_budget_usd is not None and seg.segment_seq == 0 and member_step is None:
             await _warn_unenforced_cap(emitter, lead_profile, rates)
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
@@ -2410,6 +2597,9 @@ class CrewSegmentRunner:
         waiting = self._pending_interrupts(state)
         pending = self._parked(waiting)
         has_checkpoint = bool(getattr(state, "values", None))
+        if run.step_mode and member_step is None:
+            # S4b: the delegations this step may close were made in an earlier one.
+            emitter.remember_delegations((getattr(state, "values", None) or {}).get("messages", []))
         # Crew segment resilience A2: the segment's user message carries an id
         # that is the same on every attempt, so a retry can tell that its
         # message already went in and resume from the checkpoint instead.
@@ -2423,6 +2613,23 @@ class CrewSegmentRunner:
             # Resume = `Command(resume=value)` against the same thread (§6.4);
             # timeout defaults arrive here exactly like a human reply.
             input_ = self._resume_for(waiting, pending, seg.resume_value)
+        elif member_step is not None:
+            # S4b: a member's thread opens on its brief, once. Its id is the
+            # delegation's, so a retried first step finds it already there.
+            # After that a step only goes on from the checkpoint.
+            input_ = (
+                None
+                if has_checkpoint
+                else {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": member_step.brief,
+                            "id": f"{member_step.call_id}:brief",
+                        }
+                    ]
+                }
+            )
         elif not has_checkpoint:
             attachments = self._resume_attachments(seg.resume_value)
             if isinstance(seg.resume_value, str):
@@ -2509,6 +2716,13 @@ class CrewSegmentRunner:
                 "platform.unexpected", f"step mode needs the lead's {_MODEL_NODE!r} node"
             )
         token_token = set_token_sink(emitter.on_token_delta)
+        # S4b: a member's step runs inside its delegation, as it does inside
+        # the lead's `task` call in process: its tokens are not the lead's
+        # answer, and its events and guardrail decisions name the delegation.
+        delegation = (
+            Delegation(member_step.call_id, member_step.name) if member_step is not None else None
+        )
+        delegation_token = set_delegation(delegation) if delegation is not None else None
         # Answer delivery B1: every frame a lead or member call streams stamps
         # progress, so a long silent-looking call is not taken for a hang.
         activity_token = set_activity_hook(emitter.progress.touch)
@@ -2541,7 +2755,15 @@ class CrewSegmentRunner:
                 async for chunk in steps:
                     update = fresh_updates(chunk, seen)
                     at_step_boundary = False
-                    stopped = await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt)
+                    if member_step is None:
+                        stopped = await map_stream_chunk(
+                            emitter, update, on_interrupt=_emit_interrupt
+                        )
+                    else:
+                        # S4b: a member's steps, spend and result are reported
+                        # by its own middleware (CE1, T4), as in process. The
+                        # lead's mapping would count them as the lead's.
+                        stopped = await _interrupt_only(update, _emit_interrupt)
                     # Per superstep (§6.5), once the chunk is counted: the SDK
                     # sends the first beat at once and throttles the rest (to
                     # 60 s here), so the first must already carry the spend.
@@ -2581,6 +2803,8 @@ class CrewSegmentRunner:
                 # The freshest totals: an attempt that fails records these.
                 beat()
                 reset_token_sink(token_token)
+                if delegation_token is not None:
+                    reset_delegation(delegation_token)
                 reset_activity_hook(activity_token)
                 reset_provider_retries(retries_token)
                 if capture_token is not None:
@@ -2609,7 +2833,11 @@ class CrewSegmentRunner:
             [self._tool_call_view(item) for item in waiting]
             if pending is not None
             and self._is_tool_call(pending)
-            and (len(waiting) > 1 or tool_call_view(pending) is not None)
+            and (
+                len(waiting) > 1
+                or tool_call_view(pending) is not None
+                or delegate_call_view(pending) is not None
+            )
             else []
         )
         # What the lead last said, for a segment that stops short of an
@@ -2681,6 +2909,17 @@ class CrewSegmentRunner:
                     "",
                 )
                 result |= {"kind": "final_answer", "answer": answer}
+        if delegation is not None:
+            # S4b: the cap's counts go on to the member's next step.
+            shown, hidden = emitter.member_events(delegation.delegation_id)
+            result["member_events"] = {"shown": shown, "hidden": hidden}
+            if result.get("kind") == "final_answer":
+                # CE5: whether the member read outside content travels back
+                # to the lead with its reply.
+                result["read_untrusted"] = (
+                    ledger is not None and delegation.delegation_id in ledger.delegations
+                )
+                await emitter.close_member_delegation(delegation)
         if binary_sink:
             # P14 T6/F1: refs only (§6.2). Attach on EVERY segment kind — a
             # segment that produced binary then parked (awaiting_human,

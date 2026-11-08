@@ -314,7 +314,7 @@ def _segment(
     output_schema: dict[str, Any] | None = None,
     input_message_id: str | None = None,
     segment_seq: int = 0,
-    step_mode: bool = False,
+    step_mode: bool = True,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -745,10 +745,10 @@ async def test_retried_segment_resumes_from_checkpoint() -> None:
     )
     runner, _ = _runner(model, crew_flow())
     with pytest.raises(RuntimeError, match="injected model failure"):
-        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+        await _drive(runner, _segment())
     assert len(model.calls) == 1  # first call completed and checkpointed
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment())
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Recovered and finished."
     assert model.attempts == 3
@@ -758,25 +758,6 @@ async def test_retried_segment_resumes_from_checkpoint() -> None:
 class _WorkerDied(BaseException):
     """A worker dying mid-superstep: not an `Exception`, so no tool or
     middleware handler absorbs it — it ends the attempt, as a kill would."""
-
-
-class _DiesOnceRuntime:
-    """`fast` returns at once; `slow` dies on its first run, after `fast`
-    has finished — a parallel delegation half done when the worker went."""
-
-    def __init__(self) -> None:
-        self.executions: list[str] = []
-        self.died = False
-
-    async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
-        from tamtree_plugin_sdk.tools import ToolResult
-
-        self.executions.append(tool.id)
-        if tool.id == "slow" and not self.died:
-            await asyncio.sleep(0.05)
-            self.died = True
-            raise _WorkerDied
-        return ToolResult(ok=True, output={"tool": tool.id}, error=None, duration_ms=1)
 
 
 def _parallel_tools_model() -> FakeModel:
@@ -799,10 +780,15 @@ async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
     carries its message as `resume_value` on every attempt; the retry used to
     append it again, and `PatchToolCallsMiddleware` then answered every call
     the dead attempt had in flight with "was cancelled", finished or not.
-    Now the message goes in once, the call that had finished is kept, and only
-    the one that had not re-runs."""
+
+    Step mode: the step that took the message and parked both calls is run
+    again with the same input (its worker went before it reported). The
+    retry must hand back the same parked calls, not add the message again
+    nor resume the calls with it, and not call the model again. (Which
+    finished call is kept is the workflow's now: each runs as its own
+    `run_tool` activity, `test_crew_run_tool`.)"""
     model = _parallel_tools_model()
-    runtime = _DiesOnceRuntime()
+    runtime = RecordingToolRuntime()
     flow = crew_flow(
         tools=[
             {"id": "fast", "kind": "native", "side_effecting": False},
@@ -811,14 +797,21 @@ async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime)
     turn = _segment(resume_value="research this", input_message_id="msg-1")
-    with pytest.raises(_WorkerDied):
-        await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    first = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    assert first["kind"] == "tool_calls"
 
-    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    again = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    assert again["kind"] == "tool_calls"
+    assert [call["id"] for call in again["tool_calls"]] == [
+        call["id"] for call in first["tool_calls"]
+    ]
+    assert len(model.calls) == 1  # the step's call is not made twice
+
+    result = await _drive(runner, turn)
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Both answered."
-    assert runtime.executions == ["fast", "slow", "slow"]  # `fast` not re-run
-    assert len(model.calls) == 2  # the delegating call is not re-invoked
+    assert sorted(tool for tool, _ in runtime.executions) == ["fast", "slow"]
+    assert len(model.calls) == 2
 
     thread = runner._threads.config_for("ws-1", "conv-1")
     graph_state = await runner._threads.saver.aget_tuple(thread)
@@ -834,7 +827,10 @@ async def test_patched_history_is_not_counted_again() -> None:
     dangling calls (a Stop mid-delegation, then the user writes again) makes
     `PatchToolCallsMiddleware` re-emit the whole history. Before A5 every old
     `AIMessage` was counted again — the evidence run's "replayed" 31K tokens,
-    its doubled `crew.delegate` rows, and turns it never took."""
+    its doubled `crew.delegate` rows, and turns it never took.
+
+    Step mode: the turn parks both calls and is stopped before the workflow
+    runs them, so they wait as interrupts when the next message comes."""
     model = _parallel_tools_model()
     flow = crew_flow(
         tools=[
@@ -842,15 +838,14 @@ async def test_patched_history_is_not_counted_again() -> None:
             {"id": "slow", "kind": "native", "side_effecting": False},
         ]
     )
-    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
-    with pytest.raises(_WorkerDied):
-        await runner.run_segment(
-            _segment(resume_value="one", input_message_id="msg-1"), heartbeat=_noop_heartbeat
-        )
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime())
+    stopped = await runner.run_segment(
+        _segment(resume_value="one", input_message_id="msg-1"), heartbeat=_noop_heartbeat
+    )
+    assert stopped["kind"] == "tool_calls"
 
-    result = await runner.run_segment(
-        _segment(run_id="run-2", resume_value="two", input_message_id="msg-2"),
-        heartbeat=_noop_heartbeat,
+    result = await _drive(
+        runner, _segment(run_id="run-2", resume_value="two", input_message_id="msg-2")
     )
     assert result["kind"] == "final_answer"
     last_call = model.calls[-1]
@@ -869,7 +864,10 @@ async def test_patched_history_is_not_counted_again() -> None:
 async def test_a_killed_attempt_heartbeated_its_spend_and_the_retry_adds_only_its_own() -> None:
     """Crew segment resilience A3, harness half. The attempt that dies has
     already heartbeated its usage rows; the retry's own rows cover only the
-    calls it made, so the activity can ledger both without double counting."""
+    calls it made, so the activity can ledger both without double counting.
+
+    Step mode: the worker goes as the step beats its call's usage, so the
+    step never reports; Temporal runs it again with the same input."""
     model = _parallel_tools_model()
     flow = crew_flow(
         tools=[
@@ -877,18 +875,21 @@ async def test_a_killed_attempt_heartbeated_its_spend_and_the_retry_adds_only_it
             {"id": "slow", "kind": "native", "side_effecting": False},
         ]
     )
-    runner, _ = _runner(model, flow, tool_runtime=_DiesOnceRuntime())
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime())
     beats: list[dict[str, Any]] = []
+
+    def dies_once_the_call_is_beaten(details: dict[str, Any]) -> None:
+        beats.append(details)
+        if details.get("usage_steps"):
+            raise _WorkerDied
+
     turn = _segment(resume_value="research this", input_message_id="msg-1")
     with pytest.raises(_WorkerDied):
-        await runner.run_segment(turn, heartbeat=beats.append)
+        await runner.run_segment(turn, heartbeat=dies_once_the_call_is_beaten)
     [dead] = beats[-1]["usage_steps"]
     assert dead["node_id"] == "crew-usage:0" and dead["tokens_in"] > 0
-    # Beaten once the chunk is counted, so the superstep that made the lead's
-    # call already carries it — not only the final beat (A4 kill test).
-    assert [dead] in [beat["usage_steps"] for beat in beats[:-1]]
 
-    result = await runner.run_segment(turn, heartbeat=_noop_heartbeat)
+    result = await _drive(runner, turn)
     [own] = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
     thread = runner._threads.config_for("ws-1", "conv-1")
     saved = await runner._threads.saver.aget_tuple(thread)
@@ -1816,21 +1817,6 @@ async def test_a_tool_that_raises_is_an_error_result_and_its_sibling_finishes() 
     assert seen["call-ok"].status != "error"
 
 
-async def test_a_worker_dying_mid_tool_still_ends_the_segment() -> None:
-    """R2 never converts what must end the step: a `BaseException` (a worker
-    going away, a cancel) still leaves the segment for its retry."""
-    runtime = _DiesOnceRuntime()
-    flow = crew_flow(
-        tools=[
-            {"id": "fast", "kind": "native", "side_effecting": False},
-            {"id": "slow", "kind": "native", "side_effecting": False},
-        ]
-    )
-    runner, _ = _runner(_parallel_tools_model(), flow, tool_runtime=runtime)
-    with pytest.raises(_WorkerDied):
-        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
-
-
 class _CountingFanOut(FanOutModel):
     """FanOutModel that counts each role's calls."""
 
@@ -1847,8 +1833,14 @@ async def test_a_retry_run_resumes_the_failed_turn_and_reruns_only_its_unfinishe
     (slow), and dies while `beta` is still working (a worker going away, so
     R2 does not absorb it). "Retry from where it failed" starts a *new run*
     carrying the failed turn's message as `retry_message_id`: the message is
-    not added twice, the lead's delegating call is not repeated, `alpha`'s
-    finished result is kept, and only `beta` runs again."""
+    not added twice, and the lead's delegating call is not repeated: the
+    retry's first step finds both delegations still parked and hands them
+    back, rather than resuming them with the message.
+
+    Step mode: `alpha` runs again too. Its reply never reached the lead (the
+    dead run's child workflow held it), and a member's thread is keyed by
+    run, so the retry's child starts afresh. In process it was kept as a
+    pending write on the lead's checkpoint (open decision O17)."""
     model = _CountingFanOut(
         member_delay=0.0,
         lead_script=[
@@ -1888,7 +1880,7 @@ async def test_a_retry_run_resumes_the_failed_turn_and_reruns_only_its_unfinishe
         return await original(messages, *a, **k)
 
     object.__setattr__(model, "_agenerate", beta_hangs)
-    attempt = asyncio.create_task(runner.run_segment(failed_turn, heartbeat=_noop_heartbeat))
+    attempt = asyncio.create_task(_drive(runner, failed_turn))
     while model.counts.get("beta", 0) < 1 or model.counts.get("alpha", 0) < 1:
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.05)  # alpha's result is written
@@ -1899,11 +1891,11 @@ async def test_a_retry_run_resumes_the_failed_turn_and_reruns_only_its_unfinishe
 
     retry = _segment(run_id="run-2", resume_value="research this")
     retry["run"]["retry_message_id"] = "msg-1"
-    result = await runner.run_segment(retry, heartbeat=_noop_heartbeat)
+    result = await _drive(runner, retry)
 
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Both halves are done."
-    assert model.counts == {"lead": 2, "alpha": 1, "beta": 2}
+    assert model.counts == {"lead": 2, "alpha": 2, "beta": 2}
     thread = runner._threads.config_for("ws-1", "conv-1")
     state = await runner._threads.saver.aget_tuple(thread)
     assert state is not None
@@ -4802,7 +4794,7 @@ async def test_cost_cap_stops_the_segment_at_the_next_superstep() -> None:
 async def test_cost_cap_leaves_a_segment_under_it_alone() -> None:
     runner, _ = _runner(_delegating_model(), _member_flow())
     runner._models = _PricedProfiles()
-    result = await runner.run_segment(_capped_segment(1000.0), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _capped_segment(1000.0))
     assert result["kind"] == "final_answer"
 
 
@@ -5432,7 +5424,7 @@ async def test_a_call_left_by_a_stopped_turn_is_answered_with_the_true_reason() 
         ],
     )
     runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
-    attempt = asyncio.create_task(runner.run_segment(_segment(), heartbeat=_noop_heartbeat))
+    attempt = asyncio.create_task(_drive(runner, _segment()))
     await asyncio.sleep(0.2)  # the member is mid-call
     attempt.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -5446,9 +5438,7 @@ async def test_a_call_left_by_a_stopped_turn_is_answered_with_the_true_reason() 
         return await original(messages, *a, **k)
 
     object.__setattr__(model, "_agenerate", recording)
-    result = await runner.run_segment(
-        _segment(run_id="run-2", resume_value="Try again"), heartbeat=_noop_heartbeat
-    )
+    result = await _drive(runner, _segment(run_id="run-2", resume_value="Try again"))
     assert result["answer"] == "Starting over."
     [answered] = [
         message
@@ -5520,7 +5510,7 @@ async def test_a_cost_cap_over_an_unpriced_model_says_it_is_not_enforced() -> No
     events = RecordingEvents()
     runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
     runner._models = _UnpricedProfiles()
-    result = await runner.run_segment(_capped_segment(2.0), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _capped_segment(2.0))
 
     assert result["kind"] == "final_answer"  # warned, not failed
     [notice] = [e for e in events.lifecycle if e.event == "guardrail"]
@@ -5532,10 +5522,7 @@ async def test_a_cost_cap_over_an_unpriced_model_says_it_is_not_enforced() -> No
     model = FakeModel(responses=[AIMessage(content="Again.")])
     later, _ = _runner(model, _member_flow(), events=events)
     later._models = _UnpricedProfiles()
-    await later.run_segment(
-        {**_capped_segment(2.0), "segment_seq": 1, "resume_value": "more"},
-        heartbeat=_noop_heartbeat,
-    )
+    await _drive(later, {**_capped_segment(2.0), "segment_seq": 1, "resume_value": "more"})
     assert not [e for e in events.lifecycle if e.event == "guardrail"]
 
 
@@ -5590,10 +5577,37 @@ def _five_turn_crew_model() -> FakeModel:
     )
 
 
-async def _drive_in_segments(turn_budget: int) -> dict[str, Any]:
-    """Run the crew as `CrewWorkflow` would: a segment per `turn_budget`
-    turns, each started at the run's turn count, until one does not stop
-    for its budget."""
+class _FreshWorkerPerStep:
+    """A runner whose every step runs on a new `CrewSegmentRunner`, as each
+    step activity may land on another worker. Only what a worker shares for
+    real is shared: the checkpointer, the object store, the tool runtime,
+    the event sink and the model."""
+
+    def __init__(self, runner: CrewSegmentRunner) -> None:
+        self._template = runner
+        self._store = runner._store
+        self._tool_runtime = runner._tool_runtime
+        self.workers = 0
+
+    async def run_segment(self, segment: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        template = self._template
+        worker = CrewSegmentRunner(
+            registry=template._registry,
+            flows=template._flows,
+            models=template._models,
+            object_store=template._store,
+            threads=template._threads,
+            tool_runtime=template._tool_runtime,
+            model_factory=template._model_factory,
+            events=template._events,
+        )
+        self.workers += 1
+        return await worker.run_segment(segment, **kwargs)
+
+
+async def _drive_crew(*, fresh_workers: bool) -> dict[str, Any]:
+    """Run the five-turn crew to its answer, step by step, on one runner or
+    on a fresh one per step."""
     runtime = RecordingToolRuntime()
     events = RecordingEvents()
     flow = crew_flow(
@@ -5601,19 +5615,12 @@ async def _drive_in_segments(turn_budget: int) -> dict[str, Any]:
         members=[{"name": "specialist", "description": "Checks things."}],
     )
     runner, _ = _runner(_five_turn_crew_model(), flow, tool_runtime=runtime, events=events)
-    turns, steps, segments = 0, [], 0
-    while True:
-        result = await runner.run_segment(
-            _segment(turn_budget=turn_budget, segment_seq=turns), heartbeat=_noop_heartbeat
-        )
-        segments += 1
-        turns += result["turns_used"]
-        steps.extend(result["steps"])
-        if result["kind"] != "turn_budget":
-            break
+    driven: Any = _FreshWorkerPerStep(runner) if fresh_workers else runner
+    result = await _drive(driven, _segment())
+    turns, steps = result["turns_used"], result["steps"]
     usage = [step for step in steps if step["node_type"] == "crew.usage"]
     return {
-        "segments": segments,
+        "workers": driven.workers if fresh_workers else 1,
         "answer": result["answer"],
         "turns": turns,
         "executions": runtime.executions,
@@ -5636,17 +5643,17 @@ async def _drive_in_segments(turn_budget: int) -> dict[str, Any]:
     }
 
 
-async def test_a_crew_split_into_one_turn_segments_runs_as_one_segment_does() -> None:
-    """Phase H S2, the memory audit's test. In step mode each step is a fresh
-    activity, so nothing may live in memory from one segment to the next. A
-    run cut into 1-turn segments must call its tools, trace its hand-offs,
-    number its events and spend exactly as one 10-turn segment does."""
-    whole = await _drive_in_segments(10)
-    split = await _drive_in_segments(1)
+async def test_a_crew_stepped_on_fresh_workers_runs_as_on_one_worker() -> None:
+    """Phase H S2, the memory audit's test. Each step is a fresh activity,
+    possibly on another worker, so nothing may live in a runner's memory
+    from one step to the next. A run whose every step gets a new runner must
+    call its tools, trace its hand-offs, number its events and spend exactly
+    as one runner does. (Was: 1-turn segments against one 10-turn segment,
+    before step mode became the only path.)"""
+    whole = await _drive_crew(fresh_workers=False)
+    split = await _drive_crew(fresh_workers=True)
 
-    # Five 1-turn segments, plus one that spends no turn: the fifth stops at
-    # its budget before the graph's last node has run, and the sixth ends it.
-    assert (whole["segments"], split["segments"]) == (1, 6)
+    assert split["workers"] > 5  # every lead step and member step had its own
     assert split["answer"] == whole["answer"] == "All done."
     assert split["turns"] == whole["turns"] == 5
     # The §17.6 key carries the run's turn: the same call id in turns 1 and 2

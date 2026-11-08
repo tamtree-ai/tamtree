@@ -2430,6 +2430,27 @@ class CrewSegmentRunner:
         return waiting[0] if waiting else None
 
     @classmethod
+    def _abandoned(cls, waiting: list[Any], value: Any) -> bool:
+        """Whether the thread's waiting calls were left by a turn that stopped
+        (a Stop, a cancel, a failed turn) and this segment brings a chat
+        message rather than their answers. In step mode every tool and
+        delegation parks, so a turn that never resumed leaves its calls as
+        interrupts; resuming them with the next message would hand it to the
+        lead as a tool's result. The workflow answers its calls with dicts
+        (`{output}`, `{error}`, `{ok, …}`, or keyed by interrupt id); a chat
+        turn is a string, or a dict carrying its `message`. A wait for a
+        person is never abandoned: a message is how it gets answered."""
+        if not waiting or not all(cls._is_tool_call(pending) for pending in waiting):
+            return False
+        if isinstance(value, str):
+            return True
+        return (
+            isinstance(value, dict)
+            and "message" in value
+            and not set(value) <= {pending.id for pending in waiting}
+        )
+
+    @classmethod
     def _pending_interrupt(cls, state: Any) -> Any | None:
         return cls._parked(cls._pending_interrupts(state))
 
@@ -2677,6 +2698,10 @@ class CrewSegmentRunner:
         state = await graph.aget_state(thread_cfg)
         waiting = self._pending_interrupts(state)
         pending = self._parked(waiting)
+        if pending is not None and self._abandoned(waiting, seg.resume_value):
+            # The message goes in as a new one (or, on a retry, is found
+            # already there) and the calls are answered as interrupted.
+            pending = None
         has_checkpoint = bool(getattr(state, "values", None))
         if run.step_mode and member_step is None:
             # S4b: the delegations this step may close were made in an earlier one.

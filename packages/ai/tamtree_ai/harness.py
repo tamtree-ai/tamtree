@@ -1144,6 +1144,15 @@ async def _interrupt_only(chunk: Any, on_interrupt: Callable[[], Awaitable[None]
     return False
 
 
+def _is_chat_turn(value: Any) -> bool:
+    """Whether a segment's `resume_value` is a person's message: a string, or
+    a dict carrying its `message` or `attachments` (P8.7). The workflow's own
+    resumes are dicts without either."""
+    return isinstance(value, str) or (
+        isinstance(value, dict) and ("message" in value or "attachments" in value)
+    )
+
+
 def _has_message(state: Any, message_id: str) -> bool:
     """Whether the checkpointed thread already holds the message `message_id`."""
     values = getattr(state, "values", None) or {}
@@ -2752,6 +2761,12 @@ class CrewSegmentRunner:
                     }
                 ]
             }
+        elif seg.resume_value is not None and not _is_chat_turn(seg.resume_value):
+            # A retried step whose resume already went in: what it answered is
+            # checkpointed and nothing waits. Its value is the workflow's (the
+            # parked calls' answers, a pipeline's or `code_run`'s outcome, a
+            # decision), never a message, so it goes on from the checkpoint.
+            input_ = None
         elif seg.resume_value is not None and _has_message(state, message_id):
             # A retry: an earlier attempt already added this segment's message.
             # `None` re-runs only what the checkpoint left pending — the `task`

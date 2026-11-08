@@ -436,6 +436,7 @@ addopts = ["--import-mode=importlib", "-n", "auto", "--dist", "loadfile"]
 asyncio_mode = "auto"
 markers = [
     "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1 (P4.11)",
+    "crew_load: crew step mode S5 load test, 50 crews on real Temporal and Postgres; gated on TAMTREE_CREW_LOAD=1 (about a minute)",
     "local_model: downloads and runs a model on this machine — gated on TAMTREE_LOCAL_MODEL=1 (P11.3). The first run fetches ~130 MB, which is not a thing a normal gate should do",
     "code_security: Code-node threat model (ST-x) — permanent regression suite, runs in every gate; only the documented macOS platform skips are allowed, and those still run on Linux CI (T2.5/DoD-6)",
 ]

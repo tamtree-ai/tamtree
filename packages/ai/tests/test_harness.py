@@ -820,6 +820,38 @@ async def test_a_retried_chat_turn_resumes_instead_of_re_prompting() -> None:
     assert not any("was cancelled" in str(m.content) for m in messages)
 
 
+async def test_a_step_retried_after_its_resume_went_in_adds_no_message() -> None:
+    """H-6 load test finding. A step resumes the lead's parked tools, and
+    then its model call fails (a limiter refusal, a timeout, a worker going
+    away) after the results are already checkpointed. The retry carries the
+    same resume, with nothing left pending. It used to fall through to "a new
+    message" and append an empty user message, so the lead read a fresh
+    request after its results and started the turn over: every crew in the
+    load test ran to its 40-turn limit."""
+    model = FlakyModel(
+        fail_at=2,
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "lookup", "args": {"input": {"q": "a"}}, "id": "call-a"}],
+            ),
+            AIMessage(content="Found it."),
+        ],
+    )
+    runner, _ = _runner(model, crew_flow(tools=_TWO_TOOLS[:1]), tool_runtime=RecordingToolRuntime())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    [call] = first["tool_calls"]
+    answer = await _run_parked_tool(runner, _segment(), call["tool"])
+    step = _segment(resume_value={call["id"]: answer}, segment_seq=1)
+    with pytest.raises(RuntimeError, match="injected model failure"):
+        await runner.run_segment(step, heartbeat=_noop_heartbeat)
+
+    result = await runner.run_segment(step, heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Found it."
+    assert [m for m in model.calls[-1] if isinstance(m, HumanMessage)] == model.calls[0][1:2]
+
+
 async def test_patched_history_is_not_counted_again() -> None:
     """Crew segment resilience A5. A new message on a thread left with
     dangling calls (a Stop mid-delegation, then the user writes again) makes

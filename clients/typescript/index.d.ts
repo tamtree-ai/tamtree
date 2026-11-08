@@ -10335,6 +10335,12 @@ export interface components {
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**
+             * Retry
+             * @default side_effect
+             * @enum {string}
+             */
+            retry: "idempotent" | "side_effect";
+            /**
              * Side Effecting
              * @default false
              */

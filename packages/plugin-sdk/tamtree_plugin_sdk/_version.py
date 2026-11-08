@@ -743,4 +743,11 @@ from typing import Final
 # `tamtree.search_providers`: the `SearchProvider` Protocol (`search.py`, with
 # `SearchResult`/`SearchProviderError`), `SearchProviderContract`, and
 # `registry.search_providers()`. `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.12.0"
+#
+# 2.13.0 (crew step mode S3, O14): additive — `ToolSpec.retry`
+# (`"idempotent" | "side_effect"`, default `"side_effect"`) says whether a
+# failed call may be made again. Step mode runs each tool call as its own
+# activity, retried only when the tool is `idempotent`. The first-party
+# read-only built-ins (`web_fetch`, `web_search`, `current_datetime`) set it;
+# every other tool keeps one attempt. `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.13.0"

@@ -57,6 +57,13 @@ class ToolSpec(BaseModel):
     # approval even on a trusted channel, unless `allow_autonomous` (OWASP
     # ASI01). Defaults off, so every existing tool behaves as before.
     untrusted_source: bool = False
+    # Contracts 2.13.0 (crew step mode S3, O14): whether a call that failed may
+    # simply be made again. `idempotent` (a read, a lookup): the `run_tool`
+    # activity retries it with backoff. `side_effect` (the default): one
+    # attempt, and a failure goes back to the model as the tool's result —
+    # a third-party tool is never repeated unless it says it is safe to.
+    # Independent of `side_effecting`, which is about approval, not retries.
+    retry: Literal["idempotent", "side_effect"] = "side_effect"
     endpoint: str | None = None  # mcp_external
     entrypoint: str | None = None  # native/community/code
     # mcp_external: the registered server this tool belongs to, so the runtime

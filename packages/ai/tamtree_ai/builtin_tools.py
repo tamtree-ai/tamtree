@@ -17,7 +17,7 @@ client and settings this package does not own.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from tamtree_kernel.builtin_tools import (
     BUILTIN_TOOL_IDS,
@@ -51,6 +51,8 @@ class BuiltinTool:
     input_schema: dict[str, Any]
     side_effecting: bool = False
     untrusted_source: bool = False
+    # Contracts 2.13.0: a read-only built-in is safe to call again (S3).
+    retry: Literal["idempotent", "side_effect"] = "side_effect"
 
 
 _URL = {"type": "string", "description": "The absolute http(s) URL."}
@@ -71,6 +73,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
                 "required": ["url"],
             },
             untrusted_source=True,
+            retry="idempotent",
         ),
         BuiltinTool(
             id="http_request",
@@ -113,6 +116,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
                 "required": ["query"],
             },
             untrusted_source=True,
+            retry="idempotent",
         ),
         BuiltinTool(
             id="code_run",
@@ -156,6 +160,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
                 "type": "object",
                 "properties": {"timezone": {"type": "string"}},
             },
+            retry="idempotent",
         ),
     )
 }
@@ -188,6 +193,7 @@ def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:
                 entrypoint=tool.entrypoint,
                 side_effecting=tool.side_effecting,
                 untrusted_source=tool.untrusted_source,
+                retry=tool.retry,
                 allow_autonomous=allow_autonomous,
                 description=tool.description,
                 input_schema=tool.input_schema,

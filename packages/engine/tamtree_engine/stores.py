@@ -424,6 +424,28 @@ class RunStore(Protocol):
         whole run."""
         ...
 
+    async def reserve_cost(
+        self,
+        workspace_id: str,
+        run_id: str,
+        key: str,
+        amount_usd: float,
+        *,
+        cap_usd: float,
+        step_prefix: str = "",
+    ) -> bool:
+        """Crew step mode S4d: reserve `amount_usd` of the run's cost cap for
+        one model call, keyed so a retried step replaces its own reservation.
+        True when the spend under `step_prefix`, every other live reservation
+        and this one fit under `cap_usd`, atomically for the run; False, and
+        nothing reserved, when they do not."""
+        ...
+
+    async def release_cost(self, workspace_id: str, run_id: str, key: str | None = None) -> None:
+        """S4d: drop a settled reservation (its usage rows are recorded), or
+        every one the run holds when `key` is None (the run has ended)."""
+        ...
+
     async def agents_may_run_code(self, workspace_id: str) -> bool:
         """CE15: the workspace admin's "Agents may run code" switch, read
         before every `code_run` call so turning it off takes effect at once."""

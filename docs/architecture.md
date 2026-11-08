@@ -287,6 +287,7 @@ Rule for all workstreams: services are consumed only through config-driven URLs/
 - **Filesystem offloading:** tool results above the configured threshold are written to `ws/{workspace_id}/runs/{run_id}/fs/…` and replaced in context by a path reference; `ls/read/write/edit/glob/grep` agent tools operate only within the run's prefix; offloaded content never re-inlines into the prompt beyond the configured read window.
 - **Summarization:** when context exceeds the `ContextBudgeter` threshold, older turns are replaced by a summary generated with the configured cheap profile; the most recent N turns stay verbatim; the summary is stored in the thread checkpoint and never recomputed on replay.
 - **Subagent delegation:** `delegate_to_agent` accepts only crew-configured member names (unknown name ⇒ structured tool error, no side effects); each delegation emits an `act` event with `act_type="delegate"`; ad-hoc general-purpose subagents are refused unless the crew opts in.
+- **Failure isolation (answer delivery R2):** a delegation or runtime tool call that raises, its own retries spent, is answered with an error `ToolMessage` for the lead ("<member or tool> failed: <the §6.14 sentence>. No result came back.", plus `code` and `ref`) when the failure is `transient` or `platform`; its siblings in the same superstep finish instead of being cancelled. A `workflow`/`resource` fault (the tenant's config, e.g. a member's model access denied) still fails the turn, naming the member. LangGraph control flow (`interrupt()`), cancellation and `transient.segment_stalled` are never converted: they still end the segment.
 - **HiL middleware:** every approval-gated `side_effecting=True` tool call raises `interrupt()` **before** `ToolRuntime.execute`; approve executes exactly once (idempotency key), edit substitutes arguments then executes once, reject returns a structured refusal observation to the model.
 - **Dangling-tool-call repair:** a segment resumed after an interrupt or crash never presents the model with an unanswered tool call — the middleware injects the synthetic error/result observation first.
 
@@ -511,6 +512,8 @@ POST /v1/conversations/{cid}/message:
   4. COMMIT; return 202 {run_id}
 ```
 `finalize_conversation` (activity, runs at workflow end) clears `current_workflow_id`. The row lock plus the stale-pointer fallback covers both races (message-vs-message and message-vs-completion).
+
+**Retry from where it failed (answer delivery R1).** `POST /v1/conversations/{cid}/turns/{run_id}/retry` (and the studio twin) admits a new `chat` run on the same conversation and thread, under the same row lock, when `run_id` is the conversation's **latest** turn, it **failed**, its error is retryable or `platform.*` (a `workflow.*` or `resource.*` fault is the tenant's config and would fail again: `409`), and no turn is running or queued. The run is pinned to the failed run's version (a draft chat's snapshot is copied), records `replay_of_run_id` / `replay_scope = 'from'` / `replay_step` (the failed error's `node_id`), and starts `CrewWorkflow` with the failed turn's message as `resume_value` and its id as `retry_message_id`. That id is the thread message's id, so the message is added only if the failed turn never did. Otherwise the segment's input is `None`, and LangGraph resumes the last checkpoint: what the turn finished is kept (its writes), and only its unfinished tasks run again. The message is never claimed: it was delivered to the failed run.
 
 ### 6.10 Streaming (two channels: lifecycle vs. tokens)
 
@@ -1183,6 +1186,7 @@ GET  /v1/usage/summary                 month-to-date spend in three cost bands +
 GET  /v1/runs/{id}/assets · /v1/assets/{id}/content   files a run saved; attachment-only bytes (read:assets)
 PUT|GET|DELETE /v1/flows/{id}/callback · POST …/callback/rotate   signed run.completed / run.awaiting_human POSTs (write:flows)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
+POST /v1/conversations/{cid}/turns/{run_id}/retry   Retry from where it failed: a new run resumes the failed latest turn (run:flow, §6.9)
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)
 GET  /v1/mcp                          MCP server: authoring + management tools, each the in-process twin of one /v1 route below (same scope, same audit); per-flow run tools for keys with mcp_flow_tools
 GET  /v1/node-types[?q] · /v1/node-types/{type} · /v1/credential-types · /v1/templates[?q]   catalog (read:workspace)

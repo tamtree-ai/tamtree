@@ -22,11 +22,12 @@ composition goes through crew-as-node / pipeline-as-tool, `MAX_NESTING_DEPTH`).
 
 Fan-out (CW4, verified P10.14): when the lead emits several `task` calls in
 one turn, LangGraph's ToolNode runs them **concurrently** (overlapping
-wall-clock). deepagents does not isolate a member crash, though — a member
-that raises propagates out and fails the whole segment (not a structured tool
-error back to the lead); the segment then retries under the §6.4.1
-exactly-once contract. Isolating member failures would require forking
-deepagents (out of scope, §20.2).
+wall-clock). A member or tool that raises is answered with an error result
+for the lead (`tool_failures.ToolFailureMiddleware`, answer delivery R2), so
+its siblings finish instead of being cancelled with the segment. A cancel or
+a worker going away still ends the segment, which then retries under the
+§6.4.1 exactly-once contract, and a member that was mid-run resumes from its
+own checkpoints (S0).
 
 Member attribution + spend (CW5/LL5): the segment streams with
 `stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
@@ -142,6 +143,7 @@ from tamtree_ai.structured_answer import (
     structured_answer,
 )
 from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
+from tamtree_ai.tool_failures import ToolFailureMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
@@ -1053,6 +1055,11 @@ class _SegmentRun(BaseModel):
     # Chat midturn message B3: the message this turn answers, first segment
     # only. Crew segment resilience A2 reuses it as the user message's id.
     input_message_id: str | None = None
+    # Answer delivery R1: a retry run re-runs this message's failed turn. It
+    # is the user message's id, so a message the failed turn already added is
+    # not added again, and the graph resumes what that turn left unfinished.
+    # Never claimed: the message was delivered to the failed run.
+    retry_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
 
@@ -1737,6 +1744,11 @@ class CrewSegmentRunner:
         # one the guardrail regenerates — keeps the heartbeat ticker live.
         progress = ProgressMiddleware(emitter.progress)
         middleware.insert(0, progress)
+        # Answer delivery R2: just inside the ticker, so a delegation or tool
+        # that raised, through any gate, becomes an error result for the lead
+        # instead of cancelling its siblings and failing the segment.
+        failures = ToolFailureMiddleware()
+        middleware.insert(1, failures)
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
@@ -1780,6 +1792,7 @@ class CrewSegmentRunner:
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
                 progress,
+                failures,
                 MemberEventMiddleware(member=member.name, sink=emitter),
                 ToolArgumentsMiddleware(_envelope_specs(member_specs)),
                 *base_member_middleware,
@@ -1844,6 +1857,7 @@ class CrewSegmentRunner:
                         "tools": [],
                         "middleware": [
                             progress,
+                            failures,
                             MemberEventMiddleware(member=general, sink=emitter),
                             ToolArgumentsMiddleware({}),
                             *base_member_middleware,
@@ -2187,7 +2201,9 @@ class CrewSegmentRunner:
         # message already went in and resume from the checkpoint instead.
         # Appending it again made `PatchToolCallsMiddleware` cancel every
         # delegation the dead attempt had in flight — finished ones included.
-        message_id = run.input_message_id or f"{run.run_id}:{seg.segment_seq}"
+        message_id = (
+            run.input_message_id or run.retry_message_id or f"{run.run_id}:{seg.segment_seq}"
+        )
         input_: Any
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);

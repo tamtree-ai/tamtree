@@ -41,6 +41,7 @@ from tamtree_engine import (
     SEND_HUMAN_INPUT_UPDATE,
     TERMINAL_STATUSES,
     TQ_CREW,
+    CrewRunInput,
     CrewWorkflow,
     FlowValidationError,
     HumanDecision,
@@ -2505,6 +2506,194 @@ async def post_conversation_message(
     return ConversationMessageAccepted(
         run_id=routed.run_id, message_id=routed.message_id, disposition=routed.disposition
     )
+
+
+async def retry_conversation_turn(
+    conn: AsyncConnection,
+    deps: V1Deps,
+    conversation_id: str,
+    run_id: str,
+    audit_ctx: "WorkspaceContext",
+    *,
+    surface: str,
+) -> tuple[str, CrewRunInput, str]:
+    """Answer delivery R1: "Retry from where it failed". Admit a new run on
+    the same conversation and thread that resumes the failed turn's last
+    checkpoint, with no new message: work that turn finished is reused, and
+    only what it left unfinished runs again.
+
+    Refused (409) unless `run_id` is the conversation's latest turn, it
+    failed, and its error is retryable or `platform.*`. A `workflow.*` or
+    `resource.*` fault (the tenant's config) would fail the same way again, so
+    the person fixes it first.
+    Also refused while a turn is running or messages are waiting.
+
+    The retry is pinned to the failed run's own version (a draft chat's
+    snapshot is copied), because it resumes that run's checkpoint. Returns
+    the new run id, its workflow input and the task queue; the caller starts
+    the workflow after commit."""
+    conversation = (
+        await conn.execute(
+            text(
+                "SELECT c.id, c.current_workflow_id, c.end_user_id, c.preview_untrusted,"
+                " f.task_queue FROM conversations c JOIN flows f ON f.id = c.flow_id"
+                " WHERE c.id = :id FOR UPDATE OF c"
+            ),
+            {"id": conversation_id},
+        )
+    ).first()
+    if conversation is None:
+        raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+    failed = (
+        await conn.execute(
+            text(
+                "SELECT id, flow_id, flow_version, status, error FROM runs"
+                " WHERE id = :id AND conversation_id = :c"
+            ),
+            {"id": run_id, "c": conversation_id},
+        )
+    ).first()
+    if failed is None:
+        raise ApiError(404, "not_found", f"run {run_id} is not a turn of {conversation_id}")
+    latest = (
+        await conn.execute(
+            text(
+                "SELECT id FROM runs WHERE conversation_id = :c"
+                " ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
+            {"c": conversation_id},
+        )
+    ).scalar()
+    if str(latest) != run_id:
+        raise ApiError(409, "conflict", "only the conversation's latest turn can be retried")
+    if failed.status != "failed":
+        raise ApiError(409, "conflict", f"run {run_id} is {failed.status}, not failed")
+    error = failed.error if isinstance(failed.error, dict) else {}
+    code = str(error.get("code") or "")
+    if not (error.get("retryable") or code.startswith("platform.")):
+        raise ApiError(
+            409,
+            "conflict",
+            f"this turn failed on {code or 'an error'} that a retry would hit again;"
+            " fix the cause, then send a new message",
+        )
+    if conversation.current_workflow_id is not None or await count_queued(conn, conversation_id):
+        raise ApiError(409, "conflict", f"conversation {conversation_id} has a turn in progress")
+    message = (
+        await conn.execute(
+            text(
+                "SELECT id, payload FROM conversation_messages"
+                " WHERE conversation_id = :c AND run_id = :r ORDER BY seq LIMIT 1"
+            ),
+            {"c": conversation_id, "r": run_id},
+        )
+    ).first()
+
+    await check_budget(conn, deps.workspace_id)  # P4.9: a retry spends real tokens
+    await check_concurrency(conn, deps.workspace_id)  # P9.7
+    new_run_id = str(uuid7())
+    version = int(failed.flow_version)
+    if version == 0:
+        if deps.object_store is None:
+            raise ApiError(500, "internal", "object store is unavailable")
+        snapshot = await deps.object_store.get_json(draft_definition_key(deps.workspace_id, run_id))
+        if snapshot is None:
+            raise ApiError(409, "conflict", f"run {run_id}'s draft snapshot is gone")
+        await deps.object_store.put_json(
+            draft_definition_key(deps.workspace_id, new_run_id), snapshot
+        )
+    await conn.execute(
+        text(
+            "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+            " conversation_id, replay_of_run_id, replay_scope, replay_step)"
+            " VALUES (:id, :ws, :flow_id, :version, 'queued', 'chat', :c,"
+            " :replay_of, 'from', :replay_step)"
+        ),
+        {
+            "id": new_run_id,
+            "ws": deps.workspace_id,
+            "flow_id": str(failed.flow_id),
+            "version": version,
+            "c": conversation_id,
+            "replay_of": run_id,
+            "replay_step": error.get("node_id"),
+        },
+    )
+    await record_audit(
+        conn,
+        audit_ctx,
+        action="run.trigger",
+        target_type="conversation",
+        target_id=conversation_id,
+        metadata={
+            "run_id": new_run_id,
+            "trigger": "chat",
+            "surface": surface,
+            "replay_of": run_id,
+        },
+    )
+    # The pointer first, as for a fresh turn: a start that never reaches
+    # Temporal leaves a pointer the sweeper can see (design §4.1).
+    workflow_id = crew_workflow_id(conversation_id, new_run_id)
+    await conn.execute(
+        text(
+            "UPDATE conversations SET current_workflow_id = :workflow_id,"
+            " last_active_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"workflow_id": workflow_id, "id": conversation_id},
+    )
+    end_user_id = conversation.end_user_id
+    turn = CrewRunInput(
+        run_id=new_run_id,
+        flow_id=str(failed.flow_id),
+        flow_version=version,
+        workspace_id=deps.workspace_id,
+        conversation_id=conversation_id,
+        untrusted_channel=end_user_id is not None or bool(conversation.preview_untrusted),
+        end_user_id=str(end_user_id) if end_user_id is not None else None,
+        resume_value=(
+            HumanMessage.model_validate(message.payload).resume_payload()
+            if message is not None
+            else None
+        ),
+        retry_message_id=str(message.id) if message is not None else None,
+    )
+    return workflow_id, turn, str(conversation.task_queue)
+
+
+class TurnRetryAccepted(BaseModel):
+    """`run_id` is the new run that resumes the failed turn."""
+
+    run_id: str
+    replay_of_run_id: str
+
+
+@router.post(
+    "/conversations/{conversation_id}/turns/{run_id}/retry",
+    status_code=202,
+    dependencies=[scope("run:flow")],
+)
+async def post_conversation_turn_retry(
+    conversation_id: str, run_id: str, deps: DepsDep, context: V1AuthDep
+) -> TurnRetryAccepted:
+    """Retry a conversation's failed latest turn from where it failed (answer
+    delivery R1). A new run resumes the turn's last checkpoint on the same
+    thread: what it finished is kept, and only the unfinished work runs
+    again. `409 conflict` unless the turn is the latest, failed, and failed on
+    a retryable or platform error, with no turn in progress."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    audit_ctx = _audit_ctx(deps, context)
+    surface = "studio" if audit_ctx.principal.startswith("user:") else "v1"
+    async with _tx(deps) as conn:
+        workflow_id, turn, task_queue = await retry_conversation_turn(
+            conn, deps, conversation_id, run_id, audit_ctx, surface=surface
+        )
+    with contextlib.suppress(WorkflowAlreadyStartedError):
+        await deps.temporal.start_workflow(
+            CrewWorkflow.run, turn, id=workflow_id, task_queue=task_queue
+        )
+    return TurnRetryAccepted(run_id=turn.run_id, replay_of_run_id=run_id)
 
 
 class RunDecisionIn(BaseModel):

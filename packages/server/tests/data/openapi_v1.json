@@ -23274,6 +23274,25 @@
         "title": "TriggerHealthPage",
         "type": "object"
       },
+      "TurnRetryAccepted": {
+        "description": "`run_id` is the new run that resumes the failed turn.",
+        "properties": {
+          "replay_of_run_id": {
+            "title": "Replay Of Run Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "replay_of_run_id"
+        ],
+        "title": "TurnRetryAccepted",
+        "type": "object"
+      },
       "UnpricedModel": {
         "description": "T15: a `(provider, model)` pair that spent tokens nothing could price.\n\nNot a `model_pricing` row \u2014 the opposite, a hole in the book, read back off\n`usage_ledger`. It is what turns \"add a price row\" from advice into a list.",
         "properties": {
@@ -25511,6 +25530,55 @@
           }
         },
         "summary": "Post Conversation Message"
+      }
+    },
+    "/v1/conversations/{conversation_id}/turns/{run_id}/retry": {
+      "post": {
+        "description": "Retry a conversation's failed latest turn from where it failed (answer\ndelivery R1). A new run resumes the turn's last checkpoint on the same\nthread: what it finished is kept, and only the unfinished work runs\nagain. `409 conflict` unless the turn is the latest, failed, and failed on\na retryable or platform error, with no turn in progress.",
+        "operationId": "post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnRetryAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Conversation Turn Retry"
       }
     },
     "/v1/credential-types": {

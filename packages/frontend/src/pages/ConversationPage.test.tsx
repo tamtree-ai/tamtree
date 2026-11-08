@@ -226,6 +226,34 @@ describe('ConversationPage (A7)', () => {
     expect(FakeEventSource.last?.url).toContain('/api/runs/run-3/stream');
   });
 
+  it('offers Retry from where it failed on a failed latest turn only', async () => {
+    // The fixture's failed turn (2) is not the latest: no retry there.
+    stubApi(() => ({ status: 200, body: conversation() }));
+    const { unmount } = mount();
+    expect(await screen.findByText('The refund tool failed.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry from where it failed' })).toBeNull();
+    unmount();
+
+    const failedLast = conversation({
+      turns: [turn(1), turn(2, { status: 'failed' })],
+      transcript: conversation().transcript.filter((entry) => entry.turn !== 3),
+    });
+    const fetchMock = stubApi((url) =>
+      url.endsWith('/retry')
+        ? { status: 202, body: { run_id: 'run-3', replay_of_run_id: 'run-2' } }
+        : { status: 200, body: failedLast },
+    );
+    mount();
+    const retry = await screen.findByRole('button', { name: 'Retry from where it failed' });
+    fireEvent.click(retry);
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/conversations/${CHAT}/turns/run-2/retry`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+  });
+
   it('says so when the conversation does not exist', async () => {
     stubApi(() => ({ status: 404, body: { error: { code: 'not_found', message: 'nope' } } }));
     mount();

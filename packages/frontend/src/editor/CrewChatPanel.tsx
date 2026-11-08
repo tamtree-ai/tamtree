@@ -21,6 +21,7 @@ import {
   createConversation,
   newClientMessageId,
   postConversationMessage,
+  retryConversationTurn,
   type HumanDecision,
   type QueuedMessage,
 } from '../lib/conversations';
@@ -210,6 +211,25 @@ export function CrewChatPanel({
     [ensureConversation],
   );
 
+  // Answer delivery R1: the failed turn resumes from its last checkpoint as a
+  // new run, followed here exactly like a turn a message started.
+  const [retrying, setRetrying] = useState(false);
+  const retryFailedTurn = useCallback(async () => {
+    const current = progressRef.current;
+    if (!conversationId || !current) return;
+    setRetrying(true);
+    setError(null);
+    try {
+      const accepted = await retryConversationTurn(conversationId, current.runId);
+      setActiveRunId(accepted.run_id);
+      setProgress((was) => (was ? continueRunProgress(accepted.run_id, was) : was));
+    } catch (cause: unknown) {
+      setError(runTriggerErrorMessage(cause));
+    } finally {
+      setRetrying(false);
+    }
+  }, [conversationId]);
+
   const restart = useCallback(() => {
     setConversationId(null);
     setProgress(null);
@@ -269,7 +289,15 @@ export function CrewChatPanel({
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
         {progress?.messages.length ? (
           <>
-            <ChatMessageList items={progress.messages} />
+            <ChatMessageList
+              items={progress.messages}
+              onRetry={
+                progress.status === 'failed' && conversationId && queued.length === 0
+                  ? () => void retryFailedTurn()
+                  : undefined
+              }
+              retrying={retrying}
+            />
             <QueuedMessages items={queued} />
           </>
         ) : (

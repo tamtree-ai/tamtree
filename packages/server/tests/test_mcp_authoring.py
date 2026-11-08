@@ -523,6 +523,7 @@ NOT_EXPOSED = {
     ("POST", "/v1/conversations"): "crew conversations are out of scope",
     ("GET", "/v1/conversations/{conversation_id}"): "out of scope",
     ("POST", "/v1/conversations/{conversation_id}/message"): "out of scope",
+    ("POST", "/v1/conversations/{conversation_id}/turns/{run_id}/retry"): "out of scope",
     ("GET", "/v1/usage/summary"): "settings_get covers the budget; spend later",
     ("GET", "/v1/runs/{run_id}/assets"): "assets_list covers history",
     ("GET", "/v1/assets/{asset_id}/content"): "binary content is never a tool output",

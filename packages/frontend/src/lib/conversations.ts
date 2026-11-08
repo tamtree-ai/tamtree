@@ -56,3 +56,11 @@ export const postConversationMessage = (
     method: 'POST',
     body,
   });
+
+/** Answer delivery R1: "Retry from where it failed". A new run resumes the
+ *  failed latest turn's last checkpoint; only its unfinished work runs again. */
+export const retryConversationTurn = (conversationId: string, runId: string) =>
+  api<{ run_id: string; replay_of_run_id: string }>(
+    `/api/conversations/${conversationId}/turns/${runId}/retry`,
+    { method: 'POST' },
+  );

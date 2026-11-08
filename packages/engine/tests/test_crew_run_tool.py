@@ -30,7 +30,7 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import ToolLimits, ToolResult, ToolSpec
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -218,8 +218,9 @@ async def test_a_tool_s_config_fault_still_fails_the_turn(env: WorkflowEnvironme
     runner = ScriptedRunner([_parked(_call("int-a", "lookup")), _FINAL])
     fault = TamtreeRunError.of("workflow.invalid_definition", "The tool is set up wrong.")
     tools = FakeTools({"lookup": [fault]})
-    with pytest.raises(WorkflowFailureError):
-        await _execute(env.client, _ctx(runner, tools), "run-tool-config")
+    output = await _execute(env.client, _ctx(runner, tools), "run-tool-config")
+    assert output.status == "failed"
+    assert output.error is not None and "set up wrong" in output.error
     assert len(runner.calls) == 1  # never resumed
 
 

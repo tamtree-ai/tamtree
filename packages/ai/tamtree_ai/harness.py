@@ -901,6 +901,20 @@ def _attachment_block(att: dict[str, Any], data: bytes | None) -> dict[str, Any]
     return {"type": "text", "text": named_ref}
 
 
+def _delegation_step_ids(delegations: list[tuple[int, str]]) -> list[tuple[str, int]]:
+    """`delegate:{turn}:{member}` per hand-off, keyed by the run's turn so a
+    later segment never reuses an earlier one's id (`run_steps` keeps one row
+    per id, so a reused id overwrote the earlier trace row). The same member
+    handed two tasks in one turn gets `-2`, `-3`… on the later ones."""
+    seen: dict[str, int] = {}
+    ids: list[tuple[str, int]] = []
+    for turn, member in delegations:
+        base = f"delegate:{turn}:{member}"
+        seen[base] = seen.get(base, 0) + 1
+        ids.append((base if seen[base] == 1 else f"{base}-{seen[base]}", turn))
+    return ids
+
+
 class _TurnClock:
     """Shared mutable turn counter: the segment loop advances it, tool
     shims read it for the §17.6 idempotency key."""
@@ -2202,7 +2216,12 @@ class CrewSegmentRunner:
 
         fs_key = crew_fs_key(run.workspace_id, run.run_id)
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
-        clock = _TurnClock(run.start_turns)
+        # Phase H S2: the run's turn count at this segment, not at this
+        # workflow generation. `start_turns` moves only on Continue-As-New, so
+        # every segment between restarted the clock: the §17.6 idempotency key
+        # and the delegation step ids repeated across segments.
+        first_turn = max(seg.segment_seq, run.start_turns)
+        clock = _TurnClock(first_turn)
         # P14 T6: refs for any binary a tool wrote this segment, shared across
         # the lead and every member (like `clock`); attached to the crew's
         # final-answer output so a downstream Save Asset can persist them.
@@ -2236,6 +2255,7 @@ class CrewSegmentRunner:
                 if seg.usage_base is not None
                 else None
             ),
+            iteration_base=first_turn,
         )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
         # mocks (never real effects) and every call is recorded for the
@@ -2315,7 +2335,7 @@ class CrewSegmentRunner:
             input_ = None  # continue from the last checkpoint (turn-budget rollover)
 
         turns_used = 0
-        delegations: list[str] = []
+        delegations: list[tuple[int, str]] = []  # (the run's turn, member)
         interrupted = False
         cost_capped = False
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
@@ -2387,7 +2407,7 @@ class CrewSegmentRunner:
                                         member = str(
                                             call.get("args", {}).get("subagent_type", "unknown")
                                         )
-                                        delegations.append(member)
+                                        delegations.append((clock.turn, member))
                     if backend.dirty:
                         await self._store.put_json(fs_key, backend.files)
                         backend.dirty = False
@@ -2513,12 +2533,12 @@ class CrewSegmentRunner:
             {
                 "run_id": run.run_id,
                 "workspace_id": run.workspace_id,
-                "node_id": f"delegate:{run.start_turns + index}:{member}",
+                "node_id": node_id,
                 "node_type": "crew.delegate",
-                "step_index": run.start_turns + index,
+                "step_index": turn,
                 "status": "succeeded",
             }
-            for index, member in enumerate(delegations)
+            for node_id, turn in _delegation_step_ids(delegations)
         ]
         result["steps"].extend(_usage_steps(run, seg, emitter, lead_profile, warn=True))
         return result

@@ -347,6 +347,7 @@ class CrewEventEmitter:
         rates: dict[str, Decimal] | None = None,
         cost_budget_usd: Decimal | None = None,
         usage_base: tuple[int, int, Decimal] | None = None,
+        iteration_base: int = 0,
     ) -> None:
         self._run_id = run_id
         self._workspace_id = workspace_id
@@ -359,6 +360,12 @@ class CrewEventEmitter:
         # the segment's own usage rows must not count it again.
         self._usage_base = usage_base or (0, 0, Decimal(0))
         self._iteration = 0
+        # Phase H S2: the run's turn count when this segment started. Events
+        # publish `iteration` as the run's turn, not the segment's, so a run
+        # split into segments numbers its turns as one run would (the server
+        # pairs an act with its observe by it). `model_calls` stays this
+        # segment's own count.
+        self._iteration_base = iteration_base
         self._tokens_in = 0
         self._tokens_out = 0
         self._streamed_this_turn = False
@@ -523,7 +530,7 @@ class CrewEventEmitter:
                         run_id=self._run_id,
                         seq=0,
                         ts=_now(),
-                        iteration=self._iteration,
+                        iteration=self._iteration_base + self._iteration,
                         summary=summary,
                     )
                 )
@@ -535,7 +542,7 @@ class CrewEventEmitter:
                         run_id=self._run_id,
                         seq=0,
                         ts=_now(),
-                        iteration=self._iteration,
+                        iteration=self._iteration_base + self._iteration,
                         summary=_observe_summary(_reflection(call)),
                     )
                 )
@@ -556,7 +563,7 @@ class CrewEventEmitter:
                     run_id=self._run_id,
                     seq=0,
                     ts=_now(),
-                    iteration=self._iteration,
+                    iteration=self._iteration_base + self._iteration,
                     act_type=act_type,
                     target=target,
                     call_id=_call_id(call),
@@ -578,7 +585,7 @@ class CrewEventEmitter:
                     run_id=self._run_id,
                     seq=0,
                     ts=_now(),
-                    iteration=self._iteration,
+                    iteration=self._iteration_base + self._iteration,
                     summary=f"{hidden} more {'step' if hidden == 1 else 'steps'} hidden",
                     member=member,
                     delegation_id=call_id,
@@ -589,7 +596,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(message.content),
                 member=member,
                 call_id=call_id,
@@ -625,7 +632,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(summary),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -643,7 +650,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(reflection or "reflected"),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -659,7 +666,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 act_type="tool",
                 target=tool,
                 member=member,
@@ -677,7 +684,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(content),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -738,7 +745,7 @@ class CrewEventEmitter:
                 seq=0,
                 ts=_now(),
                 step_id=step_id,
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 member=member,
                 model=call.model,
                 provider=call.provider,

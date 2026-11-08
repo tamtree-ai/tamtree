@@ -305,6 +305,7 @@ def _segment(
     simulate: bool = False,
     output_schema: dict[str, Any] | None = None,
     input_message_id: str | None = None,
+    segment_seq: int = 0,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -323,6 +324,7 @@ def _segment(
         "thread_id": "conv-1",
         "resume_value": resume_value,
         "turn_budget": turn_budget,
+        "segment_seq": segment_seq,
     }
 
 
@@ -5244,3 +5246,129 @@ async def test_crew_rows_are_labelled_with_the_rung_that_priced_them() -> None:
     listed._models = _PricedProfiles()
     rows = _usage_steps(await listed.run_segment(_segment(), heartbeat=_noop_heartbeat))
     assert {row["cost_source"] for row in rows.values()} == {"listed"}
+
+
+# -- Phase H S2: no in-memory state between steps ----------------------------
+
+
+def _five_turn_crew_model() -> FakeModel:
+    """Five lead turns: a tool call, the same tool under the same call id (as
+    providers that number calls per reply send it), two hand-offs to one
+    member (each answered by a member call), then the answer."""
+
+    def lookup() -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "lookup", "args": {"input": {"q": "x"}}, "id": "call-1"}],
+        )
+
+    def hand_off(call_id: str) -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "task",
+                    "args": {"description": "Check it.", "subagent_type": "specialist"},
+                    "id": call_id,
+                }
+            ],
+        )
+
+    return FakeModel(
+        responses=[
+            lookup(),
+            lookup(),
+            hand_off("call-task-1"),
+            AIMessage(content="Checked once."),
+            hand_off("call-task-2"),
+            AIMessage(content="Checked twice."),
+            AIMessage(content="All done."),
+        ]
+    )
+
+
+async def _drive_in_segments(turn_budget: int) -> dict[str, Any]:
+    """Run the crew as `CrewWorkflow` would: a segment per `turn_budget`
+    turns, each started at the run's turn count, until one does not stop
+    for its budget."""
+    runtime = RecordingToolRuntime()
+    events = RecordingEvents()
+    flow = crew_flow(
+        tools=[{"id": "lookup", "kind": "native", "side_effecting": False}],
+        members=[{"name": "specialist", "description": "Checks things."}],
+    )
+    runner, _ = _runner(_five_turn_crew_model(), flow, tool_runtime=runtime, events=events)
+    turns, steps, segments = 0, [], 0
+    while True:
+        result = await runner.run_segment(
+            _segment(turn_budget=turn_budget, segment_seq=turns), heartbeat=_noop_heartbeat
+        )
+        segments += 1
+        turns += result["turns_used"]
+        steps.extend(result["steps"])
+        if result["kind"] != "turn_budget":
+            break
+    usage = [step for step in steps if step["node_type"] == "crew.usage"]
+    return {
+        "segments": segments,
+        "answer": result["answer"],
+        "turns": turns,
+        "executions": runtime.executions,
+        "delegations": [
+            (step["node_id"], step["step_index"])
+            for step in steps
+            if step["node_type"] == "crew.delegate"
+        ],
+        "tokens": (
+            sum(step.get("tokens_in") or 0 for step in usage),
+            sum(step.get("tokens_out") or 0 for step in usage),
+        ),
+        # The live `usage` event is per segment by design (the activity adds
+        # the run's earlier spend, C1); every other event must match.
+        "events": [
+            (event.event, getattr(event, "iteration", None))
+            for event in events.lifecycle
+            if event.event != "usage"
+        ],
+    }
+
+
+async def test_a_crew_split_into_one_turn_segments_runs_as_one_segment_does() -> None:
+    """Phase H S2, the memory audit's test. In step mode each step is a fresh
+    activity, so nothing may live in memory from one segment to the next. A
+    run cut into 1-turn segments must call its tools, trace its hand-offs,
+    number its events and spend exactly as one 10-turn segment does."""
+    whole = await _drive_in_segments(10)
+    split = await _drive_in_segments(1)
+
+    # Five 1-turn segments, plus one that spends no turn: the fifth stops at
+    # its budget before the graph's last node has run, and the sixth ends it.
+    assert (whole["segments"], split["segments"]) == (1, 6)
+    assert split["answer"] == whole["answer"] == "All done."
+    assert split["turns"] == whole["turns"] == 5
+    # The §17.6 key carries the run's turn: the same call id in turns 1 and 2
+    # is two calls, not a retry of one (the clock used to restart per segment).
+    assert split["executions"] == whole["executions"] == [("lookup", {"q": "x"})] * 2
+    # One row per hand-off, keyed by the run's turn: a later segment no longer
+    # overwrites an earlier one's `delegate:0:…` row.
+    assert (
+        split["delegations"]
+        == whole["delegations"]
+        == [
+            ("delegate:3:specialist", 3),
+            ("delegate:4:specialist", 4),
+        ]
+    )
+    assert split["tokens"] == whole["tokens"]
+    assert split["events"] == whole["events"]
+
+
+def test_one_member_twice_in_one_turn_gets_two_step_ids() -> None:
+    from tamtree_ai.harness import _delegation_step_ids
+
+    assert _delegation_step_ids([(2, "a"), (2, "a"), (2, "b"), (3, "a")]) == [
+        ("delegate:2:a", 2),
+        ("delegate:2:a-2", 2),
+        ("delegate:2:b", 2),
+        ("delegate:3:a", 3),
+    ]

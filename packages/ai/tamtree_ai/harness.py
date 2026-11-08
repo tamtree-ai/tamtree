@@ -79,7 +79,7 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
@@ -1008,7 +1008,7 @@ def runtime_tool(
     async def _execute(
         input: dict[str, Any],
         tool_call_id: Annotated[str, InjectedToolCallId],
-    ) -> str:
+    ) -> str | ToolMessage:
         if park:
             answer = interrupt(
                 tool_interrupt(
@@ -1020,7 +1020,11 @@ def runtime_tool(
                 )
             )
             return await _parked_tool_reply(
-                answer, tool_call_id, object_store=object_store, binary_sink=binary_sink
+                answer,
+                tool_call_id,
+                spec.id,
+                object_store=object_store,
+                binary_sink=binary_sink,
             )
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id, run_id)
@@ -1094,13 +1098,25 @@ def tool_call_view(pending: Any) -> dict[str, Any] | None:
 async def _parked_tool_reply(
     answer: Any,
     tool_call_id: str,
+    tool_name: str,
     *,
     object_store: "ObjectStore | None",
     binary_sink: dict[str, BinaryRef] | None,
-) -> str:
+) -> str | ToolMessage:
     """What the model reads for a call `run_tool` ran: the same JSON the
     in-process path returns. A result too big for workflow history comes back
-    as `output_ref`, an object-store key, and is read here."""
+    as `output_ref`, an object-store key, and is read here. A call that raised
+    and was given up on (`failed`, R2) is an error result carrying its code and
+    ref, as `ToolFailureMiddleware` gives one that raised in process."""
+    if isinstance(answer, dict) and answer.get("failed"):
+        return ToolMessage(
+            content=json.dumps(
+                {"error": answer.get("error"), "code": answer.get("code"), "ref": answer.get("ref")}
+            ),
+            tool_call_id=tool_call_id,
+            name=tool_name,
+            status="error",
+        )
     result: dict[str, Any] = (
         dict(answer) if isinstance(answer, dict) else {"ok": False, "error": str(answer)}
     )

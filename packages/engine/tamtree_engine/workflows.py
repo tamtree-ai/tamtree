@@ -1984,9 +1984,18 @@ async def _run_parked_tool(inp: CrewRunInput, tool: dict[str, Any]) -> dict[str,
         failure = _run_error(error)
         if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
             raise
-        who = str(spec.get("id") or "The tool")
+        who = f"The tool {spec['id']}" if spec.get("id") else "A tool"
         sentence = failure.message.rstrip(".")
-        return {"ok": False, "error": f"{who} failed: {sentence}. No result came back."}
+        # `failed`: the call raised rather than answered, so the model reads
+        # an error result with the code and ref, as on the in-process path
+        # (`tamtree_ai.tool_failures`), not an ordinary `ok: false` answer.
+        return {
+            "ok": False,
+            "failed": True,
+            "error": f"{who} failed: {sentence}. No result came back.",
+            "code": failure.code,
+            "ref": failure.ref,
+        }
     return result
 
 

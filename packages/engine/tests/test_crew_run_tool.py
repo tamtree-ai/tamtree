@@ -209,8 +209,12 @@ async def test_a_side_effect_tool_is_attempted_once_and_its_failure_is_a_result(
     assert [call[0] for call in tools.calls] == ["send_email"]
     answer = runner.calls[1]["resume_value"]["int-a"]
     assert answer["ok"] is False
-    assert answer["error"].startswith("send_email failed: ")
+    assert answer["error"].startswith("The tool send_email failed: ")
     assert answer["error"].endswith("No result came back.")
+    # It raised rather than answered: an error result, as in process.
+    assert answer["failed"] is True
+    assert answer["code"] == "transient.network"
+    assert answer["ref"].startswith("ERR-")
 
 
 async def test_a_tool_s_config_fault_still_fails_the_turn(env: WorkflowEnvironment) -> None:

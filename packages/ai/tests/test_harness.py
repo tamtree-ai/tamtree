@@ -342,6 +342,108 @@ def _noop_heartbeat(*details: Any) -> None:
     return None
 
 
+#: The categories whose tool failure the model reads as a result (R2), as in
+#: `tamtree_engine.workflows._TOOL_FAILURE_IS_A_RESULT`.
+_TOOL_FAILURE_IS_A_RESULT = frozenset({ErrorCategory.TRANSIENT, ErrorCategory.PLATFORM})
+
+
+async def _run_parked_tool(
+    runner: CrewSegmentRunner, segment: dict[str, Any], tool: dict[str, Any]
+) -> dict[str, Any]:
+    """`CrewActivities.run_tool` (S3), in-test: one parked call through the
+    runner's own `ToolRuntime`, resumed with what the activity returns. A
+    failure the workflow turns into a result (R2) is one here too."""
+    from tamtree_ai.harness import _CrewBinaryPutter
+    from tamtree_kernel.tools import accepts_binary_store
+    from tamtree_plugin_sdk import ToolLimits, ToolSpec
+
+    runtime = runner._tool_runtime
+    assert runtime is not None, "a parked tool needs the runner's tool runtime"
+    run = segment["run"]
+    spec = ToolSpec.model_validate(tool["spec"])
+    extra: dict[str, Any] = {}
+    if accepts_binary_store(type(runtime)):
+        extra["binary_store"] = _CrewBinaryPutter(runner._store, run["workspace_id"], run["run_id"])
+    try:
+        result = await runtime.execute(
+            spec,
+            tool["input"],
+            workspace_id=run["workspace_id"],
+            idempotency_key=tool.get("idempotency_key"),
+            limits=ToolLimits.model_validate(tool.get("limits") or {}),
+            **extra,
+        )
+    except Exception as error:
+        failure = classify(error)
+        if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+            raise
+        sentence = failure.message.rstrip(".")
+        return {
+            "ok": False,
+            "failed": True,
+            "error": f"The tool {spec.id} failed: {sentence}. No result came back.",
+            "code": failure.code,
+            "ref": failure.ref,
+        }
+    return {
+        "ok": result.ok,
+        "output": result.output,
+        "error": result.error,
+        "deduplicated": result.deduplicated,
+        "binary": {
+            name: ref.model_dump(mode="json") for name, ref in (result.binary or {}).items()
+        },
+    }
+
+
+async def _drive(
+    runner: CrewSegmentRunner,
+    segment: dict[str, Any],
+    *,
+    heartbeat: Any = None,
+    max_steps: int = 50,
+) -> dict[str, Any]:
+    """The crew workflow's part, in-test (H-5b: step mode is the only path).
+
+    One `run_segment` is one model call. This runs steps until the turn
+    reaches something a test sees: an answer, a wait for a person, a cost or
+    budget stop, a call the workflow runs elsewhere (a pipeline, `code_run`, a
+    delegation), or the segment's own `turn_budget`. Parked tools run between
+    steps as `run_tool` would. What the steps returned is merged as one
+    in-process segment returned it: turns summed, `steps` concatenated, binary
+    refs accumulated, the last result's fields on top."""
+    beat = heartbeat or _noop_heartbeat
+    seg = {**segment, "run": {**segment["run"], "step_mode": True}}
+    budget = int(seg.get("turn_budget", 10))
+    turns = 0
+    steps: list[dict[str, Any]] = []
+    binary: dict[str, Any] = {}
+    for _ in range(max_steps):
+        result = await runner.run_segment(seg, heartbeat=beat)
+        turns += int(result.get("turns_used", 0))
+        steps.extend(result.get("steps") or [])
+        binary.update(result.get("binary") or {})
+        merged = {**result, "turns_used": turns, "steps": steps}
+        if binary:
+            merged["binary"] = binary
+        kind = result["kind"]
+        resume: Any = None
+        if kind == "tool_calls" and all(call["kind"] == "tool" for call in result["tool_calls"]):
+            resume = {
+                call["id"]: await _run_parked_tool(runner, seg, call["tool"])
+                for call in result["tool_calls"]
+            }
+        elif kind != "turn_budget" or turns >= budget or result.get("cost_capped"):
+            return merged
+        seg = {
+            **seg,
+            "resume_value": resume,
+            "segment_seq": int(segment.get("segment_seq", 0)) + turns,
+            "turn_budget": max(budget - turns, 1),
+        }
+    raise AssertionError(f"the turn did not settle in {max_steps} steps")
+
+
 async def test_final_answer_segment() -> None:
     model = FakeModel(responses=[AIMessage(content="All done.")])
     runner, _ = _runner(model, crew_flow(instructions="Answer briefly."))
@@ -783,7 +885,7 @@ async def test_request_human_input_sends_back_choices_with_no_options() -> None:
         ]
     )
     runner, _ = _runner(model, crew_flow())
-    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     assert first["kind"] == "awaiting_human"
     assert first["pending_tool"] == {"choices": ["Consulting", "SaaS"]}
@@ -1524,7 +1626,7 @@ async def test_a_tool_that_raises_is_an_error_result_and_its_sibling_finishes() 
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert sorted(runtime.executions) == ["broken", "ok"]
     seen = {m.tool_call_id: m for m in model.calls[1] if isinstance(m, ToolMessage)}
@@ -1834,7 +1936,7 @@ async def test_scratch_files_persist_to_the_object_store() -> None:
         ]
     )
     runner, store = _runner(model, crew_flow())
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     doc = store.docs.get("ws/ws-1/runs/run-1/crew-fs.json")
     assert doc is not None and "/notes.md" in doc
@@ -2052,12 +2154,19 @@ async def test_binary_refs_attach_on_a_non_final_segment() -> None:
     )
     flow = crew_flow(tools=[{"id": "gen.image", "kind": "native", "side_effecting": False}])
     runner, _ = _runner(model, flow, tool_runtime=_BinaryToolRuntime())
-    # turn_budget=2: turn 1 emits call-1 (tool runs, mints the ref), turn 2
-    # emits call-2 and hits the budget before that second tool runs — so the
-    # segment stops as `turn_budget` carrying exactly call-1's ref.
-    result = await runner.run_segment(_segment(turn_budget=2), heartbeat=_noop_heartbeat)
-    assert result["kind"] == "turn_budget"
-    assert "binary" in result, "refs from a non-final segment were dropped"
+    # Step 1 parks call-1. Its result (with the ref it minted) resumes step 2,
+    # which parks again on call-2: a step that is not the turn's last, and
+    # must still carry exactly call-1's ref.
+    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "tool_calls"
+    (call,) = first["tool_calls"]
+    seg = _segment(step_mode=True)
+    resume = {call["id"]: await _run_parked_tool(runner, seg, call["tool"])}
+    result = await runner.run_segment(
+        _segment(resume_value=resume, step_mode=True, segment_seq=1), heartbeat=_noop_heartbeat
+    )
+    assert result["kind"] == "tool_calls"
+    assert "binary" in result, "refs from a non-final step were dropped"
     assert list(result["binary"]) == ["call-1:poster"]
     assert result["binary"]["call-1:poster"]["mime_type"] == "image/png"
 
@@ -2100,7 +2209,7 @@ async def test_legacy_tool_runtime_without_binary_store_still_runs() -> None:
     flow = crew_flow(tools=[{"id": "lookup", "kind": "native", "side_effecting": False}])
     runtime = LegacyRuntime()
     runner, _ = _runner(model, flow, tool_runtime=runtime)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == ["lookup"]  # ran without a binary_store TypeError
 
@@ -2164,14 +2273,15 @@ async def test_untrusted_channel_gates_side_effecting_tool_then_approve_executes
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["human_kind"] == "approval"
     assert first["pending_tool"] == {"name": "deploy", "args": {"input": {"env": "prod"}}}
     assert runtime.executions == []  # interrupted before execution
     assert len(model.calls) == 1
 
-    second = await runner.run_segment(
+    second = await _drive(
+        runner,
         _segment(untrusted=True, resume_value={"decision": "approve"}),
         heartbeat=_noop_heartbeat,
     )
@@ -2245,7 +2355,7 @@ async def test_malformed_tool_arguments_go_back_to_the_model_not_fail_the_run() 
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Fetched."
@@ -2280,8 +2390,9 @@ async def test_edit_decision_substitutes_the_arguments() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
 
-    await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
-    second = await runner.run_segment(
+    await _drive(runner, _segment(untrusted=True), heartbeat=_noop_heartbeat)
+    second = await _drive(
+        runner,
         _segment(
             untrusted=True,
             resume_value={"decision": "edit", "args": {"input": {"env": "staging"}}},
@@ -2299,7 +2410,7 @@ async def test_trusted_channel_executes_directly() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, _deploy_flow(), tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
 
@@ -2333,14 +2444,15 @@ async def test_untrusted_taint_parks_a_side_effecting_call_on_a_trusted_channel(
     runtime = RecordingToolRuntime()
     runner, _ = _runner(_fetch_then_deploy_model(), _web_flow(), tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["human_kind"] == "approval"
     assert first["pending_tool"]["name"] == "deploy"
     assert "read content from the web" in first["prompt"]
     assert [name for name, _ in runtime.executions] == ["web_fetch"]  # deploy parked
 
-    second = await runner.run_segment(
+    second = await _drive(
+        runner,
         _segment(untrusted=False, resume_value={"decision": "approve"}),
         heartbeat=_noop_heartbeat,
     )
@@ -2354,7 +2466,7 @@ async def test_untrusted_taint_absent_without_a_web_read() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(_deploy_model(), _web_flow(), tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
 
@@ -2365,7 +2477,7 @@ async def test_untrusted_taint_allow_autonomous_bypasses_the_gate() -> None:
         _fetch_then_deploy_model(), _web_flow(allow_autonomous=True), tool_runtime=runtime
     )
 
-    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert [name for name, _ in runtime.executions] == ["web_fetch", "deploy"]
 
@@ -2384,10 +2496,11 @@ async def test_untrusted_taint_survives_a_segment_rollover() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, _web_flow(), tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert first["kind"] == "final_answer"
 
-    second = await runner.run_segment(
+    second = await _drive(
+        runner,
         _segment(run_id="run-2", untrusted=False, resume_value="Go ahead and deploy."),
         heartbeat=_noop_heartbeat,
     )
@@ -2600,7 +2713,7 @@ async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, _deploy_flow(allow_autonomous=True), tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
 
@@ -3078,7 +3191,7 @@ async def test_an_agents_attached_knowledge_becomes_a_tool_it_can_call() -> None
     )
     runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Refunds take 5 business days."
@@ -3129,7 +3242,7 @@ async def test_chunk_metadata_reaches_the_model_inside_the_tool_result() -> None
     runner, _ = _runner(
         model, crew_flow(agent_id="agent-1"), tool_runtime=_ChunkReturningRuntime(), agents=agents
     )
-    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     # The second call is the one carrying the tool observation back.
     observation = next(
@@ -3503,7 +3616,7 @@ async def test_simulate_mode_mocks_side_effects_and_records_tool_calls() -> None
     runtime = RecordingToolRuntime()
     runner, store = _runner(model, _deploy_flow(), tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(simulate=True), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(simulate=True), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Deployed."
     assert runtime.executions == []  # never a real side effect
@@ -3550,7 +3663,7 @@ async def test_without_simulate_side_effecting_tool_executes_for_real() -> None:
     model = _deploy_model()
     runtime = RecordingToolRuntime()
     runner, store = _runner(model, _deploy_flow(), tool_runtime=runtime)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("deploy", {"env": "prod"})]
     assert "ws/ws-1/runs/run-1/toolcalls.json" not in store.docs
@@ -4633,7 +4746,7 @@ async def test_structured_mismatch_gets_one_corrective_turn() -> None:
     )
     runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["structured"] == {"order": 4021, "status": "shipped"}
     told = model.calls[1][-1]
     assert isinstance(told, ToolMessage)
@@ -4651,7 +4764,7 @@ async def test_structured_second_mismatch_fails_classified() -> None:
     runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
 
     with pytest.raises(TamtreeRunError) as raised:
-        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+        await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert raised.value.error.code == "workflow.output_schema_mismatch"
     assert raised.value.error.category == ErrorCategory.WORKFLOW
     assert "'order' is a required property" in raised.value.error.message
@@ -4666,7 +4779,7 @@ async def test_structured_prose_answer_is_corrected_once() -> None:
     )
     runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["structured"] == {"order": 4021, "status": "shipped"}
     assert "final_answer" in str(model.calls[1][-1].content)
 
@@ -4723,10 +4836,10 @@ async def test_structured_answer_is_per_turn() -> None:
     )
     runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
 
-    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert first["structured"]["order"] == 4021
-    second = await runner.run_segment(
-        _segment(run_id="run-2", resume_value="And order 4022?"), heartbeat=_noop_heartbeat
+    second = await _drive(
+        runner, _segment(run_id="run-2", resume_value="And order 4022?"), heartbeat=_noop_heartbeat
     )
     assert second["structured"] == {"order": 4022, "status": "packed"}
 
@@ -5017,7 +5130,7 @@ async def test_the_nudge_follows_the_fifth_data_call_and_stops_after_a_reflectio
     events = RecordingEvents()
     runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
 
     def nudged(call: list[Any]) -> bool:

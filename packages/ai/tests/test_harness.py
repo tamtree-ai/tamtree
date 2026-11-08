@@ -821,6 +821,103 @@ async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
     assert tool_replies and "rows" in str(tool_replies[-1].content)
 
 
+async def test_two_pausing_calls_in_one_turn_park_once_and_resume_together() -> None:
+    """Phase H S1: a lead that makes two `run_pipeline` calls in one turn
+    parks once, as `tool_calls` with both, and one keyed resume answers both.
+    Before S1 the second resume raised: LangGraph refuses a bare value while
+    several interrupts wait."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "run_pipeline",
+                        "args": {"flow_id": "flow-a", "input": {"q": "a"}},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "run_pipeline",
+                        "args": {"flow_id": "flow-b", "input": {"q": "b"}},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both pipelines returned."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert first["kind"] == "tool_calls"
+    calls = first["tool_calls"]
+    assert sorted(call["pipeline_call"]["flow_id"] for call in calls) == ["flow-a", "flow-b"]
+    assert {call["kind"] for call in calls} == {"pipeline_call"}
+    assert len({call["id"] for call in calls}) == 2
+    assert len(model.calls) == 1
+
+    resume = {
+        call["id"]: {"output": [{"json": {"from": call["pipeline_call"]["flow_id"]}}]}
+        for call in calls
+    }
+    second = await runner.run_segment(_segment(resume_value=resume), heartbeat=_noop_heartbeat)
+
+    assert second["kind"] == "final_answer"
+    assert len(model.calls) == 2  # one step: both results went back in one call
+    replies = {
+        message.tool_call_id: str(message.content)
+        for message in model.calls[1]
+        if isinstance(message, ToolMessage)
+    }
+    assert "flow-a" in replies["call-a"] and "flow-b" in replies["call-b"]
+
+
+async def test_a_wait_for_a_person_parks_before_calls_beside_it() -> None:
+    """Phase H S1: a person's question and a pipeline call in one turn. The
+    segment parks on the person first, and their bare reply resumes only that
+    wait; the pipeline call pauses again and goes to the workflow next."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "run_pipeline",
+                        "args": {"flow_id": "flow-a", "input": {"q": "a"}},
+                        "id": "call-pipe",
+                    },
+                    {
+                        "name": "request_human_input",
+                        "args": {"question": "Which region?"},
+                        "id": "call-ask",
+                    },
+                ],
+            ),
+            AIMessage(content="Done."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["prompt"] == "Which region?"
+
+    second = await runner.run_segment(_segment(resume_value="EU"), heartbeat=_noop_heartbeat)
+    assert second["kind"] == "pipeline_call"
+    assert second["pipeline_call"]["flow_id"] == "flow-a"
+    assert len(model.calls) == 1
+
+    third = await runner.run_segment(
+        _segment(resume_value={"output": [{"json": {"rows": 1}}]}), heartbeat=_noop_heartbeat
+    )
+    assert third["kind"] == "final_answer"
+    replies = {
+        message.tool_call_id: str(message.content)
+        for message in model.calls[1]
+        if isinstance(message, ToolMessage)
+    }
+    assert "EU" in replies["call-ask"] and "rows" in replies["call-pipe"]
+
+
 # -- P4.9 usage capture ------------------------------------------------------
 #
 # These are the tests whose absence let the crew path lose 100% of its spend

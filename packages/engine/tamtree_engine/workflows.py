@@ -2319,7 +2319,17 @@ class CrewWorkflow:
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
                 # pipeline (shared run, prefixed steps) and resume the parked
                 # segment with its result — or an error for the agent to react.
-                outcome = await self._pipeline_call_resume(inp, run, seg, turns)
+                outcome = await self._pipeline_call_resume(inp, run, seg.pipeline_call or {}, turns)
+                if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
+                    return outcome
+                resume = outcome
+                if _may_roll_over(turns, crew):
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+                continue
+            if seg.kind == "tool_calls":
+                # Phase H S1: the lead paused on several calls in one turn.
+                # Run each, then resume the thread once with all the results.
+                outcome = await self._tool_calls_resume(inp, run, seg, turns)
                 if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
                     return outcome
                 resume = outcome
@@ -2329,7 +2339,7 @@ class CrewWorkflow:
             if seg.kind == "code_run":
                 # CE15: the agent called `code_run`. It runs on engine-workers
                 # (`tq-default`), never in the ai-worker that ran the segment.
-                resume = await self._code_run_resume(inp, seg, turns)
+                resume = await self._code_run_resume(inp, seg.code_run or {}, turns)
                 if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
@@ -2419,12 +2429,34 @@ class CrewWorkflow:
             inp, run, "succeeded", answer=answer, binary=binary, structured=structured
         )
 
+    async def _tool_calls_resume(
+        self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, turns: int
+    ) -> "dict[str, Any] | RunOutput":
+        """Phase H S1: run every call a `tool_calls` segment parked on, in
+        order, and return `{interrupt id: result}` for the one resume. The
+        calls share a turn count, so each pipeline call takes the ordinal
+        `<turns>-<n>` to keep its child's step prefix and workflow id unique.
+        A nested budget cancel returns a `RunOutput` for the caller."""
+        answers: dict[str, Any] = {}
+        for index, call in enumerate(seg.tool_calls):
+            if call.get("kind") == "pipeline_call":
+                outcome = await self._pipeline_call_resume(
+                    inp, run, call.get("pipeline_call") or {}, f"{turns}-{index}"
+                )
+                if isinstance(outcome, RunOutput):
+                    return outcome
+                answers[str(call["id"])] = outcome
+            else:
+                answers[str(call["id"])] = await self._code_run_resume(
+                    inp, call.get("code_run") or {}, turns
+                )
+        return answers
+
     async def _code_run_resume(
-        self, inp: CrewRunInput, seg: SegmentResult, turns: int
+        self, inp: CrewRunInput, call: dict[str, Any], turns: int
     ) -> dict[str, Any]:
         """CE15: run one `code_run` call and return what the parked segment
         resumes with. Past the per-turn cap the agent is told so instead."""
-        call = seg.code_run or {}
         self._code_run_seq += 1
         self._code_runs += 1
         if self._code_runs > CODE_RUN_MAX_CALLS:
@@ -2451,14 +2483,13 @@ class CrewWorkflow:
         return result
 
     async def _pipeline_call_resume(
-        self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int
+        self, inp: CrewRunInput, run: RunInput, call: dict[str, Any], ordinal: int | str
     ) -> "dict[str, Any] | RunOutput":
         """P4.10c: run one `run_pipeline` call and return the value the parked
         segment resumes with — `{"output": [...]}` on success, `{"error": …}`
         when the flow is unpublished, the call fails, or the depth cap is hit.
         A nested budget cancel returns a `RunOutput` for the caller to
         propagate up instead of a resume value."""
-        call = seg.pipeline_call or {}
         if inp.step_prefix.count(".") >= MAX_NESTING_DEPTH:
             return {"error": f"max nesting depth {MAX_NESTING_DEPTH} exceeded"}
         plan: PipelineCallPlan = await workflow.execute_activity_method(

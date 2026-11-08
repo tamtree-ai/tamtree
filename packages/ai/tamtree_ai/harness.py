@@ -2055,12 +2055,48 @@ class CrewSegmentRunner:
         return "Begin the task."
 
     @staticmethod
-    def _pending_interrupt(state: Any) -> Any | None:
+    def _pending_interrupts(state: Any) -> list[Any]:
+        """Every interrupt still waiting on the thread (Phase H S1). The lead
+        can pause on several calls in one turn — two `run_pipeline` calls,
+        say — and each is its own task with its own interrupt. A task that
+        already has a result was resumed by an earlier, partial resume:
+        LangGraph still lists its interrupt, but it is not waiting."""
+        waiting: list[Any] = []
         for task in getattr(state, "tasks", ()) or ():
-            interrupts = getattr(task, "interrupts", ()) or ()
-            if interrupts:
-                return interrupts[0]
-        return None
+            if getattr(task, "result", None) is not None:
+                continue
+            waiting.extend(getattr(task, "interrupts", ()) or ())
+        return waiting
+
+    @classmethod
+    def _is_tool_call(cls, pending: Any) -> bool:
+        """A pause the workflow resolves itself (`run_pipeline`, `code_run`),
+        as opposed to a wait for a person."""
+        return cls._pipeline_call_view(pending) is not None or code_run_view(pending) is not None
+
+    @classmethod
+    def _parked(cls, waiting: list[Any]) -> Any | None:
+        """The one interrupt a segment reports when it parks: the first wait
+        for a person if there is one, else the first call. A person's answer
+        resumes only their wait; the calls beside it pause again on the next
+        segment and go to the workflow then (S1)."""
+        for pending in waiting:
+            if not cls._is_tool_call(pending):
+                return pending
+        return waiting[0] if waiting else None
+
+    @classmethod
+    def _pending_interrupt(cls, state: Any) -> Any | None:
+        return cls._parked(cls._pending_interrupts(state))
+
+    @classmethod
+    def _tool_call_view(cls, pending: Any) -> dict[str, Any]:
+        """One parked call of a `tool_calls` segment (S1): the interrupt id
+        the workflow keys its resume value by, and the call's payload."""
+        pipeline_call = cls._pipeline_call_view(pending)
+        if pipeline_call is not None:
+            return {"id": pending.id, "kind": "pipeline_call", "pipeline_call": pipeline_call}
+        return {"id": pending.id, "kind": "code_run", "code_run": code_run_view(pending)}
 
     @staticmethod
     def _pipeline_call_view(pending: Any) -> dict[str, Any] | None:
@@ -2130,6 +2166,30 @@ class CrewSegmentRunner:
                 decision["message"] = message
         return Command(resume={"decisions": [dict(decision) for _ in requests]})
 
+    @classmethod
+    def _resume_for(
+        cls, waiting: list[Any], parked: Any, value: str | dict[str, Any] | None
+    ) -> Command[Any]:
+        """The resume for a thread with `waiting` interrupts (S1). A value
+        keyed by interrupt id (`{interrupt_id: value}`, a `tool_calls`
+        segment's answers) resumes each of those interrupts, each mapped as
+        `_resume_command` maps a single one. Any other value answers the
+        `parked` interrupt: as a bare value when it is the only one waiting
+        (unchanged from before S1), else keyed to it — LangGraph refuses a
+        bare resume while several interrupts wait."""
+        by_id = {pending.id: pending for pending in waiting}
+        if isinstance(value, dict) and value and set(value) <= set(by_id):
+            return Command(
+                resume={
+                    interrupt_id: cls._resume_command(by_id[interrupt_id], answer).resume
+                    for interrupt_id, answer in value.items()
+                }
+            )
+        command = cls._resume_command(parked, value)
+        if len(waiting) <= 1:
+            return command
+        return Command(resume={parked.id: command.resume})
+
     async def run_segment(
         self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
     ) -> dict[str, Any]:
@@ -2194,7 +2254,8 @@ class CrewSegmentRunner:
         thread_cfg = self._threads.config_for(run.workspace_id, seg.thread_id)
 
         state = await graph.aget_state(thread_cfg)
-        pending = self._pending_interrupt(state)
+        waiting = self._pending_interrupts(state)
+        pending = self._parked(waiting)
         has_checkpoint = bool(getattr(state, "values", None))
         # Crew segment resilience A2: the segment's user message carries an id
         # that is the same on every attempt, so a retry can tell that its
@@ -2208,7 +2269,7 @@ class CrewSegmentRunner:
         if pending is not None:
             # Resume = `Command(resume=value)` against the same thread (§6.4);
             # timeout defaults arrive here exactly like a human reply.
-            input_ = self._resume_command(pending, seg.resume_value)
+            input_ = self._resume_for(waiting, pending, seg.resume_value)
         elif not has_checkpoint:
             attachments = self._resume_attachments(seg.resume_value)
             if isinstance(seg.resume_value, str):
@@ -2357,10 +2418,18 @@ class CrewSegmentRunner:
             await self._persist_tool_calls(run, recorder)
 
         state = await graph.aget_state(thread_cfg)
-        pending = self._pending_interrupt(state)
+        waiting = self._pending_interrupts(state)
+        pending = self._parked(waiting)
         result: dict[str, Any] = {"turns_used": turns_used}
         pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
         code_call = code_run_view(pending) if pending is not None else None
+        # S1: several calls parked at once. `_parked` puts a wait for a person
+        # first, so this holds only when every waiting interrupt is a call.
+        tool_calls = (
+            [self._tool_call_view(item) for item in waiting]
+            if len(waiting) > 1 and pending is not None and self._is_tool_call(pending)
+            else []
+        )
         # What the lead last said, for a segment that stops short of an
         # answer — the run may end on it (a cost cap, or a turn limit whose
         # author chose "Return the last answer").
@@ -2374,6 +2443,10 @@ class CrewSegmentRunner:
         )
         if cost_capped:
             result |= {"kind": "cost_cap", "answer": last_said}
+        elif tool_calls:
+            # S1: the workflow runs each call and resumes this thread with
+            # `{interrupt_id: result}` for all of them in one step.
+            result |= {"kind": "tool_calls", "tool_calls": tool_calls}
         elif pipeline_call is not None:
             # P4.10c: parked on a `run_pipeline` call — the workflow runs the
             # child pipeline and resumes this segment with its result.

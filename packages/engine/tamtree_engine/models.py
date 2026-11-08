@@ -138,7 +138,13 @@ RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
 SegmentKind = Literal[
-    "final_answer", "awaiting_human", "turn_budget", "pipeline_call", "code_run", "cost_cap"
+    "final_answer",
+    "awaiting_human",
+    "turn_budget",
+    "pipeline_call",
+    "code_run",
+    "cost_cap",
+    "tool_calls",
 ]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -658,6 +664,11 @@ class SegmentResult(BaseModel):
     # kind == "code_run". The workflow runs it on engine-workers, never in the
     # ai-worker that ran this segment, and resumes with the result.
     code_run: dict[str, Any] | None = None
+    # Phase H S1: when kind == "tool_calls", the lead paused on several calls
+    # in one turn. Each is {"id": interrupt id, "kind": "pipeline_call" |
+    # "code_run", plus that kind's payload under the same key as above}. The
+    # workflow runs them all and resumes with {interrupt id: result}.
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
@@ -1227,7 +1238,9 @@ class PreparePipelineCallInput(BaseModel):
     increasing, so it keys the child's step prefix and workflow id."""
 
     run: CrewRunInput
-    ordinal: int
+    # An int for a lone call; "<turns>-<n>" for the n-th call of a
+    # `tool_calls` segment (S1), which share one turn count.
+    ordinal: int | str
     flow_id: str
     input: dict[str, Any] | str | None = None
 

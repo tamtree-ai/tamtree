@@ -63,7 +63,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -122,9 +122,11 @@ from tamtree_ai.events import (
     map_stream_chunk,
     reset_activity_hook,
     reset_capture_sink,
+    reset_provider_retries,
     reset_token_sink,
     set_activity_hook,
     set_capture_sink,
+    set_provider_retries,
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
@@ -1031,6 +1033,9 @@ def runtime_tool(
 
 #: Crew step mode S3: the interrupt kind of a parked tool call.
 TOOL_CALL = "tool"
+#: Crew step mode S4: the lead's model node in the `create_agent` graph. A step
+#: ends at a breakpoint before it.
+_MODEL_NODE = "model"
 
 
 def tool_interrupt(
@@ -2278,6 +2283,36 @@ class CrewSegmentRunner:
                 decision["message"] = message
         return Command(resume={"decisions": [dict(decision) for _ in requests]})
 
+    @staticmethod
+    async def _stream_steps(
+        graph: Any,
+        input_: Any,
+        thread_cfg: Any,
+        interrupt_before: list[str] | None,
+        go_on: Callable[[], bool],
+    ) -> AsyncGenerator[Any, None]:
+        """The segment's `updates` stream. In step mode (S4) a segment that
+        reached the breakpoint before making any model call (it delivered a
+        new message, or resumed parked calls) streams once more from it, so
+        every step makes its one call. Each stream is closed however the
+        caller stops reading: breaking at the budget must not leave the run
+        loop (and its pending checkpoint write) dangling on the saver
+        connection."""
+        for attempt in range(2):
+            stream = graph.astream(
+                input_ if attempt == 0 else None,
+                config=thread_cfg,
+                stream_mode="updates",
+                interrupt_before=interrupt_before,
+            )
+            try:
+                async for chunk in stream:
+                    yield chunk
+            finally:
+                await stream.aclose()
+            if not go_on():
+                return
+
     @classmethod
     def _resume_for(
         cls, waiting: list[Any], parked: Any, value: str | dict[str, Any] | None
@@ -2437,11 +2472,17 @@ class CrewSegmentRunner:
         interrupted = False
         cost_capped = False
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
+        # Crew step mode S4: the segment stopped at the breakpoint before the
+        # lead's next model call. A step boundary, not a wait.
+        at_step_boundary = False
 
         async def _emit_interrupt() -> None:
-            nonlocal pending_interrupt
+            nonlocal pending_interrupt, at_step_boundary
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
+            if pending is None and run.step_mode:
+                at_step_boundary = True
+                return
             if pending is None or self._is_tool_call(pending):
                 # A pipeline-as-tool or `code_run` call is not a human wait —
                 # no awaiting_human event; the workflow drives it (P4.10c, CE15).
@@ -2457,11 +2498,21 @@ class CrewSegmentRunner:
             for message in (getattr(state, "values", None) or {}).get("messages", [])
             if getattr(message, "id", None)
         }
-        stream = graph.astream(input_, config=thread_cfg, stream_mode="updates")
+        # Crew step mode S4: one model call per step. The graph stops at a
+        # breakpoint before the lead's model node, so a step is one call plus
+        # the tools it made (parked ones park, S3). Resuming from the
+        # breakpoint passes it; a segment that starts on a new message or a
+        # resume reaches it before any call, and goes on once (below).
+        interrupt_before = [_MODEL_NODE] if run.step_mode else None
+        if run.step_mode and _MODEL_NODE not in graph.nodes:
+            raise TamtreeRunError.of(
+                "platform.unexpected", f"step mode needs the lead's {_MODEL_NODE!r} node"
+            )
         token_token = set_token_sink(emitter.on_token_delta)
         # Answer delivery B1: every frame a lead or member call streams stamps
         # progress, so a long silent-looking call is not taken for a hang.
         activity_token = set_activity_hook(emitter.progress.touch)
+        retries_token = set_provider_retries(0 if run.step_mode else None)
         capture_token = (
             set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
             if seg.capture_prompts
@@ -2478,15 +2529,25 @@ class CrewSegmentRunner:
         # enough on its own — a parallel delegation is one superstep, as long
         # as its slowest member — so a ticker beats while anything moves, and
         # fails the segment itself when nothing does (`progress.py`).
+        steps = self._stream_steps(
+            graph,
+            input_,
+            thread_cfg,
+            interrupt_before,
+            lambda: run.step_mode and at_step_boundary and turns_used == 0,
+        )
         async with heartbeating(beat, emitter.progress):
             try:
-                async for chunk in stream:
+                async for chunk in steps:
                     update = fresh_updates(chunk, seen)
+                    at_step_boundary = False
                     stopped = await map_stream_chunk(emitter, update, on_interrupt=_emit_interrupt)
                     # Per superstep (§6.5), once the chunk is counted: the SDK
                     # sends the first beat at once and throttles the rest (to
                     # 60 s here), so the first must already carry the spend.
                     beat()
+                    if stopped and at_step_boundary:
+                        continue  # `_stream_steps` decides whether to go on
                     if stopped:
                         interrupted = True
                         break
@@ -2505,7 +2566,9 @@ class CrewSegmentRunner:
                     if backend.dirty:
                         await self._store.put_json(fs_key, backend.files)
                         backend.dirty = False
-                    if turns_used >= seg.turn_budget:
+                    if turns_used >= seg.turn_budget and not run.step_mode:
+                        # Step mode is bounded by its breakpoint instead: the
+                        # call's own tools still run in this step.
                         break
                     if emitter.over_cost_budget:
                         # CE13: stop at this superstep. Members stopped calling
@@ -2519,11 +2582,12 @@ class CrewSegmentRunner:
                 beat()
                 reset_token_sink(token_token)
                 reset_activity_hook(activity_token)
+                reset_provider_retries(retries_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
-                # Breaking at the budget must not leave the run loop (and its
-                # pending checkpoint write) dangling on the saver connection.
-                await stream.aclose()
+                # Closes the graph stream now, not when the generator is
+                # collected (see `_stream_steps`).
+                await steps.aclose()
 
         if backend.dirty:
             await self._store.put_json(fs_key, backend.files)

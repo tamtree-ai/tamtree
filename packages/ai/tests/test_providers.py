@@ -1020,3 +1020,24 @@ def test_every_model_call_translates_provider_errors() -> None:
         if (name, function) not in _UNTRANSLATED
     ]
     assert offenders == []
+
+
+def test_a_step_mode_call_makes_one_try_at_the_router() -> None:
+    """Crew step mode S4: Temporal owns retries, so a call made while the
+    segment says so asks the router for no retries of its own. Outside it the
+    router keeps its default."""
+    from langchain_core.messages import HumanMessage as _Human
+    from tamtree_ai.events import reset_provider_retries, set_provider_retries
+    from tamtree_ai.models import _Router
+    from tamtree_ai.providers import TamtreeChatModel
+
+    router = _Router(
+        model_list=[{"model_name": "m", "litellm_params": {"model": "openai/x", "api_key": "k"}}]
+    )
+    chat = TamtreeChatModel(router=router, model="m")
+    assert "num_retries" not in chat._request([_Human("hi")], None)
+    token = set_provider_retries(0)
+    try:
+        assert chat._request([_Human("hi")], None)["num_retries"] == 0
+    finally:
+        reset_provider_retries(token)

@@ -33,6 +33,7 @@ from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
 
 from .test_crew_workflow import AgentRootNode, ScriptedRunner, SpyRunStore, crew_flow
 
@@ -250,3 +251,69 @@ async def test_a_finished_tool_is_not_run_again_when_the_next_segment_fails(
     assert [call[0] for call in tools.calls] == ["lookup"]
     # The retried segment resumes with the same, already-run result.
     assert runner.calls[2]["resume_value"] == runner.calls[1]["resume_value"]
+
+
+# -- S4: the step-mode patch --------------------------------------------------
+
+
+async def _history(client: Client, ctx: RuntimeContext, run_id: str, *, step_mode: bool) -> Any:
+    run = CrewRunInput(
+        run_id=run_id,
+        flow_id="flow-crew",
+        flow_version=1,
+        workspace_id="ws-1",
+        conversation_id=f"conv-{run_id}",
+        step_mode=step_mode,
+    )
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(create_worker(client, ctx, TQ_DEFAULT))
+        await stack.enter_async_context(create_worker(client, ctx, TQ_TOOL))
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id=f"wf-{run_id}", task_queue=TQ_DEFAULT
+        )
+        await handle.result()
+        return await handle.fetch_history()
+
+
+def _markers(history: Any) -> list[str]:
+    """Every marker's name and details, as text: a patch marker is
+    `core_patch` with the patch id among its details."""
+    return [
+        str(event.marker_recorded_event_attributes)
+        for event in history.events
+        if event.HasField("marker_recorded_event_attributes")
+    ]
+
+
+async def test_a_run_without_step_mode_never_asks_for_the_step_mode_patch(
+    env: WorkflowEnvironment,
+) -> None:
+    """S4: a run that did not start in step mode records no `crew-step-mode`
+    marker, so its history replays on code before or after the patch, and it
+    replays deterministically on today's."""
+    runner = ScriptedRunner([_FINAL])
+    history = await _history(
+        env.client, _ctx(runner, FakeTools({})), "run-step-off", step_mode=False
+    )
+    assert not any("crew-step-mode" in marker for marker in _markers(history))
+
+    replayer = Replayer(
+        workflows=[CrewWorkflow],
+        data_converter=pydantic_data_converter,
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(history)
+
+
+async def test_a_step_mode_run_records_the_patch_and_replays(env: WorkflowEnvironment) -> None:
+    runner = ScriptedRunner([_parked(_call("int-a", "lookup")), _FINAL])
+    tools = FakeTools({"lookup": [_ok({"rows": 1})]})
+    history = await _history(env.client, _ctx(runner, tools), "run-step-on", step_mode=True)
+    assert any("crew-step-mode" in marker for marker in _markers(history))
+
+    replayer = Replayer(
+        workflows=[CrewWorkflow],
+        data_converter=pydantic_data_converter,
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(history)

@@ -295,6 +295,12 @@ class TamtreeChatModel(BaseChatModel):
         }
         if stop:
             request["stop"] = stop
+        from tamtree_ai.events import provider_retries
+
+        retries = provider_retries()
+        if retries is not None:
+            # Crew step mode S4: Temporal owns retries; the router makes one try.
+            request.setdefault("num_retries", retries)
         return request
 
     def _refuse_sync_if_role_backed(self) -> None:

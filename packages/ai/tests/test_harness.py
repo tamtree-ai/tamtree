@@ -5482,6 +5482,70 @@ async def test_in_step_mode_a_member_s_tools_still_run_in_process() -> None:
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime)
-    result = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    result = await _drive_steps(runner)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [("lookup", {"q": "launch"})]
+
+
+async def _drive_steps(runner: Any, **segment: Any) -> dict[str, Any]:
+    """Run step-mode segments as `CrewWorkflow` would until one does not stop
+    at a step boundary (`turn_budget`)."""
+    turns = 0
+    while True:
+        result: dict[str, Any] = await runner.run_segment(
+            _segment(step_mode=True, segment_seq=turns, **segment), heartbeat=_noop_heartbeat
+        )
+        turns += result["turns_used"]
+        if result["kind"] != "turn_budget":
+            return result
+        segment.pop("resume_value", None)
+
+
+# -- Phase H S4: one model call per step --------------------------------------
+
+
+async def test_in_step_mode_each_segment_makes_one_model_call() -> None:
+    """S4: a step is one model call plus the tools it made. A think step runs
+    its in-process tool and stops before the next call; a tool step parks
+    (S3); the resume runs the tool's result into the answering call. A segment
+    that starts on a message or a resume reaches the breakpoint before any
+    call and goes on once, so no step is empty."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "think_tool", "args": {"reflection": "Plan."}, "id": "call-think"}
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "lookup", "args": {"input": {"q": "a"}}, "id": "call-a"}],
+            ),
+            AIMessage(content="Found it."),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(tools=_TWO_TOOLS[:1]), tool_runtime=RecordingToolRuntime())
+
+    kinds, calls_per_step, turns = [], [], 0
+    resume: dict[str, Any] | None = None
+    while True:
+        before = len(model.calls)
+        result = await runner.run_segment(
+            _segment(step_mode=True, segment_seq=turns, resume_value=resume),
+            heartbeat=_noop_heartbeat,
+        )
+        kinds.append(result["kind"])
+        calls_per_step.append(len(model.calls) - before)
+        turns += result["turns_used"]
+        resume = None
+        if result["kind"] == "tool_calls":
+            (call,) = result["tool_calls"]
+            resume = {call["id"]: {"ok": True, "output": {"rows": 1}}}
+        elif result["kind"] != "turn_budget":
+            break
+
+    assert kinds == ["turn_budget", "tool_calls", "final_answer"]
+    assert calls_per_step == [1, 1, 1]
+    assert turns == 3
+    assert result["answer"] == "Found it."

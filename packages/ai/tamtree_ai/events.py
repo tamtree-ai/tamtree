@@ -124,6 +124,27 @@ def note_stream_activity() -> None:
         hook()
 
 
+# -- Crew step mode S4: provider retries --------------------------------------
+
+_provider_retries: ContextVar[int | None] = ContextVar("crew_provider_retries", default=None)
+
+
+def set_provider_retries(retries: int | None) -> Token[int | None]:
+    """Crew step mode S4: how many times LiteLLM may retry a model call made
+    in this context. Step mode sets 0, because Temporal's retry policy owns
+    retries there: 3 activity attempts on top of the router's own 2 would
+    spend tokens nobody planned for. None leaves the router's default."""
+    return _provider_retries.set(retries)
+
+
+def reset_provider_retries(token: Token[int | None]) -> None:
+    _provider_retries.reset(token)
+
+
+def provider_retries() -> int | None:
+    return _provider_retries.get()
+
+
 # -- CE1 delegation scope --------------------------------------------------------
 
 

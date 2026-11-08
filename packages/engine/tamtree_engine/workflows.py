@@ -2831,9 +2831,14 @@ class CrewWorkflow:
                     if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
                         raise
                     sentence = failure.message.rstrip(".")
+                    # `failed`: the lead reads an error result with the code
+                    # and ref, as `ToolFailureMiddleware` gave one in process.
                     return {
                         "ok": False,
+                        "failed": True,
                         "error": f"{name} failed: {sentence}. No result came back.",
+                        "code": failure.code,
+                        "ref": failure.ref,
                     }
                 binary = reply.pop("binary", None) or {}
                 self._member_binary.update(

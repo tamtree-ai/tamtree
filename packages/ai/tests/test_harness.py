@@ -396,6 +396,118 @@ async def _run_parked_tool(
     }
 
 
+async def _run_delegation(
+    runner: CrewSegmentRunner,
+    segment: dict[str, Any],
+    delegate: dict[str, Any],
+    lead_turn: int,
+    heartbeat: Any,
+    *,
+    resumed: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """`CrewMemberWorkflow` (S4b), in-test: the member's steps on its own
+    thread, its parked tools run between them, until it answers. Returns what
+    the lead's `task` resumes with, plus the member's usage `steps` and
+    `binary` for `_drive` to merge. A member that raised is a result (R2) for
+    an outage or our own bug, as the parent workflow makes it."""
+    run = segment["run"]
+    call_id = str(delegate["call_id"])
+    member: dict[str, Any] = {
+        "name": delegate["member"],
+        "call_id": call_id,
+        "brief": delegate.get("brief", ""),
+        "lead_turn": lead_turn,
+    }
+    member_run = {
+        **run,
+        "input_message_id": None,
+        "retry_message_id": None,
+        "resume_value": None,
+        "start_turns": 0,
+    }
+    thread = f"{run['conversation_id']}/m/{run['run_id']}/{lead_turn}/{call_id}"
+    turns = 0
+    resume: Any = None
+    if resumed is not None:
+        # S4b-3: the member's next child, after the person answered.
+        member, turns, resume = resumed["member"], resumed["turns"], resumed["reply"]
+    steps: list[dict[str, Any]] = []
+    binary: dict[str, Any] = {}
+    for _ in range(50):
+        step = {
+            "run": member_run,
+            "thread_id": thread,
+            "resume_value": resume,
+            "turn_budget": 1,
+            "segment_seq": turns,
+            "member": member,
+        }
+        try:
+            result = await runner.run_segment(step, heartbeat=heartbeat)
+        except Exception as error:
+            failure = classify(error)
+            if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+                raise
+            sentence = failure.message.rstrip(".")
+            return {
+                "ok": False,
+                "failed": True,
+                "error": f"{member['name']} failed: {sentence}. No result came back.",
+                "code": failure.code,
+                "ref": failure.ref,
+                "steps": steps,
+                "binary": binary,
+            }
+        turns += int(result.get("turns_used", 0))
+        steps.extend(result.get("steps") or [])
+        binary.update(result.get("binary") or {})
+        shown = result.get("member_events")
+        if shown is not None:
+            member = {
+                **member,
+                "events_shown": shown.get("shown", 0),
+                "events_hidden": shown.get("hidden", 0),
+            }
+        resume = None
+        for stop in ("budget_exceeded", "cost_capped"):
+            if result.get(stop):
+                return {"ok": False, "stop": stop, "steps": steps, "binary": binary}
+        if result["kind"] == "final_answer":
+            reply: dict[str, Any] = {
+                "ok": True,
+                "read_untrusted": bool(result.get("read_untrusted")),
+                "steps": steps,
+                "binary": binary,
+            }
+            if result.get("answer_ref"):
+                reply["reply_ref"] = result["answer_ref"]
+            else:
+                reply["reply"] = result.get("answer") or ""
+            return reply
+        if result["kind"] == "tool_calls":
+            resume = {
+                call["id"]: await _run_parked_tool(runner, step, call["tool"])
+                for call in result["tool_calls"]
+            }
+        elif result["kind"] == "awaiting_human":
+            # S4b-3: the child ends; the parent asks in the conversation.
+            return {
+                "ok": False,
+                "awaiting": {
+                    "human_kind": result.get("human_kind") or "input",
+                    "prompt": result.get("prompt") or "",
+                    "pending_tool": result.get("pending_tool"),
+                },
+                "turns": turns,
+                "member": member,
+                "steps": steps,
+                "binary": binary,
+            }
+        elif result["kind"] != "turn_budget":
+            raise AssertionError(f"a member step the driver does not run: {result['kind']}")
+    raise AssertionError("the member did not answer in 50 steps")
+
+
 async def _drive(
     runner: CrewSegmentRunner,
     segment: dict[str, Any],
@@ -418,6 +530,27 @@ async def _drive(
     turns = 0
     steps: list[dict[str, Any]] = []
     binary: dict[str, Any] = {}
+    waiting: dict[str, Any] | None = runner.__dict__.pop("_driver_wait", None)
+    pending_resume: Any = None
+    if waiting is not None:
+        # A member asked a person (S4b-3), and this call carries the reply:
+        # the member's next child resumes its thread with it, and then the
+        # lead resumes with its answer beside the step's other results.
+        answer = await _run_delegation(
+            runner,
+            waiting["seg"],
+            waiting["delegate"],
+            waiting["lead_turn"],
+            beat,
+            resumed={**waiting["state"], "reply": segment.get("resume_value")},
+        )
+        steps.extend(answer.pop("steps", []))
+        binary.update(answer.pop("binary", None) or {})
+        if answer.get("awaiting"):
+            runner.__dict__["_driver_wait"] = {**waiting, "state": answer}
+            return {"kind": "awaiting_human", **answer["awaiting"], "steps": steps}
+        pending_resume = {**waiting["answers"], waiting["call_id"]: answer}
+        seg = {**waiting["seg"], "resume_value": pending_resume}
     for _ in range(max_steps):
         result = await runner.run_segment(seg, heartbeat=beat)
         turns += int(result.get("turns_used", 0))
@@ -428,11 +561,52 @@ async def _drive(
             merged["binary"] = binary
         kind = result["kind"]
         resume: Any = None
-        if kind == "tool_calls" and all(call["kind"] == "tool" for call in result["tool_calls"]):
-            resume = {
-                call["id"]: await _run_parked_tool(runner, seg, call["tool"])
-                for call in result["tool_calls"]
-            }
+        if kind == "tool_calls" and all(
+            call["kind"] in ("tool", "delegate") for call in result["tool_calls"]
+        ):
+            lead_turn = int(segment.get("segment_seq", 0)) + turns
+            calls = result["tool_calls"]
+            answers = await asyncio.gather(
+                *(
+                    _run_parked_tool(runner, seg, call["tool"])
+                    if call["kind"] == "tool"
+                    else _run_delegation(runner, seg, call["delegate"], lead_turn, beat)
+                    for call in calls
+                )
+            )
+            resume = {}
+            asking: tuple[dict[str, Any], dict[str, Any]] | None = None
+            for call, answer in zip(calls, answers, strict=True):
+                steps.extend(answer.pop("steps", []))
+                binary.update(answer.pop("binary", None) or {})
+                if answer.get("stop"):
+                    stop = answer["stop"]
+                    return {**merged, f"{stop}": True, "binary": binary, "steps": steps}
+                if answer.get("awaiting"):
+                    asking = (call, answer)
+                    continue
+                resume[call["id"]] = answer
+            if asking is not None:
+                call, answer = asking
+                next_seg = {
+                    **seg,
+                    "segment_seq": int(segment.get("segment_seq", 0)) + turns,
+                    "turn_budget": max(budget - turns, 1),
+                }
+                runner.__dict__["_driver_wait"] = {
+                    "seg": next_seg,
+                    "delegate": call["delegate"],
+                    "lead_turn": lead_turn,
+                    "call_id": call["id"],
+                    "answers": resume,
+                    "state": answer,
+                }
+                return {
+                    **merged,
+                    "kind": "awaiting_human",
+                    **answer["awaiting"],
+                    "steps": steps,
+                }
         elif kind != "turn_budget" or turns >= budget or result.get("cost_capped"):
             return merged
         seg = {
@@ -1175,20 +1349,25 @@ def _member_flow(name: str = "researcher", **member: Any) -> FlowDefinition:
     )
 
 
+#: The researcher's usage row on the step path (ADR L7): keyed by its
+#: delegation (the lead's turn and the `task` call) and its own step.
+_MEMBER_USAGE = "crew-usage:m:1:call-task:0:researcher"
+
+
 def _usage_steps(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {step["node_id"]: step for step in result["steps"] if step["node_type"] == "crew.usage"}
 
 
 async def test_a_member_s_spend_gets_its_own_usage_row() -> None:
-    """The T4 headline: a delegating segment returns the lead's row *and* the
-    member's, keyed by the member name, and the member's row has real tokens
-    on it. Without the middleware this row does not exist at any value."""
+    """The T4 headline: a delegating turn records the lead's rows (one per
+    step) *and* the member's, keyed by its delegation and named for it, and
+    the member's row has real tokens on it."""
     runner, _ = _runner(_delegating_model(), _member_flow())
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     steps = _usage_steps(result)
-    assert set(steps) == {"crew-usage:0", "crew-usage:0:researcher"}
-    member = steps["crew-usage:0:researcher"]
+    assert set(steps) == {"crew-usage:0", "crew-usage:1", _MEMBER_USAGE}
+    member = steps[_MEMBER_USAGE]
     assert member["tokens_in"] > 0 and member["tokens_out"] > 0
     assert member["provider"] == PROFILE["provider"]
     assert member["model"] == PROFILE["model"]
@@ -1202,16 +1381,16 @@ async def test_lead_and_member_rows_do_not_double_count() -> None:
     counts only the calls made inside its subagent."""
     model = _delegating_model()
     runner, _ = _runner(model, _member_flow())
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     steps = _usage_steps(result)
-    lead = steps["crew-usage:0"]
-    member = steps["crew-usage:0:researcher"]
+    lead = steps["crew-usage:0"]["tokens_out"] + steps["crew-usage:1"]["tokens_out"]
+    member = steps[_MEMBER_USAGE]
     # FakeModel's usage is a pure function of the text, and every scripted
-    # reply went through exactly one of the two rows.
+    # reply went through exactly one of the rows.
     scripted = [call for call in model.calls]
     assert len(scripted) == 3  # lead x2 + member x1
-    assert lead["tokens_out"] + member["tokens_out"] == sum(
+    assert lead + member["tokens_out"] == sum(
         fake_token_count(str(reply.content)) for reply in model.responses
     )
 
@@ -1229,16 +1408,16 @@ async def test_a_member_that_never_ran_gets_no_row() -> None:
 
 async def test_member_row_is_keyed_per_segment_so_retries_upsert() -> None:
     """The ledger dedupes on `(run_id, node_id)`. A member's key must be
-    deterministic per segment — that is why usage is aggregated per member and
-    not per delegation, which a replay may issue a different number of times."""
+    deterministic per step: the delegation (the lead's turn and call id) and
+    the member's own step count, all of which a retry repeats exactly."""
     runner, _ = _runner(_delegating_model(), _member_flow())
-    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
-    assert "crew-usage:0:researcher" in _usage_steps(first)
+    first = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
+    assert _MEMBER_USAGE in _usage_steps(first)
 
-    # Same segment_seq, fresh runner (the retry case): same key.
+    # The same step again, on a fresh runner (the retry case): the same key.
     runner, _ = _runner(_delegating_model(), _member_flow())
-    second = await runner.run_segment(_segment(run_id="run-2"), heartbeat=_noop_heartbeat)
-    assert "crew-usage:0:researcher" in _usage_steps(second)
+    second = await _drive(runner, _segment(run_id="run-2"), heartbeat=_noop_heartbeat)
+    assert _MEMBER_USAGE in _usage_steps(second)
 
 
 async def test_a_member_prices_at_its_own_profile_not_the_lead_s() -> None:
@@ -1267,12 +1446,12 @@ async def test_a_member_prices_at_its_own_profile_not_the_lead_s() -> None:
 
     runner, _ = _runner(_delegating_model(), _member_flow(model_profile="cheap"))
     runner._models = _TwoProfiles()
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     steps = _usage_steps(result)
     assert steps["crew-usage:0"]["provider"] == "fake"
-    assert steps["crew-usage:0:researcher"]["provider"] == "openrouter"
-    assert steps["crew-usage:0:researcher"]["model"] == "openai/gpt-4o-mini"
+    assert steps[_MEMBER_USAGE]["provider"] == "openrouter"
+    assert steps[_MEMBER_USAGE]["model"] == "openai/gpt-4o-mini"
 
 
 async def test_a_member_that_reports_no_tokens_is_recorded_and_warned_about(
@@ -1295,9 +1474,9 @@ async def test_a_member_that_reports_no_tokens_is_recorded_and_warned_about(
     model = _NoUsageModel(responses=_delegating_model().responses)
     runner, _ = _runner(model, _member_flow())
     with caplog.at_level(logging.WARNING, logger="tamtree_ai.harness"):
-        result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+        result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
-    member = _usage_steps(result)["crew-usage:0:researcher"]
+    member = _usage_steps(result)[_MEMBER_USAGE]
     assert (member["tokens_in"], member["tokens_out"]) == (0, 0)
     assert "crew member 'researcher'" in caplog.text
 
@@ -1367,7 +1546,7 @@ async def test_member_delegation_records_trace() -> None:
         ]
     )
     runner, _ = _runner(model, flow)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     # Filtered, not indexed: a segment also returns its `crew.usage` row, and
     # this test is about the delegation trace, not the step inventory.
@@ -1398,7 +1577,7 @@ async def test_unknown_member_is_a_tool_error_without_side_effects() -> None:
     )
     flow = crew_flow(members=[{"name": "researcher", "description": "Looks things up."}])
     runner, _ = _runner(model, flow)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     error_reply = next(
         message
@@ -1506,7 +1685,7 @@ async def test_two_delegations_in_one_turn_run_concurrently() -> None:
         ]
     )
     runner, _ = _runner(model, flow, events=events)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     assert result["kind"] == "final_answer"
     # Both members were invoked.
@@ -1567,7 +1746,7 @@ async def test_a_parallel_member_that_raises_is_an_error_result_for_the_lead() -
         ]
     )
     runner, _ = _runner(model, flow)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert result["answer"] == "Beta answered; alpha did not."
     assert set(model.intervals) == {"alpha", "beta"}
@@ -1774,7 +1953,7 @@ async def test_member_result_observe_event_is_attributed() -> None:
         members=[{"name": "alpha", "description": "A.", "instructions": "You are MEMBER-ALPHA."}]
     )
     runner, _ = _runner(model, flow, events=recorder)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     from tamtree_kernel.events import ObserveEvent
 
@@ -1833,7 +2012,7 @@ async def test_member_tool_executes_through_runtime_and_streams() -> None:
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime, events=events)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     # The member's tool ran through the runtime (not `[]`-hardcoded any more).
     assert runtime.executions == [("lookup", {"q": "launch"})]
@@ -1870,13 +2049,14 @@ async def test_untrusted_channel_gates_member_side_effecting_tool() -> None:
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["human_kind"] == "approval"
     assert first["pending_tool"]["name"] == "refund"
     assert runtime.executions == []  # parked before the member tool fired
 
-    second = await runner.run_segment(
+    second = await _drive(
+        runner,
         _segment(untrusted=True, resume_value={"decision": "approve"}),
         heartbeat=_noop_heartbeat,
     )
@@ -1909,7 +2089,7 @@ async def test_member_skills_compose_into_the_member_prompt() -> None:
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), skills=skills)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     # The skill body appears in some model call's system prompt — the member's,
     # not the lead's (only the member carries the skill).
@@ -2543,7 +2723,7 @@ async def test_untrusted_taint_from_a_member_gates_the_lead() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, flow, tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["pending_tool"]["name"] == "deploy"
     assert [name for name, _ in runtime.executions] == ["web_fetch"]
@@ -2579,7 +2759,7 @@ async def test_untrusted_taint_gates_the_members_own_later_call() -> None:
     runtime = RecordingToolRuntime()
     runner, _ = _runner(model, flow, tool_runtime=runtime)
 
-    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    first = await _drive(runner, _segment(untrusted=False), heartbeat=_noop_heartbeat)
     assert first["kind"] == "awaiting_human"
     assert first["pending_tool"]["name"] == "deploy"
     assert [name for name, _ in runtime.executions] == ["web_fetch"]
@@ -2695,7 +2875,7 @@ async def test_a_member_without_search_is_never_offered_it() -> None:
     runtime = NoSearchToolRuntime()
     runner, _ = _runner(model, flow, tool_runtime=runtime)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == []
     note = unavailable_note("web_search")
@@ -3057,7 +3237,7 @@ async def test_member_tool_attached_by_id_executes_in_a_delegation() -> None:
         ]
     )
     runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_LOOKUP))
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert runtime.executions == [(_LOOKUP_ID, {"q": "launch"})]
     # DoD-1's second half: the delegation the picker-attached tool ran inside is
@@ -3076,7 +3256,7 @@ async def test_id_attached_side_effecting_member_tool_still_parks() -> None:
     flow = crew_flow(members=[{"name": "specialist", "tool_ids": [_REFUND_ID]}])
     runner, _ = _runner(model, flow, tool_runtime=runtime, agents=_catalog(_REFUND))
 
-    parked = await runner.run_segment(_segment(untrusted=True), heartbeat=_noop_heartbeat)
+    parked = await _drive(runner, _segment(untrusted=True), heartbeat=_noop_heartbeat)
     assert parked["kind"] == "awaiting_human"
     assert parked["pending_tool"]["name"] == _REFUND_ID
     assert runtime.executions == []
@@ -4365,7 +4545,7 @@ async def test_member_policies_reach_the_member_system_prompt() -> None:
         ],
     )
     runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), agents=agents)
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
 
     member_prompts = [
@@ -4421,7 +4601,7 @@ async def test_a_member_s_tool_call_streams_as_its_own_act_and_observe() -> None
         tool_runtime=RecordingToolRuntime(),
         events=events,
     )
-    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     inner = [
         e
@@ -4449,7 +4629,7 @@ async def test_member_steps_do_not_spend_the_lead_s_turn_budget() -> None:
     runner, _ = _runner(
         _member_tool_model("lookup"), _specialist_flow(), tool_runtime=RecordingToolRuntime()
     )
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     assert result["turns_used"] == 2  # the lead's delegation and its answer
 
@@ -4488,7 +4668,7 @@ async def test_parallel_members_events_carry_their_own_delegation() -> None:
     )
     events = RecordingEvents()
     runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
-    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     member_acts = {
         e.member: e.delegation_id
@@ -4807,7 +4987,7 @@ async def test_structured_answer_after_a_delegation() -> None:
     )
     runner, _ = _runner(model, flow)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["structured"] == {"order": 4021, "status": "shipped"}
     # The member answered in prose: only the lead is held to the shape.
     assert [s["node_type"] for s in result["steps"]].count("crew.delegate") == 1
@@ -5002,7 +5182,7 @@ async def test_a_member_and_provider_refusal_names_the_member() -> None:
     model = DeniedMemberModel(member_delay=0.0, deny={"alpha"}, lead_script=_delegating_to_alpha())
     runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
     with pytest.raises(Exception) as raised:
-        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+        await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
 
     error = classify(raised.value)
     assert error.code == "resource.model_access_denied"
@@ -5029,7 +5209,7 @@ async def test_a_member_s_own_failure_is_not_renamed() -> None:
         member_delay=0.0, fail_members={"alpha"}, lead_script=_delegating_to_alpha()
     )
     runner, _ = _runner(model, crew_flow(members=_ALPHA_FLOW_MEMBERS))
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     thread = runner._threads.config_for("ws-1", "conv-1")
     state = await runner._threads.saver.aget_tuple(thread)
@@ -5176,7 +5356,7 @@ async def test_a_member_can_reflect() -> None:
     events = RecordingEvents()
     runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
 
-    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
     # The member's second call saw its reflection come back as a tool result.
     assert any(

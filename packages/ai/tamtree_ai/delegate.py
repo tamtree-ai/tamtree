@@ -13,12 +13,15 @@ The resume value, as JSON (it rides workflow history):
 - `{"ok": True, "reply_ref": key}`, the same reply in the object store, when it
   is too big for history (`{"reply": str}` at that key);
 - `{"ok": False, "error": str}`, a member that failed for good (R2): the lead
-  reads it as the call's result, as on the in-process path;
+  reads it as the call's result, as on the in-process path. With `"failed":
+  True` (the child raised), it is an error result carrying `code` and `ref`,
+  as `ToolFailureMiddleware` gave one in process;
 - `"read_untrusted": True` beside either, when the member read outside content
   (CE5). The lead's `untrusted_read` is set, so its later side-effecting calls
   park on approval as they would have in process.
 """
 
+import json
 from typing import Annotated, Any, Protocol
 
 from deepagents.middleware.subagents import TaskToolSchema
@@ -72,6 +75,13 @@ async def delegate_reply(answer: Any, object_store: ObjectStore | None) -> tuple
         if isinstance(stored, dict):
             result.update(stored)
     tainted = bool(result.get("read_untrusted"))
+    if result.get("failed"):
+        return (
+            json.dumps(
+                {"error": result.get("error"), "code": result.get("code"), "ref": result.get("ref")}
+            ),
+            tainted,
+        )
     if not result.get("ok"):
         return str(result.get("error") or "The member failed. No result came back."), tainted
     return str(result.get("reply") or ""), tainted
@@ -105,8 +115,16 @@ def parking_task_tool(
             delegate_interrupt(member=subagent_type, brief=description, call_id=tool_call_id)
         )
         reply, tainted = await delegate_reply(answer, object_store)
+        failed = isinstance(answer, dict) and bool(answer.get("failed"))
         update: dict[str, Any] = {
-            "messages": [ToolMessage(reply, name=task_tool.name, tool_call_id=tool_call_id)]
+            "messages": [
+                ToolMessage(
+                    reply,
+                    name=task_tool.name,
+                    tool_call_id=tool_call_id,
+                    status="error" if failed else "success",
+                )
+            ]
         }
         if tainted and tracks_untrusted:
             update["untrusted_read"] = True

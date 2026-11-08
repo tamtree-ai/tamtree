@@ -2523,8 +2523,9 @@ async def retry_conversation_turn(
     only what it left unfinished runs again.
 
     Refused (409) unless `run_id` is the conversation's latest turn, it
-    failed, and its error is retryable or `platform.*`. A `tenant.*` fault (a
-    bad config) would fail the same way again, so the person fixes it first.
+    failed, and its error is retryable or `platform.*`. A `workflow.*` or
+    `resource.*` fault (the tenant's config) would fail the same way again, so
+    the person fixes it first.
     Also refused while a turn is running or messages are waiting.
 
     The retry is pinned to the failed run's own version (a draft chat's

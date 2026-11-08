@@ -143,6 +143,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- studio conversations (P4.6 crew chat) --------------------------------
     ("POST", "/api/conversations"): _EDITOR,
     ("POST", "/api/conversations/{conversation_id}/message"): _EDITOR,
+    # Answer delivery R1: retrying a failed turn is a new turn, like a message.
+    ("POST", "/api/conversations/{conversation_id}/turns/{run_id}/retry"): _EDITOR,
     # Chat run grouping A7: reading a chat is reading its runs.
     ("GET", "/api/conversations/{conversation_id}"): _VIEWER,
     # -- workflow composer (§20.3) --------------------------------------------

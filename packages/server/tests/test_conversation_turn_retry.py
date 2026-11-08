@@ -93,9 +93,9 @@ async def test_a_platform_fault_may_be_retried(chat: Chat) -> None:
     assert turn.retry_message_id == routed.message_id
 
 
-async def test_a_tenant_fault_is_refused(chat: Chat) -> None:
+async def test_a_config_fault_is_refused(chat: Chat) -> None:
     routed = await chat.send("Hi")
-    await _fail(chat, routed.run_id, {"code": "tenant.model_not_found", "retryable": False})
+    await _fail(chat, routed.run_id, {"code": "resource.model_access_denied", "retryable": False})
     with pytest.raises(ApiError) as refused:
         await _retry(chat, routed.run_id)
     assert refused.value.status == 409

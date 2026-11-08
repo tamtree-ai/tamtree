@@ -15,6 +15,13 @@ By the time an exception reaches here, the call's own retries are spent: a
 model call's provider retries and cascade happen inside `TamtreeChatModel`,
 and a tool's inside its `ToolRuntime`.
 
+Only `transient` and `platform` failures are converted: an outage, a call
+that went quiet (G2), our own bug. A `workflow` or `resource` fault is the
+tenant's configuration (a member's model access denied, say). It would fail
+the same way on every call, so it still fails the turn, naming the member,
+and the person fixes it. "Retry from where it failed" (R1) refuses those for
+the same reason.
+
 Never converted, because each must still end the step:
 - LangGraph's own control flow (`GraphBubbleUp`: `interrupt()` for approvals,
   `request_human_input`, `code_run` and `run_pipeline`);
@@ -35,14 +42,17 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
-from tamtree_kernel.errors import classify
+from tamtree_kernel.errors import ErrorCategory, classify
 
 __all__ = ["DELEGATE_TOOL", "ToolFailureMiddleware", "failure_text"]
 
 logger = logging.getLogger("tamtree.crew.tool_failures")
 
 DELEGATE_TOOL = "task"
-# Codes that end the step whatever the call was.
+# Converted: outages and our own bugs, which the lead can work around. A
+# `workflow`/`resource` fault is the tenant's config and still fails the turn.
+_CONVERTED = frozenset({ErrorCategory.TRANSIENT, ErrorCategory.PLATFORM})
+# Ends the step even though it is transient.
 _NEVER_CONVERTED = frozenset({"transient.segment_stalled"})
 
 ToolHandler = Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]
@@ -65,7 +75,7 @@ class ToolFailureMiddleware(AgentMiddleware[Any, Any, Any]):
             raise
         except Exception as exc:
             error = classify(exc)
-            if error.code in _NEVER_CONVERTED:
+            if error.category not in _CONVERTED or error.code in _NEVER_CONVERTED:
                 raise
             call = request.tool_call
             name = str(call.get("name", ""))

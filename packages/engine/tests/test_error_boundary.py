@@ -8,6 +8,7 @@ and never touches Temporal's own control flow.
 """
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -77,6 +78,19 @@ class Activities:
     @run_error_boundary
     async def cancelled(self, inp: Any) -> str:
         raise TimeoutError("slow")  # a classified transient, for the retry test
+
+    @run_error_boundary
+    async def rate_limited(self, inp: Any) -> str:
+        # H-5b: what `tamtree_ai.rate_limits` raises for a parked provider key.
+        error = TamtreeRunError.of("transient.llm_provider", "rate limited; trying again")
+        error.retry_after_s = 12.5  # type: ignore[attr-defined]
+        raise error
+
+    @run_error_boundary
+    async def refused_with_a_hint(self, inp: Any) -> str:
+        error = TamtreeRunError.of("resource.model_access_denied", "no access")
+        error.retry_after_s = 30  # type: ignore[attr-defined]
+        raise error
 
     @run_error_boundary
     async def succeeds(self, inp: Any) -> str:
@@ -237,6 +251,25 @@ async def test_a_transient_stays_retryable() -> None:
         await Activities().cancelled(Payload())
     assert raised.value.type == "transient.network"
     assert not raised.value.non_retryable
+
+
+async def test_a_retry_after_hint_sets_the_next_retry_delay() -> None:
+    """H-5b: a provider's 429 wait (or the shared limiter's) is honoured by
+    Temporal's next attempt, in place of the policy's own backoff."""
+    with pytest.raises(ApplicationError) as raised:
+        await Activities().rate_limited(Payload())
+    assert not raised.value.non_retryable
+    assert raised.value.next_retry_delay == timedelta(seconds=12.5)
+
+
+async def test_no_hint_and_no_retry_leave_the_policy_alone() -> None:
+    with pytest.raises(ApplicationError) as transient:
+        await Activities().cancelled(Payload())
+    assert transient.value.next_retry_delay is None
+    with pytest.raises(ApplicationError) as final:
+        await Activities().refused_with_a_hint(Payload())
+    assert final.value.non_retryable
+    assert final.value.next_retry_delay is None
 
 
 # -- pass-throughs the boundary must not touch --------------------------------

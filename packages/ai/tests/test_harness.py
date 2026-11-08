@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import patch
@@ -136,12 +137,18 @@ class MemoryThreads:
 
     def __init__(self) -> None:
         self.saver = InMemorySaver()
+        self.pruned: list[str] = []
 
     def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]:
         return {"configurable": {"thread_id": f"{workspace_id}:{conversation_id}"}}
 
     async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None:
         await self.saver.adelete_thread(f"{workspace_id}:{conversation_id}")
+
+    async def prune(self, thread_key: str, keep_last: int = 20) -> None:
+        # The in-memory saver keeps every checkpoint; pruning is Postgres's
+        # (`TenantCheckpointer.prune`, `test_checkpointer`).
+        self.pruned.append(thread_key)
 
 
 class FlakyModel(FakeModel):
@@ -5876,3 +5883,67 @@ async def test_in_step_mode_each_segment_makes_one_model_call() -> None:
     assert calls_per_step == [1, 1, 1]
     assert turns == 3
     assert result["answer"] == "Found it."
+
+
+# -- H-5b: checkpoint pruning and the shared provider limit ----------------------
+
+
+class _LimitSeeingModel(FakeModel):
+    """Records the provider limit a call is made under (`TamtreeChatModel`
+    reads the same context in `admit_call`)."""
+
+    seen: list[Any] = Field(default_factory=list)
+
+    async def _agenerate(self, *args: Any, **kwargs: Any) -> Any:
+        from tamtree_ai import rate_limits
+
+        self.seen.append(rate_limits._limits.get())
+        return await super()._agenerate(*args, **kwargs)
+
+    async def _astream(self, *args: Any, **kwargs: Any) -> Any:
+        from tamtree_ai import rate_limits
+
+        self.seen.append(rate_limits._limits.get())
+        async for chunk in super()._astream(*args, **kwargs):
+            yield chunk
+
+
+def _factory_of(model: BaseChatModel) -> Callable[[dict[str, Any]], BaseChatModel]:
+    def factory(_profile: dict[str, Any]) -> BaseChatModel:
+        return model
+
+    return factory
+
+
+async def test_a_step_prunes_its_thread_and_calls_under_the_shared_limit() -> None:
+    """ADR L10: each step keeps its thread to `CHECKPOINTS_KEPT`. O15: its
+    model calls count against the shared per-key limit. The in-process path
+    does neither."""
+    from tamtree_ai.harness import CHECKPOINTS_KEPT
+
+    limiter = object()
+    for step_mode in (True, False):
+        model = _LimitSeeingModel(responses=[AIMessage(content="All done.")], seen=[])
+        threads = MemoryThreads()
+        runner = CrewSegmentRunner(
+            registry=_registry(),
+            flows=StaticFlows(crew_flow()),
+            models=FixedProfiles(),
+            object_store=MemoryObjectStore(),
+            threads=threads,
+            model_factory=_factory_of(model),
+            provider_limiter=limiter,  # type: ignore[arg-type]
+            provider_rpm=30,
+        )
+        result = await runner.run_segment(_segment(step_mode=step_mode), heartbeat=_noop_heartbeat)
+        assert result["kind"] == "final_answer"
+        if step_mode:
+            assert threads.pruned == ["ws-1:conv-1"]
+            assert model.seen and all(
+                limits is not None and limits.limiter is limiter and limits.rpm == 30
+                for limits in model.seen
+            )
+        else:
+            assert threads.pruned == []
+            assert model.seen and all(limits is None for limits in model.seen)
+    assert CHECKPOINTS_KEPT >= 5  # one step writes about five (S0)

@@ -279,6 +279,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
+    from tamtree_server.provider_limits import PgProviderLimiter
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -328,6 +329,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         agents=agent_source,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
+        # H-5b (ADR O15): one rate limit per provider key, shared by every
+        # worker, for step-mode crew calls.
+        provider_limiter=PgProviderLimiter(db_engine),
+        provider_rpm=settings.crew_provider_rpm,
     )
     # §20.3: the composer keeps no state, so it needs no thread pool — just the
     # catalog it composes against, the profile source (credentials decrypt

@@ -142,6 +142,11 @@ from tamtree_ai.models import ModelProfile
 from tamtree_ai.progress import ProgressMiddleware, heartbeating
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
+from tamtree_ai.rate_limits import (
+    ProviderLimiter,
+    reset_provider_limiter,
+    set_provider_limiter,
+)
 from tamtree_ai.reflection import ReflectionCadenceMiddleware, think_tool
 from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.structured_answer import (
@@ -370,6 +375,15 @@ class ThreadStore(Protocol):
     def config_for(self, workspace_id: str, conversation_id: str) -> dict[str, Any]: ...
 
     async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None: ...
+
+    async def prune(self, thread_key: str, keep_last: int = 20) -> None: ...
+
+
+#: Crew step mode H-5b (ADR L10): checkpoints a thread keeps after each
+#: step. Only the latest is ever read (resume, and R1's retry, which resumes
+#: the failed turn from it); a one-call step writes about five (S0), so this
+#: is the last two steps', kept as a margin.
+CHECKPOINTS_KEPT = 10
 
 
 @runtime_checkable
@@ -1485,8 +1499,13 @@ class CrewSegmentRunner:
         skills: SkillStore | None = None,
         agents: AgentSource | None = None,
         guardrails: GuardrailSource | None = None,
+        provider_limiter: ProviderLimiter | None = None,
+        provider_rpm: int | None = None,
     ) -> None:
         self._registry = registry
+        # H-5b: the shared per-provider-key limit, for step-mode calls only.
+        self._provider_limiter = provider_limiter
+        self._provider_rpm = provider_rpm
         self._flows = flows
         self._models = models
         self._store = object_store
@@ -2773,6 +2792,9 @@ class CrewSegmentRunner:
         # progress, so a long silent-looking call is not taken for a hang.
         activity_token = set_activity_hook(emitter.progress.touch)
         retries_token = set_provider_retries(0 if run.step_mode else None)
+        limiter_token = set_provider_limiter(
+            self._provider_limiter if run.step_mode else None, rpm=self._provider_rpm
+        )
         capture_token = (
             set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
             if seg.capture_prompts
@@ -2853,6 +2875,7 @@ class CrewSegmentRunner:
                     reset_delegation(delegation_token)
                 reset_activity_hook(activity_token)
                 reset_provider_retries(retries_token)
+                reset_provider_limiter(limiter_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
                 # Closes the graph stream now, not when the generator is
@@ -2988,4 +3011,17 @@ class CrewSegmentRunner:
             for node_id, turn in _delegation_step_ids(delegations)
         ]
         result["steps"].extend(_usage_steps(run, seg, emitter, lead_profile, warn=True))
+        if run.step_mode:
+            await self._prune_thread(thread_cfg)
         return result
+
+    async def _prune_thread(self, thread_cfg: dict[str, Any]) -> None:
+        """H-5b (ADR L10): a step's thread keeps its last `CHECKPOINTS_KEPT`
+        checkpoints, so the store grows with the thread, not with every step
+        it ever took. Best-effort: a missed prune is caught up by the next."""
+        try:
+            await self._threads.prune(
+                thread_cfg["configurable"]["thread_id"], keep_last=CHECKPOINTS_KEPT
+            )
+        except Exception:
+            _log.warning("crew thread prune failed", exc_info=True)

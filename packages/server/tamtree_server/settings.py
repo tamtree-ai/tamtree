@@ -203,6 +203,12 @@ class Settings(BaseSettings):
     ws_max_concurrent_heavy: int = Field(
         default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
     )
+    # Crew step mode H-5b (ADR O15): space a crew's model calls on one provider
+    # key to this many a minute, across every worker. Unset: no spacing, only
+    # the shared cooldown a provider's 429 starts.
+    crew_provider_rpm: int | None = Field(
+        default=None, ge=1, validation_alias="TAMTREE_CREW_PROVIDER_RPM"
+    )
     # L1: the longest one step may run. Save refuses a larger `timeout_s`; the
     # engine clamps a flow stored before the ceiling existed.
     max_step_timeout_s: int = Field(

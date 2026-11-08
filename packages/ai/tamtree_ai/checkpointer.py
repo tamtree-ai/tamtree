@@ -16,23 +16,46 @@ from psycopg_pool import AsyncConnectionPool
 
 __all__ = ["TenantCheckpointer"]
 
+# H-5b (ADR L10): the last `keep_last` checkpoints of each namespace stay. A
+# namespace is counted on its own, so a subgraph's latest is never pruned to
+# make room for the root's.
 _PRUNE_SQL = """
-DELETE FROM checkpoints
-WHERE thread_id = %(thread_id)s
-  AND checkpoint_id NOT IN (
-    SELECT checkpoint_id FROM checkpoints
-    WHERE thread_id = %(thread_id)s
-    ORDER BY checkpoint_id DESC
-    LIMIT %(keep_last)s
-  )
+DELETE FROM checkpoints c
+USING (
+  SELECT checkpoint_ns, checkpoint_id,
+         row_number() OVER (PARTITION BY checkpoint_ns ORDER BY checkpoint_id DESC) AS newest
+  FROM checkpoints
+  WHERE thread_id = %(thread_id)s
+) ranked
+WHERE c.thread_id = %(thread_id)s
+  AND c.checkpoint_ns = ranked.checkpoint_ns
+  AND c.checkpoint_id = ranked.checkpoint_id
+  AND ranked.newest > %(keep_last)s
 """
 
 _PRUNE_WRITES_SQL = """
-DELETE FROM checkpoint_writes
-WHERE thread_id = %(thread_id)s
-  AND checkpoint_id NOT IN (
-    SELECT checkpoint_id FROM checkpoints
-    WHERE thread_id = %(thread_id)s
+DELETE FROM checkpoint_writes w
+WHERE w.thread_id = %(thread_id)s
+  AND NOT EXISTS (
+    SELECT 1 FROM checkpoints c
+    WHERE c.thread_id = w.thread_id
+      AND c.checkpoint_ns = w.checkpoint_ns
+      AND c.checkpoint_id = w.checkpoint_id
+  )
+"""
+
+# A channel value is stored once per version and shared by every checkpoint
+# that points at it (`channel_versions`); one no checkpoint left points at is
+# never read again. This is where the bytes are: S0 measured each step saving
+# the whole message list anew.
+_PRUNE_BLOBS_SQL = """
+DELETE FROM checkpoint_blobs b
+WHERE b.thread_id = %(thread_id)s
+  AND NOT EXISTS (
+    SELECT 1 FROM checkpoints c
+    WHERE c.thread_id = b.thread_id
+      AND c.checkpoint_ns = b.checkpoint_ns
+      AND (c.checkpoint -> 'channel_versions') ->> b.channel = b.version
   )
 """
 
@@ -92,15 +115,16 @@ class TenantCheckpointer:
 
     async def prune(self, thread_key: str, keep_last: int = 20) -> None:
         """§10.4 checkpoint pruning: LangGraph needs only the latest
-        checkpoint to resume; older ones are storage, not function. Blob
-        rows are superseded-in-place by the saver; orphaned versions fall
-        to the retention purge (§10.4)."""
+        checkpoint to resume; older ones are storage, not function. Their
+        pending writes go with them, and so does every blob version no kept
+        checkpoint points at (H-5b, ADR L10: the crew step calls this after
+        each step, so a thread's store stays the size of its latest state)."""
         params = {"thread_id": thread_key, "keep_last": keep_last}
         conn = self._saver.conn
         if isinstance(conn, AsyncConnectionPool):
             async with conn.connection() as pooled:
-                await pooled.execute(_PRUNE_SQL, params)
-                await pooled.execute(_PRUNE_WRITES_SQL, params)
+                for sql in (_PRUNE_SQL, _PRUNE_WRITES_SQL, _PRUNE_BLOBS_SQL):
+                    await pooled.execute(sql, params)
         else:
-            await conn.execute(_PRUNE_SQL, params)
-            await conn.execute(_PRUNE_WRITES_SQL, params)
+            for sql in (_PRUNE_SQL, _PRUNE_WRITES_SQL, _PRUNE_BLOBS_SQL):
+                await conn.execute(sql, params)

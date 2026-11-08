@@ -109,6 +109,9 @@ class MemoryThreads:
     async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None:
         return None
 
+    async def prune(self, thread_key: str, keep_last: int = 20) -> None:
+        return None
+
 
 class StubDetector:
     """Scriptable inline detector keyed on a needle in the checked text."""

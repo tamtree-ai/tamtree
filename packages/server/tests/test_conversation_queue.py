@@ -222,6 +222,7 @@ async def test_the_first_message_starts_a_turn(chat: Chat) -> None:
     assert workflow_id == f"conv-{chat.id}-{routed.run_id}"
     # O9: the message rides the Update-with-Start, under its own id.
     assert started.input_message_id == routed.message_id
+    assert started.step_mode  # O9: every new crew run steps
     assert started.resume_value is None
     assert first.content == "Hello"
     assert chat.temporal.updates == [(workflow_id, "send_human_input", routed.message_id)]

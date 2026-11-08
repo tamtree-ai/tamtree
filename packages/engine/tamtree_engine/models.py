@@ -493,6 +493,10 @@ class CrewRunInput(RunInput):
     # Crew step mode (Phase H). Set when the run starts and kept for its
     # whole life, Continue-As-New included: a run never changes path. S3: the
     # lead's tools park and run as `run_tool` activities on `tq-tool`.
+    # O9 (decided 2026-11-09): no switch. Every place that starts a crew run
+    # sets it True. The default stays False on purpose: a run started before
+    # the field existed carries no value, and must stay on the in-process path
+    # it began on, across its own Continue-As-New too.
     step_mode: bool = False
 
     def next_segment(

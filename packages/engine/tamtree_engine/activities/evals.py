@@ -176,6 +176,7 @@ class EvalActivities:
                         # is ever touched.
                         conversation_id=run_id,
                         simulate=True,
+                        step_mode=True,  # O9: every new crew run steps
                     ),
                     id=f"run-{run_id}",
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,

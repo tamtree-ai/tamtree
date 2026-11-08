@@ -1532,6 +1532,10 @@ class PipelineWorkflow:
                     conversation_id=f"{inp.run_id}:{prefix}",
                     max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
                     output_schema=node.crew_output_schema,  # CE14: so does its shape
+                    # O9: every new crew run steps. A child's input is not part
+                    # of replay, so a pipeline already past this start is
+                    # unaffected; one that has not reached it starts a step run.
+                    step_mode=True,
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,

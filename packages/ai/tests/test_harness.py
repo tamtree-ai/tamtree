@@ -8,6 +8,7 @@ segment resumes from the last checkpoint and never re-invokes completed
 LLM calls."""
 
 import asyncio
+import json
 import logging
 import uuid
 from decimal import Decimal
@@ -306,6 +307,7 @@ def _segment(
     output_schema: dict[str, Any] | None = None,
     input_message_id: str | None = None,
     segment_seq: int = 0,
+    step_mode: bool = False,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -320,6 +322,7 @@ def _segment(
             "resume_value": None,
             "output_schema": output_schema,
             "input_message_id": input_message_id,
+            "step_mode": step_mode,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -5372,3 +5375,113 @@ def test_one_member_twice_in_one_turn_gets_two_step_ids() -> None:
         ("delegate:2:b", 2),
         ("delegate:3:a", 3),
     ]
+
+
+# -- Phase H S3: tools pause and run as activities ---------------------------
+
+
+def _two_tools_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "lookup", "args": {"input": {"q": "a"}}, "id": "call-a"},
+                    {"name": "search", "args": {"input": {"q": "b"}}, "id": "call-b"},
+                ],
+            ),
+            AIMessage(content="Both came back."),
+        ]
+    )
+
+
+_TWO_TOOLS = [
+    {"id": "lookup", "kind": "native", "side_effecting": False},
+    {"id": "search", "kind": "native", "side_effecting": False},
+]
+
+
+async def test_in_step_mode_the_lead_s_tools_park_instead_of_running() -> None:
+    """S3: two tool calls in one turn park once, as `tool` requests carrying
+    what `run_tool` needs. Nothing runs in the segment, and one keyed resume
+    gives the model both results in one step."""
+    runtime = RecordingToolRuntime()
+    model = _two_tools_model()
+    runner, _ = _runner(model, crew_flow(tools=_TWO_TOOLS), tool_runtime=runtime)
+    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+
+    assert first["kind"] == "tool_calls"
+    assert runtime.executions == []
+    tools = {call["tool"]["spec"]["id"]: call for call in first["tool_calls"]}
+    assert set(tools) == {"lookup", "search"}
+    lookup = tools["lookup"]
+    assert lookup["kind"] == "tool"
+    assert lookup["tool"]["input"] == {"q": "a"}
+    assert lookup["tool"]["idempotency_key"] == "run-1:1:call-a"
+    assert lookup["tool"]["spec"]["retry"] == "side_effect"
+    assert lookup["tool"]["limits"]["timeout_s"] == 60
+
+    resume = {
+        tools["lookup"]["id"]: {"ok": True, "output": {"rows": 1}, "deduplicated": False},
+        tools["search"]["id"]: {"ok": False, "error": "search failed: down."},
+    }
+    second = await runner.run_segment(
+        _segment(resume_value=resume, step_mode=True, segment_seq=1),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert len(model.calls) == 2
+    replies = {
+        message.tool_call_id: json.loads(str(message.content))
+        for message in model.calls[1]
+        if isinstance(message, ToolMessage)
+    }
+    # The same JSON the in-process path gives the model.
+    assert replies["call-a"] == {"output": {"rows": 1}, "deduplicated": False}
+    assert replies["call-b"] == {"error": "search failed: down."}
+    assert runtime.executions == []
+
+
+async def test_a_parked_tool_s_big_result_is_read_from_its_ref() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "lookup", "args": {"input": {"q": "a"}}, "id": "call-a"}],
+            ),
+            AIMessage(content="Read it."),
+        ]
+    )
+    flow = crew_flow(tools=_TWO_TOOLS[:1])
+    runner, store = _runner(model, flow, tool_runtime=RecordingToolRuntime())
+    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "tool_calls"  # a lone parked tool goes this way too
+    (call,) = first["tool_calls"]
+
+    await store.put_json("ws/ws-1/runs/run-1/tool-results/call-a.json", {"output": {"page": "big"}})
+    resume = {call["id"]: {"ok": True, "output_ref": "ws/ws-1/runs/run-1/tool-results/call-a.json"}}
+    await runner.run_segment(
+        _segment(resume_value=resume, step_mode=True, segment_seq=1), heartbeat=_noop_heartbeat
+    )
+    (reply,) = [m for m in model.calls[1] if isinstance(m, ToolMessage)]
+    assert json.loads(str(reply.content))["output"] == {"page": "big"}
+
+
+async def test_in_step_mode_a_member_s_tools_still_run_in_process() -> None:
+    """S3 covers the lead's tools only. A member runs inside the `task` call
+    until S4 makes members child workflows, so its tools cannot park."""
+    model = _member_tool_model("lookup")
+    runtime = RecordingToolRuntime()
+    flow = crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+            }
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+    result = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("lookup", {"q": "launch"})]

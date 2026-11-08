@@ -180,6 +180,7 @@ from tamtree_engine.runtime import (
     TQ_DEFAULT,
     TQ_HEAVY,
     TQ_IO,
+    TQ_TOOL,
     EngineSettings,
     RuntimeContext,
 )
@@ -265,6 +266,7 @@ __all__ = [
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "TQ_TOOL",
     "AppBuildInput",
     "AppBuildResult",
     "AppBuildScan",

@@ -7,10 +7,12 @@ validation, the per-workspace heavy-activity cap (MS4), heartbeating, and
 the delegation-trace `run_steps` writes.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,7 +20,9 @@ from tamtree_exec.code_run_policy import check_code
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.events import AwaitingHumanEvent, MessageStatusEvent
-from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.tools import accepts_binary_store
+from tamtree_plugin_sdk import BinaryRef, Item, ToolLimits, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -43,6 +47,7 @@ from tamtree_engine.models import (
     RecordSegmentUsageInput,
     ResumeCrewFromHumanInput,
     RunCodeToolInput,
+    RunToolInput,
     SegmentResult,
     StepRecord,
     TakeTurnInputInput,
@@ -53,10 +58,57 @@ from tamtree_engine.stores import (
     crew_fs_key,
     draft_definition_key,
     nested_trigger_input_key,
+    run_scratch_key,
     step_output_key,
+    tool_result_key,
 )
 
-__all__ = ["CrewActivities", "WorkspaceHeavyLimiter"]
+__all__ = ["TOOL_RESULT_INLINE_BYTES", "CrewActivities", "WorkspaceHeavyLimiter"]
+
+#: Crew step mode S3: a `run_tool` result larger than this goes to the object
+#: store, and only its key rides workflow history ("Scale" in the plan).
+TOOL_RESULT_INLINE_BYTES = 32 * 1024
+#: How often `run_tool` heartbeats while its tool runs.
+_TOOL_HEARTBEAT_EVERY_S = 10.0
+
+
+async def _heartbeat_while_running() -> None:
+    while True:
+        activity.heartbeat()
+        await asyncio.sleep(_TOOL_HEARTBEAT_EVERY_S)
+
+
+def _queue_wait_ms(info: Any) -> int | None:
+    """How long the attempt waited on its queue (S3 metrics)."""
+    scheduled = getattr(info, "current_attempt_scheduled_time", None)
+    if scheduled is None:
+        return None
+    return max(0, int((datetime.now(UTC) - scheduled).total_seconds() * 1000))
+
+
+class _RunBinaryPutter:
+    """The `BinaryPutter` a `run_tool` call writes binary through: this run's
+    scratch folder (AD2.1), the same keys the in-process crew path mints."""
+
+    def __init__(self, store: Any, workspace_id: str, run_id: str) -> None:
+        self._store = store
+        self._workspace_id = workspace_id
+        self._run_id = run_id
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = str(uuid7())
+        key = run_scratch_key(self._workspace_id, self._run_id, binary_id)
+        await self._store.put_bytes(key, data)
+        return BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=key,
+        )
+
 
 # Manifest kind that marks the crew's Agent root node (WS5 cluster pattern).
 _AI_ROOT_KIND = "ai_root"
@@ -561,6 +613,71 @@ class CrewActivities:
             if isinstance(doc, dict) and doc.get("main"):
                 return PipelineCallResult(output_ref=key, output=list(doc["main"]))
         return PipelineCallResult()
+
+    # -- crew step mode S3: run_tool -------------------------------------
+
+    @activity.defn
+    @run_error_boundary
+    async def run_tool(self, inp: RunToolInput) -> dict[str, Any]:
+        """Run one parked tool call through the `ToolRuntime` (§17.6) and
+        return what the call resumes with: `{"ok", "output", "error",
+        "deduplicated", "binary"}`, or `{"ok": true, "output_ref"}` when the
+        result is over `TOOL_RESULT_INLINE_BYTES` (refs-not-payloads, §6.2).
+
+        A failure the runtime reports (`ok: false`) is an ordinary result: the
+        model reads it, as on the in-process path. An exception fails the
+        attempt, and the workflow decides from the tool's retry class whether
+        another is made. A heartbeat runs beside the call for as long as it
+        takes, because a blocking call cannot heartbeat itself."""
+        if self._ctx.tool_runtime is None:
+            raise worker_misconfigured("a tool runtime")
+        run = inp.run
+        spec = ToolSpec.model_validate(inp.spec)
+        runtime = self._ctx.tool_runtime
+        store = self._ctx.object_store
+        extra: dict[str, Any] = {}
+        if store is not None and accepts_binary_store(type(runtime)):
+            extra["binary_store"] = _RunBinaryPutter(store, run.workspace_id, run.run_id)
+        started = time.monotonic()
+        beating = asyncio.create_task(_heartbeat_while_running())
+        try:
+            result = await runtime.execute(
+                spec,
+                inp.input,
+                workspace_id=run.workspace_id,
+                idempotency_key=inp.idempotency_key,
+                limits=ToolLimits.model_validate(inp.limits),
+                **extra,
+            )
+        finally:
+            beating.cancel()
+        info = activity.info()
+        _log.info(
+            "run_tool done",
+            extra={
+                "tool": spec.id,
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "attempt": info.attempt,
+                "ok": result.ok,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "queue_wait_ms": _queue_wait_ms(info),
+            },
+        )
+        outcome: dict[str, Any] = {
+            "ok": result.ok,
+            "output": result.output,
+            "error": result.error,
+            "deduplicated": result.deduplicated,
+            "binary": {
+                name: ref.model_dump(mode="json") for name, ref in (result.binary or {}).items()
+            },
+        }
+        if store is not None and len(json.dumps(outcome, default=str)) > TOOL_RESULT_INLINE_BYTES:
+            key = tool_result_key(run.workspace_id, run.run_id, inp.call_id)
+            await store.put_json(key, outcome)
+            return {"ok": result.ok, "output_ref": key}
+        return outcome
 
     # -- CE15 code_run ------------------------------------------------------
 

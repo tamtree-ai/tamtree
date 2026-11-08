@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
+from temporalio.common import Priority, RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -159,6 +159,7 @@ with workflow.unsafe.imports_passed_through():
         RuntimeSweepInput,
         RuntimeSweepResult,
         RuntimeSweepScan,
+        RunToolInput,
         ScheduleFireInput,
         SegmentResult,
         SkillScanFail,
@@ -184,7 +185,7 @@ with workflow.unsafe.imports_passed_through():
     # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
     # to decide and nothing to carry through history. CE15's `code_run`
     # activity names TQ_DEFAULT the same way: where Code steps run.
-    from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
+    from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY, TQ_TOOL
     from tamtree_engine.suspension import next_poll_interval
 
 __all__ = [
@@ -261,6 +262,17 @@ _SEGMENT_RETRY = RetryPolicy(
     maximum_interval=_RETRY_CEILING,
     maximum_attempts=3,
 )
+
+#: Crew step mode S3 (O14): a `side_effect` tool gets one attempt, because
+#: running it again could act twice. An `idempotent` one retries like any
+#: other network work (`_TRANSIENT_RETRY`).
+_TOOL_ONCE = RetryPolicy(maximum_attempts=1)
+#: `run_tool` beats every 10 s while its tool runs (a background task).
+_TOOL_HEARTBEAT = timedelta(seconds=30)
+#: Over the tool's own `ToolLimits.timeout_s`: staging, and the result write.
+_TOOL_GRACE = timedelta(seconds=30)
+#: R2's rule for a failure that is a result rather than the turn's end.
+_TOOL_FAILURE_IS_A_RESULT = frozenset({ErrorCategory.TRANSIENT, ErrorCategory.PLATFORM})
 
 #: A polling trigger's fetch reaches a tenant's own endpoint, so it backs off
 #: further before giving up and recording a fail-soft health error (I8).
@@ -2438,7 +2450,16 @@ class CrewWorkflow:
         `<turns>-<n>` to keep its child's step prefix and workflow id unique.
         A nested budget cancel returns a `RunOutput` for the caller."""
         answers: dict[str, Any] = {}
+        # S3: the step's parked tools run at once, each its own activity.
+        tools = [call for call in seg.tool_calls if call.get("kind") == "tool"]
+        if tools:
+            results = await asyncio.gather(
+                *(self._run_tool(inp, call.get("tool") or {}) for call in tools)
+            )
+            answers.update(zip((str(call["id"]) for call in tools), results, strict=True))
         for index, call in enumerate(seg.tool_calls):
+            if call.get("kind") == "tool":
+                continue
             if call.get("kind") == "pipeline_call":
                 outcome = await self._pipeline_call_resume(
                     inp, run, call.get("pipeline_call") or {}, f"{turns}-{index}"
@@ -2451,6 +2472,47 @@ class CrewWorkflow:
                     inp, call.get("code_run") or {}, turns
                 )
         return answers
+
+    async def _run_tool(self, inp: CrewRunInput, tool: dict[str, Any]) -> dict[str, Any]:
+        """Crew step mode S3: run one parked tool call on `tq-tool` and return
+        what the call resumes with. Its retry class picks the policy (O14),
+        its own timeout bounds the attempt, and `fairness_key` keeps one busy
+        workspace from starving the others on the shared queue (O13).
+
+        A failure that is still a failure after its retries is the lead's to
+        handle, as on the in-process path (R2): an outage, a timeout or our own
+        bug comes back as the error the model reads. A `workflow`/`resource`
+        fault is the tenant's configuration and still fails the turn."""
+        spec = tool.get("spec") or {}
+        limits = tool.get("limits") or {}
+        timeout = timedelta(seconds=int(limits.get("timeout_s") or 60)) + _TOOL_GRACE
+        try:
+            result: dict[str, Any] = await workflow.execute_activity_method(
+                CrewActivities.run_tool,
+                RunToolInput(
+                    run=inp,
+                    call_id=str(tool.get("call_id", "")),
+                    spec=spec,
+                    input=tool.get("input") or {},
+                    idempotency_key=str(tool.get("idempotency_key", "")),
+                    limits=limits,
+                ),
+                task_queue=TQ_TOOL,
+                start_to_close_timeout=timeout,
+                heartbeat_timeout=_TOOL_HEARTBEAT,
+                retry_policy=(
+                    _TRANSIENT_RETRY if spec.get("retry") == "idempotent" else _TOOL_ONCE
+                ),
+                priority=Priority(fairness_key=inp.workspace_id),
+            )
+        except ActivityError as error:
+            failure = _run_error(error)
+            if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+                raise
+            who = str(spec.get("id") or "The tool")
+            sentence = failure.message.rstrip(".")
+            return {"ok": False, "error": f"{who} failed: {sentence}. No result came back."}
+        return result
 
     async def _code_run_resume(
         self, inp: CrewRunInput, call: dict[str, Any], turns: int

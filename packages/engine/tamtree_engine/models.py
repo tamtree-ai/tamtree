@@ -110,6 +110,7 @@ __all__ = [
     "RunOptions",
     "RunOutput",
     "RunStatus",
+    "RunToolInput",
     "ScheduleFireInput",
     "SegmentKind",
     "SegmentResult",
@@ -487,6 +488,10 @@ class CrewRunInput(RunInput):
     # CE14: a Crew step's own `output_schema`, which wins over the crew's Agent
     # root. Carried across Continue-As-New like the cap.
     output_schema: dict[str, Any] | None = None
+    # Crew step mode (Phase H). Set when the run starts and kept for its
+    # whole life, Continue-As-New included: a run never changes path. S3: the
+    # lead's tools park and run as `run_tool` activities on `tq-tool`.
+    step_mode: bool = False
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -1286,6 +1291,20 @@ class RunCodeToolInput(BaseModel):
     code: str
     data: Any = None
     files: list[str] = Field(default_factory=list)
+
+
+class RunToolInput(BaseModel):
+    """Crew step mode S3: one parked tool call, run by `CrewActivities.run_tool`
+    on `tq-tool`. Everything comes from the harness's `tool` interrupt: the
+    spec and limits as JSON, and the §17.6 idempotency key minted at the call's
+    own turn, so every attempt of the activity sends the same key."""
+
+    run: CrewRunInput
+    call_id: str
+    spec: dict[str, Any]
+    input: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str
+    limits: dict[str, Any] = Field(default_factory=dict)
 
 
 class PublishedFlow(BaseModel):

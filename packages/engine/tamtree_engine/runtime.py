@@ -56,7 +56,11 @@ TQ_DEFAULT = "tq-default"
 TQ_CREW = "tq-crew"  # crew segments — the default crew routing (§6.11)
 TQ_HEAVY = "tq-heavy"
 TQ_IO = "tq-io"
-ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO)
+# Crew step mode S3 (O13): one tool call per `run_tool` activity, on its own
+# queue so its workers scale on their own backlog and a slow plugin tool never
+# holds up a lead's model call on `tq-crew`.
+TQ_TOOL = "tq-tool"
+ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO, TQ_TOOL)
 
 #: L1: the default ceiling on a step's `timeout_s` (TAMTREE_MAX_STEP_TIMEOUT_S).
 MAX_STEP_TIMEOUT_S = 900

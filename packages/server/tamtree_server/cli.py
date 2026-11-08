@@ -3440,8 +3440,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--queues",
         # Mirrors tamtree_engine.runtime.ALL_TASK_QUEUES — tq-crew must be
         # included or `CrewWorkflow` runs (chat, crew-as-node) never get a
-        # poller and sit `queued` forever (P4.11 browser-verify finding).
-        default="tq-default,tq-crew,tq-heavy,tq-io",
+        # poller and sit `queued` forever (P4.11 browser-verify finding). The
+        # same goes for tq-tool, where a step-mode crew's tools run (S3).
+        default="tq-default,tq-crew,tq-heavy,tq-io,tq-tool",
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")

@@ -963,6 +963,7 @@ def runtime_tool(
     limits: ToolLimits | None = None,
     object_store: "ObjectStore | None" = None,
     binary_sink: dict[str, BinaryRef] | None = None,
+    park: bool = False,
 ) -> BaseTool:
     """A langchain tool that executes through the `ToolRuntime` (§17.6) —
     never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
@@ -970,12 +971,31 @@ def runtime_tool(
     When `object_store`/`binary_sink` are wired (P14 T6), a tool may write
     binary output through the passed handle; the resulting refs are
     collected into `binary_sink` (namespaced by tool-call) so the segment
-    can attach them to the crew's output item — refs only, never bytes."""
+    can attach them to the crew's output item — refs only, never bytes.
+
+    `park` (crew step mode S3): the call is not run here. It interrupts with
+    a `tool` request (`tool_interrupt`), the workflow runs it as a `run_tool`
+    activity on `tq-tool`, and the resume value is that activity's result.
+    The idempotency key is minted here, at the call's own turn, and travels
+    with the request."""
 
     async def _execute(
         input: dict[str, Any],
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> str:
+        if park:
+            answer = interrupt(
+                tool_interrupt(
+                    spec,
+                    input,
+                    call_id=tool_call_id,
+                    idempotency_key=f"{run_id}:{clock.turn}:{tool_call_id}",
+                    limits=limits or ToolLimits(),
+                )
+            )
+            return await _parked_tool_reply(
+                answer, tool_call_id, object_store=object_store, binary_sink=binary_sink
+            )
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id, run_id)
             if object_store is not None
@@ -1006,6 +1026,67 @@ def runtime_tool(
         name=spec.id,
         description=description or spec.advertised_description(),
         args_schema=_args_schema(spec),
+    )
+
+
+#: Crew step mode S3: the interrupt kind of a parked tool call.
+TOOL_CALL = "tool"
+
+
+def tool_interrupt(
+    spec: ToolSpec,
+    input: dict[str, Any],
+    *,
+    call_id: str,
+    idempotency_key: str,
+    limits: ToolLimits,
+) -> dict[str, Any]:
+    """The `tool` interrupt payload: everything `run_tool` needs to run the
+    call through the `ToolRuntime`, as JSON (it rides workflow history)."""
+    return {
+        "kind": TOOL_CALL,
+        "call_id": call_id,
+        "spec": spec.model_dump(mode="json"),
+        "input": input,
+        "idempotency_key": idempotency_key,
+        "limits": limits.model_dump(mode="json"),
+    }
+
+
+def tool_call_view(pending: Any) -> dict[str, Any] | None:
+    """The `tool` interrupt payload when the pending interrupt is a parked
+    tool call (S3), else None."""
+    value = getattr(pending, "value", None)
+    if isinstance(value, dict) and value.get("kind") == TOOL_CALL:
+        return {key: value[key] for key in value if key != "kind"}
+    return None
+
+
+async def _parked_tool_reply(
+    answer: Any,
+    tool_call_id: str,
+    *,
+    object_store: "ObjectStore | None",
+    binary_sink: dict[str, BinaryRef] | None,
+) -> str:
+    """What the model reads for a call `run_tool` ran: the same JSON the
+    in-process path returns. A result too big for workflow history comes back
+    as `output_ref`, an object-store key, and is read here."""
+    result: dict[str, Any] = (
+        dict(answer) if isinstance(answer, dict) else {"ok": False, "error": str(answer)}
+    )
+    if result.get("output_ref") and object_store is not None:
+        stored = await object_store.get_json(str(result["output_ref"]))
+        if isinstance(stored, dict):
+            result.update(stored)
+    if not result.get("ok"):
+        return json.dumps({"error": result.get("error")})
+    binary: dict[str, Any] = result.get("binary") or {}
+    if binary_sink is not None:
+        for name, ref in binary.items():
+            binary_sink[f"{tool_call_id}:{name}"] = BinaryRef.model_validate(ref)
+    return json.dumps(
+        {"output": result.get("output"), "deduplicated": bool(result.get("deduplicated"))}
     )
 
 
@@ -1076,6 +1157,10 @@ class _SegmentRun(BaseModel):
     retry_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
+    # Crew step mode S3: the lead's tools park as `tool` interrupts and the
+    # workflow runs them as `run_tool` activities. Members' tools stay in
+    # process until members are child workflows (S4).
+    step_mode: bool = False
 
 
 class _UsageBase(BaseModel):
@@ -1618,6 +1703,8 @@ class CrewSegmentRunner:
         clock: _TurnClock,
         runtime: ToolRuntime | None,
         binary_sink: dict[str, BinaryRef] | None = None,
+        *,
+        park: bool = False,
     ) -> list[BaseTool]:
         """Materialize a list of `ToolSpec`s into langchain tools through the
         `ToolRuntime` seam (§17.6) — shared by the lead and every member (CW3),
@@ -1641,6 +1728,9 @@ class CrewSegmentRunner:
                     clock=clock,
                     object_store=self._store,
                     binary_sink=binary_sink,
+                    # S3: a simulate run keeps its tools in process, where the
+                    # recorder mocks them (P7.4).
+                    park=park and not run.simulate,
                 )
             )
         return tools
@@ -1667,6 +1757,7 @@ class CrewSegmentRunner:
                 clock,
                 runtime,
                 binary_sink,
+                park=run.step_mode,  # S3: the lead's tools only, until S4
             ),
         ]
 
@@ -2084,9 +2175,13 @@ class CrewSegmentRunner:
 
     @classmethod
     def _is_tool_call(cls, pending: Any) -> bool:
-        """A pause the workflow resolves itself (`run_pipeline`, `code_run`),
-        as opposed to a wait for a person."""
-        return cls._pipeline_call_view(pending) is not None or code_run_view(pending) is not None
+        """A pause the workflow resolves itself (`run_pipeline`, `code_run`,
+        a parked tool in step mode), as opposed to a wait for a person."""
+        return (
+            cls._pipeline_call_view(pending) is not None
+            or code_run_view(pending) is not None
+            or tool_call_view(pending) is not None
+        )
 
     @classmethod
     def _parked(cls, waiting: list[Any]) -> Any | None:
@@ -2110,6 +2205,9 @@ class CrewSegmentRunner:
         pipeline_call = cls._pipeline_call_view(pending)
         if pipeline_call is not None:
             return {"id": pending.id, "kind": "pipeline_call", "pipeline_call": pipeline_call}
+        tool = tool_call_view(pending)
+        if tool is not None:
+            return {"id": pending.id, "kind": "tool", "tool": tool}
         return {"id": pending.id, "kind": "code_run", "code_run": code_run_view(pending)}
 
     @staticmethod
@@ -2152,7 +2250,7 @@ class CrewSegmentRunner:
         every gated call of the turn; anything that is not an explicit
         decision (plain text, a timeout default) REJECTS: the gate never
         auto-approves (SEC-F3)."""
-        if cls._pipeline_call_view(pending) is not None or code_run_view(pending) is not None:
+        if cls._is_tool_call(pending):
             return Command(resume=value if value is not None else {})
         kind, _, tool = cls._interrupt_view(pending)
         if kind != "approval":
@@ -2344,11 +2442,7 @@ class CrewSegmentRunner:
             nonlocal pending_interrupt
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
-            if (
-                pending is None
-                or self._pipeline_call_view(pending) is not None
-                or code_run_view(pending) is not None
-            ):
+            if pending is None or self._is_tool_call(pending):
                 # A pipeline-as-tool or `code_run` call is not a human wait —
                 # no awaiting_human event; the workflow drives it (P4.10c, CE15).
                 return
@@ -2445,9 +2539,13 @@ class CrewSegmentRunner:
         code_call = code_run_view(pending) if pending is not None else None
         # S1: several calls parked at once. `_parked` puts a wait for a person
         # first, so this holds only when every waiting interrupt is a call.
+        # A parked tool (S3) always goes this way, even alone: `tool_calls` is
+        # the one kind that carries it.
         tool_calls = (
             [self._tool_call_view(item) for item in waiting]
-            if len(waiting) > 1 and pending is not None and self._is_tool_call(pending)
+            if pending is not None
+            and self._is_tool_call(pending)
+            and (len(waiting) > 1 or tool_call_view(pending) is not None)
             else []
         )
         # What the lead last said, for a segment that stops short of an

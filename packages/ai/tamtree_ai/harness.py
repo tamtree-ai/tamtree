@@ -988,8 +988,8 @@ def runtime_tool(
     with the request.
 
     `key_scope` (S4b): a member stepping in its own child workflow counts its
-    own turns, so its keys carry its delegation (`m:<call id>:`) and never
-    meet the lead's at the same turn number."""
+    own turns, so its keys carry its delegation (`m:<lead turn>:<call id>:`)
+    and never meet the lead's at the same turn number."""
 
     async def _execute(
         input: dict[str, Any],
@@ -1197,7 +1197,9 @@ class _UsageBase(BaseModel):
 
 class _MemberStep(BaseModel):
     """Crew step mode S4b: this segment is one step of a member, run by its
-    `CrewMemberWorkflow` child on the thread `<conversation>/<call_id>`."""
+    `CrewMemberWorkflow` child on its own thread, named by the workflow under
+    the conversation's (`<conversation>/m/<run>/<lead turn>/<call id>`), so a
+    privacy erase of the conversation finds it."""
 
     name: str
     call_id: str  # the lead's `task` call: the delegation's id
@@ -1209,6 +1211,13 @@ class _MemberStep(BaseModel):
     # emitter is new each step). Shown, then held back.
     events_shown: int = 0
     events_hidden: int = 0
+
+    @property
+    def scope(self) -> str:
+        """What keys this delegation's tools and usage rows. Some providers
+        number call ids per reply, so a call id alone repeats from turn to
+        turn; the lead's turn with it does not, within a run."""
+        return f"m:{self.lead_turn}:{self.call_id}:"
 
 
 class _SegmentInput(BaseModel):
@@ -1279,8 +1288,9 @@ def _priced(rates: dict[str, Any] | None, cost: Decimal) -> dict[str, Any]:
 
 def _usage_scope(seg: "_SegmentInput") -> str:
     """S4b: a member's step counts its own steps, so its usage keys carry its
-    delegation (`m:<call id>:`) and never meet the lead's or another's."""
-    return f"m:{seg.member.call_id}:" if seg.member is not None else ""
+    delegation (`m:<lead turn>:<call id>:`) and never meet the lead's or
+    another's."""
+    return seg.member.scope if seg.member is not None else ""
 
 
 def _usage_steps(
@@ -2202,7 +2212,7 @@ class CrewSegmentRunner:
                 tool_runtime,
                 binary_sink,
                 kit,
-                key_scope=f"m:{step.call_id}:",
+                key_scope=step.scope,
             )
         elif config.allow_general_subagents and step.name == GENERAL_PURPOSE_SUBAGENT["name"]:
             spec = await self._general_subagent(emitter, kit)

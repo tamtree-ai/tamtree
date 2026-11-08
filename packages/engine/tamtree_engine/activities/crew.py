@@ -57,6 +57,7 @@ from tamtree_engine.stores import (
     SegmentRunner,
     crew_fs_key,
     draft_definition_key,
+    member_reply_key,
     nested_trigger_input_key,
     run_scratch_key,
     step_output_key,
@@ -243,6 +244,8 @@ class CrewActivities:
             knobs["max_cost_usd"] = run.max_cost_usd
         if definition.settings.error_flow_id:  # P9.2 flow-level on-failure handler
             knobs["error_flow_id"] = definition.settings.error_flow_id
+        # S4b (ADR L3): a step's member children run at most this many at once.
+        knobs["max_parallel_members"] = max(1, self._ctx.settings.ws_max_concurrent_heavy)
         # A nested crew-as-node (P4.10b) shares the parent run row, already
         # `running` — the parent owns its lifecycle, so skip the transition.
         if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op
@@ -325,6 +328,7 @@ class CrewActivities:
             self._limiter.release(workspace_id)
         await self._record_steps(inp, result.pop("steps", []) or [], attempt)
         segment = SegmentResult.model_validate(result)
+        segment = await self._member_reply_by_ref(inp, segment)
         if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
             # P4.9 kill-switch: the segment's usage step just ledgered — the
             # workflow cancels at this boundary instead of looping on.
@@ -336,6 +340,27 @@ class CrewActivities:
             # harness, so a pipeline-as-tool child's rows count as well.
             segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    async def _member_reply_by_ref(
+        self, inp: CrewSegmentInput, segment: SegmentResult
+    ) -> SegmentResult:
+        """S4b: a member's final reply over `TOOL_RESULT_INLINE_BYTES` goes to
+        the object store, and only its key rides workflow history (§6.2)."""
+        store = self._ctx.object_store
+        member = inp.member
+        answer = segment.answer or ""
+        if (
+            member is None
+            or store is None
+            or segment.kind != "final_answer"
+            or len(answer.encode()) <= TOOL_RESULT_INLINE_BYTES
+        ):
+            return segment
+        key = member_reply_key(
+            inp.run.workspace_id, inp.run.run_id, member.lead_turn, member.call_id
+        )
+        await store.put_json(key, {"reply": answer})
+        return segment.model_copy(update={"answer": None, "answer_ref": key})
 
     async def _record_steps(
         self, inp: CrewSegmentInput, raws: list[dict[str, Any]], attempt: int

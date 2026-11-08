@@ -121,6 +121,7 @@ __all__ = [
     "WorkspaceRuntimeReconciler",
     "crew_fs_key",
     "draft_definition_key",
+    "member_reply_key",
     "nested_trigger_input_key",
     "run_options_key",
     "run_scratch_key",
@@ -193,6 +194,13 @@ def tool_result_key(workspace_id: str, run_id: str, call_id: str) -> str:
     Keyed by the tool call, so a retried activity overwrites its own doc; the
     harness reads it back when the parked call resumes."""
     return f"ws/{workspace_id}/runs/{run_id}/tool-results/{call_id}.json"
+
+
+def member_reply_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew step mode S4b: a member's reply too big for workflow history.
+    Keyed by its delegation, so a retried step overwrites its own doc; the
+    lead's `task` reads it back when the delegation resumes."""
+    return f"ws/{workspace_id}/runs/{run_id}/member-replies/{lead_turn}-{call_id}.json"
 
 
 def nested_trigger_input_key(workspace_id: str, run_id: str, step_prefix: str) -> str:

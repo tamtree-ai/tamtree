@@ -1,0 +1,377 @@
+"""Crew step mode S4b: a lead's delegation parks as a `delegate` call, and the
+workflow runs the member as a `CrewMemberWorkflow` child, stepping on its own
+thread, until it answers. The lead resumes once with every member's reply.
+
+The harness is faked behind `SegmentRunner`: the lead's steps and each
+member's steps (told apart by the segment's `member`) play back their own
+scripts. What is exercised is the engine's half: the children, their bound
+(`max_parallel_members`), a member's own parked tools, R2 for a member that
+failed for good, a big reply by ref, and replay."""
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack
+from typing import Any
+
+import pytest
+from tamtree_engine import (
+    TQ_DEFAULT,
+    TQ_TOOL,
+    CrewMemberWorkflow,
+    CrewRunInput,
+    CrewWorkflow,
+    EngineSettings,
+    InMemoryFlowProvider,
+    InMemoryObjectStore,
+    RunOutput,
+    RuntimeContext,
+)
+from tamtree_engine.activities.crew import TOOL_RESULT_INLINE_BYTES
+from tamtree_engine.temporal import create_worker
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.errors import TamtreeRunError
+from tamtree_plugin_sdk import ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
+
+from .test_crew_workflow import AgentRootNode, SpyRunStore, crew_flow
+
+Step = dict[str, Any] | BaseException
+
+
+class CrewRunner:
+    """SegmentRunner double: the lead's steps from `lead`, each member's from
+    `members[call_id]`. A script entry that is an exception is raised, and an
+    entry stays put while `sticky` names its delegation (it fails every
+    attempt). Every segment input is recorded."""
+
+    def __init__(
+        self,
+        lead: list[Step],
+        members: dict[str, list[Step]] | None = None,
+        *,
+        sticky: frozenset[str] = frozenset(),
+    ) -> None:
+        self.lead = list(lead)
+        self.members = {call: list(steps) for call, steps in (members or {}).items()}
+        self.sticky = sticky
+        self.calls: list[dict[str, Any]] = []
+
+    def lead_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if call.get("member") is None]
+
+    def member_calls(self, call_id: str) -> list[dict[str, Any]]:
+        return [
+            call
+            for call in self.calls
+            if call.get("member") is not None and call["member"]["call_id"] == call_id
+        ]
+
+    async def run_segment(
+        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+    ) -> dict[str, Any]:
+        heartbeat()
+        self.calls.append(segment)
+        member = segment.get("member")
+        script = self.lead if member is None else self.members[member["call_id"]]
+        if not script:
+            raise AssertionError("segment script exhausted")
+        step = script[0] if member is not None and member["call_id"] in self.sticky else None
+        step = step if step is not None else script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return dict(step)
+
+    async def extract_memory(self, payload: dict[str, Any]) -> None:
+        return None
+
+    async def erase_threads(self, workspace_id: str, conversation_ids: list[str]) -> None:
+        return None
+
+
+class SlowTools:
+    """A tool runtime whose every call takes a moment, counting how many run
+    at once: each member's first step parks one, so this is how many members
+    ran at once, measured where the heavy limiter cannot hide it."""
+
+    name = "slow"
+
+    def __init__(self) -> None:
+        self.running = 0
+        self.most = 0
+        self.keys: list[str | None] = []
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: Any = None,
+    ) -> ToolResult:
+        self.keys.append(idempotency_key)
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(0.2)
+        finally:
+            self.running -= 1
+        return ToolResult(ok=True, output={"q": input.get("q")}, error=None, duration_ms=200)
+
+
+def _delegate(call_id: str, member: str = "researcher") -> dict[str, Any]:
+    return {
+        "id": f"int-{call_id}",
+        "kind": "delegate",
+        "delegate": {"member": member, "brief": f"Do {call_id}.", "call_id": call_id},
+    }
+
+
+def _tool(call_id: str) -> dict[str, Any]:
+    return {
+        "id": f"int-tool-{call_id}",
+        "kind": "tool",
+        "tool": {
+            "call_id": f"tool-{call_id}",
+            "spec": ToolSpec(id="lookup", kind="native").model_dump(mode="json"),
+            "input": {"q": call_id},
+            "idempotency_key": f"run:m:1:{call_id}:1:tool-{call_id}",
+            "limits": ToolLimits(timeout_s=5).model_dump(mode="json"),
+        },
+    }
+
+
+def _parked(*calls: dict[str, Any]) -> dict[str, Any]:
+    return {"kind": "tool_calls", "turns_used": 1, "tool_calls": list(calls)}
+
+
+def _answer(text: str, **extra: Any) -> dict[str, Any]:
+    return {"kind": "final_answer", "turns_used": 1, "answer": text, **extra}
+
+
+_FINAL = _answer("done")
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+def _ctx(runner: CrewRunner, tools: Any = None, *, parallel: int = 4) -> RuntimeContext:
+    registry = PluginRegistry()
+    root = AgentRootNode()
+    registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
+    return RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(ws_max_concurrent_heavy=parallel),
+        object_store=InMemoryObjectStore(),
+        flows=InMemoryFlowProvider({("flow-crew", 1): crew_flow()}),
+        runs=SpyRunStore(),
+        crew=runner,
+        tool_runtime=tools,
+    )
+
+
+def _run(run_id: str) -> CrewRunInput:
+    return CrewRunInput(
+        run_id=run_id,
+        flow_id="flow-crew",
+        flow_version=1,
+        workspace_id="ws-1",
+        conversation_id=f"conv-{run_id}",
+        input_message_id=None,
+        step_mode=True,
+    )
+
+
+async def _start(client: Client, ctx: RuntimeContext, run_id: str) -> Any:
+    """Run the crew to its end on both queues; the handle, for its history."""
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(create_worker(client, ctx, TQ_DEFAULT))
+        await stack.enter_async_context(create_worker(client, ctx, TQ_TOOL))
+        handle = await client.start_workflow(
+            CrewWorkflow.run, _run(run_id), id=f"wf-{run_id}", task_queue=TQ_DEFAULT
+        )
+        await handle.result()
+        return handle
+
+
+async def _execute(client: Client, ctx: RuntimeContext, run_id: str) -> RunOutput:
+    handle = await _start(client, ctx, run_id)
+    output: RunOutput = await handle.result()
+    return output
+
+
+async def test_two_delegations_run_as_children_and_resume_the_lead_together(
+    env: WorkflowEnvironment,
+) -> None:
+    """The headline: two `delegate` calls in one lead step start two
+    children. One answers at once; the other parks a tool, which runs as its
+    own `run_tool` activity, and then answers. The lead resumes once with
+    both replies, keyed by interrupt id."""
+    runner = CrewRunner(
+        [_parked(_delegate("call-a"), _delegate("call-b")), _FINAL],
+        {
+            "call-a": [_answer("A found it.")],
+            "call-b": [_parked(_tool("call-b")), _answer("B found it.", read_untrusted=True)],
+        },
+    )
+    tools = SlowTools()
+    output = await _execute(env.client, _ctx(runner, tools), "run-members")
+
+    assert output.status == "succeeded"
+    resumed = runner.lead_calls()[1]["resume_value"]
+    assert resumed == {
+        "int-call-a": {"ok": True, "read_untrusted": False, "reply": "A found it."},
+        "int-call-b": {"ok": True, "read_untrusted": True, "reply": "B found it."},
+    }
+    first, second = runner.member_calls("call-b")
+    # Its own thread, under the conversation's; the lead's turn names it.
+    assert first["thread_id"] == "conv-run-members/m/run-members/1/call-b"
+    assert first["member"] == {
+        "name": "researcher",
+        "call_id": "call-b",
+        "brief": "Do call-b.",
+        "lead_turn": 1,
+        "events_shown": 0,
+        "events_hidden": 0,
+    }
+    assert first["turn_budget"] == 1
+    assert first["run"]["input_message_id"] is None
+    assert first["run"]["start_turns"] == 0
+    # The member's tool ran as an activity, and its result resumed it.
+    assert tools.keys == ["run:m:1:call-b:1:tool-call-b"]
+    assert second["resume_value"] == {
+        "int-tool-call-b": {
+            "ok": True,
+            "output": {"q": "call-b"},
+            "error": None,
+            "deduplicated": False,
+            "binary": {},
+        }
+    }
+    assert second["segment_seq"] == 1
+
+
+async def test_a_member_s_event_cap_is_carried_from_step_to_step(
+    env: WorkflowEnvironment,
+) -> None:
+    runner = CrewRunner(
+        [_parked(_delegate("call-a")), _FINAL],
+        {
+            "call-a": [
+                {**_parked(_tool("call-a")), "member_events": {"shown": 60, "hidden": 3}},
+                _answer("A."),
+            ]
+        },
+    )
+    await _execute(env.client, _ctx(runner, SlowTools()), "run-member-cap")
+    _, second = runner.member_calls("call-a")
+    assert (second["member"]["events_shown"], second["member"]["events_hidden"]) == (60, 3)
+
+
+async def test_six_delegations_never_run_more_than_the_bound_at_once(
+    env: WorkflowEnvironment,
+) -> None:
+    """ADR L3: `max_parallel_members` (the workspace's heavy cap) bounds the
+    children of one step; the rest wait in the workflow."""
+    calls = [f"call-{n}" for n in range(6)]
+    runner = CrewRunner(
+        [_parked(*(_delegate(call) for call in calls)), _FINAL],
+        {call: [_parked(_tool(call)), _answer(f"{call} done.")] for call in calls},
+    )
+    tools = SlowTools()
+    output = await _execute(env.client, _ctx(runner, tools, parallel=2), "run-member-fan")
+
+    assert output.status == "succeeded"
+    assert len(tools.keys) == 6
+    assert tools.most == 2
+    assert set(runner.lead_calls()[1]["resume_value"]) == {f"int-{call}" for call in calls}
+
+
+async def test_a_member_that_fails_for_good_is_a_result_for_the_lead(
+    env: WorkflowEnvironment,
+) -> None:
+    """R2 in step mode: a member whose every step attempt fails transiently
+    fails its child; the lead reads why, and its sibling's reply is kept."""
+    runner = CrewRunner(
+        [_parked(_delegate("call-a"), _delegate("call-b", "writer")), _FINAL],
+        {"call-a": [_answer("A.")], "call-b": [ConnectionError("worker went away")]},
+        sticky=frozenset({"call-b"}),
+    )
+    output = await _execute(env.client, _ctx(runner), "run-member-dies")
+
+    assert output.status == "succeeded"
+    assert len(runner.member_calls("call-b")) == 3  # every attempt of its step
+    resumed = runner.lead_calls()[1]["resume_value"]
+    assert resumed["int-call-a"]["reply"] == "A."
+    failed = resumed["int-call-b"]
+    assert failed["ok"] is False
+    assert failed["error"].startswith("writer failed: ")
+    assert failed["error"].endswith("No result came back.")
+
+
+async def test_a_member_s_config_fault_still_fails_the_turn(env: WorkflowEnvironment) -> None:
+    fault = TamtreeRunError.of("workflow.invalid_definition", "The member is set up wrong.")
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [fault]})
+    output = await _execute(env.client, _ctx(runner), "run-member-config")
+    assert output.status == "failed"
+    assert output.error is not None and "set up wrong" in output.error
+    assert len(runner.lead_calls()) == 1  # never resumed
+
+
+async def test_a_member_s_big_reply_travels_as_a_ref(env: WorkflowEnvironment) -> None:
+    big = "x" * (TOOL_RESULT_INLINE_BYTES + 1)
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer(big)]})
+    ctx = _ctx(runner)
+    await _execute(env.client, ctx, "run-member-big")
+
+    answer = runner.lead_calls()[1]["resume_value"]["int-call-a"]
+    assert set(answer) == {"ok", "read_untrusted", "reply_ref"}
+    assert ctx.object_store is not None
+    assert await ctx.object_store.get_json(answer["reply_ref"]) == {"reply": big}
+
+
+async def test_a_member_that_needs_a_person_tells_the_lead_for_now(
+    env: WorkflowEnvironment,
+) -> None:
+    """Until S4b-3 routes a member's question to the conversation, the lead
+    hears why the member stopped, instead of the turn failing."""
+    wait = {
+        "kind": "awaiting_human",
+        "turns_used": 1,
+        "prompt": "Approve?",
+        "human_kind": "approval",
+    }
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [wait]})
+    output = await _execute(env.client, _ctx(runner), "run-member-asks")
+    assert output.status == "succeeded"
+    answer = runner.lead_calls()[1]["resume_value"]["int-call-a"]
+    assert answer["ok"] is False and "needed a person's answer" in answer["error"]
+
+
+async def test_a_run_with_member_children_replays(env: WorkflowEnvironment) -> None:
+    runner = CrewRunner(
+        [_parked(_delegate("call-a"), _delegate("call-b")), _FINAL],
+        {"call-a": [_answer("A.")], "call-b": [_parked(_tool("call-b")), _answer("B.")]},
+    )
+    handle = await _start(env.client, _ctx(runner, SlowTools()), "run-member-replay")
+    replayer = Replayer(
+        workflows=[CrewWorkflow, CrewMemberWorkflow],
+        data_converter=pydantic_data_converter,
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(await handle.fetch_history())
+    child = env.client.get_workflow_handle("wf-run-member-replay:m:1:call-b")
+    await replayer.replay_workflow(await child.fetch_history())

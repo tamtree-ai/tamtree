@@ -32,6 +32,7 @@ __all__ = [
     "ComposerTurnFail",
     "ComposerTurnInput",
     "ComposerTurnResult",
+    "CrewMemberInput",
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
@@ -76,6 +77,7 @@ __all__ = [
     "LoopCollected",
     "LoopFailure",
     "LoopStage",
+    "MemberStep",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -599,6 +601,10 @@ class CrewSpec(BaseModel):
     # pipeline it runs as a tool. None = no cap (the workspace budget, P9.7,
     # still applies). Not positive is an authoring error, not "no limit".
     max_cost_usd: float | None = Field(default=None, gt=0)
+    # Crew step mode S4b (ADR L3): how many member children one step runs at
+    # once. The rest wait in the workflow, not on the queue. Set by
+    # `load_crew` from the workspace's MS4 heavy cap.
+    max_parallel_members: int = Field(default=4, ge=1)
 
 
 class UsageTotals(BaseModel):
@@ -608,6 +614,32 @@ class UsageTotals(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     total_cost_usd: Decimal = Decimal(0)
+
+
+class MemberStep(BaseModel):
+    """Crew step mode S4b: the segment is one step of a member, run by its
+    `CrewMemberWorkflow`. The harness's `_MemberStep`, as the engine sends it."""
+
+    name: str
+    call_id: str  # the lead's `task` call: the delegation's id
+    brief: str
+    # The lead's turn that delegated: the member's events carry it, and with
+    # `call_id` it names the delegation (a call id alone can repeat).
+    lead_turn: int = 0
+    # CE2: the delegation's event cap so far (shown, then held back).
+    events_shown: int = 0
+    events_hidden: int = 0
+
+
+class CrewMemberInput(BaseModel):
+    """Crew step mode S4b: a `CrewMemberWorkflow` start payload, one per
+    delegation. `run` is the lead's run, with no message to claim."""
+
+    run: CrewRunInput
+    member: MemberStep
+    thread_id: str
+    max_turns: int = Field(ge=1)
+    max_cost_usd: float | None = None
 
 
 class CrewSegmentInput(BaseModel):
@@ -637,6 +669,8 @@ class CrewSegmentInput(BaseModel):
     # already recorded, read by the activity. The live `usage` event adds it,
     # so the chat footer shows the run's total, not this attempt's alone.
     usage_base: UsageTotals | None = None
+    # Crew step mode S4b: set when the segment is a member's step.
+    member: MemberStep | None = None
 
 
 class RecordSegmentUsageInput(BaseModel):
@@ -691,6 +725,13 @@ class SegmentResult(BaseModel):
     # CE14: the object a `final_answer` carried when the crew has an
     # `output_schema`; `answer` then holds the chat's text for it.
     structured: dict[str, Any] | None = None
+    # Crew step mode S4b, a member's step only: the CE2 event cap's counts
+    # ({"shown", "hidden"}) for its next step; on a final answer, whether it
+    # read outside content (CE5), and `answer_ref` in place of `answer` when
+    # the reply is too big for history (`{"reply": str}` at that key).
+    member_events: dict[str, int] | None = None
+    read_untrusted: bool = False
+    answer_ref: str | None = None
 
 
 class SuspensionInfo(BaseModel):

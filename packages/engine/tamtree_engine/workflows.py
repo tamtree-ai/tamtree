@@ -82,6 +82,7 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnResult,
         ConversationQueueSweepInput,
         ConversationQueueSweepResult,
+        CrewMemberInput,
         CrewRunInput,
         CrewSegmentInput,
         CrewSpec,
@@ -116,6 +117,7 @@ with workflow.unsafe.imports_passed_through():
         KbSyncSweepResult,
         LoopFailure,
         LoopPassRecord,
+        MemberStep,
         NodeStepInput,
         OnlineEvalTickInput,
         OnlineEvalTickResult,
@@ -1943,6 +1945,219 @@ class PipelineWorkflow:
         )
 
 
+async def _run_parked_tool(inp: CrewRunInput, tool: dict[str, Any]) -> dict[str, Any]:
+    """Crew step mode S3: run one parked tool call on `tq-tool` and return
+    what the call resumes with. Its retry class picks the policy (O14),
+    its own timeout bounds the attempt, and `fairness_key` keeps one busy
+    workspace from starving the others on the shared queue (O13).
+
+    A failure that is still a failure after its retries is the lead's to
+    handle, as on the in-process path (R2): an outage, a timeout or our own
+    bug comes back as the error the model reads. A `workflow`/`resource`
+    fault is the tenant's configuration and still fails the turn."""
+    spec = tool.get("spec") or {}
+    limits = tool.get("limits") or {}
+    timeout = timedelta(seconds=int(limits.get("timeout_s") or 60)) + _TOOL_GRACE
+    try:
+        result: dict[str, Any] = await workflow.execute_activity_method(
+            CrewActivities.run_tool,
+            RunToolInput(
+                run=inp,
+                call_id=str(tool.get("call_id", "")),
+                spec=spec,
+                input=tool.get("input") or {},
+                idempotency_key=str(tool.get("idempotency_key", "")),
+                limits=limits,
+            ),
+            task_queue=TQ_TOOL,
+            start_to_close_timeout=timeout,
+            heartbeat_timeout=_TOOL_HEARTBEAT,
+            retry_policy=(_TRANSIENT_RETRY if spec.get("retry") == "idempotent" else _TOOL_ONCE),
+            priority=Priority(fairness_key=inp.workspace_id),
+        )
+    except ActivityError as error:
+        failure = _run_error(error)
+        if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+            raise
+        who = str(spec.get("id") or "The tool")
+        sentence = failure.message.rstrip(".")
+        return {"ok": False, "error": f"{who} failed: {sentence}. No result came back."}
+    return result
+
+
+async def _run_code_call(inp: CrewRunInput, call: dict[str, Any], ordinal: str) -> dict[str, Any]:
+    """CE15: one `code_run` call on engine-workers (`tq-default`), never in
+    the ai-worker that ran the step. The caller keeps the per-turn cap."""
+    result: dict[str, Any] = await workflow.execute_activity_method(
+        CrewActivities.run_code_tool,
+        RunCodeToolInput(
+            run=inp,
+            ordinal=ordinal,
+            code=str(call.get("code", "")),
+            data=call.get("data"),
+            files=[str(name) for name in call.get("files") or []],
+        ),
+        task_queue=TQ_DEFAULT,
+        # 30 s of code plus staging; the sandbox kills the code at 30 s.
+        start_to_close_timeout=timedelta(seconds=90),
+        # A busy workspace (2 at once) retries; a run is never repeated
+        # for a failure of the code itself, which is an ordinary result.
+        retry_policy=_TRANSIENT_RETRY,
+    )
+    return result
+
+
+#: Crew step mode S4b: why a member's child stopped short of a reply, when the
+#: lead's run has to stop with it (`_tool_calls_resume`).
+_MEMBER_STOPS = ("budget_exceeded", "cost_capped")
+
+
+@workflow.defn
+class CrewMemberWorkflow:
+    """Crew step mode S4b: one delegation. The lead's `task` call parked as a
+    `delegate` request, and this child runs that member's step loop on its own
+    thread: one model call per step through `run_crew_segment`, its parked
+    tools as `run_tool` activities (S3), until it answers.
+
+    It returns what the lead's `task` resumes with (`tamtree_ai.delegate`):
+    `{"ok": true, "reply" | "reply_ref", "read_untrusted", "binary"}`, or
+    `{"ok": false, "error"}` for a member that ran out of turns or needed a
+    person. A step that failed for good fails the child; the parent decides
+    whether that is a result for the lead (R2) or the end of the turn.
+    `"stop"` marks a run-wide stop (the workspace budget, the cost cap): the
+    parent ends the run, as it would for its own step."""
+
+    def __init__(self) -> None:
+        self._code_runs = 0
+
+    @workflow.run
+    async def run(self, inp: CrewMemberInput) -> dict[str, Any]:
+        member = inp.member
+        resume: Any = None
+        turns = 0
+        binary: dict[str, Any] = {}
+        # A step that makes no call (a resume reaching the breakpoint) still
+        # ends; this bounds the loop even if every step did that.
+        for _ in range(2 * inp.max_turns):
+            if turns >= inp.max_turns:
+                break
+            seg: SegmentResult = await workflow.execute_activity_method(
+                CrewActivities.run_crew_segment,
+                CrewSegmentInput(
+                    run=inp.run,
+                    thread_id=inp.thread_id,
+                    resume_value=resume,
+                    turn_budget=1,
+                    segment_seq=turns,
+                    max_cost_usd=inp.max_cost_usd,
+                    member=member,
+                ),
+                start_to_close_timeout=_STEP_TIMEOUT,
+                heartbeat_timeout=_STEP_HEARTBEAT,
+                retry_policy=_SEGMENT_RETRY,
+            )
+            turns += seg.turns_used
+            binary.update({name: ref.model_dump(mode="json") for name, ref in seg.binary.items()})
+            if seg.member_events is not None:
+                member = member.model_copy(
+                    update={
+                        "events_shown": seg.member_events.get("shown", 0),
+                        "events_hidden": seg.member_events.get("hidden", 0),
+                    }
+                )
+            resume = None
+            if seg.budget_exceeded:
+                return {"ok": False, "stop": "budget_exceeded", "binary": binary}
+            if seg.cost_capped:
+                return {"ok": False, "stop": "cost_capped", "binary": binary}
+            if seg.kind == "final_answer":
+                reply: dict[str, Any] = {
+                    "ok": True,
+                    "read_untrusted": seg.read_untrusted,
+                    "binary": binary,
+                }
+                if seg.answer_ref:
+                    reply["reply_ref"] = seg.answer_ref
+                else:
+                    reply["reply"] = seg.answer or ""
+                return reply
+            if seg.kind == "tool_calls":
+                resume = await self._calls(inp, seg, turns)
+            elif seg.kind == "code_run":
+                resume = await self._code_run(inp, seg.code_run or {}, turns)
+            elif seg.kind == "awaiting_human":
+                # S4b-3 sends the question up to the conversation. Until then
+                # the lead hears why, rather than the turn failing.
+                return {
+                    "ok": False,
+                    "error": (
+                        f"{member.name} failed: it needed a person's answer, which a"
+                        " member cannot ask for yet. No result came back."
+                    ),
+                    "binary": binary,
+                }
+            # "turn_budget": a step boundary; the next step goes on.
+        return {
+            "ok": False,
+            "error": (
+                f"{member.name} failed: it stopped at the {inp.max_turns}-turn limit"
+                " before it answered. No result came back."
+            ),
+            "binary": binary,
+        }
+
+    async def _calls(self, inp: CrewMemberInput, seg: SegmentResult, turns: int) -> dict[str, Any]:
+        """The member's parked calls of one step, each its own activity, and
+        `{interrupt id: result}` for the one resume (S1, S3). A member has no
+        `task` or `run_pipeline` (depth 1, §5.1), so only tools and code."""
+        tools = [call for call in seg.tool_calls if call.get("kind") == "tool"]
+        answers: dict[str, Any] = {}
+        if tools:
+            results = await asyncio.gather(
+                *(_run_parked_tool(inp.run, call.get("tool") or {}) for call in tools)
+            )
+            answers.update(zip((str(call["id"]) for call in tools), results, strict=True))
+        for call in seg.tool_calls:
+            if call.get("kind") == "code_run":
+                answers[str(call["id"])] = await self._code_run(
+                    inp, call.get("code_run") or {}, turns
+                )
+            elif call.get("kind") != "tool":
+                message = f"A crew member cannot make a {call.get('kind')} call."
+                raise ApplicationError(
+                    message, RunError.of("platform.unexpected", message), non_retryable=True
+                )
+        return answers
+
+    async def _code_run(
+        self, inp: CrewMemberInput, call: dict[str, Any], turns: int
+    ) -> dict[str, Any]:
+        """CE15 for a member: its own cap, and an ordinal under its delegation."""
+        self._code_runs += 1
+        if self._code_runs > CODE_RUN_MAX_CALLS:
+            return {
+                "ok": False,
+                "error": f"code_run is limited to {CODE_RUN_MAX_CALLS} calls per turn.",
+            }
+        member = inp.member
+        ordinal = f"m{member.lead_turn}.{member.call_id}.{turns}.{self._code_runs}"
+        return await _run_code_call(inp.run, call, ordinal)
+
+
+def _member_run(inp: CrewRunInput) -> CrewRunInput:
+    """S4b: the lead's run as a member's child sees it. Nothing to claim or
+    retry, no resume of the lead's, and the turn count is the member's own."""
+    return inp.model_copy(
+        update={
+            "input_message_id": None,
+            "retry_message_id": None,
+            "resume_value": None,
+            "start_turns": 0,
+            "carried_binary": {},
+        }
+    )
+
+
 def _may_roll_over(turns: int, crew: CrewSpec, *, step_mode: bool = False) -> bool:
     """§6.4 Continue-As-New, but only while turns remain: a run rolled over
     with its turns spent would leave the loop at once, without what this one
@@ -1997,6 +2212,9 @@ class CrewWorkflow:
         # this execution (keys each call's step row).
         self._code_runs = 0
         self._code_run_seq = 0
+        # S4b: binary refs a member's tools wrote in its child, for the run's
+        # output item. Taken by the step loop after each `tool_calls` step.
+        self._member_binary: dict[str, BinaryRef] = {}
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
@@ -2360,10 +2578,12 @@ class CrewWorkflow:
             if seg.kind == "tool_calls":
                 # Phase H S1: the lead paused on several calls in one turn.
                 # Run each, then resume the thread once with all the results.
-                outcome = await self._tool_calls_resume(inp, run, seg, turns)
+                outcome = await self._tool_calls_resume(inp, run, seg, turns, crew)
                 if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
                     return outcome
                 resume = outcome
+                binary.update(self._member_binary)  # S4b: refs a member's tools wrote
+                self._member_binary = {}
                 if _may_roll_over(turns, crew, step_mode=step_mode):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
@@ -2461,7 +2681,12 @@ class CrewWorkflow:
         )
 
     async def _tool_calls_resume(
-        self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, turns: int
+        self,
+        inp: CrewRunInput,
+        run: RunInput,
+        seg: SegmentResult,
+        turns: int,
+        crew: CrewSpec,
     ) -> "dict[str, Any] | RunOutput":
         """Phase H S1: run every call a `tool_calls` segment parked on, in
         order, and return `{interrupt id: result}` for the one resume. The
@@ -2470,22 +2695,34 @@ class CrewWorkflow:
         A nested budget cancel returns a `RunOutput` for the caller."""
         answers: dict[str, Any] = {}
         # S3: the step's parked tools run at once, each its own activity.
+        # S4b: so do its delegations, each its own child, at most
+        # `max_parallel_members` at a time.
         tools = [call for call in seg.tool_calls if call.get("kind") == "tool"]
-        if tools:
+        delegates = [call for call in seg.tool_calls if call.get("kind") == "delegate"]
+        gate = asyncio.Semaphore(crew.max_parallel_members)
+        if tools or delegates:
             results = await asyncio.gather(
-                *(self._run_tool(inp, call.get("tool") or {}) for call in tools)
+                *(self._run_tool(inp, call.get("tool") or {}) for call in tools),
+                *(
+                    self._run_member(inp, call.get("delegate") or {}, turns, crew, gate)
+                    for call in delegates
+                ),
             )
-            answers.update(zip((str(call["id"]) for call in tools), results, strict=True))
-        for index, call in enumerate(seg.tool_calls):
-            if call.get("kind") == "tool":
-                continue
-            if call.get("kind") == "delegate":
-                # S4b-2 runs a member as its own `CrewMemberWorkflow` child.
-                # Until then a parked delegation is refused, never misread.
-                message = "Step mode cannot run crew members yet."
+            answers.update(
+                zip((str(call["id"]) for call in (*tools, *delegates)), results, strict=True)
+            )
+        for answer in answers.values():
+            stop = answer.get("stop") if isinstance(answer, dict) else None
+            if stop == "budget_exceeded":
+                return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
+            if stop == "cost_capped":
+                message = f"Stopped at the ${crew.max_cost_usd or 0:,.2f} cost limit for one run."
                 raise ApplicationError(
-                    message, RunError.of("platform.unexpected", message), non_retryable=True
+                    message, RunError.of("workflow.cost_limit", message), non_retryable=True
                 )
+        for index, call in enumerate(seg.tool_calls):
+            if call.get("kind") in ("tool", "delegate"):
+                continue
             if call.get("kind") == "pipeline_call":
                 outcome = await self._pipeline_call_resume(
                     inp, run, call.get("pipeline_call") or {}, f"{turns}-{index}"
@@ -2500,45 +2737,60 @@ class CrewWorkflow:
         return answers
 
     async def _run_tool(self, inp: CrewRunInput, tool: dict[str, Any]) -> dict[str, Any]:
-        """Crew step mode S3: run one parked tool call on `tq-tool` and return
-        what the call resumes with. Its retry class picks the policy (O14),
-        its own timeout bounds the attempt, and `fairness_key` keeps one busy
-        workspace from starving the others on the shared queue (O13).
+        """Crew step mode S3: one parked tool call (`_run_parked_tool`)."""
+        return await _run_parked_tool(inp, tool)
 
-        A failure that is still a failure after its retries is the lead's to
-        handle, as on the in-process path (R2): an outage, a timeout or our own
-        bug comes back as the error the model reads. A `workflow`/`resource`
-        fault is the tenant's configuration and still fails the turn."""
-        spec = tool.get("spec") or {}
-        limits = tool.get("limits") or {}
-        timeout = timedelta(seconds=int(limits.get("timeout_s") or 60)) + _TOOL_GRACE
-        try:
-            result: dict[str, Any] = await workflow.execute_activity_method(
-                CrewActivities.run_tool,
-                RunToolInput(
-                    run=inp,
-                    call_id=str(tool.get("call_id", "")),
-                    spec=spec,
-                    input=tool.get("input") or {},
-                    idempotency_key=str(tool.get("idempotency_key", "")),
-                    limits=limits,
-                ),
-                task_queue=TQ_TOOL,
-                start_to_close_timeout=timeout,
-                heartbeat_timeout=_TOOL_HEARTBEAT,
-                retry_policy=(
-                    _TRANSIENT_RETRY if spec.get("retry") == "idempotent" else _TOOL_ONCE
-                ),
-                priority=Priority(fairness_key=inp.workspace_id),
-            )
-        except ActivityError as error:
-            failure = _run_error(error)
-            if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
-                raise
-            who = str(spec.get("id") or "The tool")
-            sentence = failure.message.rstrip(".")
-            return {"ok": False, "error": f"{who} failed: {sentence}. No result came back."}
-        return result
+    async def _run_member(
+        self,
+        inp: CrewRunInput,
+        delegate: dict[str, Any],
+        turns: int,
+        crew: CrewSpec,
+        gate: asyncio.Semaphore,
+    ) -> dict[str, Any]:
+        """Crew step mode S4b: one delegation as a `CrewMemberWorkflow` child,
+        once `gate` lets it start, and what the lead's `task` resumes with.
+
+        The id is the run's workflow id plus the delegation (the lead's turn
+        and call id), so a replay starts no second child. The member's thread
+        sits under the conversation's, where a privacy erase finds it. A Stop
+        cancels the run, and with it every child (`REQUEST_CANCEL`).
+
+        A child that failed for good is the lead's result to read when the
+        cause is an outage, a timeout or our own bug (R2), as on the
+        in-process path. A tenant's configuration fault still ends the turn."""
+        name = str(delegate.get("member", ""))
+        call_id = str(delegate.get("call_id", ""))
+        step = MemberStep(
+            name=name, call_id=call_id, brief=str(delegate.get("brief", "")), lead_turn=turns
+        )
+        async with gate:
+            try:
+                reply: dict[str, Any] = await workflow.execute_child_workflow(
+                    CrewMemberWorkflow.run,
+                    CrewMemberInput(
+                        run=_member_run(inp),
+                        member=step,
+                        thread_id=f"{inp.conversation_id}/m/{inp.run_id}/{turns}/{call_id}",
+                        max_turns=crew.max_iterations,
+                        max_cost_usd=crew.max_cost_usd,
+                    ),
+                    id=f"{workflow.info().workflow_id}:m:{turns}:{call_id}",
+                    parent_close_policy=workflow.ParentClosePolicy.REQUEST_CANCEL,
+                )
+            except ChildWorkflowError as error:
+                if is_cancelled_exception(error):
+                    raise
+                failure = _run_error(error)
+                if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+                    raise
+                sentence = failure.message.rstrip(".")
+                return {"ok": False, "error": f"{name} failed: {sentence}. No result came back."}
+        binary = reply.pop("binary", None) or {}
+        self._member_binary.update(
+            {key: BinaryRef.model_validate(ref) for key, ref in binary.items()}
+        )
+        return reply
 
     async def _code_run_resume(
         self, inp: CrewRunInput, call: dict[str, Any], turns: int
@@ -2552,23 +2804,7 @@ class CrewWorkflow:
                 "ok": False,
                 "error": f"code_run is limited to {CODE_RUN_MAX_CALLS} calls per turn.",
             }
-        result: dict[str, Any] = await workflow.execute_activity_method(
-            CrewActivities.run_code_tool,
-            RunCodeToolInput(
-                run=inp,
-                ordinal=f"{turns}.{self._code_run_seq}",
-                code=str(call.get("code", "")),
-                data=call.get("data"),
-                files=[str(name) for name in call.get("files") or []],
-            ),
-            task_queue=TQ_DEFAULT,
-            # 30 s of code plus staging; the sandbox kills the code at 30 s.
-            start_to_close_timeout=timedelta(seconds=90),
-            # A busy workspace (2 at once) retries; a run is never repeated
-            # for a failure of the code itself, which is an ordinary result.
-            retry_policy=_TRANSIENT_RETRY,
-        )
-        return result
+        return await _run_code_call(inp, call, f"{turns}.{self._code_run_seq}")
 
     async def _pipeline_call_resume(
         self, inp: CrewRunInput, run: RunInput, call: dict[str, Any], ordinal: int | str

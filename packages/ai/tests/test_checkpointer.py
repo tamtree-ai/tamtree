@@ -116,6 +116,25 @@ async def test_erase_conversation_forgets_the_thread(checkpointer: TenantCheckpo
     assert not any("first answer" in text for text in history)
 
 
+async def test_erase_conversation_forgets_its_member_threads(
+    checkpointer: TenantCheckpointer, pg_url: str
+) -> None:
+    """S4b: a member's thread lives under its conversation's, so erasing the
+    conversation erases it. A conversation whose id merely starts the same
+    way is left alone."""
+    model = FakeModel(responses=[AIMessage(content="a"), AIMessage(content="b")])
+    runner = _runner(model, checkpointer)
+    for thread in ("conv-1/m/run-1/1/call-task", "conv-10"):
+        segment = _segment(run_id="run-member")
+        segment["thread_id"] = thread
+        await runner.run_segment(segment, heartbeat=_noop)
+
+    await checkpointer.erase_conversation("ws-1", "conv-1")
+
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-1/m/run-1/1/call-task") == 0
+    assert await _checkpoint_count(pg_url, "ws-1", "conv-10") > 0
+
+
 async def _checkpoint_count(pg_url: str, workspace_id: str, conversation_id: str) -> int:
     thread_key = TenantCheckpointer.thread_key(workspace_id, conversation_id)
     conn = await AsyncConnection.connect(pg_url, options="-c search_path=threads")

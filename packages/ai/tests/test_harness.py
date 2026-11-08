@@ -5508,7 +5508,7 @@ def _member_segment(
     """One step of the `specialist`'s delegation `call-task`, as its
     `CrewMemberWorkflow` child would run it."""
     segment = _segment(step_mode=True, resume_value=resume_value, segment_seq=segment_seq)
-    segment["thread_id"] = "conv-1/call-task"
+    segment["thread_id"] = "conv-1/m/run-1/1/call-task"
     segment["member"] = {
         "name": "specialist",
         "call_id": "call-task",
@@ -5611,8 +5611,8 @@ async def test_an_unknown_member_is_refused_without_parking() -> None:
 
 
 async def test_a_member_step_runs_on_its_own_thread_and_parks_its_tools() -> None:
-    """S4b: the member's child runs its step loop on `<conversation>/<call
-    id>`: its brief opens the thread, its tools park like the lead's (S3)
+    """S4b: the member's child runs its step loop on its own thread: its
+    brief opens the thread, its tools park like the lead's (S3)
     with keys scoped to the delegation, and its spend is keyed per
     delegation. Its events carry the delegation and the lead's turn."""
     model = FakeModel(
@@ -5634,7 +5634,7 @@ async def test_a_member_step_runs_on_its_own_thread_and_parks_its_tools() -> Non
     assert first["kind"] == "tool_calls"
     (call,) = first["tool_calls"]
     assert call["kind"] == "tool"
-    assert call["tool"]["idempotency_key"] == "run-1:m:call-task:1:call-tool"
+    assert call["tool"]["idempotency_key"] == "run-1:m:1:call-task:1:call-tool"
     assert runtime.executions == []
     assert [type(m).__name__ for m in model.calls[0]][-1] == "HumanMessage"
     assert model.calls[0][-1].content == "Look it up."
@@ -5651,7 +5651,7 @@ async def test_a_member_step_runs_on_its_own_thread_and_parks_its_tools() -> Non
     assert second["answer"] == "It launched in May."
     assert second["read_untrusted"] is False
     assert len(model.calls) == 2
-    assert set(_usage_steps(second)) == {"crew-usage:m:call-task:1:specialist"}
+    assert set(_usage_steps(second)) == {"crew-usage:m:1:call-task:1:specialist"}
     assert not any(step["node_type"] == "crew.delegate" for step in second["steps"])
     acts = [event for event in events.lifecycle if event.event == "act"]
     assert [(e.target, e.member, e.delegation_id, e.iteration) for e in acts] == [

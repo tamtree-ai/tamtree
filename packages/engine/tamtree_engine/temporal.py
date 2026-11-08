@@ -54,6 +54,7 @@ with workflow.unsafe.imports_passed_through():
         CodePackageResolveWorkflow,
         ComposerWorkflow,
         ConversationQueueSweepWorkflow,
+        CrewMemberWorkflow,
         CrewWorkflow,
         DigestSweepWorkflow,
         DigestWorkflow,
@@ -224,6 +225,7 @@ WORKFLOWS: list[type] = [
     CallbackDeliveryWorkflow,
     CodePackageResolveWorkflow,
     ComposerWorkflow,
+    CrewMemberWorkflow,
     CrewWorkflow,
     DigestSweepWorkflow,
     DigestWorkflow,
@@ -258,6 +260,7 @@ WORKFLOWS: list[type] = [
 #: `WORKFLOWS`, so a namespace this cannot recognise keeps working as before.
 RUNS_WORKFLOWS: list[type] = [
     CallbackDeliveryWorkflow,
+    CrewMemberWorkflow,
     CrewWorkflow,
     DigestWorkflow,
     HelloWorkflow,

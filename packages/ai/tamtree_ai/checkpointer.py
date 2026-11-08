@@ -37,6 +37,15 @@ WHERE thread_id = %(thread_id)s
 """
 
 
+# Crew step mode S4b: a member stepping in its own child workflow keeps its
+# thread under the conversation's (`<conversation>/m/...`), so the erase finds
+# it by that prefix. `left()` rather than `LIKE`: an id may hold `_` or `%`.
+_SUB_THREADS_SQL = """
+SELECT DISTINCT thread_id FROM checkpoints
+WHERE left(thread_id, length(%(prefix)s)) = %(prefix)s
+"""
+
+
 class TenantCheckpointer:
     """The ONLY path any Tamtree code takes to the thread store (§19.4).
     Wraps AsyncPostgresSaver configured against the `threads` schema."""
@@ -67,8 +76,19 @@ class TenantCheckpointer:
     async def erase_conversation(self, workspace_id: str, conversation_id: str) -> None:
         """GDPR path: delete checkpoints/checkpoint_writes/checkpoint_blobs
         rows for the derived key; called per-thread by the privacy-erase
-        sweep."""
-        await self._saver.adelete_thread(self.thread_key(workspace_id, conversation_id))
+        sweep. The conversation's member threads (S4b, named under it) go too."""
+        key = self.thread_key(workspace_id, conversation_id)
+        await self._saver.adelete_thread(key)
+        params = {"prefix": f"{key}/"}
+        conn = self._saver.conn
+        if isinstance(conn, AsyncConnectionPool):
+            async with conn.connection() as pooled:
+                rows = await (await pooled.execute(_SUB_THREADS_SQL, params)).fetchall()
+        else:
+            rows = await (await conn.execute(_SUB_THREADS_SQL, params)).fetchall()
+        for row in rows:
+            thread_id = row["thread_id"] if isinstance(row, dict) else row[0]
+            await self._saver.adelete_thread(str(thread_id))
 
     async def prune(self, thread_key: str, keep_last: int = 20) -> None:
         """§10.4 checkpoint pruning: LangGraph needs only the latest

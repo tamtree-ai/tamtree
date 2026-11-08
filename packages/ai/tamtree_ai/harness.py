@@ -22,11 +22,12 @@ composition goes through crew-as-node / pipeline-as-tool, `MAX_NESTING_DEPTH`).
 
 Fan-out (CW4, verified P10.14): when the lead emits several `task` calls in
 one turn, LangGraph's ToolNode runs them **concurrently** (overlapping
-wall-clock). deepagents does not isolate a member crash, though — a member
-that raises propagates out and fails the whole segment (not a structured tool
-error back to the lead); the segment then retries under the §6.4.1
-exactly-once contract. Isolating member failures would require forking
-deepagents (out of scope, §20.2).
+wall-clock). A member or tool that raises is answered with an error result
+for the lead (`tool_failures.ToolFailureMiddleware`, answer delivery R2), so
+its siblings finish instead of being cancelled with the segment. A cancel or
+a worker going away still ends the segment, which then retries under the
+§6.4.1 exactly-once contract, and a member that was mid-run resumes from its
+own checkpoints (S0).
 
 Member attribution + spend (CW5/LL5): the segment streams with
 `stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
@@ -142,6 +143,7 @@ from tamtree_ai.structured_answer import (
     structured_answer,
 )
 from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
+from tamtree_ai.tool_failures import ToolFailureMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
@@ -1737,6 +1739,11 @@ class CrewSegmentRunner:
         # one the guardrail regenerates — keeps the heartbeat ticker live.
         progress = ProgressMiddleware(emitter.progress)
         middleware.insert(0, progress)
+        # Answer delivery R2: just inside the ticker, so a delegation or tool
+        # that raised, through any gate, becomes an error result for the lead
+        # instead of cancelling its siblings and failing the segment.
+        failures = ToolFailureMiddleware()
+        middleware.insert(1, failures)
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
@@ -1780,6 +1787,7 @@ class CrewSegmentRunner:
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
                 progress,
+                failures,
                 MemberEventMiddleware(member=member.name, sink=emitter),
                 ToolArgumentsMiddleware(_envelope_specs(member_specs)),
                 *base_member_middleware,
@@ -1844,6 +1852,7 @@ class CrewSegmentRunner:
                         "tools": [],
                         "middleware": [
                             progress,
+                            failures,
                             MemberEventMiddleware(member=general, sink=emitter),
                             ToolArgumentsMiddleware({}),
                             *base_member_middleware,

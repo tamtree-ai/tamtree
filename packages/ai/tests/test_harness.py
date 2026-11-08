@@ -1321,14 +1321,12 @@ async def test_two_delegations_in_one_turn_run_concurrently() -> None:
     assert a_start < b_end and b_start < a_end, "member delegations did not overlap"
 
 
-async def test_parallel_member_exception_fails_the_segment() -> None:
-    """CW4 verified behavior (v1): the two delegations DO start concurrently,
-    but deepagents does not isolate a member crash — a raising member
-    propagates out and fails the segment (it does NOT come back to the lead as
-    a structured tool error, and it is not swallowed). The segment then retries
-    under the §6.4.1 exactly-once contract. Documented in `harness.py` and
-    spec §5.1; isolating member failures would require forking deepagents
-    (out of scope, §20.2)."""
+async def test_a_parallel_member_that_raises_is_an_error_result_for_the_lead() -> None:
+    """Answer delivery R2 (was CW4's "a raising member fails the segment").
+    The two delegations start concurrently. `alpha` raises; instead of
+    cancelling `beta` and failing the segment, its `task` call is answered
+    with an error result naming it, `beta` finishes, and the lead reads both
+    and still reaches its final answer."""
     model = FanOutModel(
         member_delay=0.05,
         fail_members={"alpha"},
@@ -1348,7 +1346,7 @@ async def test_parallel_member_exception_fails_the_segment() -> None:
                     },
                 ],
             ),
-            AIMessage(content="unreachable"),
+            AIMessage(content="Beta answered; alpha did not."),
         ],
     )
     flow = crew_flow(
@@ -1358,11 +1356,89 @@ async def test_parallel_member_exception_fails_the_segment() -> None:
         ]
     )
     runner, _ = _runner(model, flow)
-    with pytest.raises(RuntimeError, match="alpha blew up"):
-        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
-    # Both members still started concurrently before the crash (the fan-out
-    # itself is real; only the failure isolation is absent).
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["answer"] == "Beta answered; alpha did not."
     assert set(model.intervals) == {"alpha", "beta"}
+
+    thread = runner._threads.config_for("ws-1", "conv-1")
+    state = await runner._threads.saver.aget_tuple(thread)
+    assert state is not None
+    results = {
+        m.tool_call_id: m
+        for m in state.checkpoint["channel_values"]["messages"]
+        if isinstance(m, ToolMessage)
+    }
+    assert results["call-a"].status == "error"
+    assert "alpha failed:" in str(results["call-a"].content)
+    assert "No result came back." in str(results["call-a"].content)
+    assert results["call-b"].status != "error"
+    assert "beta done" in str(results["call-b"].content)
+
+
+class _RaisingRuntime:
+    """`broken` raises a plain exception; `ok` answers."""
+
+    def __init__(self) -> None:
+        self.executions: list[str] = []
+
+    async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
+        from tamtree_plugin_sdk.tools import ToolResult
+
+        self.executions.append(tool.id)
+        if tool.id == "broken":
+            raise ConnectionError("the tool's upstream is down")
+        return ToolResult(ok=True, output={"tool": tool.id}, error=None, duration_ms=1)
+
+
+async def test_a_tool_that_raises_is_an_error_result_and_its_sibling_finishes() -> None:
+    """R2 for runtime tools: the raising call gets an error result with the
+    tenant-safe sentence (the upstream's own text stays out), and the call
+    beside it is not cancelled."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Calling both.",
+                tool_calls=[
+                    {"name": "broken", "args": {"input": {}}, "id": "call-broken"},
+                    {"name": "ok", "args": {"input": {}}, "id": "call-ok"},
+                ],
+            ),
+            AIMessage(content="One tool failed, carrying on."),
+        ]
+    )
+    runtime = _RaisingRuntime()
+    flow = crew_flow(
+        tools=[
+            {"id": "broken", "kind": "native", "side_effecting": False},
+            {"id": "ok", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert sorted(runtime.executions) == ["broken", "ok"]
+    seen = {m.tool_call_id: m for m in model.calls[1] if isinstance(m, ToolMessage)}
+    assert seen["call-broken"].status == "error"
+    assert "The tool broken failed:" in str(seen["call-broken"].content)
+    assert "transient.network" in str(seen["call-broken"].content)
+    assert "upstream is down" not in str(seen["call-broken"].content)
+    assert seen["call-ok"].status != "error"
+
+
+async def test_a_worker_dying_mid_tool_still_ends_the_segment() -> None:
+    """R2 never converts what must end the step: a `BaseException` (a worker
+    going away, a cancel) still leaves the segment for its retry."""
+    runtime = _DiesOnceRuntime()
+    flow = crew_flow(
+        tools=[
+            {"id": "fast", "kind": "native", "side_effecting": False},
+            {"id": "slow", "kind": "native", "side_effecting": False},
+        ]
+    )
+    runner, _ = _runner(_parallel_tools_model(), flow, tool_runtime=runtime)
+    with pytest.raises(_WorkerDied):
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
 
 async def test_member_result_observe_event_is_attributed() -> None:

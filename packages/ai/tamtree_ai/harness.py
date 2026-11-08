@@ -1211,10 +1211,6 @@ class _SegmentRun(BaseModel):
     retry_message_id: str | None = None
     # CE14: a Crew step's own `output_schema`, which wins over the crew's.
     output_schema: dict[str, Any] | None = None
-    # Crew step mode S3: the lead's tools park as `tool` interrupts and the
-    # workflow runs them as `run_tool` activities. Members' tools stay in
-    # process until members are child workflows (S4).
-    step_mode: bool = False
 
 
 class _UsageBase(BaseModel):
@@ -1883,7 +1879,7 @@ class CrewSegmentRunner:
                 clock,
                 runtime,
                 binary_sink,
-                park=run.step_mode,  # S3
+                park=True,  # S3: the workflow runs them as `run_tool` activities
             ),
         ]
 
@@ -2007,17 +2003,17 @@ class CrewSegmentRunner:
             subagents.append(await self._general_subagent(emitter, kit))
         if subagents:
             delegation = SubAgentMiddleware(backend=backend, subagents=subagents)
-            if run.step_mode:
-                # S4b: the same `task` tool, parking as a `delegate` request.
-                # The workflow runs the member as its own child workflow.
-                delegation.tools = [
-                    parking_task_tool(
-                        delegation.tools[0],
-                        delegation.subagent_names,
-                        object_store=self._store,
-                        tracks_untrusted=bool(untrusted_ids),
-                    )
-                ]
+            # S4b: the same `task` tool, parking as a `delegate` request. The
+            # workflow runs the member as its own child workflow; the
+            # subagents here only describe the members to the lead.
+            delegation.tools = [
+                parking_task_tool(
+                    delegation.tools[0],
+                    delegation.subagent_names,
+                    object_store=self._store,
+                    tracks_untrusted=bool(untrusted_ids),
+                )
+            ]
             middleware.append(delegation)
         if untrusted_ids:
             # Ahead of summarization, so the evidence is seen before compaction.
@@ -2127,7 +2123,7 @@ class CrewSegmentRunner:
                 clock,
                 tool_runtime,
                 binary_sink,
-                park=run.step_mode,
+                park=True,
                 key_scope=key_scope,
             ),
             think_tool(),  # crew segment resilience C1
@@ -2671,7 +2667,7 @@ class CrewSegmentRunner:
                 rates=lambda: emitter.rates_for(member_step.name if member_step else None),
                 refuse=emitter.refuse_cost,
             )
-            if reserve is not None and run.step_mode
+            if reserve is not None
             else None
         )
         if member_step is not None:
@@ -2703,7 +2699,7 @@ class CrewSegmentRunner:
             # already there) and the calls are answered as interrupted.
             pending = None
         has_checkpoint = bool(getattr(state, "values", None))
-        if run.step_mode and member_step is None:
+        if member_step is None:
             # S4b: the delegations this step may close were made in an earlier one.
             emitter.remember_delegations((getattr(state, "values", None) or {}).get("messages", []))
         # Crew segment resilience A2: the segment's user message carries an id
@@ -2793,7 +2789,7 @@ class CrewSegmentRunner:
             nonlocal pending_interrupt, at_step_boundary
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
-            if pending is None and run.step_mode:
+            if pending is None:
                 at_step_boundary = True
                 return
             if pending is None or self._is_tool_call(pending):
@@ -2816,8 +2812,8 @@ class CrewSegmentRunner:
         # the tools it made (parked ones park, S3). Resuming from the
         # breakpoint passes it; a segment that starts on a new message or a
         # resume reaches it before any call, and goes on once (below).
-        interrupt_before = [_MODEL_NODE] if run.step_mode else None
-        if run.step_mode and _MODEL_NODE not in graph.nodes:
+        interrupt_before = [_MODEL_NODE]
+        if _MODEL_NODE not in graph.nodes:
             raise TamtreeRunError.of(
                 "platform.unexpected", f"step mode needs the lead's {_MODEL_NODE!r} node"
             )
@@ -2832,10 +2828,10 @@ class CrewSegmentRunner:
         # Answer delivery B1: every frame a lead or member call streams stamps
         # progress, so a long silent-looking call is not taken for a hang.
         activity_token = set_activity_hook(emitter.progress.touch)
-        retries_token = set_provider_retries(0 if run.step_mode else None)
-        limiter_token = set_provider_limiter(
-            self._provider_limiter if run.step_mode else None, rpm=self._provider_rpm
-        )
+        # A step makes one try: its retry is the activity's, so the provider
+        # limiter (H-5b) sees every call.
+        retries_token = set_provider_retries(0)
+        limiter_token = set_provider_limiter(self._provider_limiter, rpm=self._provider_rpm)
         capture_token = (
             set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
             if seg.capture_prompts
@@ -2857,7 +2853,7 @@ class CrewSegmentRunner:
             input_,
             thread_cfg,
             interrupt_before,
-            lambda: run.step_mode and at_step_boundary and turns_used == 0,
+            lambda: at_step_boundary and turns_used == 0,
         )
         async with heartbeating(beat, emitter.progress):
             try:
@@ -2897,10 +2893,6 @@ class CrewSegmentRunner:
                     if backend.dirty:
                         await self._store.put_json(fs_key, backend.files)
                         backend.dirty = False
-                    if turns_used >= seg.turn_budget and not run.step_mode:
-                        # Step mode is bounded by its breakpoint instead: the
-                        # call's own tools still run in this step.
-                        break
                     if emitter.over_cost_budget:
                         # CE13: stop at this superstep. Members stopped calling
                         # their models the moment the cap was crossed; this ends
@@ -3052,8 +3044,7 @@ class CrewSegmentRunner:
             for node_id, turn in _delegation_step_ids(delegations)
         ]
         result["steps"].extend(_usage_steps(run, seg, emitter, lead_profile, warn=True))
-        if run.step_mode:
-            await self._prune_thread(thread_cfg)
+        await self._prune_thread(thread_cfg)
         return result
 
     async def _prune_thread(self, thread_cfg: dict[str, Any]) -> None:

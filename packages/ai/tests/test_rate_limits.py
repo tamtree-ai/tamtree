@@ -95,7 +95,7 @@ def test_the_chat_model_carries_its_bucket() -> None:
     assert model.rate_key == rate_key(_profile(api_key="sk-or-secret-1"))
 
 
-async def test_outside_step_mode_nothing_is_asked() -> None:
+async def test_with_no_limiter_wired_nothing_is_asked() -> None:
     await admit_call("openrouter:abc", "lead")  # no limiter set: a no-op
     await note_refusal("openrouter:abc", _rate_limit_error({"retry-after": "5"}))
 

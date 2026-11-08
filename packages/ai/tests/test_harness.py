@@ -314,7 +314,6 @@ def _segment(
     output_schema: dict[str, Any] | None = None,
     input_message_id: str | None = None,
     segment_seq: int = 0,
-    step_mode: bool = True,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -329,7 +328,6 @@ def _segment(
             "resume_value": None,
             "output_schema": output_schema,
             "input_message_id": input_message_id,
-            "step_mode": step_mode,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -525,7 +523,7 @@ async def _drive(
     in-process segment returned it: turns summed, `steps` concatenated, binary
     refs accumulated, the last result's fields on top."""
     beat = heartbeat or _noop_heartbeat
-    seg = {**segment, "run": {**segment["run"], "step_mode": True}}
+    seg = segment
     budget = int(seg.get("turn_budget", 10))
     turns = 0
     steps: list[dict[str, Any]] = []
@@ -2329,13 +2327,13 @@ async def test_binary_refs_attach_on_a_non_final_segment() -> None:
     # Step 1 parks call-1. Its result (with the ref it minted) resumes step 2,
     # which parks again on call-2: a step that is not the turn's last, and
     # must still carry exactly call-1's ref.
-    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert first["kind"] == "tool_calls"
     (call,) = first["tool_calls"]
-    seg = _segment(step_mode=True)
+    seg = _segment()
     resume = {call["id"]: await _run_parked_tool(runner, seg, call["tool"])}
     result = await runner.run_segment(
-        _segment(resume_value=resume, step_mode=True, segment_seq=1), heartbeat=_noop_heartbeat
+        _segment(resume_value=resume, segment_seq=1), heartbeat=_noop_heartbeat
     )
     assert result["kind"] == "tool_calls"
     assert "binary" in result, "refs from a non-final step were dropped"
@@ -5715,7 +5713,7 @@ async def test_in_step_mode_the_lead_s_tools_park_instead_of_running() -> None:
     runtime = RecordingToolRuntime()
     model = _two_tools_model()
     runner, _ = _runner(model, crew_flow(tools=_TWO_TOOLS), tool_runtime=runtime)
-    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
 
     assert first["kind"] == "tool_calls"
     assert runtime.executions == []
@@ -5733,7 +5731,7 @@ async def test_in_step_mode_the_lead_s_tools_park_instead_of_running() -> None:
         tools["search"]["id"]: {"ok": False, "error": "search failed: down."},
     }
     second = await runner.run_segment(
-        _segment(resume_value=resume, step_mode=True, segment_seq=1),
+        _segment(resume_value=resume, segment_seq=1),
         heartbeat=_noop_heartbeat,
     )
     assert second["kind"] == "final_answer"
@@ -5761,14 +5759,14 @@ async def test_a_parked_tool_s_big_result_is_read_from_its_ref() -> None:
     )
     flow = crew_flow(tools=_TWO_TOOLS[:1])
     runner, store = _runner(model, flow, tool_runtime=RecordingToolRuntime())
-    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert first["kind"] == "tool_calls"  # a lone parked tool goes this way too
     (call,) = first["tool_calls"]
 
     await store.put_json("ws/ws-1/runs/run-1/tool-results/call-a.json", {"output": {"page": "big"}})
     resume = {call["id"]: {"ok": True, "output_ref": "ws/ws-1/runs/run-1/tool-results/call-a.json"}}
     await runner.run_segment(
-        _segment(resume_value=resume, step_mode=True, segment_seq=1), heartbeat=_noop_heartbeat
+        _segment(resume_value=resume, segment_seq=1), heartbeat=_noop_heartbeat
     )
     (reply,) = [m for m in model.calls[1] if isinstance(m, ToolMessage)]
     assert json.loads(str(reply.content))["output"] == {"page": "big"}
@@ -5814,7 +5812,7 @@ def _member_segment(
 ) -> dict[str, Any]:
     """One step of the `specialist`'s delegation `call-task`, as its
     `CrewMemberWorkflow` child would run it."""
-    segment = _segment(step_mode=True, resume_value=resume_value, segment_seq=segment_seq)
+    segment = _segment(resume_value=resume_value, segment_seq=segment_seq)
     segment["thread_id"] = "conv-1/m/run-1/1/call-task"
     segment["member"] = {
         "name": "specialist",
@@ -5835,7 +5833,7 @@ async def test_in_step_mode_a_delegation_parks_instead_of_running_the_member() -
     events = RecordingEvents()
     runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=runtime, events=events)
 
-    first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert first["kind"] == "tool_calls"
     (call,) = first["tool_calls"]
     assert call["kind"] == "delegate"
@@ -5849,7 +5847,7 @@ async def test_in_step_mode_a_delegation_parks_instead_of_running_the_member() -
 
     resume = {call["id"]: {"ok": True, "reply": "May."}}
     second = await runner.run_segment(
-        _segment(step_mode=True, segment_seq=1, resume_value=resume), heartbeat=_noop_heartbeat
+        _segment(segment_seq=1, resume_value=resume), heartbeat=_noop_heartbeat
     )
     assert second["kind"] == "final_answer"
     (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
@@ -5883,10 +5881,10 @@ async def test_a_failed_or_big_member_reply_reaches_the_lead_as_its_result() -> 
         await store.put_json(
             "ws/ws-1/runs/run-1/member-replies/call-task.json", {"reply": "A very long reply."}
         )
-        first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+        first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
         (call,) = first["tool_calls"]
         await runner.run_segment(
-            _segment(step_mode=True, segment_seq=1, resume_value={call["id"]: answer}),
+            _segment(segment_seq=1, resume_value={call["id"]: answer}),
             heartbeat=_noop_heartbeat,
         )
         (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
@@ -5911,7 +5909,7 @@ async def test_an_unknown_member_is_refused_without_parking() -> None:
         ]
     )
     runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
-    result = await _drive_steps(runner)
+    result = await _drive(runner, _segment())
     assert result["kind"] == "final_answer"
     (reply,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
     assert "does not exist" in str(reply.content)
@@ -6018,11 +6016,11 @@ async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
             ]
         )
         runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime())
-        first = await runner.run_segment(_segment(step_mode=True), heartbeat=_noop_heartbeat)
+        first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
         (call,) = first["tool_calls"]
         answer = {"ok": True, "reply": "Read.", "read_untrusted": tainted}
         second = await runner.run_segment(
-            _segment(step_mode=True, segment_seq=1, resume_value={call["id"]: answer}),
+            _segment(segment_seq=1, resume_value={call["id"]: answer}),
             heartbeat=_noop_heartbeat,
         )
         assert second["kind"] == expected, tainted
@@ -6080,9 +6078,7 @@ async def test_a_refused_reservation_stops_the_step_without_a_call() -> None:
         asked.append(amount)
         return False
 
-    result = await runner.run_segment(
-        _segment(step_mode=True), heartbeat=_noop_heartbeat, reserve=reserve
-    )
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat, reserve=reserve)
     assert result["kind"] == "cost_cap"
     assert model.calls == []
     assert len(asked) == 1
@@ -6121,20 +6117,6 @@ def test_a_call_s_estimate_is_its_prompt_plus_the_output_allowance() -> None:
     assert estimate_call_usd(request, None) == 0.0  # type: ignore[arg-type]
 
 
-async def _drive_steps(runner: Any, **segment: Any) -> dict[str, Any]:
-    """Run step-mode segments as `CrewWorkflow` would until one does not stop
-    at a step boundary (`turn_budget`)."""
-    turns = 0
-    while True:
-        result: dict[str, Any] = await runner.run_segment(
-            _segment(step_mode=True, segment_seq=turns, **segment), heartbeat=_noop_heartbeat
-        )
-        turns += result["turns_used"]
-        if result["kind"] != "turn_budget":
-            return result
-        segment.pop("resume_value", None)
-
-
 # -- Phase H S4: one model call per step --------------------------------------
 
 
@@ -6166,7 +6148,7 @@ async def test_in_step_mode_each_segment_makes_one_model_call() -> None:
     while True:
         before = len(model.calls)
         result = await runner.run_segment(
-            _segment(step_mode=True, segment_seq=turns, resume_value=resume),
+            _segment(segment_seq=turns, resume_value=resume),
             heartbeat=_noop_heartbeat,
         )
         kinds.append(result["kind"])
@@ -6217,33 +6199,27 @@ def _factory_of(model: BaseChatModel) -> Callable[[dict[str, Any]], BaseChatMode
 
 async def test_a_step_prunes_its_thread_and_calls_under_the_shared_limit() -> None:
     """ADR L10: each step keeps its thread to `CHECKPOINTS_KEPT`. O15: its
-    model calls count against the shared per-key limit. The in-process path
-    does neither."""
+    model calls count against the shared per-key limit."""
     from tamtree_ai.harness import CHECKPOINTS_KEPT
 
     limiter = object()
-    for step_mode in (True, False):
-        model = _LimitSeeingModel(responses=[AIMessage(content="All done.")], seen=[])
-        threads = MemoryThreads()
-        runner = CrewSegmentRunner(
-            registry=_registry(),
-            flows=StaticFlows(crew_flow()),
-            models=FixedProfiles(),
-            object_store=MemoryObjectStore(),
-            threads=threads,
-            model_factory=_factory_of(model),
-            provider_limiter=limiter,  # type: ignore[arg-type]
-            provider_rpm=30,
-        )
-        result = await runner.run_segment(_segment(step_mode=step_mode), heartbeat=_noop_heartbeat)
-        assert result["kind"] == "final_answer"
-        if step_mode:
-            assert threads.pruned == ["ws-1:conv-1"]
-            assert model.seen and all(
-                limits is not None and limits.limiter is limiter and limits.rpm == 30
-                for limits in model.seen
-            )
-        else:
-            assert threads.pruned == []
-            assert model.seen and all(limits is None for limits in model.seen)
+    model = _LimitSeeingModel(responses=[AIMessage(content="All done.")], seen=[])
+    threads = MemoryThreads()
+    runner = CrewSegmentRunner(
+        registry=_registry(),
+        flows=StaticFlows(crew_flow()),
+        models=FixedProfiles(),
+        object_store=MemoryObjectStore(),
+        threads=threads,
+        model_factory=_factory_of(model),
+        provider_limiter=limiter,  # type: ignore[arg-type]
+        provider_rpm=30,
+    )
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert threads.pruned == ["ws-1:conv-1"]
+    assert model.seen and all(
+        limits is not None and limits.limiter is limiter and limits.rpm == 30
+        for limits in model.seen
+    )
     assert CHECKPOINTS_KEPT >= 5  # one step writes about five (S0)

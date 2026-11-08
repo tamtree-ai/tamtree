@@ -640,6 +640,10 @@ class CrewMemberInput(BaseModel):
     thread_id: str
     max_turns: int = Field(ge=1)
     max_cost_usd: float | None = None
+    # S4b-3: a member that waited on a person goes on in a new child, from its
+    # step count, with the person's reply to resume its thread with.
+    start_turns: int = 0
+    resume_value: Any = None
 
 
 class CrewSegmentInput(BaseModel):

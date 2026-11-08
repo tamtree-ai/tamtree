@@ -106,6 +106,7 @@ with workflow.unsafe.imports_passed_through():
         FinalizeRunInput,
         GuardrailDriftInput,
         GuardrailDriftTickResult,
+        HumanKind,
         HumanMessage,
         IngestPlan,
         IngestResult,
@@ -2021,11 +2022,18 @@ class CrewMemberWorkflow:
 
     It returns what the lead's `task` resumes with (`tamtree_ai.delegate`):
     `{"ok": true, "reply" | "reply_ref", "read_untrusted", "binary"}`, or
-    `{"ok": false, "error"}` for a member that ran out of turns or needed a
-    person. A step that failed for good fails the child; the parent decides
-    whether that is a result for the lead (R2) or the end of the turn.
-    `"stop"` marks a run-wide stop (the workspace budget, the cost cap): the
-    parent ends the run, as it would for its own step."""
+    `{"ok": false, "error"}` for a member that ran out of turns. A step that
+    failed for good fails the child; the parent decides whether that is a
+    result for the lead (R2) or the end of the turn. `"stop"` marks a
+    run-wide stop (the workspace budget, the cost cap): the parent ends the
+    run, as it would for its own step.
+
+    S4b-3: a member that asks a person, or waits on an approval, ends this
+    child with `"awaiting"` (the question) and where it got to (`"turns"`,
+    `"member"`). The parent asks in the conversation, as for the lead, and
+    starts the member's next child with the reply; the member's thread holds
+    the rest. The child holds no wait of its own, so the conversation's one
+    inbox stays the parent's."""
 
     def __init__(self) -> None:
         self._code_runs = 0
@@ -2033,8 +2041,8 @@ class CrewMemberWorkflow:
     @workflow.run
     async def run(self, inp: CrewMemberInput) -> dict[str, Any]:
         member = inp.member
-        resume: Any = None
-        turns = 0
+        resume: Any = inp.resume_value
+        turns = inp.start_turns
         binary: dict[str, Any] = {}
         # A step that makes no call (a resume reaching the breakpoint) still
         # ends; this bounds the loop even if every step did that.
@@ -2086,14 +2094,15 @@ class CrewMemberWorkflow:
             elif seg.kind == "code_run":
                 resume = await self._code_run(inp, seg.code_run or {}, turns)
             elif seg.kind == "awaiting_human":
-                # S4b-3 sends the question up to the conversation. Until then
-                # the lead hears why, rather than the turn failing.
                 return {
                     "ok": False,
-                    "error": (
-                        f"{member.name} failed: it needed a person's answer, which a"
-                        " member cannot ask for yet. No result came back."
-                    ),
+                    "awaiting": {
+                        "kind": seg.human_kind or "input",
+                        "prompt": seg.prompt or "",
+                        "pending_tool": seg.pending_tool,
+                    },
+                    "turns": turns,
+                    "member": member.model_dump(mode="json"),
                     "binary": binary,
                 }
             # "turn_budget": a step boundary; the next step goes on.
@@ -2215,6 +2224,8 @@ class CrewWorkflow:
         # S4b: binary refs a member's tools wrote in its child, for the run's
         # output item. Taken by the step loop after each `tool_calls` step.
         self._member_binary: dict[str, BinaryRef] = {}
+        # S4b-3: members ask a person one at a time (one inbox).
+        self._human_gate = asyncio.Lock()
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
@@ -2595,64 +2606,9 @@ class CrewWorkflow:
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
-                # P4.10b: a crew running as a pipeline node has no conversation
-                # to answer on, so the wait has to be made legible on the run
-                # itself — `awaiting_human` status and an event naming *this*
-                # execution. A no-op for a top-level (chat) crew.
-                claimed = await workflow.execute_activity_method(
-                    CrewActivities.park_crew_for_human,
-                    ParkCrewForHumanInput(
-                        run=inp,
-                        workflow_id=workflow.info().workflow_id,
-                        kind=seg.human_kind or "input",
-                        prompt=seg.prompt or "",
-                        pending_tool=seg.pending_tool,
-                    ),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
+                resume = await self._wait_for_human(
+                    inp, crew, seg.human_kind or "input", seg.prompt or "", seg.pending_tool
                 )
-                if claimed is not None:
-                    # B3: the person already answered — the message waiting in
-                    # the queue is the reply, so the wait below returns at once.
-                    self._inbox.append(claimed.message)
-                    self._inbox_ids.append(claimed.message_id)
-                self._parked = True
-                try:
-                    # Parked: zero compute until the signal or the timeout.
-                    await workflow.wait_condition(
-                        lambda: bool(self._inbox),
-                        timeout=timedelta(seconds=crew.human_input_timeout_s),
-                    )
-                    got = True
-                except TimeoutError:
-                    got = False
-                finally:
-                    self._parked = False
-                await workflow.execute_activity_method(
-                    CrewActivities.resume_crew_from_human,
-                    ResumeCrewFromHumanInput(
-                        run=inp,
-                        timed_out=not got,
-                        message_id=self._inbox_ids[0] if got else None,
-                    ),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
-                )
-                self._code_runs = 0  # a human turn resets the code_run cap
-                if got:
-                    self._inbox_ids.pop(0)
-                    resume = self._inbox.pop(0).resume_payload()
-                elif seg.human_kind == "approval":
-                    # §6.8 human_input_timeout policy: an approval gate is
-                    # never auto-approved — timing out rejects the tool call.
-                    resume = {"decision": "reject", "message": crew.timeout_default}
-                elif crew.on_human_timeout == "fail":
-                    message = "Nobody replied to the crew's question in time, so the run stopped."
-                    raise ApplicationError(
-                        message, RunError.of("workflow.human_timeout", message), non_retryable=True
-                    )
-                else:
-                    resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
             if _may_roll_over(turns, crew, step_mode=step_mode):
                 workflow.continue_as_new(inp.next_segment(turns, resume, binary))
@@ -2679,6 +2635,77 @@ class CrewWorkflow:
         return await self._finish(
             inp, run, "succeeded", answer=answer, binary=binary, structured=structured
         )
+
+    async def _wait_for_human(
+        self,
+        inp: CrewRunInput,
+        crew: CrewSpec,
+        kind: HumanKind,
+        prompt: str,
+        pending_tool: dict[str, Any] | None,
+    ) -> Any:
+        """§6.8: park the run on a question or an approval, the lead's or (S4b)
+        a member's, and return what the waiting agent resumes with: the
+        person's reply, or the timeout's answer (an approval is rejected,
+        never approved). The conversation has one inbox, so the caller asks
+        one question at a time."""
+        # P4.10b: a crew running as a pipeline node has no conversation
+        # to answer on, so the wait has to be made legible on the run
+        # itself — `awaiting_human` status and an event naming *this*
+        # execution. A no-op for a top-level (chat) crew.
+        claimed = await workflow.execute_activity_method(
+            CrewActivities.park_crew_for_human,
+            ParkCrewForHumanInput(
+                run=inp,
+                workflow_id=workflow.info().workflow_id,
+                kind=kind,
+                prompt=prompt,
+                pending_tool=pending_tool,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        if claimed is not None:
+            # B3: the person already answered — the message waiting in
+            # the queue is the reply, so the wait below returns at once.
+            self._inbox.append(claimed.message)
+            self._inbox_ids.append(claimed.message_id)
+        self._parked = True
+        try:
+            # Parked: zero compute until the signal or the timeout.
+            await workflow.wait_condition(
+                lambda: bool(self._inbox),
+                timeout=timedelta(seconds=crew.human_input_timeout_s),
+            )
+            got = True
+        except TimeoutError:
+            got = False
+        finally:
+            self._parked = False
+        await workflow.execute_activity_method(
+            CrewActivities.resume_crew_from_human,
+            ResumeCrewFromHumanInput(
+                run=inp,
+                timed_out=not got,
+                message_id=self._inbox_ids[0] if got else None,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        self._code_runs = 0  # a human turn resets the code_run cap
+        if got:
+            self._inbox_ids.pop(0)
+            return self._inbox.pop(0).resume_payload()
+        if kind == "approval":
+            # §6.8 human_input_timeout policy: an approval gate is
+            # never auto-approved — timing out rejects the tool call.
+            return {"decision": "reject", "message": crew.timeout_default}
+        if crew.on_human_timeout == "fail":
+            message = "Nobody replied to the crew's question in time, so the run stopped."
+            raise ApplicationError(
+                message, RunError.of("workflow.human_timeout", message), non_retryable=True
+            )
+        return crew.timeout_default
 
     async def _tool_calls_resume(
         self,
@@ -2764,33 +2791,58 @@ class CrewWorkflow:
         step = MemberStep(
             name=name, call_id=call_id, brief=str(delegate.get("brief", "")), lead_turn=turns
         )
+        child_id = f"{workflow.info().workflow_id}:m:{turns}:{call_id}"
+        start_turns, resume, generation = 0, None, 0
         async with gate:
-            try:
-                reply: dict[str, Any] = await workflow.execute_child_workflow(
-                    CrewMemberWorkflow.run,
-                    CrewMemberInput(
-                        run=_member_run(inp),
-                        member=step,
-                        thread_id=f"{inp.conversation_id}/m/{inp.run_id}/{turns}/{call_id}",
-                        max_turns=crew.max_iterations,
-                        max_cost_usd=crew.max_cost_usd,
-                    ),
-                    id=f"{workflow.info().workflow_id}:m:{turns}:{call_id}",
-                    parent_close_policy=workflow.ParentClosePolicy.REQUEST_CANCEL,
+            while True:
+                try:
+                    reply: dict[str, Any] = await workflow.execute_child_workflow(
+                        CrewMemberWorkflow.run,
+                        CrewMemberInput(
+                            run=_member_run(inp),
+                            member=step,
+                            thread_id=f"{inp.conversation_id}/m/{inp.run_id}/{turns}/{call_id}",
+                            max_turns=crew.max_iterations,
+                            max_cost_usd=crew.max_cost_usd,
+                            start_turns=start_turns,
+                            resume_value=resume,
+                        ),
+                        # S4b-3: each wait on a person starts a new generation.
+                        id=f"{child_id}:{generation}" if generation else child_id,
+                        parent_close_policy=workflow.ParentClosePolicy.REQUEST_CANCEL,
+                    )
+                except ChildWorkflowError as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    failure = _run_error(error)
+                    if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+                        raise
+                    sentence = failure.message.rstrip(".")
+                    return {
+                        "ok": False,
+                        "error": f"{name} failed: {sentence}. No result came back.",
+                    }
+                binary = reply.pop("binary", None) or {}
+                self._member_binary.update(
+                    {key: BinaryRef.model_validate(ref) for key, ref in binary.items()}
                 )
-            except ChildWorkflowError as error:
-                if is_cancelled_exception(error):
-                    raise
-                failure = _run_error(error)
-                if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
-                    raise
-                sentence = failure.message.rstrip(".")
-                return {"ok": False, "error": f"{name} failed: {sentence}. No result came back."}
-        binary = reply.pop("binary", None) or {}
-        self._member_binary.update(
-            {key: BinaryRef.model_validate(ref) for key, ref in binary.items()}
-        )
-        return reply
+                waiting = reply.pop("awaiting", None)
+                if waiting is None:
+                    return reply
+                # The member's question, asked in the conversation as the
+                # lead's would be. One at a time: the conversation has one
+                # inbox, and a reply answers the question it was asked.
+                async with self._human_gate:
+                    resume = await self._wait_for_human(
+                        inp,
+                        crew,
+                        waiting.get("kind") or "input",
+                        str(waiting.get("prompt") or ""),
+                        waiting.get("pending_tool"),
+                    )
+                step = MemberStep.model_validate(reply["member"])
+                start_turns = int(reply.get("turns") or 0)
+                generation += 1
 
     async def _code_run_resume(
         self, inp: CrewRunInput, call: dict[str, Any], turns: int

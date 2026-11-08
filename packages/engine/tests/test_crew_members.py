@@ -21,6 +21,7 @@ from tamtree_engine import (
     CrewRunInput,
     CrewWorkflow,
     EngineSettings,
+    HumanMessage,
     InMemoryFlowProvider,
     InMemoryObjectStore,
     RunOutput,
@@ -28,11 +29,11 @@ from tamtree_engine import (
 )
 from tamtree_engine.activities.crew import TOOL_RESULT_INLINE_BYTES
 from tamtree_engine.temporal import create_worker
-from tamtree_kernel import PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import ToolLimits, ToolResult, ToolSpec
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
@@ -168,7 +169,14 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
         await environment.shutdown()
 
 
-def _ctx(runner: CrewRunner, tools: Any = None, *, parallel: int = 4) -> RuntimeContext:
+def _ctx(
+    runner: CrewRunner,
+    tools: Any = None,
+    *,
+    parallel: int = 4,
+    flow: FlowDefinition | None = None,
+    runs: SpyRunStore | None = None,
+) -> RuntimeContext:
     registry = PluginRegistry()
     root = AgentRootNode()
     registry.register(GROUP_NODES, root.manifest.name, root, plugin="test-plugin")
@@ -176,8 +184,8 @@ def _ctx(runner: CrewRunner, tools: Any = None, *, parallel: int = 4) -> Runtime
         registry=registry,
         settings=EngineSettings(ws_max_concurrent_heavy=parallel),
         object_store=InMemoryObjectStore(),
-        flows=InMemoryFlowProvider({("flow-crew", 1): crew_flow()}),
-        runs=SpyRunStore(),
+        flows=InMemoryFlowProvider({("flow-crew", 1): flow or crew_flow()}),
+        runs=runs or SpyRunStore(),
         crew=runner,
         tool_runtime=tools,
     )
@@ -343,22 +351,122 @@ async def test_a_member_s_big_reply_travels_as_a_ref(env: WorkflowEnvironment) -
     assert await ctx.object_store.get_json(answer["reply_ref"]) == {"reply": big}
 
 
-async def test_a_member_that_needs_a_person_tells_the_lead_for_now(
+async def test_a_member_s_question_is_asked_and_its_reply_resumes_it(
     env: WorkflowEnvironment,
 ) -> None:
-    """Until S4b-3 routes a member's question to the conversation, the lead
-    hears why the member stopped, instead of the turn failing."""
-    wait = {
+    """S4b-3: a member that asks ends its child with the question. The run
+    asks in the conversation, as for the lead's own question, and the
+    member's next child resumes its thread with the reply, its step count
+    going on from where it stopped."""
+    ask = {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"}
+    runner = CrewRunner(
+        [_parked(_delegate("call-a")), _FINAL], {"call-a": [ask, _answer("EU it is.")]}
+    )
+    ctx = _ctx(runner)
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(create_worker(env.client, ctx, TQ_DEFAULT))
+        handle = await env.client.start_workflow(
+            CrewWorkflow.run,
+            _run("run-member-asks"),
+            id="wf-run-member-asks",
+            task_queue=TQ_DEFAULT,
+        )
+        # The reply waits in the inbox until the member's question is asked.
+        await handle.signal(CrewWorkflow.human_input, HumanMessage(content="eu-west"))
+        output: RunOutput = await handle.result()
+
+    assert output.status == "succeeded"
+    first, second = runner.member_calls("call-a")
+    assert second["resume_value"] == "eu-west"
+    assert second["thread_id"] == first["thread_id"]
+    assert second["segment_seq"] == 1
+    assert runner.lead_calls()[1]["resume_value"]["int-call-a"]["reply"] == "EU it is."
+    generation = env.client.get_workflow_handle("wf-run-member-asks:m:1:call-a:1")
+    assert (await generation.describe()).status == WorkflowExecutionStatus.COMPLETED
+
+
+async def test_a_member_s_unanswered_approval_is_rejected(env: WorkflowEnvironment) -> None:
+    """§6.8 for a member too: an approval that times out is rejected, never
+    approved."""
+    gate = {
         "kind": "awaiting_human",
         "turns_used": 1,
         "prompt": "Approve?",
         "human_kind": "approval",
+        "pending_tool": {"name": "deploy", "args": {}},
     }
-    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [wait]})
-    output = await _execute(env.client, _ctx(runner), "run-member-asks")
+    runner = CrewRunner(
+        [_parked(_delegate("call-a")), _FINAL], {"call-a": [gate, _answer("Not deployed.")]}
+    )
+    flow = crew_flow(human_input_timeout_s=60.0, timeout_default="no reply in time")
+    output = await _execute(env.client, _ctx(runner, flow=flow), "run-member-gate")
     assert output.status == "succeeded"
-    answer = runner.lead_calls()[1]["resume_value"]["int-call-a"]
-    assert answer["ok"] is False and "needed a person's answer" in answer["error"]
+    _, second = runner.member_calls("call-a")
+    assert second["resume_value"] == {"decision": "reject", "message": "no reply in time"}
+
+
+async def test_a_stop_cancels_the_running_members(env: WorkflowEnvironment) -> None:
+    """A Stop cancels the run, and with it every member child still running."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class HoldingRunner(CrewRunner):
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            if segment.get("member") is not None:
+                entered.set()
+                while not release.is_set():
+                    heartbeat()
+                    await asyncio.sleep(0.02)
+            return await super().run_segment(segment, heartbeat=heartbeat)
+
+    runner = HoldingRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
+    runs = SpyRunStore()
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(
+            create_worker(env.client, _ctx(runner, runs=runs), TQ_DEFAULT)
+        )
+        handle = await env.client.start_workflow(
+            CrewWorkflow.run,
+            _run("run-member-stop"),
+            id="wf-run-member-stop",
+            task_queue=TQ_DEFAULT,
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+        child = env.client.get_workflow_handle("wf-run-member-stop:m:1:call-a")
+        for _ in range(250):
+            if (await child.describe()).status != WorkflowExecutionStatus.RUNNING:
+                break
+            await asyncio.sleep(0.02)
+        release.set()
+        assert (await child.describe()).status == WorkflowExecutionStatus.CANCELED
+    assert ("run-member-stop", "cancelled") in runs.transitions
+
+
+async def test_a_member_that_hits_the_workspace_budget_ends_the_run(
+    env: WorkflowEnvironment,
+) -> None:
+    """P4.9 in a member's child: the budget is spent after its step, so the
+    run is cancelled at that boundary, as it would be after the lead's."""
+
+    class SpentAfterLead(SpyRunStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.checks = 0
+
+        async def budget_exceeded(self, workspace_id: str) -> bool:
+            self.checks += 1
+            return self.checks > 1  # the lead's first step is fine
+
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
+    runs = SpentAfterLead()
+    output = await _execute(env.client, _ctx(runner, runs=runs), "run-member-budget")
+    assert output.status == "cancelled"
+    assert output.error == "budget_exceeded"
+    assert len(runner.lead_calls()) == 1  # never resumed
 
 
 async def test_a_run_with_member_children_replays(env: WorkflowEnvironment) -> None:

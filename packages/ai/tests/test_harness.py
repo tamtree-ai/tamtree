@@ -5724,6 +5724,41 @@ async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
             assert second["pending_tool"]["name"] == "deploy"
 
 
+async def test_a_member_cannot_delegate_in_its_own_step() -> None:
+    """S4c, closed as depth-1 (§5.1, CW10): a member stepping in its own child
+    has no `task` tool. A `task` call it makes anyway is refused as an unknown
+    tool, never parked as a delegation, so the tree stays one level deep and
+    the per-step `max_parallel_members` bound covers all of it."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Help.", "subagent_type": "specialist"},
+                        "id": "call-sub",
+                    }
+                ],
+            ),
+            AIMessage(content="Did it myself."),
+        ]
+    )
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
+    kinds, seq = [], 0
+    while True:
+        result = await runner.run_segment(
+            _member_segment(segment_seq=seq), heartbeat=_noop_heartbeat
+        )
+        kinds.append(result["kind"])
+        seq += result["turns_used"]
+        if result["kind"] != "turn_budget":
+            break
+    assert kinds == ["turn_budget", "final_answer"]
+    (refusal,) = [m for m in model.calls[-1] if isinstance(m, ToolMessage)]
+    assert "task" in str(refusal.content) and "not a valid tool" in str(refusal.content)
+
+
 async def _drive_steps(runner: Any, **segment: Any) -> dict[str, Any]:
     """Run step-mode segments as `CrewWorkflow` would until one does not stop
     at a step boundary (`turn_budget`)."""

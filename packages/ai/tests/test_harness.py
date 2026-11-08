@@ -5759,6 +5759,61 @@ async def test_a_member_cannot_delegate_in_its_own_step() -> None:
     assert "task" in str(refusal.content) and "not a valid tool" in str(refusal.content)
 
 
+# -- Phase H S4d: cost reservations --------------------------------------------
+
+
+async def test_a_refused_reservation_stops_the_step_without_a_call() -> None:
+    """S4d: the step asks to hold its estimate before the call. Refused, the
+    model is never called and the step ends at the cap."""
+    model = FakeModel(responses=[AIMessage(content="Too late.")])
+    runner, _ = _runner(model, crew_flow())
+    asked: list[float] = []
+
+    async def reserve(amount: float) -> bool:
+        asked.append(amount)
+        return False
+
+    result = await runner.run_segment(
+        _segment(step_mode=True), heartbeat=_noop_heartbeat, reserve=reserve
+    )
+    assert result["kind"] == "cost_cap"
+    assert model.calls == []
+    assert len(asked) == 1
+
+
+async def test_each_call_of_a_step_and_a_member_s_step_reserves_first() -> None:
+    model = FakeModel(responses=[AIMessage(content="It launched in May.")])
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
+    asked: list[float] = []
+
+    async def reserve(amount: float) -> bool:
+        asked.append(amount)
+        return True
+
+    result = await runner.run_segment(_member_segment(), heartbeat=_noop_heartbeat, reserve=reserve)
+    assert result["kind"] == "final_answer"
+    assert len(asked) == len(model.calls) == 1
+
+
+def test_a_call_s_estimate_is_its_prompt_plus_the_output_allowance() -> None:
+    """E-a (ADR L8): prompt tokens at the input rate, plus the output
+    allowance at the output rate. An unpriced model reserves nothing."""
+    from types import SimpleNamespace
+
+    from langchain_core.messages import HumanMessage
+    from langchain_core.messages.utils import count_tokens_approximately
+    from tamtree_ai.usage_middleware import RESERVED_OUTPUT_TOKENS, estimate_call_usd
+
+    messages = [HumanMessage(content="word " * 400)]
+    request = SimpleNamespace(messages=messages, system_message=None)
+    rates = {"input_per_1k": Decimal("0.001"), "output_per_1k": Decimal("0.002")}
+    expected = (
+        count_tokens_approximately(messages) * 0.001 / 1000 + RESERVED_OUTPUT_TOKENS * 0.002 / 1000
+    )
+    assert estimate_call_usd(request, rates) == pytest.approx(expected)  # type: ignore[arg-type]
+    assert estimate_call_usd(request, None) == 0.0  # type: ignore[arg-type]
+
+
 async def _drive_steps(runner: Any, **segment: Any) -> dict[str, Any]:
     """Run step-mode segments as `CrewWorkflow` would until one does not stop
     at a step boundary (`turn_budget`)."""

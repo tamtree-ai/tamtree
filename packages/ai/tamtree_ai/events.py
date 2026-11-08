@@ -400,6 +400,7 @@ class CrewEventEmitter:
         # CE2: delegation id -> member events streamed / held back over the cap.
         self._member_events: dict[str, int] = {}
         self._member_hidden: dict[str, int] = {}
+        self._cost_refused = False  # S4d: see `refuse_cost`
         # Crew segment resilience A1: what the heartbeat ticker reads. Every
         # event counts as progress, including the ones the cap holds back.
         self.progress = SegmentProgress()
@@ -465,7 +466,22 @@ class CrewEventEmitter:
     def over_cost_budget(self) -> bool:
         """CE13: the segment has spent what was left under the run's cap —
         lead and members, each at its own rate. False when there is no cap."""
+        if self._cost_refused:
+            return True  # S4d: a reservation was refused; the cap is reached
         return self._cost_budget_usd is not None and self.total_cost_usd >= self._cost_budget_usd
+
+    def refuse_cost(self) -> None:
+        """S4d: a call's reservation would cross the run's cap. The step
+        stops as at the cap (`over_cost_budget`)."""
+        self._cost_refused = True
+
+    def rates_for(self, member: str | None) -> dict[str, Decimal] | None:
+        """S4d: the rates one agent's calls are priced at: the lead's, or a
+        registered member's own."""
+        if member is None:
+            return self._rates
+        usage = self._member_usage.get(member)
+        return usage.rates if usage is not None else None
 
     def register_member(
         self,

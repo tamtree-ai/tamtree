@@ -9,7 +9,7 @@ scripts. What is exercised is the engine's half: the children, their bound
 failed for good, a big reply by ref, and replay."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -60,6 +60,7 @@ class CrewRunner:
         self.members = {call: list(steps) for call, steps in (members or {}).items()}
         self.sticky = sticky
         self.calls: list[dict[str, Any]] = []
+        self.estimate = 0.25  # S4d: what each step asks to hold
 
     def lead_calls(self) -> list[dict[str, Any]]:
         return [call for call in self.calls if call.get("member") is None]
@@ -72,10 +73,17 @@ class CrewRunner:
         ]
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)
+        if reserve is not None and not await reserve(self.estimate):
+            # S4d: the harness makes no call and ends the step at the cap.
+            return {"kind": "cost_cap", "turns_used": 0}
         member = segment.get("member")
         script = self.lead if member is None else self.members[member["call_id"]]
         if not script:
@@ -411,14 +419,18 @@ async def test_a_stop_cancels_the_running_members(env: WorkflowEnvironment) -> N
 
     class HoldingRunner(CrewRunner):
         async def run_segment(
-            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[[], None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
         ) -> dict[str, Any]:
             if segment.get("member") is not None:
                 entered.set()
                 while not release.is_set():
                     heartbeat()
                     await asyncio.sleep(0.02)
-            return await super().run_segment(segment, heartbeat=heartbeat)
+            return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
 
     runner = HoldingRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
     runs = SpyRunStore()
@@ -483,3 +495,106 @@ async def test_a_run_with_member_children_replays(env: WorkflowEnvironment) -> N
     await replayer.replay_workflow(await handle.fetch_history())
     child = env.client.get_workflow_handle("wf-run-member-replay:m:1:call-b")
     await replayer.replay_workflow(await child.fetch_history())
+
+
+# -- S4d: cost reservations ---------------------------------------------------
+
+
+class ReservingRuns(SpyRunStore):
+    """A run store that holds reservations in memory, as the Postgres one does
+    under its row lock: spend plus every live hold must fit under the cap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held: dict[str, float] = {}
+        self.asked: list[tuple[str, float, float]] = []
+        self.released: list[str | None] = []
+        self.granted: list[str] = []
+
+    async def reserve_cost(
+        self,
+        workspace_id: str,
+        run_id: str,
+        key: str,
+        amount_usd: float,
+        *,
+        cap_usd: float,
+        step_prefix: str = "",
+    ) -> bool:
+        self.asked.append((key, amount_usd, cap_usd))
+        others = sum(amount for held, amount in self.held.items() if held != key)
+        if others + amount_usd > cap_usd:
+            return False
+        self.held[key] = amount_usd
+        self.granted.append(key)
+        return True
+
+    async def release_cost(self, workspace_id: str, run_id: str, key: str | None = None) -> None:
+        self.released.append(key)
+        if key is None:
+            self.held.clear()
+        else:
+            self.held.pop(key, None)
+
+
+async def test_each_step_holds_its_estimate_and_drops_it_once_recorded(
+    env: WorkflowEnvironment,
+) -> None:
+    """S4d: under a cap, every step (the lead's and a member's) holds its
+    estimate under its own usage key, and drops it after its spend is
+    recorded. With nothing left held, the run ends with no reservation."""
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
+    runs = ReservingRuns()
+    flow = crew_flow(max_cost_usd=5.0)
+    output = await _execute(env.client, _ctx(runner, flow=flow, runs=runs), "run-member-hold")
+
+    assert output.status == "succeeded"
+    assert [key for key, _, _ in runs.asked] == [
+        "crew-usage:0",
+        "crew-usage:m:1:call-a:0",
+        "crew-usage:1",
+    ]
+    assert {cap for _, _, cap in runs.asked} == {5.0}
+    assert runs.released == ["crew-usage:0", "crew-usage:m:1:call-a:0", "crew-usage:1"]
+    assert runs.held == {}
+
+
+async def test_members_that_cannot_all_fit_under_the_cap_stop_the_run(
+    env: WorkflowEnvironment,
+) -> None:
+    """The point of S4d: six members ask at once for holds the cap fits two
+    of. The rest make no call, and the run stops at the cost limit instead
+    of spending six calls past it."""
+    calls = [f"call-{n}" for n in range(6)]
+
+    class SlowStepRunner(CrewRunner):
+        async def run_segment(
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[[], None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
+        ) -> dict[str, Any]:
+            result = await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+            if segment.get("member") is not None and result["kind"] != "cost_cap":
+                await asyncio.sleep(0.3)  # keep the hold while the others ask
+            return result
+
+    runner = SlowStepRunner(
+        [_parked(*(_delegate(call) for call in calls)), _FINAL],
+        {call: [_answer(f"{call} done.")] for call in calls},
+    )
+    runner.estimate = 0.4
+    runs = ReservingRuns()
+    flow = crew_flow(max_cost_usd=1.0)
+    output = await _execute(
+        env.client, _ctx(runner, flow=flow, runs=runs, parallel=6), "run-member-capped"
+    )
+    member_asks = [key for key, _, _ in runs.asked if ":m:" in key]
+    member_grants = [key for key in runs.granted if ":m:" in key]
+    assert len(member_asks) == 6
+    # The lead's hold is dropped before its members ask; 0.4 twice fits 1.0.
+    assert len(member_grants) == 2
+    assert runs.held == {}  # every hold dropped once its step was recorded
+    assert output.status == "failed"
+    assert output.error is not None and "cost limit" in output.error

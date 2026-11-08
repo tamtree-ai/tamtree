@@ -153,7 +153,7 @@ from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
 from tamtree_ai.tool_failures import ToolFailureMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
-from tamtree_ai.usage_middleware import MemberUsageMiddleware
+from tamtree_ai.usage_middleware import CostReservationMiddleware, MemberUsageMiddleware, Reserve
 
 __all__ = [
     "CrewConfig",
@@ -1919,6 +1919,7 @@ class CrewSegmentRunner:
         emitter: CrewEventEmitter,
         tool_runtime: ToolRuntime | None,
         binary_sink: dict[str, BinaryRef] | None = None,
+        reservation: AgentMiddleware[Any, Any, Any] | None = None,
     ) -> Any:
         lead_model, lead_profile = await self._routed_model(
             run.workspace_id, config.model_profile, config.model_tier
@@ -2030,6 +2031,9 @@ class CrewSegmentRunner:
         schema = output_schema(run.output_schema or config.output_schema)
         if schema is not None:
             middleware.append(StructuredAnswerMiddleware(schema))
+        if reservation is not None:
+            # S4d: innermost, beside the model, so every call reserves first.
+            middleware.append(reservation)
         system_prompt = assemble_system_prompt(
             PromptAssemblyInput(
                 policies=config.policies,
@@ -2062,6 +2066,7 @@ class CrewSegmentRunner:
         kit: _MemberKit,
         *,
         key_scope: str = "",
+        reservation: AgentMiddleware[Any, Any, Any] | None = None,
     ) -> SubAgent:
         """One named member's whole stack (CW3), as a deepagents `SubAgent`:
         run in process by the lead's `task` tool, or compiled on its own by a
@@ -2136,6 +2141,9 @@ class CrewSegmentRunner:
                 over_budget=lambda: emitter.over_cost_budget,
             )
         )
+        if reservation is not None:
+            # S4d: innermost of all, beside the model; only in a member's own step.
+            member_middleware.append(reservation)
         return SubAgent(
             name=member.name,
             description=member.description or f"Crew member {member.name}.",
@@ -2183,6 +2191,7 @@ class CrewSegmentRunner:
         emitter: CrewEventEmitter,
         tool_runtime: ToolRuntime | None,
         binary_sink: dict[str, BinaryRef],
+        reservation: AgentMiddleware[Any, Any, Any] | None = None,
     ) -> tuple[Any, UntrustedLedger]:
         """Crew step mode S4b: one member's agent as its own checkpointed
         graph, for a step its `CrewMemberWorkflow` child runs. The stack is the
@@ -2213,9 +2222,12 @@ class CrewSegmentRunner:
                 binary_sink,
                 kit,
                 key_scope=step.scope,
+                reservation=reservation,
             )
         elif config.allow_general_subagents and step.name == GENERAL_PURPOSE_SUBAGENT["name"]:
             spec = await self._general_subagent(emitter, kit)
+            if reservation is not None:
+                spec["middleware"] = [*spec.get("middleware", []), reservation]
         else:
             # The lead's parking `task` refuses an unknown member, so only a
             # crew edited mid-run gets here.
@@ -2524,8 +2536,15 @@ class CrewSegmentRunner:
         return Command(resume={parked.id: command.resume})
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Reserve | None = None,
     ) -> dict[str, Any]:
+        """One crew segment. `reserve` (crew step mode S4d): the activity's
+        atomic hold on the run's cost cap, asked before every model call with
+        that step's estimate so far; given only in step mode with a cap."""
         seg = _SegmentInput.model_validate(segment)
         run = seg.run
         definition = await self._definition(run)
@@ -2590,14 +2609,31 @@ class CrewSegmentRunner:
             tool_runtime = recorder
         await _drop_unavailable_builtins(config, tool_runtime, run.workspace_id)
         ledger: UntrustedLedger | None = None
+        reservation = (
+            CostReservationMiddleware(
+                reserve=reserve,
+                rates=lambda: emitter.rates_for(member_step.name if member_step else None),
+                refuse=emitter.refuse_cost,
+            )
+            if reserve is not None and run.step_mode
+            else None
+        )
         if member_step is not None:
             graph, ledger = await self._member_graph(
-                config, run, member_step, clock, emitter, tool_runtime, binary_sink
+                config, run, member_step, clock, emitter, tool_runtime, binary_sink, reservation
             )
         else:
             recall_query = await self._current_user_message(seg, run)
             graph = await self._build_graph(
-                config, run, backend, clock, recall_query, emitter, tool_runtime, binary_sink
+                config,
+                run,
+                backend,
+                clock,
+                recall_query,
+                emitter,
+                tool_runtime,
+                binary_sink,
+                reservation,
             )
         if seg.cost_budget_usd is not None and seg.segment_seq == 0 and member_step is None:
             await _warn_unenforced_cap(emitter, lead_profile, rates)

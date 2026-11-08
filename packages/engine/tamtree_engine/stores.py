@@ -436,6 +436,8 @@ class RunStore(Protocol):
     ) -> bool:
         """Crew step mode S4d: reserve `amount_usd` of the run's cost cap for
         one model call, keyed so a retried step replaces its own reservation.
+        The key starts with `step_prefix`, which scopes the reservations
+        counted as well as the spend.
         True when the spend under `step_prefix`, every other live reservation
         and this one fit under `cap_usd`, atomically for the run; False, and
         nothing reserved, when they do not."""
@@ -812,7 +814,14 @@ class SegmentRunner(Protocol):
     attempt's spend is still ledgered (crew segment resilience A3)."""
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        # Crew step mode S4d: hold the run's cap for each model call's
+        # estimate. Passed only in step mode with a cap, so a runner that
+        # predates it is never handed one.
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]: ...
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:

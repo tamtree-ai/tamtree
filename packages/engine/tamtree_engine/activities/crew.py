@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -85,6 +86,15 @@ def _queue_wait_ms(info: Any) -> int | None:
     if scheduled is None:
         return None
     return max(0, int((datetime.now(UTC) - scheduled).total_seconds() * 1000))
+
+
+def _reservation_key(inp: CrewSegmentInput) -> str:
+    """S4d: a step's reservation key: its usage key under the crew's prefix
+    (`crew-usage:<scope><seq>`, the scope naming a member's delegation), so a
+    retried attempt replaces its own hold."""
+    member = inp.member
+    scope = f"m:{member.lead_turn}:{member.call_id}:" if member is not None else ""
+    return f"{inp.run.step_prefix}crew-usage:{scope}{inp.segment_seq}"
 
 
 class _RunBinaryPutter:
@@ -314,19 +324,28 @@ class CrewActivities:
                 last_usage[:] = detail.get("usage_steps", [])
             activity.heartbeat(*({**detail, "attempt": attempt} for detail in details))
 
+        # Crew step mode S4d: each model call holds its estimate against the
+        # cap before it is made, so agents running at once cannot all spend
+        # past it. The step's usage rows settle the hold, which is then dropped.
+        reservation = _reservation_key(inp) if self._reserves(inp) else None
+        extra: dict[str, Any] = {}
+        if reservation is not None:
+            extra["reserve"] = self._reserver(inp, reservation)
         self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
-                traced.model_dump(mode="json"), heartbeat=beat
+                traced.model_dump(mode="json"), heartbeat=beat, **extra
             )
         except BaseException:
             # Alive but failing (a stall, an error, a Stop): this attempt's
             # spend so far is its own to record.
             await self._record_usage_safely(inp, last_usage, attempt)
+            await self._release_safely(inp, reservation)
             raise
         finally:
             self._limiter.release(workspace_id)
         await self._record_steps(inp, result.pop("steps", []) or [], attempt)
+        await self._release_safely(inp, reservation)
         segment = SegmentResult.model_validate(result)
         segment = await self._member_reply_by_ref(inp, segment)
         if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
@@ -340,6 +359,38 @@ class CrewActivities:
             # harness, so a pipeline-as-tool child's rows count as well.
             segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    def _reserves(self, inp: CrewSegmentInput) -> bool:
+        """S4d: reservations are step mode's, and only under a cap."""
+        return inp.run.step_mode and inp.max_cost_usd is not None and self._ctx.runs is not None
+
+    def _reserver(self, inp: CrewSegmentInput, key: str) -> Callable[[float], Awaitable[bool]]:
+        runs = self._ctx.runs
+        cap = float(inp.max_cost_usd or 0)
+        assert runs is not None  # `_reserves` checked it
+
+        async def reserve(amount_usd: float) -> bool:
+            return await runs.reserve_cost(
+                inp.run.workspace_id,
+                inp.run.run_id,
+                key,
+                amount_usd,
+                cap_usd=cap,
+                step_prefix=inp.run.step_prefix,
+            )
+
+        return reserve
+
+    async def _release_safely(self, inp: CrewSegmentInput, key: str | None) -> None:
+        """S4d: drop the step's hold once its spend is recorded. Best-effort:
+        a hold left behind is replaced by the step's retry (same key) and
+        stops counting when the run ends."""
+        if key is None or self._ctx.runs is None:
+            return
+        try:
+            await self._ctx.runs.release_cost(inp.run.workspace_id, inp.run.run_id, key)
+        except Exception:
+            _log.warning("crew step %s kept its cost reservation", key, exc_info=True)
 
     async def _member_reply_by_ref(
         self, inp: CrewSegmentInput, segment: SegmentResult

@@ -30,10 +30,18 @@ from langchain.agents.middleware.types import (
     ModelResponse,
 )
 from langchain_core.messages import AIMessage
+from langchain_core.messages.utils import count_tokens_approximately
+from tamtree_kernel.pricing import step_cost_usd
 
 from tamtree_ai.events import usage_from_message
 
-__all__ = ["COST_CAP_REPLY", "MemberUsageMiddleware"]
+__all__ = [
+    "COST_CAP_REPLY",
+    "RESERVED_OUTPUT_TOKENS",
+    "CostReservationMiddleware",
+    "MemberUsageMiddleware",
+    "estimate_call_usd",
+]
 
 ReportUsage = Callable[[str, int, int], Awaitable[None]]
 
@@ -77,3 +85,63 @@ class MemberUsageMiddleware(AgentMiddleware[Any, Any, Any]):
                 tokens_out += delta_out
         await self._report(self._member, tokens_in, tokens_out)
         return response
+
+
+#: Crew step mode S4d: the output a reservation allows for one call. Profiles
+#: carry no output limit, so this is the allowance (ADR L8, estimate E-a).
+RESERVED_OUTPUT_TOKENS = 4096
+
+Reserve = Callable[[float], Awaitable[bool]]
+
+
+def estimate_call_usd(request: ModelRequest, rates: dict[str, Any] | None) -> float:
+    """S4d: what one call may cost: the prompt's tokens (approximate) at the
+    input rate, plus `RESERVED_OUTPUT_TOKENS` at the output rate. An unpriced
+    model reserves nothing, so the cap still holds for the spend recorded."""
+    if rates is None:
+        return 0.0
+    messages = list(request.messages)
+    if request.system_message is not None:
+        messages.insert(0, request.system_message)
+    return float(
+        step_cost_usd(
+            count_tokens_approximately(messages),
+            RESERVED_OUTPUT_TOKENS,
+            input_per_1k=rates["input_per_1k"],
+            output_per_1k=rates["output_per_1k"],
+        )
+    )
+
+
+class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
+    """Crew step mode S4d: before each model call, reserve its estimate
+    against the run's cost cap (`reserve`, the activity's atomic store call).
+    A step's calls share one reservation, which grows with each: a guardrail
+    `regenerate` is a second call of the same step. Refused, the call is not
+    made: the agent reads `COST_CAP_REPLY`, and `refuse` stops the step as the
+    cap does today (`over_cost_budget`). Innermost, beside the model."""
+
+    def __init__(
+        self,
+        *,
+        reserve: Reserve,
+        rates: Callable[[], dict[str, Any] | None],
+        refuse: Callable[[], None],
+    ) -> None:
+        super().__init__()
+        self._reserve = reserve
+        self._rates = rates
+        self._refuse = refuse
+        self._held = 0.0
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse:
+        total = self._held + estimate_call_usd(request, self._rates())
+        if not await self._reserve(total):
+            self._refuse()
+            return ModelResponse(result=[AIMessage(content=COST_CAP_REPLY)])
+        self._held = total
+        return await handler(request)

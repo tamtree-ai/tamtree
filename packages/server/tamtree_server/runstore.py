@@ -558,6 +558,7 @@ class PostgresRunStore:
                         "   WHERE run_id = :run_id AND starts_with(node_id, :prefix))"
                         " + (SELECT COALESCE(SUM(amount_usd), 0) FROM run_cost_reservations"
                         "   WHERE run_id = :run_id AND workspace_id = :ws"
+                        "   AND starts_with(reservation_key, :prefix)"
                         "   AND reservation_key <> :key)"
                     ),
                     {"run_id": run_id, "ws": workspace_id, "prefix": step_prefix, "key": key},

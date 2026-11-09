@@ -805,6 +805,10 @@ class StudioConversationGroupOut(BaseModel):
     first_at: datetime
     last_active_at: datetime
     latest: StudioRunOut
+    # The chat's first message, cut to 120 characters: its name in the editor's
+    # history picker. None when it has none kept as text (an offloaded payload,
+    # or a chat from before `conversation_messages`).
+    title: str | None = None
     total_cost_usd: float
     tokens_in: int
     tokens_out: int
@@ -4917,7 +4921,7 @@ async def _conversation_rollups(
         await conn.execute(
             text(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
-                " c.end_user_id, agg.*"
+                " c.end_user_id, agg.*, first_message.title"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
                 f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
@@ -4930,6 +4934,11 @@ async def _conversation_rollups(
                 " (array_agg(r.id ORDER BY r.id DESC))[1] AS latest_id"
                 " FROM runs r WHERE r.workspace_id = c.workspace_id"
                 " AND r.conversation_id = c.id) agg"
+                # Its name: the first message said in it (UNIQUE (conversation_id, seq)).
+                " LEFT JOIN LATERAL (SELECT left(m.payload->>'content', 120) AS title"
+                " FROM conversation_messages m WHERE m.conversation_id = c.id"
+                " AND m.kind = 'message' AND COALESCE(m.payload->>'content', '') <> ''"
+                " ORDER BY m.seq LIMIT 1) first_message ON true"
                 " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
                 " AND agg.turns > 0"
             ),
@@ -5055,6 +5064,7 @@ async def list_runs_grouped(
                     first_at=group.first_at,
                     last_active_at=group.last_active_at,
                     latest=runs[str(group.latest_id)],
+                    title=group.title,
                     total_cost_usd=float(group.total_cost_usd),
                     tokens_in=int(group.tokens_in),
                     tokens_out=int(group.tokens_out),

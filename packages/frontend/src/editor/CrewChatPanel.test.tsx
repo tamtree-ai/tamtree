@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -527,6 +527,7 @@ describe('CrewChatPanel history picker', () => {
                 conversation_id: 'conv-old',
                 flow_id: 'flow-1',
                 flow_name: 'crew',
+                title: 'Plan the launch',
                 turns: 2,
                 matching_turns: 2,
                 failed_turns: 1,
@@ -544,6 +545,7 @@ describe('CrewChatPanel history picker', () => {
                 conversation_id: 'conv-visitor',
                 flow_id: 'flow-1',
                 flow_name: 'crew',
+                title: 'Visitor question',
                 turns: 1,
                 matching_turns: 1,
                 failed_turns: 0,
@@ -581,14 +583,13 @@ describe('CrewChatPanel history picker', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
     renderPanel(<CrewChatPanel flowId="flow-1" />);
 
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Earlier conversations' }), {
-      button: 0,
-      pointerType: 'mouse',
-    });
-    const items = await screen.findAllByRole('menuitem');
-    expect(items).toHaveLength(1); // the visitor's chat is theirs, not listed
-    expect(items[0]).toHaveTextContent('2 turns · 1 failed');
-    fireEvent.click(items[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier conversations' }));
+    const list = await screen.findByRole('list', { name: 'Earlier conversations' });
+    const row = await within(list).findByRole('button', { name: /Plan the launch/ });
+    // Named by its first message, with its age; the visitor's chat is theirs.
+    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    expect(row).toHaveAttribute('title', '2 turns · 1 failed');
+    fireEvent.click(row);
 
     expect(await screen.findByText('Here is the brief.')).toBeInTheDocument();
     expect(screen.getByText('Plan the launch')).toBeInTheDocument();
@@ -597,5 +598,55 @@ describe('CrewChatPanel history picker', () => {
     expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
     // The chat began as a customer preview, and the switch says so.
     expect(screen.getByRole('switch', { name: 'Chat as a customer' })).toBeChecked();
+  });
+
+  it('searches the list by name, and New conversation clears the panel', async () => {
+    const group = (id: string, title: string) => ({
+      kind: 'conversation',
+      conversation: {
+        conversation_id: id,
+        flow_id: 'flow-1',
+        flow_name: 'crew',
+        title,
+        turns: 1,
+        matching_turns: 1,
+        failed_turns: 0,
+        first_at: '2026-11-09T10:00:00Z',
+        last_active_at: '2026-11-09T10:05:00Z',
+        latest: run(`run-${id}`, 'succeeded'),
+        total_cost_usd: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) =>
+        String(input).includes('/api/runs/grouped')
+          ? json({
+              items: [group('c1', 'Evaluate AI services positioning'), group('c2', 'Hello')],
+              next_cursor: null,
+            })
+          : json({}),
+      ),
+    );
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier conversations' }));
+    const list = await screen.findByRole('list', { name: 'Earlier conversations' });
+    await within(list).findByRole('button', { name: /Hello/ });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search conversations' }), {
+      target: { value: 'ai positioning' },
+    });
+    expect(within(list).getAllByRole('button').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Evaluate AI services positioning'),
+    ]);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search conversations' }), {
+      target: { value: 'nothing like it' },
+    });
+    expect(within(list).getByText('No conversation matches.')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'New conversation' })).toBeInTheDocument();
   });
 });

@@ -12,6 +12,18 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
+/** A list row's age, as short as it can be read: `now`, `5m`, `3h`, `2d`,
+ *  `6w`, then the date. For narrow right-hand columns (the chat history). */
+export function compactAge(iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, (now - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${Math.floor(minutes)}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
+  if (minutes < 365 * 24 * 60) return `${Math.floor(minutes / (7 * 24 * 60))}w`;
+  return new Date(iso).toLocaleDateString();
+}
+
 export function formatTimestamp(iso: string, now = new Date()): string {
   const when = new Date(iso);
   const time = when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

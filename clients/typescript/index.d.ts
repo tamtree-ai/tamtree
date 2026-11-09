@@ -9342,6 +9342,8 @@ export interface components {
             latest: components["schemas"]["StudioRunOut"];
             /** Matching Turns */
             matching_turns: number;
+            /** Title */
+            title?: string | null;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */

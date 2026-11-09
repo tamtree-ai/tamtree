@@ -338,7 +338,6 @@ def _run(n: int) -> CrewRunInput:
         workspace_id=workspace,
         conversation_id=f"conv-load-{n}",
         input_message_id=None,
-        step_mode=True,
     )
 
 

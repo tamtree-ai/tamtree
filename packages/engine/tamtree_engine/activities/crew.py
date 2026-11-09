@@ -187,7 +187,6 @@ class CrewActivities:
 
     def __init__(self, ctx: RuntimeContext) -> None:
         self._ctx = ctx
-        self._limiter = WorkspaceHeavyLimiter(ctx.settings.ws_max_concurrent_heavy)
         self._code_limiter = WorkspaceHeavyLimiter(CODE_RUN_MAX_CONCURRENT)
 
     def _runner(self) -> SegmentRunner:
@@ -334,11 +333,7 @@ class CrewActivities:
         # O18: a step (one model call) is not held to MS4's per-worker cap. A
         # rejection used one of the step's three attempts, so a workspace with
         # two crews delegating at once failed turns (the H-6 load test).
-        # Steps are spread by the workspace `fairness_key` instead. A run
-        # started in process (`step_mode` unset) keeps the cap until it drains.
-        capped = not inp.run.step_mode
-        if capped:
-            self._limiter.acquire(workspace_id)
+        # Steps are spread by the workspace `fairness_key` instead.
         try:
             result = await self._runner().run_segment(
                 traced.model_dump(mode="json"), heartbeat=beat, **extra
@@ -349,9 +344,6 @@ class CrewActivities:
             await self._record_usage_safely(inp, last_usage, attempt)
             await self._release_safely(inp, reservation)
             raise
-        finally:
-            if capped:
-                self._limiter.release(workspace_id)
         await self._record_steps(inp, result.pop("steps", []) or [], attempt)
         await self._release_safely(inp, reservation)
         segment = SegmentResult.model_validate(result)
@@ -369,8 +361,8 @@ class CrewActivities:
         return segment
 
     def _reserves(self, inp: CrewSegmentInput) -> bool:
-        """S4d: reservations are step mode's, and only under a cap."""
-        return inp.run.step_mode and inp.max_cost_usd is not None and self._ctx.runs is not None
+        """S4d: reservations hold only under a cap."""
+        return inp.max_cost_usd is not None and self._ctx.runs is not None
 
     def _reserver(self, inp: CrewSegmentInput, key: str) -> Callable[[float], Awaitable[bool]]:
         runs = self._ctx.runs

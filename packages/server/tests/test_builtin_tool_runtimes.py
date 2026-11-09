@@ -22,6 +22,7 @@ from tamtree_server.builtin_tools import (
     HTTP_REQUEST,
     MAX_TEXT_CHARS,
     WEB_FETCH,
+    WEB_FETCH_TIMEOUT_S,
     CurrentDatetimeRuntime,
     HttpRequestRuntime,
     WebFetchRuntime,
@@ -92,6 +93,48 @@ async def test_web_fetch_returns_readable_text_and_title() -> None:
     assert output["text"] == "Brief - Acme\n\nLaunch brief Ship on Friday ."
     assert "alert" not in output["text"] and "p{}" not in output["text"]
     assert output["truncated"] is False
+
+
+async def test_web_fetch_drops_nul_characters() -> None:
+    """A plain-text page can carry NUL, which Postgres refuses in the cached
+    result (`idempotency_keys.result_json`); the model never needs it either."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=b"Rule\x00 text\x00", headers={"content-type": "text/plain"}
+        )
+
+    result = await _call(
+        WebFetchRuntime(client_factory=_factory(handler)), "web_fetch", url="https://example.com/r"
+    )
+    assert result.ok, result.error
+    assert "\x00" not in result.output["text"] and "\x00" not in result.output["title"]
+    assert "Rule text" in result.output["text"]
+
+
+async def test_web_fetch_waits_at_most_its_own_ceiling() -> None:
+    """One slow page holds a member's whole parallel batch, so `web_fetch`
+    caps the call's timeout below the 60 s tool default; a shorter one stays."""
+    seen: list[float] = []
+
+    def build(timeout: float) -> SafeHttpClient:
+        seen.append(timeout)
+        client: SafeHttpClient = _factory(lambda request: httpx.Response(200, content=b"ok"))(
+            timeout
+        )
+        return client
+
+    runtime = WebFetchRuntime(client_factory=build)
+    for limits in (ToolLimits(), ToolLimits(timeout_s=5)):
+        await runtime.execute(
+            _spec("web_fetch"),
+            {"url": "https://example.com/"},
+            workspace_id="ws",
+            idempotency_key=None,
+            limits=limits,
+        )
+    assert seen == [WEB_FETCH_TIMEOUT_S, 5.0]
+    assert ToolLimits().timeout_s > WEB_FETCH_TIMEOUT_S
 
 
 async def test_web_fetch_refuses_a_private_address() -> None:

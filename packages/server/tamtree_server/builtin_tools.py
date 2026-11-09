@@ -65,6 +65,11 @@ REQUEST_MAX_BYTES = 1024 * 1024
 #: What reaches the model. Past this the text is cut and `truncated` is set;
 #: the harness offloads a large result to the scratch filesystem anyway.
 MAX_TEXT_CHARS = 40_000
+#: The longest one `web_fetch` waits, below the 60 s default every tool gets
+#: (`ToolLimits.timeout_s`). Members fetch pages in parallel batches and a batch
+#: waits for its slowest page, so one unresponsive site held a whole crew stage
+#: for a minute at a time (crew-chat-answer-delivery, run `…80ae2b`).
+WEB_FETCH_TIMEOUT_S = 15.0
 
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 _TEXT_MIMES = frozenset(
@@ -117,8 +122,14 @@ class _HttpBuiltin:
             lambda timeout: SafeHttpClient(block_private=block_private, timeout=timeout)
         )
 
+    #: A ceiling on the call's timeout for this tool; None keeps `limits.timeout_s`.
+    max_timeout_s: float | None = None
+
     def _client(self, limits: ToolLimits) -> SafeHttpClient:
-        return self._client_factory(float(limits.timeout_s))
+        timeout = float(limits.timeout_s)
+        if self.max_timeout_s is not None:
+            timeout = min(timeout, self.max_timeout_s)
+        return self._client_factory(timeout)
 
 
 class WebFetchRuntime(_HttpBuiltin):
@@ -129,6 +140,7 @@ class WebFetchRuntime(_HttpBuiltin):
     styles are dropped the same way and there is one extractor, not two."""
 
     name = WEB_FETCH
+    max_timeout_s = WEB_FETCH_TIMEOUT_S
 
     async def execute(
         self,
@@ -155,8 +167,10 @@ class WebFetchRuntime(_HttpBuiltin):
         mime = _mime(response)
         if mime.startswith("text/") or mime in _TEXT_MIMES or mime.endswith("/pdf") or not mime:
             blocks = parse_blocks(response.content, mime or "text/plain")
-            text, truncated = _cut("\n\n".join(block.text for block in blocks))
-            title = extract_title(blocks, uri=url)
+            # NUL survives text extraction from some plain-text pages, and
+            # Postgres refuses it in text and jsonb, where results are kept.
+            text, truncated = _cut("\n\n".join(block.text for block in blocks).replace("\x00", ""))
+            title = extract_title(blocks, uri=url).replace("\x00", "")
         else:
             text, truncated, title = "", False, ""
         output: dict[str, Any] = {

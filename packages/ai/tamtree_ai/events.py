@@ -124,6 +124,27 @@ def note_stream_activity() -> None:
         hook()
 
 
+# -- Crew step mode S4: provider retries --------------------------------------
+
+_provider_retries: ContextVar[int | None] = ContextVar("crew_provider_retries", default=None)
+
+
+def set_provider_retries(retries: int | None) -> Token[int | None]:
+    """Crew step mode S4: how many times LiteLLM may retry a model call made
+    in this context. Step mode sets 0, because Temporal's retry policy owns
+    retries there: 3 activity attempts on top of the router's own 2 would
+    spend tokens nobody planned for. None leaves the router's default."""
+    return _provider_retries.set(retries)
+
+
+def reset_provider_retries(token: Token[int | None]) -> None:
+    _provider_retries.reset(token)
+
+
+def provider_retries() -> int | None:
+    return _provider_retries.get()
+
+
 # -- CE1 delegation scope --------------------------------------------------------
 
 
@@ -347,6 +368,7 @@ class CrewEventEmitter:
         rates: dict[str, Decimal] | None = None,
         cost_budget_usd: Decimal | None = None,
         usage_base: tuple[int, int, Decimal] | None = None,
+        iteration_base: int = 0,
     ) -> None:
         self._run_id = run_id
         self._workspace_id = workspace_id
@@ -359,6 +381,12 @@ class CrewEventEmitter:
         # the segment's own usage rows must not count it again.
         self._usage_base = usage_base or (0, 0, Decimal(0))
         self._iteration = 0
+        # Phase H S2: the run's turn count when this segment started. Events
+        # publish `iteration` as the run's turn, not the segment's, so a run
+        # split into segments numbers its turns as one run would (the server
+        # pairs an act with its observe by it). `model_calls` stays this
+        # segment's own count.
+        self._iteration_base = iteration_base
         self._tokens_in = 0
         self._tokens_out = 0
         self._streamed_this_turn = False
@@ -372,6 +400,7 @@ class CrewEventEmitter:
         # CE2: delegation id -> member events streamed / held back over the cap.
         self._member_events: dict[str, int] = {}
         self._member_hidden: dict[str, int] = {}
+        self._cost_refused = False  # S4d: see `refuse_cost`
         # Crew segment resilience A1: what the heartbeat ticker reads. Every
         # event counts as progress, including the ones the cap holds back.
         self.progress = SegmentProgress()
@@ -437,7 +466,22 @@ class CrewEventEmitter:
     def over_cost_budget(self) -> bool:
         """CE13: the segment has spent what was left under the run's cap —
         lead and members, each at its own rate. False when there is no cap."""
+        if self._cost_refused:
+            return True  # S4d: a reservation was refused; the cap is reached
         return self._cost_budget_usd is not None and self.total_cost_usd >= self._cost_budget_usd
+
+    def refuse_cost(self) -> None:
+        """S4d: a call's reservation would cross the run's cap. The step
+        stops as at the cap (`over_cost_budget`)."""
+        self._cost_refused = True
+
+    def rates_for(self, member: str | None) -> dict[str, Decimal] | None:
+        """S4d: the rates one agent's calls are priced at: the lead's, or a
+        registered member's own."""
+        if member is None:
+            return self._rates
+        usage = self._member_usage.get(member)
+        return usage.rates if usage is not None else None
 
     def register_member(
         self,
@@ -523,7 +567,7 @@ class CrewEventEmitter:
                         run_id=self._run_id,
                         seq=0,
                         ts=_now(),
-                        iteration=self._iteration,
+                        iteration=self._iteration_base + self._iteration,
                         summary=summary,
                     )
                 )
@@ -535,7 +579,7 @@ class CrewEventEmitter:
                         run_id=self._run_id,
                         seq=0,
                         ts=_now(),
-                        iteration=self._iteration,
+                        iteration=self._iteration_base + self._iteration,
                         summary=_observe_summary(_reflection(call)),
                     )
                 )
@@ -556,7 +600,7 @@ class CrewEventEmitter:
                     run_id=self._run_id,
                     seq=0,
                     ts=_now(),
-                    iteration=self._iteration,
+                    iteration=self._iteration_base + self._iteration,
                     act_type=act_type,
                     target=target,
                     call_id=_call_id(call),
@@ -578,7 +622,7 @@ class CrewEventEmitter:
                     run_id=self._run_id,
                     seq=0,
                     ts=_now(),
-                    iteration=self._iteration,
+                    iteration=self._iteration_base + self._iteration,
                     summary=f"{hidden} more {'step' if hidden == 1 else 'steps'} hidden",
                     member=member,
                     delegation_id=call_id,
@@ -589,7 +633,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(message.content),
                 member=member,
                 call_id=call_id,
@@ -603,6 +647,52 @@ class CrewEventEmitter:
     # delegation it ran inside; `iteration` is the lead's, the turn that
     # delegated. None of them counts toward the turn budget — that is counted
     # from the lead's own `AIMessage`s in the harness loop.
+
+    def remember_delegations(self, messages: list[Any]) -> None:
+        """Crew step mode S4b: name the member behind each `task` call already
+        on the thread. In step mode the step that made the call is not the
+        step its result comes back in, so the emitter that closes the
+        delegation (CW5) never saw it made."""
+        for message in messages:
+            if not isinstance(message, AIMessage):
+                continue
+            for call in message.tool_calls:
+                call_id = call.get("id")
+                if call.get("name") == _DELEGATE_TOOL and isinstance(call_id, str) and call_id:
+                    member = str(call.get("args", {}).get("subagent_type", ""))
+                    self._member_by_call.setdefault(call_id, member)
+
+    def carry_member_events(self, delegation_id: str, shown: int, hidden: int) -> None:
+        """S4b: a member stepping in its own child gets a new emitter each
+        step. The CE2 cap counts the whole delegation, so its counts come in
+        from the step before."""
+        self._member_events[delegation_id] = shown + hidden
+        if hidden:
+            self._member_hidden[delegation_id] = hidden
+
+    def member_events(self, delegation_id: str) -> tuple[int, int]:
+        """S4b: (shown, held back) for a delegation, for its next step."""
+        hidden = self._member_hidden.get(delegation_id, 0)
+        return self._member_events.get(delegation_id, 0) - hidden, hidden
+
+    async def close_member_delegation(self, delegation: Delegation) -> None:
+        """S4b: in step mode the member's own last step says how many of its
+        steps the cap held back (in process the lead's `task` result does,
+        `on_tool_message`, but the lead's emitter never counted them)."""
+        hidden = self._member_hidden.pop(delegation.delegation_id, 0)
+        if not hidden:
+            return
+        await self._publish(
+            ThinkEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration_base + self._iteration,
+                summary=f"{hidden} more {'step' if hidden == 1 else 'steps'} hidden",
+                member=delegation.member,
+                delegation_id=delegation.delegation_id,
+            )
+        )
 
     def _admit_member_event(self, delegation: Delegation | None, member: str) -> bool:
         # Before the cap: a member looping on a tool is still alive, and it is
@@ -625,7 +715,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(summary),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -643,7 +733,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(reflection or "reflected"),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -659,7 +749,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 act_type="tool",
                 target=tool,
                 member=member,
@@ -677,7 +767,7 @@ class CrewEventEmitter:
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 summary=_observe_summary(content),
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
@@ -738,7 +828,7 @@ class CrewEventEmitter:
                 seq=0,
                 ts=_now(),
                 step_id=step_id,
-                iteration=self._iteration,
+                iteration=self._iteration_base + self._iteration,
                 member=member,
                 model=call.model,
                 provider=call.provider,

@@ -121,11 +121,13 @@ __all__ = [
     "WorkspaceRuntimeReconciler",
     "crew_fs_key",
     "draft_definition_key",
+    "member_reply_key",
     "nested_trigger_input_key",
     "run_options_key",
     "run_scratch_key",
     "step_output_key",
     "tool_calls_key",
+    "tool_result_key",
     "trigger_input_key",
 ]
 
@@ -185,6 +187,20 @@ def tool_calls_key(workspace_id: str, run_id: str) -> str:
     double-record), and the eval gateway reads them back for the
     `tool_called`/`tool_not_called` assertions."""
     return f"ws/{workspace_id}/runs/{run_id}/toolcalls.json"
+
+
+def tool_result_key(workspace_id: str, run_id: str, call_id: str) -> str:
+    """Crew step mode S3: a `run_tool` result too big for workflow history.
+    Keyed by the tool call, so a retried activity overwrites its own doc; the
+    harness reads it back when the parked call resumes."""
+    return f"ws/{workspace_id}/runs/{run_id}/tool-results/{call_id}.json"
+
+
+def member_reply_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew step mode S4b: a member's reply too big for workflow history.
+    Keyed by its delegation, so a retried step overwrites its own doc; the
+    lead's `task` reads it back when the delegation resumes."""
+    return f"ws/{workspace_id}/runs/{run_id}/member-replies/{lead_turn}-{call_id}.json"
 
 
 def nested_trigger_input_key(workspace_id: str, run_id: str, step_prefix: str) -> str:
@@ -406,6 +422,30 @@ class RunStore(Protocol):
         far. A crew's lead, members and pipeline-as-tool children all write
         their rows under the crew's prefix, so one sum covers them; `""` is the
         whole run."""
+        ...
+
+    async def reserve_cost(
+        self,
+        workspace_id: str,
+        run_id: str,
+        key: str,
+        amount_usd: float,
+        *,
+        cap_usd: float,
+        step_prefix: str = "",
+    ) -> bool:
+        """Crew step mode S4d: reserve `amount_usd` of the run's cost cap for
+        one model call, keyed so a retried step replaces its own reservation.
+        The key starts with `step_prefix`, which scopes the reservations
+        counted as well as the spend.
+        True when the spend under `step_prefix`, every other live reservation
+        and this one fit under `cap_usd`, atomically for the run; False, and
+        nothing reserved, when they do not."""
+        ...
+
+    async def release_cost(self, workspace_id: str, run_id: str, key: str | None = None) -> None:
+        """S4d: drop a settled reservation (its usage rows are recorded), or
+        every one the run holds when `key` is None (the run has ended)."""
         ...
 
     async def agents_may_run_code(self, workspace_id: str) -> bool:
@@ -774,7 +814,14 @@ class SegmentRunner(Protocol):
     attempt's spend is still ledgered (crew segment resilience A3)."""
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        # Crew step mode S4d: hold the run's cap for each model call's
+        # estimate. Passed only in step mode with a cap, so a runner that
+        # predates it is never handed one.
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]: ...
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:

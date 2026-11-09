@@ -51,6 +51,7 @@ from tamtree_ai.models import (
     missing_credential,
     translating,
 )
+from tamtree_ai.rate_limits import admit_call, note_refusal, rate_key
 from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
 
 __all__ = [
@@ -264,6 +265,9 @@ class TamtreeChatModel(BaseChatModel):
     #: in ("Amazon Bedrock refused model profile …"). Blank reads as "The
     #: model provider".
     provider: str = ""
+    #: H-5b: the provider-key bucket this profile's calls count against
+    #: (`rate_limits.rate_key`). Blank: never limited.
+    rate_key: str = ""
 
     @property
     def _llm_type(self) -> str:
@@ -295,6 +299,12 @@ class TamtreeChatModel(BaseChatModel):
         }
         if stop:
             request["stop"] = stop
+        from tamtree_ai.events import provider_retries
+
+        retries = provider_retries()
+        if retries is not None:
+            # Crew step mode S4: Temporal owns retries; the router makes one try.
+            request.setdefault("num_retries", retries)
         return request
 
     def _refuse_sync_if_role_backed(self) -> None:
@@ -332,11 +342,18 @@ class TamtreeChatModel(BaseChatModel):
         from tamtree_ai.events import streams_activity
 
         started = time.monotonic()
-        if streams_activity():
-            response = await self._streamed_completion(messages, stop, **kwargs)
-        else:
-            with translating(self.model, self.provider):
-                response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
+        await admit_call(self.rate_key, self.model)
+        try:
+            if streams_activity():
+                response = await self._streamed_completion(messages, stop, **kwargs)
+            else:
+                with translating(self.model, self.provider):
+                    response = await self.router.acompletion(
+                        **self._request(messages, stop, **kwargs)
+                    )
+        except Exception as error:
+            await note_refusal(self.rate_key, error)
+            raise
         result = _to_result(response)
         reply = _reply_message(result)
         if reply is not None:
@@ -440,10 +457,16 @@ class TamtreeChatModel(BaseChatModel):
         started = time.monotonic()
         last_usage: UsageMetadata | None = None
         streamed: list[str] = []
+        await admit_call(self.rate_key, self.model)
+        try:
+            with translating(self.model, self.provider):
+                response = await self.router.acompletion(
+                    **self._request(messages, stop, stream=True, **kwargs)
+                )
+        except Exception as error:
+            await note_refusal(self.rate_key, error)
+            raise
         with translating(self.model, self.provider):
-            response = await self.router.acompletion(
-                **self._request(messages, stop, stream=True, **kwargs)
-            )
             async for raw in response:
                 note_stream_activity()
                 usage = _usage_metadata(getattr(raw, "usage", None))
@@ -496,7 +519,10 @@ def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseC
     if (reason := missing_credential(profile)) is not None:
         return MissingCredentialChatModel(model=profile.name, reason=reason)
     return TamtreeChatModel(
-        router=router or build_router([profile]), model=profile.name, provider=profile.provider
+        router=router or build_router([profile]),
+        model=profile.name,
+        provider=profile.provider,
+        rate_key=rate_key(profile),
     )
 
 

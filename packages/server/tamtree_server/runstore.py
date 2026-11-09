@@ -526,6 +526,71 @@ class PostgresRunStore:
             ).scalar_one()
         return float(total)
 
+    async def reserve_cost(
+        self,
+        workspace_id: str,
+        run_id: str,
+        key: str,
+        amount_usd: float,
+        *,
+        cap_usd: float,
+        step_prefix: str = "",
+    ) -> bool:
+        """S4d: one transaction. The run row's lock serializes every
+        reservation of the run, so two parallel members can never both see
+        the same room. Spent (as `spent_usd`) plus the run's other live
+        reservations plus this one must fit under the cap."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            locked = (
+                await conn.execute(
+                    text("SELECT 1 FROM runs WHERE id = :run_id AND workspace_id = :ws FOR UPDATE"),
+                    {"run_id": run_id, "ws": workspace_id},
+                )
+            ).scalar_one_or_none()
+            if locked is None:
+                return False
+            committed = (
+                await conn.execute(
+                    text(
+                        "SELECT"
+                        " (SELECT COALESCE(SUM(cost_usd), 0) FROM run_steps"
+                        "   WHERE run_id = :run_id AND starts_with(node_id, :prefix))"
+                        " + (SELECT COALESCE(SUM(amount_usd), 0) FROM run_cost_reservations"
+                        "   WHERE run_id = :run_id AND workspace_id = :ws"
+                        "   AND starts_with(reservation_key, :prefix)"
+                        "   AND reservation_key <> :key)"
+                    ),
+                    {"run_id": run_id, "ws": workspace_id, "prefix": step_prefix, "key": key},
+                )
+            ).scalar_one()
+            if float(committed) + amount_usd > cap_usd:
+                return False
+            await conn.execute(
+                text(
+                    "INSERT INTO run_cost_reservations"
+                    " (workspace_id, run_id, reservation_key, amount_usd)"
+                    " VALUES (:ws, :run_id, :key, :amount)"
+                    " ON CONFLICT (run_id, reservation_key)"
+                    " DO UPDATE SET amount_usd = EXCLUDED.amount_usd, created_at = now()"
+                ),
+                {"ws": workspace_id, "run_id": run_id, "key": key, "amount": amount_usd},
+            )
+        return True
+
+    async def release_cost(self, workspace_id: str, run_id: str, key: str | None = None) -> None:
+        """S4d: drop one settled reservation, or all of a run's."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            await conn.execute(
+                text(
+                    "DELETE FROM run_cost_reservations"
+                    " WHERE run_id = :run_id AND workspace_id = :ws"
+                    " AND (CAST(:key AS text) IS NULL OR reservation_key = :key)"
+                ),
+                {"run_id": run_id, "ws": workspace_id, "key": key},
+            )
+
     async def agents_may_run_code(self, workspace_id: str) -> bool:
         """CE15: the workspace's "Agents may run code" switch."""
         async with self._engine.begin() as conn:

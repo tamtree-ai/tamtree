@@ -27,6 +27,7 @@ import functools
 import logging
 import traceback
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any, overload
 
 from tamtree_kernel.errors import RunError, TamtreeRunError, classify, exception_chain
@@ -293,9 +294,23 @@ async def _fail(
     )
     logger.debug("run activity failed ref=%s", error.ref, exc_info=exc)
 
+    delay = _retry_after_s(chain) if error.retryable else None
     raise ApplicationError(
         error.message,
         error,
         type=error.code,
         non_retryable=not error.retryable,
+        next_retry_delay=timedelta(seconds=delay) if delay is not None else None,
     ) from None  # sever the chain: no raw cause in any Temporal payload
+
+
+def _retry_after_s(chain: list[BaseException]) -> float | None:
+    """Crew step mode H-5b: a failure that knows when trying again could work
+    (a provider's 429 `Retry-After`, or the shared limiter's wait, set by
+    `tamtree_ai.rate_limits`) says so as `retry_after_s`. The retry then lands
+    after it, in place of the policy's own backoff, and never sooner."""
+    for link in chain:
+        value = getattr(link, "retry_after_s", None)
+        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return None

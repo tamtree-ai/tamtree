@@ -5,6 +5,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.tool_spec_kind import ToolSpecKind
+from ..models.tool_spec_retry import ToolSpecRetry
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ class ToolSpec:
         entrypoint (Union[None, Unset, str]):
         input_schema (Union[Unset, ToolSpecInputSchema]):
         mcp_server_id (Union[None, Unset, str]):
+        retry (Union[Unset, ToolSpecRetry]):  Default: ToolSpecRetry.SIDE_EFFECT.
         side_effecting (Union[Unset, bool]):  Default: False.
         untrusted_source (Union[Unset, bool]):  Default: False.
     """
@@ -41,6 +43,7 @@ class ToolSpec:
     entrypoint: Union[None, Unset, str] = UNSET
     input_schema: Union[Unset, "ToolSpecInputSchema"] = UNSET
     mcp_server_id: Union[None, Unset, str] = UNSET
+    retry: Union[Unset, ToolSpecRetry] = ToolSpecRetry.SIDE_EFFECT
     side_effecting: Union[Unset, bool] = False
     untrusted_source: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -80,6 +83,10 @@ class ToolSpec:
         else:
             mcp_server_id = self.mcp_server_id
 
+        retry: Union[Unset, str] = UNSET
+        if not isinstance(self.retry, Unset):
+            retry = self.retry.value
+
         side_effecting = self.side_effecting
 
         untrusted_source = self.untrusted_source
@@ -106,6 +113,8 @@ class ToolSpec:
             field_dict["input_schema"] = input_schema
         if mcp_server_id is not UNSET:
             field_dict["mcp_server_id"] = mcp_server_id
+        if retry is not UNSET:
+            field_dict["retry"] = retry
         if side_effecting is not UNSET:
             field_dict["side_effecting"] = side_effecting
         if untrusted_source is not UNSET:
@@ -168,6 +177,13 @@ class ToolSpec:
 
         mcp_server_id = _parse_mcp_server_id(d.pop("mcp_server_id", UNSET))
 
+        _retry = d.pop("retry", UNSET)
+        retry: Union[Unset, ToolSpecRetry]
+        if isinstance(_retry, Unset):
+            retry = UNSET
+        else:
+            retry = ToolSpecRetry(_retry)
+
         side_effecting = d.pop("side_effecting", UNSET)
 
         untrusted_source = d.pop("untrusted_source", UNSET)
@@ -182,6 +198,7 @@ class ToolSpec:
             entrypoint=entrypoint,
             input_schema=input_schema,
             mcp_server_id=mcp_server_id,
+            retry=retry,
             side_effecting=side_effecting,
             untrusted_source=untrusted_source,
         )

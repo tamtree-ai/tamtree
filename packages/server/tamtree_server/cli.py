@@ -279,6 +279,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
+    from tamtree_server.provider_limits import PgProviderLimiter
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -328,6 +329,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         agents=agent_source,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
+        # H-5b (ADR O15): one rate limit per provider key, shared by every
+        # worker, for step-mode crew calls.
+        provider_limiter=PgProviderLimiter(db_engine),
+        provider_rpm=settings.crew_provider_rpm,
     )
     # §20.3: the composer keeps no state, so it needs no thread pool — just the
     # catalog it composes against, the profile source (credentials decrypt
@@ -3440,8 +3445,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--queues",
         # Mirrors tamtree_engine.runtime.ALL_TASK_QUEUES — tq-crew must be
         # included or `CrewWorkflow` runs (chat, crew-as-node) never get a
-        # poller and sit `queued` forever (P4.11 browser-verify finding).
-        default="tq-default,tq-crew,tq-heavy,tq-io",
+        # poller and sit `queued` forever (P4.11 browser-verify finding). The
+        # same goes for tq-tool, where a step-mode crew's tools run (S3).
+        default="tq-default,tq-crew,tq-heavy,tq-io,tq-tool",
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")

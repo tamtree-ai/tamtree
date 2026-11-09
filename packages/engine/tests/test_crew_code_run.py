@@ -178,6 +178,32 @@ async def test_a_call_runs_on_the_engine_and_the_segment_resumes_with_it(
     assert record["files"] == ["/notes/orders.csv"]
 
 
+async def test_two_calls_in_one_turn_resume_together_keyed_by_interrupt(
+    env: WorkflowEnvironment,
+) -> None:
+    """Phase H S1: a `tool_calls` segment parks on two `code_run` calls. The
+    workflow runs both and resumes once, with each result under its call's
+    interrupt id."""
+    both = {
+        "kind": "tool_calls",
+        "turns_used": 1,
+        "tool_calls": [
+            {"id": "int-a", "kind": "code_run", "code_run": {"code": "result = 1"}},
+            {"id": "int-b", "kind": "code_run", "code_run": {"code": "result = 2"}},
+        ],
+    }
+    runner = ScriptedRunner([both, _FINAL])
+    ctx, runs, code = _runtime(runner)
+    assert (await _execute(env.client, ctx, "run-code-both")).status == "succeeded"
+
+    assert len(code.calls) == 2
+    resumed = runner.calls[1]["resume_value"]
+    assert set(resumed) == {"int-a", "int-b"}
+    assert all(answer["ok"] is True for answer in resumed.values())
+    steps = sorted(s.node_id for s in runs.steps if s.node_type == "crew.code_run")
+    assert steps == ["code_run:1.1", "code_run:1.2"]
+
+
 @pytest.mark.parametrize(
     ("allowed", "available", "said"),
     [

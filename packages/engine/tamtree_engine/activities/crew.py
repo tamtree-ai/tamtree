@@ -7,10 +7,13 @@ validation, the per-workspace heavy-activity cap (MS4), heartbeating, and
 the delegation-trace `run_steps` writes.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,7 +21,9 @@ from tamtree_exec.code_run_policy import check_code
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.events import AwaitingHumanEvent, MessageStatusEvent
-from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.tools import accepts_binary_store
+from tamtree_plugin_sdk import BinaryRef, Item, ToolLimits, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -43,6 +48,7 @@ from tamtree_engine.models import (
     RecordSegmentUsageInput,
     ResumeCrewFromHumanInput,
     RunCodeToolInput,
+    RunToolInput,
     SegmentResult,
     StepRecord,
     TakeTurnInputInput,
@@ -52,11 +58,68 @@ from tamtree_engine.stores import (
     SegmentRunner,
     crew_fs_key,
     draft_definition_key,
+    member_reply_key,
     nested_trigger_input_key,
+    run_scratch_key,
     step_output_key,
+    tool_result_key,
 )
 
-__all__ = ["CrewActivities", "WorkspaceHeavyLimiter"]
+__all__ = ["TOOL_RESULT_INLINE_BYTES", "CrewActivities", "WorkspaceHeavyLimiter"]
+
+#: Crew step mode S3: a `run_tool` result larger than this goes to the object
+#: store, and only its key rides workflow history ("Scale" in the plan).
+TOOL_RESULT_INLINE_BYTES = 32 * 1024
+#: How often `run_tool` heartbeats while its tool runs.
+_TOOL_HEARTBEAT_EVERY_S = 10.0
+
+
+async def _heartbeat_while_running() -> None:
+    while True:
+        activity.heartbeat()
+        await asyncio.sleep(_TOOL_HEARTBEAT_EVERY_S)
+
+
+def _queue_wait_ms(info: Any) -> int | None:
+    """How long the attempt waited on its queue (S3 metrics)."""
+    scheduled = getattr(info, "current_attempt_scheduled_time", None)
+    if scheduled is None:
+        return None
+    return max(0, int((datetime.now(UTC) - scheduled).total_seconds() * 1000))
+
+
+def _reservation_key(inp: CrewSegmentInput) -> str:
+    """S4d: a step's reservation key: its usage key under the crew's prefix
+    (`crew-usage:<scope><seq>`, the scope naming a member's delegation), so a
+    retried attempt replaces its own hold."""
+    member = inp.member
+    scope = f"m:{member.lead_turn}:{member.call_id}:" if member is not None else ""
+    return f"{inp.run.step_prefix}crew-usage:{scope}{inp.segment_seq}"
+
+
+class _RunBinaryPutter:
+    """The `BinaryPutter` a `run_tool` call writes binary through: this run's
+    scratch folder (AD2.1), the same keys the in-process crew path mints."""
+
+    def __init__(self, store: Any, workspace_id: str, run_id: str) -> None:
+        self._store = store
+        self._workspace_id = workspace_id
+        self._run_id = run_id
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef:
+        binary_id = str(uuid7())
+        key = run_scratch_key(self._workspace_id, self._run_id, binary_id)
+        await self._store.put_bytes(key, data)
+        return BinaryRef(
+            id=binary_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            storage_key=key,
+        )
+
 
 # Manifest kind that marks the crew's Agent root node (WS5 cluster pattern).
 _AI_ROOT_KIND = "ai_root"
@@ -191,6 +254,8 @@ class CrewActivities:
             knobs["max_cost_usd"] = run.max_cost_usd
         if definition.settings.error_flow_id:  # P9.2 flow-level on-failure handler
             knobs["error_flow_id"] = definition.settings.error_flow_id
+        # S4b (ADR L3): a step's member children run at most this many at once.
+        knobs["max_parallel_members"] = max(1, self._ctx.settings.ws_max_concurrent_heavy)
         # A nested crew-as-node (P4.10b) shares the parent run row, already
         # `running` — the parent owns its lifecycle, so skip the transition.
         if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op
@@ -259,20 +324,38 @@ class CrewActivities:
                 last_usage[:] = detail.get("usage_steps", [])
             activity.heartbeat(*({**detail, "attempt": attempt} for detail in details))
 
-        self._limiter.acquire(workspace_id)
+        # Crew step mode S4d: each model call holds its estimate against the
+        # cap before it is made, so agents running at once cannot all spend
+        # past it. The step's usage rows settle the hold, which is then dropped.
+        reservation = _reservation_key(inp) if self._reserves(inp) else None
+        extra: dict[str, Any] = {}
+        if reservation is not None:
+            extra["reserve"] = self._reserver(inp, reservation)
+        # O18: a step (one model call) is not held to MS4's per-worker cap. A
+        # rejection used one of the step's three attempts, so a workspace with
+        # two crews delegating at once failed turns (the H-6 load test).
+        # Steps are spread by the workspace `fairness_key` instead. A run
+        # started in process (`step_mode` unset) keeps the cap until it drains.
+        capped = not inp.run.step_mode
+        if capped:
+            self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
-                traced.model_dump(mode="json"), heartbeat=beat
+                traced.model_dump(mode="json"), heartbeat=beat, **extra
             )
         except BaseException:
             # Alive but failing (a stall, an error, a Stop): this attempt's
             # spend so far is its own to record.
             await self._record_usage_safely(inp, last_usage, attempt)
+            await self._release_safely(inp, reservation)
             raise
         finally:
-            self._limiter.release(workspace_id)
+            if capped:
+                self._limiter.release(workspace_id)
         await self._record_steps(inp, result.pop("steps", []) or [], attempt)
+        await self._release_safely(inp, reservation)
         segment = SegmentResult.model_validate(result)
+        segment = await self._member_reply_by_ref(inp, segment)
         if self._ctx.runs is not None and await self._ctx.runs.budget_exceeded(workspace_id):
             # P4.9 kill-switch: the segment's usage step just ledgered — the
             # workflow cancels at this boundary instead of looping on.
@@ -284,6 +367,59 @@ class CrewActivities:
             # harness, so a pipeline-as-tool child's rows count as well.
             segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    def _reserves(self, inp: CrewSegmentInput) -> bool:
+        """S4d: reservations are step mode's, and only under a cap."""
+        return inp.run.step_mode and inp.max_cost_usd is not None and self._ctx.runs is not None
+
+    def _reserver(self, inp: CrewSegmentInput, key: str) -> Callable[[float], Awaitable[bool]]:
+        runs = self._ctx.runs
+        cap = float(inp.max_cost_usd or 0)
+        assert runs is not None  # `_reserves` checked it
+
+        async def reserve(amount_usd: float) -> bool:
+            return await runs.reserve_cost(
+                inp.run.workspace_id,
+                inp.run.run_id,
+                key,
+                amount_usd,
+                cap_usd=cap,
+                step_prefix=inp.run.step_prefix,
+            )
+
+        return reserve
+
+    async def _release_safely(self, inp: CrewSegmentInput, key: str | None) -> None:
+        """S4d: drop the step's hold once its spend is recorded. Best-effort:
+        a hold left behind is replaced by the step's retry (same key) and
+        stops counting when the run ends."""
+        if key is None or self._ctx.runs is None:
+            return
+        try:
+            await self._ctx.runs.release_cost(inp.run.workspace_id, inp.run.run_id, key)
+        except Exception:
+            _log.warning("crew step %s kept its cost reservation", key, exc_info=True)
+
+    async def _member_reply_by_ref(
+        self, inp: CrewSegmentInput, segment: SegmentResult
+    ) -> SegmentResult:
+        """S4b: a member's final reply over `TOOL_RESULT_INLINE_BYTES` goes to
+        the object store, and only its key rides workflow history (§6.2)."""
+        store = self._ctx.object_store
+        member = inp.member
+        answer = segment.answer or ""
+        if (
+            member is None
+            or store is None
+            or segment.kind != "final_answer"
+            or len(answer.encode()) <= TOOL_RESULT_INLINE_BYTES
+        ):
+            return segment
+        key = member_reply_key(
+            inp.run.workspace_id, inp.run.run_id, member.lead_turn, member.call_id
+        )
+        await store.put_json(key, {"reply": answer})
+        return segment.model_copy(update={"answer": None, "answer_ref": key})
 
     async def _record_steps(
         self, inp: CrewSegmentInput, raws: list[dict[str, Any]], attempt: int
@@ -561,6 +697,71 @@ class CrewActivities:
             if isinstance(doc, dict) and doc.get("main"):
                 return PipelineCallResult(output_ref=key, output=list(doc["main"]))
         return PipelineCallResult()
+
+    # -- crew step mode S3: run_tool -------------------------------------
+
+    @activity.defn
+    @run_error_boundary
+    async def run_tool(self, inp: RunToolInput) -> dict[str, Any]:
+        """Run one parked tool call through the `ToolRuntime` (§17.6) and
+        return what the call resumes with: `{"ok", "output", "error",
+        "deduplicated", "binary"}`, or `{"ok": true, "output_ref"}` when the
+        result is over `TOOL_RESULT_INLINE_BYTES` (refs-not-payloads, §6.2).
+
+        A failure the runtime reports (`ok: false`) is an ordinary result: the
+        model reads it, as on the in-process path. An exception fails the
+        attempt, and the workflow decides from the tool's retry class whether
+        another is made. A heartbeat runs beside the call for as long as it
+        takes, because a blocking call cannot heartbeat itself."""
+        if self._ctx.tool_runtime is None:
+            raise worker_misconfigured("a tool runtime")
+        run = inp.run
+        spec = ToolSpec.model_validate(inp.spec)
+        runtime = self._ctx.tool_runtime
+        store = self._ctx.object_store
+        extra: dict[str, Any] = {}
+        if store is not None and accepts_binary_store(type(runtime)):
+            extra["binary_store"] = _RunBinaryPutter(store, run.workspace_id, run.run_id)
+        started = time.monotonic()
+        beating = asyncio.create_task(_heartbeat_while_running())
+        try:
+            result = await runtime.execute(
+                spec,
+                inp.input,
+                workspace_id=run.workspace_id,
+                idempotency_key=inp.idempotency_key,
+                limits=ToolLimits.model_validate(inp.limits),
+                **extra,
+            )
+        finally:
+            beating.cancel()
+        info = activity.info()
+        _log.info(
+            "run_tool done",
+            extra={
+                "tool": spec.id,
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "attempt": info.attempt,
+                "ok": result.ok,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "queue_wait_ms": _queue_wait_ms(info),
+            },
+        )
+        outcome: dict[str, Any] = {
+            "ok": result.ok,
+            "output": result.output,
+            "error": result.error,
+            "deduplicated": result.deduplicated,
+            "binary": {
+                name: ref.model_dump(mode="json") for name, ref in (result.binary or {}).items()
+            },
+        }
+        if store is not None and len(json.dumps(outcome, default=str)) > TOOL_RESULT_INLINE_BYTES:
+            key = tool_result_key(run.workspace_id, run.run_id, inp.call_id)
+            await store.put_json(key, outcome)
+            return {"ok": result.ok, "output_ref": key}
+        return outcome
 
     # -- CE15 code_run ------------------------------------------------------
 

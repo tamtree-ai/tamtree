@@ -219,6 +219,7 @@ async def start_crew_turn(
         # and extraction runs at finalize.
         end_user_id=str(end_user_id) if end_user_id is not None else None,
         input_message_id=message_id,
+        step_mode=True,  # O9: every new crew run steps (no switch, 2026-11-09)
     )
     if _update_with_start:
         start = WithStartWorkflowOperation(

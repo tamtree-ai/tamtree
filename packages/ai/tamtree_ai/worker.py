@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         ProfileSource,
         SkillStore,
     )
+    from tamtree_ai.rate_limits import ProviderLimiter
 
 __all__ = [
     "LazyComposerRunner",
@@ -53,8 +54,12 @@ class LazyCrewSegmentRunner:
         agents: "AgentSource | None" = None,
         tool_runtime: "ToolRuntime | None" = None,
         guardrails: "GuardrailSource | None" = None,
+        provider_limiter: "ProviderLimiter | None" = None,
+        provider_rpm: int | None = None,
     ) -> None:
         self._registry = registry
+        self._provider_limiter = provider_limiter
+        self._provider_rpm = provider_rpm
         self._flows = flows
         self._models = models
         self._object_store = object_store
@@ -104,6 +109,8 @@ class LazyCrewSegmentRunner:
             agents=self._agents,
             tool_runtime=self._tool_runtime,
             guardrails=self._guardrails,
+            provider_limiter=self._provider_limiter,
+            provider_rpm=self._provider_rpm,
         )
 
     async def _get(self) -> "CrewSegmentRunner":
@@ -217,6 +224,8 @@ def build_crew_runner(
     agents: "AgentSource | None" = None,
     tool_runtime: "ToolRuntime | None" = None,
     guardrails: "GuardrailSource | None" = None,
+    provider_limiter: "ProviderLimiter | None" = None,
+    provider_rpm: int | None = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -232,4 +241,6 @@ def build_crew_runner(
         agents=agents,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
+        provider_limiter=provider_limiter,
+        provider_rpm=provider_rpm,
     )

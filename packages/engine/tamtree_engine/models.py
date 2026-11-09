@@ -32,6 +32,7 @@ __all__ = [
     "ComposerTurnFail",
     "ComposerTurnInput",
     "ComposerTurnResult",
+    "CrewMemberInput",
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
@@ -76,6 +77,7 @@ __all__ = [
     "LoopCollected",
     "LoopFailure",
     "LoopStage",
+    "MemberStep",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -110,6 +112,7 @@ __all__ = [
     "RunOptions",
     "RunOutput",
     "RunStatus",
+    "RunToolInput",
     "ScheduleFireInput",
     "SegmentKind",
     "SegmentResult",
@@ -138,7 +141,13 @@ RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
 SegmentKind = Literal[
-    "final_answer", "awaiting_human", "turn_budget", "pipeline_call", "code_run", "cost_cap"
+    "final_answer",
+    "awaiting_human",
+    "turn_budget",
+    "pipeline_call",
+    "code_run",
+    "cost_cap",
+    "tool_calls",
 ]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
@@ -481,6 +490,14 @@ class CrewRunInput(RunInput):
     # CE14: a Crew step's own `output_schema`, which wins over the crew's Agent
     # root. Carried across Continue-As-New like the cap.
     output_schema: dict[str, Any] | None = None
+    # Crew step mode (Phase H). Set when the run starts and kept for its
+    # whole life, Continue-As-New included: a run never changes path. S3: the
+    # lead's tools park and run as `run_tool` activities on `tq-tool`.
+    # O9 (decided 2026-11-09): no switch. Every place that starts a crew run
+    # sets it True. The default stays False on purpose: a run started before
+    # the field existed carries no value, and must stay on the in-process path
+    # it began on, across its own Continue-As-New too.
+    step_mode: bool = False
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -588,6 +605,10 @@ class CrewSpec(BaseModel):
     # pipeline it runs as a tool. None = no cap (the workspace budget, P9.7,
     # still applies). Not positive is an authoring error, not "no limit".
     max_cost_usd: float | None = Field(default=None, gt=0)
+    # Crew step mode S4b (ADR L3): how many member children one step runs at
+    # once. The rest wait in the workflow, not on the queue. Set by
+    # `load_crew` from the workspace's MS4 heavy cap.
+    max_parallel_members: int = Field(default=4, ge=1)
 
 
 class UsageTotals(BaseModel):
@@ -597,6 +618,36 @@ class UsageTotals(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     total_cost_usd: Decimal = Decimal(0)
+
+
+class MemberStep(BaseModel):
+    """Crew step mode S4b: the segment is one step of a member, run by its
+    `CrewMemberWorkflow`. The harness's `_MemberStep`, as the engine sends it."""
+
+    name: str
+    call_id: str  # the lead's `task` call: the delegation's id
+    brief: str
+    # The lead's turn that delegated: the member's events carry it, and with
+    # `call_id` it names the delegation (a call id alone can repeat).
+    lead_turn: int = 0
+    # CE2: the delegation's event cap so far (shown, then held back).
+    events_shown: int = 0
+    events_hidden: int = 0
+
+
+class CrewMemberInput(BaseModel):
+    """Crew step mode S4b: a `CrewMemberWorkflow` start payload, one per
+    delegation. `run` is the lead's run, with no message to claim."""
+
+    run: CrewRunInput
+    member: MemberStep
+    thread_id: str
+    max_turns: int = Field(ge=1)
+    max_cost_usd: float | None = None
+    # S4b-3: a member that waited on a person goes on in a new child, from its
+    # step count, with the person's reply to resume its thread with.
+    start_turns: int = 0
+    resume_value: Any = None
 
 
 class CrewSegmentInput(BaseModel):
@@ -626,6 +677,8 @@ class CrewSegmentInput(BaseModel):
     # already recorded, read by the activity. The live `usage` event adds it,
     # so the chat footer shows the run's total, not this attempt's alone.
     usage_base: UsageTotals | None = None
+    # Crew step mode S4b: set when the segment is a member's step.
+    member: MemberStep | None = None
 
 
 class RecordSegmentUsageInput(BaseModel):
@@ -658,6 +711,11 @@ class SegmentResult(BaseModel):
     # kind == "code_run". The workflow runs it on engine-workers, never in the
     # ai-worker that ran this segment, and resumes with the result.
     code_run: dict[str, Any] | None = None
+    # Phase H S1: when kind == "tool_calls", the lead paused on several calls
+    # in one turn. Each is {"id": interrupt id, "kind": "pipeline_call" |
+    # "code_run", plus that kind's payload under the same key as above}. The
+    # workflow runs them all and resumes with {interrupt id: result}.
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
@@ -675,6 +733,13 @@ class SegmentResult(BaseModel):
     # CE14: the object a `final_answer` carried when the crew has an
     # `output_schema`; `answer` then holds the chat's text for it.
     structured: dict[str, Any] | None = None
+    # Crew step mode S4b, a member's step only: the CE2 event cap's counts
+    # ({"shown", "hidden"}) for its next step; on a final answer, whether it
+    # read outside content (CE5), and `answer_ref` in place of `answer` when
+    # the reply is too big for history (`{"reply": str}` at that key).
+    member_events: dict[str, int] | None = None
+    read_untrusted: bool = False
+    answer_ref: str | None = None
 
 
 class SuspensionInfo(BaseModel):
@@ -1227,7 +1292,9 @@ class PreparePipelineCallInput(BaseModel):
     increasing, so it keys the child's step prefix and workflow id."""
 
     run: CrewRunInput
-    ordinal: int
+    # An int for a lone call; "<turns>-<n>" for the n-th call of a
+    # `tool_calls` segment (S1), which share one turn count.
+    ordinal: int | str
     flow_id: str
     input: dict[str, Any] | str | None = None
 
@@ -1273,6 +1340,20 @@ class RunCodeToolInput(BaseModel):
     code: str
     data: Any = None
     files: list[str] = Field(default_factory=list)
+
+
+class RunToolInput(BaseModel):
+    """Crew step mode S3: one parked tool call, run by `CrewActivities.run_tool`
+    on `tq-tool`. Everything comes from the harness's `tool` interrupt: the
+    spec and limits as JSON, and the §17.6 idempotency key minted at the call's
+    own turn, so every attempt of the activity sends the same key."""
+
+    run: CrewRunInput
+    call_id: str
+    spec: dict[str, Any]
+    input: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str
+    limits: dict[str, Any] = Field(default_factory=dict)
 
 
 class PublishedFlow(BaseModel):

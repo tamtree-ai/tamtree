@@ -761,6 +761,7 @@ from .tool_spec import ToolSpec
 from .tool_spec_config import ToolSpecConfig
 from .tool_spec_input_schema import ToolSpecInputSchema
 from .tool_spec_kind import ToolSpecKind
+from .tool_spec_retry import ToolSpecRetry
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
 from .tool_test_result import ToolTestResult
@@ -1578,6 +1579,7 @@ __all__ = (
     "ToolSpecConfig",
     "ToolSpecInputSchema",
     "ToolSpecKind",
+    "ToolSpecRetry",
     "ToolTestRequest",
     "ToolTestRequestInput",
     "ToolTestResult",

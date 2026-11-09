@@ -60,6 +60,7 @@ async def test_a_failed_turn_retries_as_a_new_run_that_resumes_it(chat: Chat) ->
     # It re-runs the failed turn's message, and never claims it.
     assert turn.retry_message_id == routed.message_id
     assert turn.input_message_id is None
+    assert turn.step_mode  # O9: the retry is a new run, so it steps
     assert turn.resume_value == "Plan the launch"
     assert turn.flow_version == 0
     assert await store.get_json(draft_definition_key(chat.workspace_id, turn.run_id)) == {

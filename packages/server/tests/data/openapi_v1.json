@@ -22755,6 +22755,15 @@
             ],
             "title": "Mcp Server Id"
           },
+          "retry": {
+            "default": "side_effect",
+            "enum": [
+              "idempotent",
+              "side_effect"
+            ],
+            "title": "Retry",
+            "type": "string"
+          },
           "side_effecting": {
             "default": false,
             "title": "Side Effecting",

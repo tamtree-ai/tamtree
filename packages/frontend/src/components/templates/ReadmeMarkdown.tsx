@@ -20,6 +20,7 @@ import { Fragment } from 'react';
 
 import { parseReadme, type BlockNode, type InlineNode } from '../../lib/readme-markdown';
 import { cn } from '../../lib/utils';
+import { Table, Td, Th, Tr } from '../ui';
 
 /** Headings step down two sizes and stop: a README is a panel, not a page. */
 const HEADING_CLASS: Record<number, string> = {
@@ -118,43 +119,36 @@ function Block({ node }: { node: BlockNode }) {
         </pre>
       );
     case 'table':
-      // Wide tables scroll inside their own box, never the page.
+      // Wide tables scroll inside their own box, never the page. The shared
+      // dense table (page conformance's `raw-table`), with the column's
+      // markdown alignment and cells that wrap from the top.
       return (
         <div className="my-3 overflow-x-auto first:mt-0">
-          <table className="w-full border-collapse text-xs text-ink-2">
+          <Table dense className="text-ink-2">
             <thead>
-              <tr>
+              <Tr>
                 {node.header.map((cell, index) => (
-                  <th
-                    key={index}
-                    className={cn(
-                      'border-b border-line px-2 py-1.5 font-semibold text-ink',
-                      ALIGN_CLASS[node.align[index] ?? 'left'],
-                    )}
-                  >
+                  <Th key={index} className={ALIGN_CLASS[node.align[index] ?? 'left']}>
                     <Inline nodes={cell} />
-                  </th>
+                  </Th>
                 ))}
-              </tr>
+              </Tr>
             </thead>
             <tbody>
               {node.rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="border-b border-line last:border-b-0">
+                <Tr key={rowIndex}>
                   {row.map((cell, index) => (
-                    <td
+                    <Td
                       key={index}
-                      className={cn(
-                        'px-2 py-1.5 align-top',
-                        ALIGN_CLASS[node.align[index] ?? 'left'],
-                      )}
+                      className={cn('align-top', ALIGN_CLASS[node.align[index] ?? 'left'])}
                     >
                       <Inline nodes={cell} />
-                    </td>
+                    </Td>
                   ))}
-                </tr>
+                </Tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       );
     case 'blockquote':

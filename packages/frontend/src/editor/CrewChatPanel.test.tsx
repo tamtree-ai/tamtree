@@ -1,9 +1,17 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatMessageList, ObserveBubble } from './chat/ChatBubbles';
 import { CrewChatPanel } from './CrewChatPanel';
 import { applyRunEvent, newRunProgress } from './run';
+
+/** The panel's history picker reads through React Query, as in the app. */
+function renderPanel(panel: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{panel}</QueryClientProvider>);
+}
 
 function stubConversationApi() {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -69,14 +77,14 @@ describe('CrewChatPanel Draft/Published badge (R2-F-004)', () => {
   it('badges Draft when the crew has never been published', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     expect(screen.getByText('Draft')).toBeInTheDocument();
   });
 
   it('badges the published version once the crew has one, instead of "Draft" forever', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" publishedVersion={3} />);
+    renderPanel(<CrewChatPanel flowId="flow-1" publishedVersion={3} />);
     expect(screen.getByText('Published v3')).toBeInTheDocument();
     expect(screen.queryByText('Draft')).not.toBeInTheDocument();
   });
@@ -86,7 +94,7 @@ describe('CrewChatPanel test-member placeholder (CF3.2)', () => {
   it('names the member the author pressed Test on, without claiming to scope the run', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" testMember="Researcher" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" testMember="Researcher" />);
     // "Ask the crew to…" — the crew is still what runs, which is the whole
     // reason this is a placeholder and not a scoped test-run control.
     expect(
@@ -97,7 +105,7 @@ describe('CrewChatPanel test-member placeholder (CF3.2)', () => {
   it('is the ordinary prompt with no member named', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     expect(screen.getByPlaceholderText('Send a message…')).toBeInTheDocument();
   });
 });
@@ -107,7 +115,7 @@ describe('CrewChatPanel', () => {
     const fetchMock = stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() => {
@@ -137,7 +145,7 @@ describe('CrewChatPanel', () => {
     const fetchMock = stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(screen.getByRole('switch', { name: 'Chat as a customer' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
@@ -161,7 +169,7 @@ describe('CrewChatPanel', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     // B6: a message sent now waits behind the turn rather than being refused.
@@ -191,7 +199,7 @@ describe('CrewChatPanel', () => {
     const fetchMock = stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() =>
@@ -222,7 +230,7 @@ describe('CrewChatPanel', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() =>
@@ -276,7 +284,7 @@ describe('CrewChatPanel', () => {
   it('queues a message sent mid-turn and follows its turn when the first one ends', async () => {
     stubQueueingApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
     await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true));
 
@@ -300,7 +308,7 @@ describe('CrewChatPanel', () => {
   it('moves a queued message into the transcript when the running turn takes it', async () => {
     stubQueueingApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
     await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true));
     await sendWhileWorking('ORD-42');
@@ -325,7 +333,7 @@ describe('CrewChatPanel', () => {
     const fetchMock = stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    render(<CrewChatPanel flowId="flow-1" />);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() =>
@@ -488,5 +496,106 @@ describe('CrewChatPanel', () => {
     });
     expect(progress.messages.some((m) => m.type === 'assistant')).toBe(true);
     expect(progress.messages.some((m) => m.type === 'retracted')).toBe(false);
+  });
+});
+
+describe('CrewChatPanel history picker', () => {
+  const json = (body: unknown) =>
+    Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  const run = (id: string, status: string, flowVersion = 0) => ({
+    id,
+    flow_id: 'flow-1',
+    flow_version: flowVersion,
+    status,
+    trigger_type: 'chat',
+  });
+
+  it('reopens an earlier chat, on its own channel, and leaves a visitor’s chat out', async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/runs/grouped')) {
+        return json({
+          items: [
+            {
+              kind: 'conversation',
+              conversation: {
+                conversation_id: 'conv-old',
+                flow_id: 'flow-1',
+                flow_name: 'crew',
+                turns: 2,
+                matching_turns: 2,
+                failed_turns: 1,
+                first_at: '2026-11-09T10:00:00Z',
+                last_active_at: '2026-11-09T10:05:00Z',
+                latest: run('run-2', 'failed'),
+                total_cost_usd: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+              },
+            },
+            {
+              kind: 'conversation',
+              conversation: {
+                conversation_id: 'conv-visitor',
+                flow_id: 'flow-1',
+                flow_name: 'crew',
+                turns: 1,
+                matching_turns: 1,
+                failed_turns: 0,
+                first_at: '2026-11-09T09:00:00Z',
+                last_active_at: '2026-11-09T09:01:00Z',
+                latest: run('run-v', 'succeeded', 4),
+                total_cost_usd: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+              },
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.includes('/api/conversations/conv-old')) {
+        return json({
+          conversation_id: 'conv-old',
+          flow_id: 'flow-1',
+          preview_untrusted: true,
+          turns: [run('run-1', 'succeeded'), run('run-2', 'failed')],
+          transcript: [
+            { run_id: 'run-1', turn: 1, kind: 'user', text: 'Plan the launch' },
+            { run_id: 'run-1', turn: 1, kind: 'question', text: 'Which region?', question_kind: 'input' },
+            { run_id: 'run-1', turn: 1, kind: 'user', text: 'ANZ' },
+            { run_id: 'run-1', turn: 1, kind: 'answer', text: 'Here is the brief.' },
+            { run_id: 'run-2', turn: 2, kind: 'user', text: 'Shorter please' },
+            { run_id: 'run-2', turn: 2, kind: 'error', text: 'The model timed out.' },
+          ],
+        });
+      }
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Earlier conversations' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    const items = await screen.findAllByRole('menuitem');
+    expect(items).toHaveLength(1); // the visitor's chat is theirs, not listed
+    expect(items[0]).toHaveTextContent('2 turns · 1 failed');
+    fireEvent.click(items[0]);
+
+    expect(await screen.findByText('Here is the brief.')).toBeInTheDocument();
+    expect(screen.getByText('Plan the launch')).toBeInTheDocument();
+    expect(screen.getByText('The model timed out.')).toBeInTheDocument(); // how it broke
+    // The failed last turn can be retried from here, as in a live chat.
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
+    // The chat began as a customer preview, and the switch says so.
+    expect(screen.getByRole('switch', { name: 'Chat as a customer' })).toBeChecked();
   });
 });

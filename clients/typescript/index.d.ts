@@ -9386,6 +9386,11 @@ export interface components {
             last_active_at: string;
             /** Next Before Turn */
             next_before_turn: number | null;
+            /**
+             * Preview Untrusted
+             * @default false
+             */
+            preview_untrusted: boolean;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */

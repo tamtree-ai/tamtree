@@ -6,6 +6,8 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.studio_run_out import StudioRunOut
     from ..models.studio_transcript_entry import StudioTranscriptEntry
@@ -41,6 +43,7 @@ class StudioConversationOut:
             trimmed_run_ids (list[str]):
             turn_count (int):
             turns (list['StudioRunOut']):
+            preview_untrusted (Union[Unset, bool]):  Default: False.
     """
 
     conversation_id: str
@@ -59,6 +62,7 @@ class StudioConversationOut:
     trimmed_run_ids: list[str]
     turn_count: int
     turns: list["StudioRunOut"]
+    preview_untrusted: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -103,6 +107,8 @@ class StudioConversationOut:
             turns_item = turns_item_data.to_dict()
             turns.append(turns_item)
 
+        preview_untrusted = self.preview_untrusted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -125,6 +131,8 @@ class StudioConversationOut:
                 "turns": turns,
             }
         )
+        if preview_untrusted is not UNSET:
+            field_dict["preview_untrusted"] = preview_untrusted
 
         return field_dict
 
@@ -191,6 +199,8 @@ class StudioConversationOut:
 
             turns.append(turns_item)
 
+        preview_untrusted = d.pop("preview_untrusted", UNSET)
+
         studio_conversation_out = cls(
             conversation_id=conversation_id,
             created_at=created_at,
@@ -208,6 +218,7 @@ class StudioConversationOut:
             trimmed_run_ids=trimmed_run_ids,
             turn_count=turn_count,
             turns=turns,
+            preview_untrusted=preview_untrusted,
         )
 
         studio_conversation_out.additional_properties = d

@@ -861,6 +861,9 @@ class StudioConversationOut(BaseModel):
     last_active_at: datetime
     end_user_id: str | None
     end_user_name: str | None
+    # The editor's "Chat as a customer" preview (§6.8): fixed when the chat is
+    # created, so a panel reopening it shows the channel it really runs on.
+    preview_untrusted: bool = False
     turn_count: int
     failed_turns: int
     total_cost_usd: float
@@ -5666,7 +5669,8 @@ async def get_studio_conversation(
             await conn.execute(
                 text(
                     "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at,"
-                    " c.last_active_at, c.end_user_id, u.display_name AS end_user_name"
+                    " c.last_active_at, c.end_user_id, u.display_name AS end_user_name,"
+                    " c.preview_untrusted"
                     " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                     " LEFT JOIN end_users u ON u.id = c.end_user_id"
                     " WHERE c.id = :id AND c.workspace_id = :ws"
@@ -5769,6 +5773,7 @@ async def get_studio_conversation(
         last_active_at=header.last_active_at,
         end_user_id=str(header.end_user_id) if header.end_user_id else None,
         end_user_name=header.end_user_name or None,
+        preview_untrusted=bool(header.preview_untrusted),
         turn_count=rollup.turns if rollup else 0,
         failed_turns=rollup.failed_turns if rollup else 0,
         total_cost_usd=float(rollup.total_cost_usd) if rollup else 0.0,

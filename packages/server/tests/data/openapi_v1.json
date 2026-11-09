@@ -20209,6 +20209,11 @@
             ],
             "title": "Next Before Turn"
           },
+          "preview_untrusted": {
+            "default": false,
+            "title": "Preview Untrusted",
+            "type": "boolean"
+          },
           "tokens_in": {
             "title": "Tokens In",
             "type": "integer"

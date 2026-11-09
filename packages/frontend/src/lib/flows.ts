@@ -360,6 +360,9 @@ export interface StudioConversation {
   last_active_at: string;
   end_user_id: string | null;
   end_user_name: string | null;
+  /** The editor's "Chat as a customer" preview, fixed when the chat began.
+   *  Optional as the generated client has it (the server defaults it). */
+  preview_untrusted?: boolean;
   turn_count: number;
   failed_turns: number;
   total_cost_usd: number;

@@ -27,6 +27,7 @@ written after reading the content.
 
 from __future__ import annotations
 
+import operator
 from typing import Annotated, Any, NotRequired
 
 from langchain.agents.middleware import HumanInTheLoopMiddleware, InterruptOnConfig
@@ -51,7 +52,11 @@ _TASK_TOOL = "task"
 
 
 class UntrustedState(AgentState[Any]):
-    untrusted_read: NotRequired[Annotated[bool, PrivateStateAttr]]
+    # OR-reduced: in step mode each parallel `task` resume whose member read
+    # outside content writes it in the same superstep, and a plain key takes
+    # one write per step (`InvalidUpdateError`, hosted 2026-11-09). The reducer
+    # must be the last metadata item for LangGraph to find it.
+    untrusted_read: NotRequired[Annotated[bool, PrivateStateAttr, operator.or_]]
 
 
 class UntrustedLedger:

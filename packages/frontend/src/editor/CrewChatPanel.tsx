@@ -10,13 +10,17 @@
  * its question (`message_status: delivered`) joins the transcript there.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { RotateCcw } from 'lucide-react';
+import { Check, History, RotateCcw } from 'lucide-react';
 
-import { Button, Switch } from '../components/ui';
+import { Button, Menu, MenuContent, MenuItem, MenuTrigger, Skeleton, Switch } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
+import { getConversation, listRunsGrouped } from '../lib/flows';
+import { relativeTime } from '../lib/format';
+import { turnsWord } from '../lib/run-grouping';
 import {
   createConversation,
   newClientMessageId,
@@ -33,6 +37,7 @@ import {
   QueuedMessages,
   UsageFooter,
 } from './chat/ChatBubbles';
+import { editorChats, reopenConversation } from './chat/history';
 import {
   applyRunEvent,
   continueRunProgress,
@@ -238,6 +243,38 @@ export function CrewChatPanel({
     setError(null);
   }, []);
 
+  // The history picker: ↻ leaves a chat behind, this goes back to one. The
+  // list is fetched when the menu opens, so it is never stale on open.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const history = useQuery({
+    queryKey: ['crew-chat-history', flowId],
+    queryFn: () => listRunsGrouped({ flowId, limit: 20 }),
+    enabled: historyOpen,
+    staleTime: 0,
+  });
+  const chats = history.data ? editorChats(history.data.items) : [];
+  const reopen = useCallback(
+    async (id: string) => {
+      setPending(true);
+      setError(null);
+      try {
+        const conversation = await getConversation(id);
+        const { progress: reopened, liveRunId } = reopenConversation(conversation);
+        restart();
+        // The channel is the chat's own, fixed when it began (§6.8).
+        setAsCustomer(Boolean(conversation.preview_untrusted));
+        setConversationId(id);
+        setProgress(reopened);
+        setActiveRunId(liveRunId);
+      } catch (cause: unknown) {
+        setError(runTriggerErrorMessage(cause));
+      } finally {
+        setPending(false);
+      }
+    },
+    [restart],
+  );
+
   const toggleAsCustomer = useCallback(() => {
     // A thread's channel is fixed at creation, so switching starts a fresh one.
     setAsCustomer((value) => !value);
@@ -276,6 +313,61 @@ export function CrewChatPanel({
           />
           Chat as a customer
         </label>
+        <Menu open={historyOpen} onOpenChange={setHistoryOpen}>
+          <MenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Earlier conversations"
+              aria-label="Earlier conversations"
+              disabled={pending}
+            >
+              <History className="size-4" aria-hidden />
+            </Button>
+          </MenuTrigger>
+          <MenuContent className="w-72">
+            {history.isLoading && (
+              <div
+                role="status"
+                aria-label="Loading earlier conversations"
+                className="flex flex-col gap-2 px-4 py-2"
+              >
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-4 w-40" />
+              </div>
+            )}
+            {history.isError && (
+              <p className="px-4 py-2 text-sm text-danger-ink">Couldn’t load earlier conversations.</p>
+            )}
+            {history.isSuccess && chats.length === 0 && (
+              <p className="px-4 py-2 text-sm text-ink-3">No earlier conversations yet.</p>
+            )}
+            {chats.map((chat) => (
+              <MenuItem
+                key={chat.conversation_id}
+                icon={
+                  chat.conversation_id === conversationId ? (
+                    <Check className="size-4" aria-hidden />
+                  ) : (
+                    <History className="size-4" aria-hidden />
+                  )
+                }
+                onSelect={() => void reopen(chat.conversation_id)}
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span>{relativeTime(chat.last_active_at)}</span>
+                  <span className="text-xs font-normal text-ink-3">
+                    {chat.turns} {turnsWord(chat.turns)}
+                    {chat.failed_turns > 0 ? ` · ${chat.failed_turns} failed` : ''}
+                    {chat.latest.status === 'running' || chat.latest.status === 'awaiting_human'
+                      ? ' · still going'
+                      : ''}
+                  </span>
+                </span>
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
         <Button
           variant="ghost"
           size="sm"

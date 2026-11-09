@@ -593,6 +593,22 @@ async def test_a_turn_whose_events_expired_is_marked_trimmed(
     assert [(e["kind"], e["text"]) for e in body["transcript"]] == [("answer", "Kept.")]
 
 
+async def test_a_conversation_says_which_channel_it_runs_on(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """The editor's history picker reopens a chat with "Chat as a customer"
+    set as the chat was created: the channel is fixed for its life (§6.8)."""
+    c = await _chat(api, admin_engine, object_store)
+    assert (await api.get(f"/api/conversations/{c['chat']}")).json()["preview_untrusted"] is False
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE conversations SET preview_untrusted = true WHERE id = :id"),
+            {"id": c["chat"]},
+        )
+    assert (await api.get(f"/api/conversations/{c['chat']}")).json()["preview_untrusted"] is True
+
+
 async def test_an_unknown_conversation_is_a_404(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/conversations/{uuid.uuid4()}")).status_code == 404
     assert (await api.get("/api/conversations/not-a-uuid")).status_code == 422

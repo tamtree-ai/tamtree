@@ -819,8 +819,7 @@ class SegmentRunner(Protocol):
         *,
         heartbeat: Callable[..., None],
         # Crew step mode S4d: hold the run's cap for each model call's
-        # estimate. Passed only in step mode with a cap, so a runner that
-        # predates it is never handed one.
+        # estimate. Passed only when the run has a cap.
         reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]: ...
 

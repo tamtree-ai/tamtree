@@ -258,6 +258,48 @@ async def test_expired_reports_are_swept(admin_engine: AsyncEngine) -> None:
     assert fresh.ref in refs
 
 
+async def test_the_worker_role_can_run_the_sweep(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """The sweep runs as the worker, not the owner. Its DELETE reads
+    `created_at` and `ref`, which needs SELECT on those columns (1793600000);
+    without it every nightly purge failed with "permission denied"."""
+    stale = _report()
+    await PostgresErrorReporter(admin_engine).report(stale)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE error_reports SET created_at = now() - interval '120 days' WHERE ref = :ref"
+            ),
+            {"ref": stale.ref},
+        )
+
+    reporter = PostgresErrorReporter(engine_role_engine)
+    assert await reporter.purge_expired(now=datetime.now(UTC), retention_days=90) >= 1
+    assert stale.ref not in await _refs(admin_engine)
+
+
+async def test_both_worker_roles_read_only_the_sweep_columns(admin_engine: AsyncEngine) -> None:
+    """The AI worker holds the same grant, and neither worker can read the
+    capture itself."""
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT r.role, c.col,"
+                    " has_column_privilege(r.role, 'error_reports', c.col, 'SELECT') AS can"
+                    " FROM (VALUES ('tamtree_engine'), ('tamtree_ai')) AS r(role),"
+                    " (VALUES ('ref'), ('created_at'), ('traceback'), ('message'), ('context'))"
+                    " AS c(col)"
+                )
+            )
+        ).all()
+    readable = {(row.role, row.col) for row in rows if row.can}
+    assert readable == {
+        (role, col) for role in ("tamtree_engine", "tamtree_ai") for col in ("ref", "created_at")
+    }
+
+
 async def test_a_zero_day_window_is_clamped_to_one(admin_engine: AsyncEngine) -> None:
     """A misconfigured retention of 0 must not delete the report a support
     ticket was opened about five minutes ago."""

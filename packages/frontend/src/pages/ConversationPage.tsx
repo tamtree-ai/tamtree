@@ -323,10 +323,14 @@ function TurnBlock({
       {trimmed && (
         <p className="self-center text-xs text-ink-3">Transcript no longer kept for this turn.</p>
       )}
-      {entries.map((entry) => (
+      {entries.map((entry, index) => (
         <TranscriptLine
           key={`${entry.kind}-${entry.seq ?? 'end'}`}
           entry={entry}
+          answered={
+            entry.kind === 'question' &&
+            entries.slice(index + 1).some((later) => later.kind === 'user')
+          }
           retry={retry ? { ...retry, run: () => retry.run(run.id) } : undefined}
         />
       ))}
@@ -344,9 +348,12 @@ function TurnBlock({
 
 function TranscriptLine({
   entry,
+  answered = false,
   retry,
 }: {
   entry: TranscriptEntry;
+  /** A `question` a later line in its turn replied to. */
+  answered?: boolean;
   retry?: { run: () => void; pending: boolean };
 }) {
   switch (entry.kind) {
@@ -372,6 +379,7 @@ function TranscriptLine({
             pendingTool: null,
             nodeId: null,
           }}
+          answered={answered ? {} : undefined}
         />
       );
     case 'error':

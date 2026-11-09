@@ -166,6 +166,45 @@ describe('applyRunEvent', () => {
     expect(open.awaitingHuman).not.toHaveProperty('choices');
   });
 
+  it('keeps each question in the transcript, answered by the reply that follows it', () => {
+    const ask = (prompt: string, choices: string[]) => ({
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt,
+      payload: { choices },
+    });
+    const progress = play([
+      ask('What does the business do?', ['Consulting', 'SaaS']),
+      // A re-delivered event for the open question adds nothing.
+      ask('What does the business do?', ['Consulting', 'SaaS']),
+      { event: 'human_message', content: 'Consulting' },
+      ask('Who is the primary customer?', ['Enterprise', 'Mid-market']),
+      { event: 'human_message', content: 'Mostly mid-market SaaS' },
+      ask('Which region?', ['EU', 'US']),
+    ]);
+    const shape = progress.messages.map((item) =>
+      item.type === 'question'
+        ? { type: item.type, prompt: item.prompt, answer: item.answer }
+        : { type: item.type },
+    );
+    expect(shape).toEqual([
+      { type: 'question', prompt: 'What does the business do?', answer: 'Consulting' },
+      { type: 'user' },
+      { type: 'question', prompt: 'Who is the primary customer?', answer: 'Mostly mid-market SaaS' },
+      { type: 'user' },
+      { type: 'question', prompt: 'Which region?', answer: undefined },
+    ]);
+    expect(progress.awaitingHuman?.prompt).toBe('Which region?');
+  });
+
+  it('keeps no question for an approval gate', () => {
+    const progress = play([
+      { event: 'awaiting_human', kind: 'approval', prompt: 'Refund $29?', payload: null },
+      { event: 'human_message', content: '{"decision": "approve"}' },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['user']);
+  });
+
   it('keeps the pipeline gate’s node, and returns to running when answered', () => {
     const parked = play([
       {

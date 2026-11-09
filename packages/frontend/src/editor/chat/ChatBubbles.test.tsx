@@ -165,3 +165,31 @@ describe('ApprovalCard', () => {
     expect(screen.getAllByText(/"method": "POST"/).length).toBeGreaterThan(0);
   });
 });
+
+describe('ChatMessageList questions', () => {
+  it('shows an answered question with the chosen option, and hides one still open', () => {
+    render(
+      <ChatMessageList
+        items={[
+          {
+            id: 'q1',
+            seq: 1,
+            type: 'question',
+            prompt: 'Who is the primary customer?',
+            choices: ['Enterprise', 'Mid-market'],
+            answer: 'Mid-market',
+          },
+          { id: 'u1', seq: 2, type: 'user', content: 'Mid-market' },
+          { id: 'q2', seq: 3, type: 'question', prompt: 'Which region?', choices: ['EU'] },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Who is the primary customer?')).toBeInTheDocument();
+    expect(screen.getByText('· Answered')).toBeInTheDocument();
+    expect(screen.getByText('(your answer)').closest('li')).toHaveTextContent('Mid-market');
+    // No buttons: an answered question offers nothing to click.
+    expect(screen.queryByRole('button', { name: 'Enterprise' })).toBeNull();
+    // The open one is asked by the live banner, not the list.
+    expect(screen.queryByText('Which region?')).toBeNull();
+  });
+});

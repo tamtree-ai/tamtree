@@ -234,13 +234,18 @@ export function AwaitingBanner({
   state,
   disabled = false,
   onChoose,
+  answered,
 }: {
   state: AwaitingHumanState;
   disabled?: boolean;
   /** Reply with one of the offered answers. Without it (a transcript read
    *  back later) the choices aren't shown: there is nothing left to answer. */
   onChoose?: (choice: string) => void;
+  /** The question was answered: shown in place, quietly, so the person can
+   *  see what their reply answered. `answer` ticks the choice it matches. */
+  answered?: { answer?: string };
 }) {
+  if (answered) return <AnsweredQuestion state={state} answer={answered.answer} />;
   const title =
     state.kind === 'approval' && state.pendingTool
       ? `Waiting for approval: ${state.pendingTool.name}`
@@ -268,6 +273,41 @@ export function AwaitingBanner({
             </Button>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+function AnsweredQuestion({ state, answer }: { state: AwaitingHumanState; answer?: string }) {
+  const choices = state.choices ?? [];
+  return (
+    <div className="rounded-md border border-line bg-surface-2 px-4 py-3 text-sm text-ink-2">
+      <b className="mb-0.5 block text-ink">
+        {state.kind === 'approval' ? 'Approval' : 'Question'}{' '}
+        <span className="font-normal text-ink-3">· Answered</span>
+      </b>
+      {state.prompt}
+      {choices.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1">
+          {choices.map((choice) => {
+            const picked = choice === answer;
+            return (
+              <li
+                key={choice}
+                className={cn(
+                  'flex items-baseline gap-2 rounded-btn px-2 py-1',
+                  picked ? 'bg-surface font-medium text-ink' : 'text-ink-3',
+                )}
+              >
+                <span aria-hidden className={cn('shrink-0', picked ? 'text-good-ink' : 'invisible')}>
+                  ✓
+                </span>
+                <span className="min-w-0">{choice}</span>
+                {picked && <span className="sr-only">(your answer)</span>}
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
@@ -548,6 +588,22 @@ export function ChatMessageList({
         switch (item.type) {
           case 'user':
             return <UserBubble key={item.id} content={item.content} />;
+          case 'question':
+            // While it is open, the live banner under the list asks it.
+            if (item.answer === undefined) return null;
+            return (
+              <AwaitingBanner
+                key={item.id}
+                state={{
+                  kind: 'input',
+                  prompt: item.prompt,
+                  pendingTool: null,
+                  nodeId: null,
+                  ...(item.choices ? { choices: item.choices } : {}),
+                }}
+                answered={{ answer: item.answer }}
+              />
+            );
           case 'assistant':
             return (
               <AssistantBubble key={item.id} content={item.content} streaming={item.streaming} />

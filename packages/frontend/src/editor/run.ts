@@ -143,6 +143,11 @@ export type ChatItem =
       iteration: number;
     })
   | (ChatItemBase & { type: 'banner'; status: 'succeeded' | 'failed' | 'cancelled'; message?: string })
+  // A question the crew asked (`request_human_input`), kept in the transcript
+  // so the person can see what each reply answered. While it is open the live
+  // banner under the list asks it; once answered, the list shows it, with the
+  // reply in `answer`.
+  | (ChatItemBase & { type: 'question'; prompt: string; choices?: string[]; answer?: string })
   // CW7: a placeholder left in place of an answer an async guardrail retracted.
   | (ChatItemBase & { type: 'retracted' })
   // §20.3: one edit the composer applied to its working copy — advisory chip
@@ -596,6 +601,45 @@ function parseHumanContent(content: string): string {
  *  the trailing optimistic item when this `human_message` matches what it
  *  held; otherwise (no optimistic item, or the content genuinely differs —
  *  e.g. a decision posted with no local echo) append as before. */
+/** Keep an `input` question in the transcript. A re-delivered event for the
+ *  question still open adds nothing. */
+function askQuestion(
+  messages: ChatItem[],
+  data: AwaitingHumanPayload,
+  choices: string[] | undefined,
+): ChatItem[] {
+  if (data.kind !== 'input') return messages;
+  const open = messages[openQuestionIndex(messages)];
+  if (open?.type === 'question' && open.prompt === data.prompt) return messages;
+  return [
+    ...messages,
+    {
+      id: chatId('question'),
+      seq: nextChatSeq(messages, data.seq),
+      type: 'question',
+      prompt: data.prompt,
+      ...(choices ? { choices } : {}),
+    },
+  ];
+}
+
+/** The reply answers the question still open, if there is one. */
+function answerQuestion(messages: ChatItem[], content: string): ChatItem[] {
+  const open = openQuestionIndex(messages);
+  if (open === -1) return messages;
+  return messages.map((item, index) =>
+    index === open && item.type === 'question' ? { ...item, answer: content } : item,
+  );
+}
+
+function openQuestionIndex(messages: ChatItem[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const item = messages[index];
+    if (item?.type === 'question' && item.answer === undefined) return index;
+  }
+  return -1;
+}
+
 function reconcileHumanMessage(messages: ChatItem[], content: string, wireSeq: number): ChatItem[] {
   const last = messages.at(-1);
   if (last?.type === 'user' && last.id.startsWith('optimistic-') && last.content === content) {
@@ -843,21 +887,23 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
           nodeId: typeof data.payload?.node_id === 'string' ? data.payload.node_id : null,
           ...(choices ? { choices } : {}),
         },
-        messages: finalizeAssistantStream(progress.messages),
+        messages: askQuestion(finalizeAssistantStream(progress.messages), data, choices),
       };
     }
-    case 'human_message':
+    case 'human_message': {
+      const content = parseHumanContent(data.content);
       return {
         ...progress,
         status: 'running',
         chatStatus: 'running',
         awaitingHuman: null,
         messages: reconcileHumanMessage(
-          progress.messages,
-          parseHumanContent(data.content),
+          answerQuestion(progress.messages, content),
+          content,
           nextChatSeq(progress.messages, data.seq),
         ),
       };
+    }
     case 'guardrail': {
       // CW7: a `retract_and_regenerate` decision pulls the flagged answer off
       // the surface, then leaves the guardrail badge explaining why.

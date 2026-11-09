@@ -482,7 +482,8 @@ async def test_converse_and_stream_to_completion(stack: Any) -> None:
     assert names[-1] == "run_complete"
 
     # The visitor was bound as an untrusted-channel end user (§6.8).
-    assert runner.calls and runner.calls[0]["run"]["untrusted_channel"] is True
+    ours = [c for c in runner.calls if c["run"]["run_id"] == run_id]
+    assert ours and ours[0]["run"]["untrusted_channel"] is True
     async with engine.begin() as conn:
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
         identity = (
@@ -943,7 +944,9 @@ async def test_message_carries_own_attachment_to_crew(stack: Any) -> None:
         _parse_sse((await response.aread()).decode())
 
     # The resume payload the crew segment received carries the attachment ref.
-    resume = runner.calls[0]["resume_value"]
+    # This run's own call: the task queue is shared across the module, so a
+    # run an earlier test left going can reach this test's runner first.
+    resume = next(c for c in runner.calls if c["run"]["run_id"] == run_id)["resume_value"]
     assert isinstance(resume, dict)
     assert resume["message"] == "look at this"
     assert resume["attachments"][0]["key"] == ref["key"]

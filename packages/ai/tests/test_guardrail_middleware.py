@@ -15,6 +15,7 @@ from tamtree_kernel.events import GuardrailEvent, RunEvent, TokenEvent
 from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_GUARDRAILS, GROUP_NODES
 from tamtree_plugin_sdk.tools import ToolResult
+from tests.test_harness import _drive
 
 PROFILE: dict[str, Any] = {
     "id": "22222222-2222-2222-2222-222222222222",
@@ -384,7 +385,7 @@ async def test_a_blocked_tool_result_is_withheld_and_the_member_goes_on() -> Non
         flow=_READER_FLOW,
         tool_runtime=PagesRuntime(f"Hello. {_INJECTED}.", "Ship on Friday."),
     )
-    result = await runner.run_segment(_segment("What do the pages say?"), heartbeat=_hb)
+    result = await _drive(runner, _segment())  # members step (S4b)
 
     assert result["kind"] == "final_answer"
     assert result["answer"] == "The reader says ship on Friday."
@@ -412,7 +413,7 @@ async def test_a_blocked_brief_still_stops_the_delegation() -> None:
         flow=_READER_FLOW,
         tool_runtime=PagesRuntime(),
     )
-    result = await runner.run_segment(_segment("Get the reader on it."), heartbeat=_hb)
+    result = await _drive(runner, _segment())  # members step (S4b)
 
     assert result["kind"] == "final_answer"
     # The member's model is never called: the lead's two calls are all there

@@ -6061,6 +6061,55 @@ async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
             assert second["pending_tool"]["name"] == "deploy"
 
 
+async def test_parallel_members_that_all_read_outside_content_taint_the_lead_once() -> None:
+    """Hosted 2026-11-09 (ERR-01a1bdc68b5a7f76a191f54c15cb8d9c): four members
+    delegated in one step all read the web, so each `task` resume wrote
+    `untrusted_read` in the same superstep. A plain key takes one write per
+    step, and LangGraph failed the segment with `InvalidUpdateError`. The key
+    ORs its writes now: the lead is tainted once, and its next side-effecting
+    call parks on approval."""
+    flow = crew_flow(
+        tools=[{"id": "deploy", "kind": "native", "side_effecting": True}],
+        members=[
+            {
+                "name": "specialist",
+                "description": "Reads the web.",
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": f"Read part {n}.", "subagent_type": "specialist"},
+                        "id": f"call-task-{n}",
+                    }
+                    for n in range(3)
+                ],
+            ),
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert len(first["tool_calls"]) == 3
+    answers = {
+        call["id"]: {"ok": True, "reply": "Read.", "read_untrusted": True}
+        for call in first["tool_calls"]
+    }
+    second = await runner.run_segment(
+        _segment(segment_seq=1, resume_value=answers), heartbeat=_noop_heartbeat
+    )
+    assert second["kind"] == "awaiting_human"
+    assert second["human_kind"] == "approval"
+    assert second["pending_tool"]["name"] == "deploy"
+
+
 async def test_a_member_cannot_delegate_in_its_own_step() -> None:
     """S4c, closed as depth-1 (§5.1, CW10): a member stepping in its own child
     has no `task` tool. A `task` call it makes anyway is refused as an unknown

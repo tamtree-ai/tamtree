@@ -194,15 +194,19 @@ export function GuardrailBadge({
   rule,
   action,
   detail,
+  count = 1,
 }: {
   rule: string;
   action: string;
   detail: string | null;
+  /** How many findings in a row this line stands for. */
+  count?: number;
 }) {
   return (
     <TraceBubble tag="CHECK" className="bg-warn-soft text-warn-ink">
       {rule} — {action}
       {detail ? ` (${detail})` : ''}
+      {count > 1 ? ` ×${count}` : ''}
     </TraceBubble>
   );
 }
@@ -553,6 +557,40 @@ function SkippedChecksNotice({ items }: { items: ChatItem[] }) {
   );
 }
 
+/** One rendered line: an item, and for a check, how many identical findings
+ *  in a row it stands for (with their shared detail, or none if they differ). */
+type ChatRow = { item: ChatItem; count: number; detail: string | null };
+
+/** A crew's members redact PII on nearly every call, and each redaction
+ *  printed its own CHECK line: dozens per reply. Findings of one rule and
+ *  action that sit next to each other become one line with a count, as the
+ *  trace panel groups them (`collapseGuardrails`). A check that could not
+ *  run keeps its own notice. */
+function collapseRepeatedChecks(items: readonly ChatItem[]): ChatRow[] {
+  const rows: ChatRow[] = [];
+  for (const item of items) {
+    const detail = item.type === 'guardrail' ? item.detail : null;
+    const last = rows.at(-1);
+    if (
+      item.type === 'guardrail' &&
+      last?.item.type === 'guardrail' &&
+      detectorError(item) === null &&
+      detectorError(last.item) === null &&
+      last.item.rule === item.rule &&
+      last.item.action === item.action
+    ) {
+      rows[rows.length - 1] = {
+        item: last.item,
+        count: last.count + 1,
+        detail: last.detail === detail ? detail : null,
+      };
+      continue;
+    }
+    rows.push({ item, count: 1, detail });
+  }
+  return rows;
+}
+
 export function ChatMessageList({
   items,
   onSelectNode,
@@ -588,7 +626,7 @@ export function ChatMessageList({
           {showTrace ? 'Hide trace' : `Show trace (${hiddenCount} step${hiddenCount === 1 ? '' : 's'})`}
         </button>
       )}
-      {visible.map((item) => {
+      {collapseRepeatedChecks(visible).map(({ item, count, detail }) => {
         switch (item.type) {
           case 'user':
             return <UserBubble key={item.id} content={item.content} />;
@@ -639,7 +677,8 @@ export function ChatMessageList({
                 key={item.id}
                 rule={item.rule}
                 action={item.action}
-                detail={item.detail}
+                detail={detail}
+                count={count}
               />
             );
           case 'banner':

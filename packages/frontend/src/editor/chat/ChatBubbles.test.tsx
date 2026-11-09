@@ -121,6 +121,37 @@ describe('ChatMessageList — what a chat turn leaves behind', () => {
     expect(screen.getByText(/pii — redacted/)).toBeInTheDocument();
   });
 
+  it('shows a run of the same finding once, with a count', () => {
+    const redact = (id: string, seq: number, detail: string | null): ChatItem => ({
+      id,
+      seq,
+      type: 'guardrail',
+      rule: 'pii',
+      action: 'redact',
+      detail,
+      iteration: 0,
+    });
+    render(
+      <ChatMessageList
+        items={[
+          { id: 'u1', seq: 1, type: 'user', content: 'Plan the launch' },
+          redact('g1', 2, 'email'),
+          // A member's trace between them is hidden, so they read as one run.
+          { id: 'o1', seq: 3, type: 'observe', iteration: 1, summary: 'fetched' },
+          redact('g2', 4, 'email'),
+          redact('g3', 5, 'email'),
+          { id: 'a1', seq: 6, type: 'assistant', content: 'Here is the brief.' },
+          redact('g4', 7, 'email'),
+          redact('g5', 8, 'phone'),
+        ]}
+      />,
+    );
+    expect(screen.getByText('pii — redact (email) ×3')).toBeInTheDocument();
+    // After the reply: a new run, and differing details are not named.
+    expect(screen.getByText('pii — redact ×2')).toBeInTheDocument();
+    expect(screen.getAllByText(/pii — redact/)).toHaveLength(2);
+  });
+
   it('drops the success banner after a reply but keeps a failed or stopped turn', () => {
     render(
       <ChatMessageList

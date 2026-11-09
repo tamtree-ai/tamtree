@@ -138,6 +138,9 @@ describe('ConversationPage (A7)', () => {
       expect(lines[i - 1].compareDocumentPosition(lines[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     expect(screen.getByText('Approved')).toBeInTheDocument();
+    // A question its turn replied to reads as answered, not as still waiting.
+    expect(screen.getByText('Refund $20?').closest('div')).toHaveTextContent('Approval · Answered');
+    expect(screen.queryByText(/Waiting for/)).toBeNull();
 
     const markers = screen.getAllByRole('link', { name: /open this run/ });
     expect(markers.map((marker) => marker.getAttribute('href'))).toEqual([

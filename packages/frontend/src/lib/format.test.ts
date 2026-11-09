@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  compactAge,
   costSourceNote,
   formatDuration,
   formatRunCost,
@@ -153,5 +154,19 @@ describe('formatRunCost', () => {
       '8 steps replayed pinned data and did not re-run',
     );
     expect(runCostNote(basis())).toBeUndefined();
+  });
+});
+
+describe('compactAge', () => {
+  const now = Date.parse('2026-11-09T12:00:00Z');
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+  it('says a list row’s age in as few characters as it can be read', () => {
+    expect(compactAge(ago(0.5), now)).toBe('now');
+    expect(compactAge(ago(5), now)).toBe('5m');
+    expect(compactAge(ago(3 * 60), now)).toBe('3h');
+    expect(compactAge(ago(24 * 60), now)).toBe('1d');
+    expect(compactAge(ago(5 * 24 * 60), now)).toBe('5d');
+    expect(compactAge(ago(15 * 24 * 60), now)).toBe('2w');
   });
 });

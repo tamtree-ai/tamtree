@@ -329,6 +329,46 @@ async def test_grouped_list_folds_each_chat_into_one_row(
     assert page["items"][2]["run"]["conversation_id"] is None
 
 
+async def test_a_chat_is_named_by_its_first_message(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The editor's history picker names a chat by the first thing said in it:
+    an approval verdict is not a message, and a long opener is cut short. A chat
+    with no message kept as text has no name."""
+    s = await _seeded(api, admin_engine)
+    opener = "Plan the launch of our AI consulting arm " * 6
+    async with admin_engine.begin() as conn:
+        for seq, kind, payload in (
+            (1, "decision", {"decision": "approve", "content": "ok"}),
+            (2, "message", {"content": opener}),
+            (3, "message", {"content": "Shorter please"}),
+        ):
+            await conn.execute(
+                text(
+                    "INSERT INTO conversation_messages"
+                    " (id, workspace_id, conversation_id, seq, kind, payload)"
+                    " VALUES (:id, :ws, :c, :seq, :kind, CAST(:payload AS jsonb))"
+                ),
+                {
+                    "id": str(uuid7()),
+                    "ws": s["ws"],
+                    "c": s["chat_a"],
+                    "seq": seq,
+                    "kind": kind,
+                    "payload": json.dumps(payload),
+                },
+            )
+
+    page = (await api.get("/api/runs/grouped")).json()
+    names = {
+        item["conversation"]["conversation_id"]: item["conversation"]["title"]
+        for item in page["items"]
+        if item["kind"] == "conversation"
+    }
+    assert names[s["chat_a"]] == opener[:120]
+    assert names[s["chat_b"]] is None
+
+
 async def test_grouped_list_pages_across_a_boundary(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

@@ -1,10 +1,12 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
+
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.studio_run_out import StudioRunOut
@@ -41,6 +43,7 @@ class StudioConversationGroupOut:
             tokens_out (int):
             total_cost_usd (float):
             turns (int):
+            title (Union[None, Unset, str]):
     """
 
     conversation_id: str
@@ -55,6 +58,7 @@ class StudioConversationGroupOut:
     tokens_out: int
     total_cost_usd: float
     turns: int
+    title: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +86,12 @@ class StudioConversationGroupOut:
 
         turns = self.turns
 
+        title: Union[None, Unset, str]
+        if isinstance(self.title, Unset):
+            title = UNSET
+        else:
+            title = self.title
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -100,6 +110,8 @@ class StudioConversationGroupOut:
                 "turns": turns,
             }
         )
+        if title is not UNSET:
+            field_dict["title"] = title
 
         return field_dict
 
@@ -132,6 +144,15 @@ class StudioConversationGroupOut:
 
         turns = d.pop("turns")
 
+        def _parse_title(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        title = _parse_title(d.pop("title", UNSET))
+
         studio_conversation_group_out = cls(
             conversation_id=conversation_id,
             failed_turns=failed_turns,
@@ -145,6 +166,7 @@ class StudioConversationGroupOut:
             tokens_out=tokens_out,
             total_cost_usd=total_cost_usd,
             turns=turns,
+            title=title,
         )
 
         studio_conversation_group_out.additional_properties = d

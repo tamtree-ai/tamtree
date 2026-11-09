@@ -321,6 +321,8 @@ export interface StudioConversationGroup {
   first_at: string;
   last_active_at: string;
   latest: StudioRun;
+  /** The chat's first message, cut short: its name in the history picker. */
+  title?: string | null;
   total_cost_usd: number;
   tokens_in: number;
   tokens_out: number;

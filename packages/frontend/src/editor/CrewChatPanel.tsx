@@ -13,14 +13,22 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Check, History, RotateCcw } from 'lucide-react';
+import { Clock, MessageCirclePlus, Search } from 'lucide-react';
 
-import { Button, Menu, MenuContent, MenuItem, MenuTrigger, Skeleton, Switch } from '../components/ui';
+import {
+  Button,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Skeleton,
+  Switch,
+} from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import { getConversation, listRunsGrouped } from '../lib/flows';
-import { relativeTime } from '../lib/format';
-import { turnsWord } from '../lib/run-grouping';
+import { compactAge } from '../lib/format';
+import { cn } from '../lib/utils';
 import {
   createConversation,
   newClientMessageId,
@@ -37,7 +45,7 @@ import {
   QueuedMessages,
   UsageFooter,
 } from './chat/ChatBubbles';
-import { editorChats, reopenConversation } from './chat/history';
+import { chatSummary, editorChats, matchesChat, reopenConversation } from './chat/history';
 import {
   applyRunEvent,
   continueRunProgress,
@@ -246,13 +254,15 @@ export function CrewChatPanel({
   // The history picker: ↻ leaves a chat behind, this goes back to one. The
   // list is fetched when the menu opens, so it is never stale on open.
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
   const history = useQuery({
     queryKey: ['crew-chat-history', flowId],
-    queryFn: () => listRunsGrouped({ flowId, limit: 20 }),
+    queryFn: () => listRunsGrouped({ flowId, limit: 50 }),
     enabled: historyOpen,
     staleTime: 0,
   });
   const chats = history.data ? editorChats(history.data.items) : [];
+  const found = chats.filter((chat) => matchesChat(chat, historyQuery));
   const reopen = useCallback(
     async (id: string) => {
       setPending(true);
@@ -313,8 +323,14 @@ export function CrewChatPanel({
           />
           Chat as a customer
         </label>
-        <Menu open={historyOpen} onOpenChange={setHistoryOpen}>
-          <MenuTrigger asChild>
+        <Popover
+          open={historyOpen}
+          onOpenChange={(open) => {
+            setHistoryOpen(open);
+            if (!open) setHistoryQuery('');
+          }}
+        >
+          <PopoverTrigger asChild>
             <Button
               variant="ghost"
               size="sm"
@@ -322,60 +338,84 @@ export function CrewChatPanel({
               aria-label="Earlier conversations"
               disabled={pending}
             >
-              <History className="size-4" aria-hidden />
+              <Clock className="size-4" aria-hidden />
             </Button>
-          </MenuTrigger>
-          <MenuContent className="w-72">
-            {history.isLoading && (
-              <div
-                role="status"
-                aria-label="Loading earlier conversations"
-                className="flex flex-col gap-2 px-4 py-2"
-              >
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-40" />
-              </div>
-            )}
-            {history.isError && (
-              <p className="px-4 py-2 text-sm text-danger-ink">Couldn’t load earlier conversations.</p>
-            )}
-            {history.isSuccess && chats.length === 0 && (
-              <p className="px-4 py-2 text-sm text-ink-3">No earlier conversations yet.</p>
-            )}
-            {chats.map((chat) => (
-              <MenuItem
-                key={chat.conversation_id}
-                icon={
-                  chat.conversation_id === conversationId ? (
-                    <Check className="size-4" aria-hidden />
-                  ) : (
-                    <History className="size-4" aria-hidden />
-                  )
-                }
-                onSelect={() => void reopen(chat.conversation_id)}
-              >
-                <span className="flex min-w-0 flex-col">
-                  <span>{relativeTime(chat.last_active_at)}</span>
-                  <span className="text-xs font-normal text-ink-3">
-                    {chat.turns} {turnsWord(chat.turns)}
-                    {chat.failed_turns > 0 ? ` · ${chat.failed_turns} failed` : ''}
-                    {chat.latest.status === 'running' || chat.latest.status === 'awaiting_human'
-                      ? ' · still going'
-                      : ''}
-                  </span>
-                </span>
-              </MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-80 p-2">
+            {/* The design system's search field (foundations, Navigation). */}
+            <span className="relative block">
+              <Search
+                size={14}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3"
+              />
+              <Input
+                type="search"
+                autoFocus
+                value={historyQuery}
+                onChange={(event) => setHistoryQuery(event.target.value)}
+                placeholder="Search conversations…"
+                aria-label="Search conversations"
+                className="pl-8"
+              />
+            </span>
+            <ul aria-label="Earlier conversations" className="mt-1.5 max-h-80 overflow-y-auto">
+              {history.isLoading && (
+                <li
+                  role="status"
+                  aria-label="Loading earlier conversations"
+                  className="flex flex-col gap-2 px-3 py-2"
+                >
+                  <Skeleton className="h-4 w-48" />
+                  <Skeleton className="h-4 w-40" />
+                </li>
+              )}
+              {history.isError && (
+                <li className="px-3 py-2 text-sm text-danger-ink">
+                  Couldn’t load earlier conversations.
+                </li>
+              )}
+              {history.isSuccess && found.length === 0 && (
+                <li className="px-3 py-2 text-sm text-ink-3">
+                  {historyQuery ? 'No conversation matches.' : 'No earlier conversations yet.'}
+                </li>
+              )}
+              {found.map((chat) => {
+                const current = chat.conversation_id === conversationId;
+                return (
+                  <li key={chat.conversation_id}>
+                    <button
+                      type="button"
+                      aria-current={current ? 'true' : undefined}
+                      title={chatSummary(chat)}
+                      onClick={() => {
+                        setHistoryOpen(false);
+                        void reopen(chat.conversation_id);
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-btn px-3 py-2 text-left text-sm text-ink hover:bg-hover',
+                        current && 'bg-hover font-semibold',
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{chat.title || 'Untitled'}</span>
+                      <span className="shrink-0 text-xs tabular-nums text-ink-3">
+                        {compactAge(chat.last_active_at)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </PopoverContent>
+        </Popover>
         <Button
           variant="ghost"
           size="sm"
-          title="Restart conversation"
-          aria-label="Restart conversation"
+          title="New conversation"
+          aria-label="New conversation"
           onClick={restart}
         >
-          <RotateCcw className="size-4" aria-hidden />
+          <MessageCirclePlus className="size-4" aria-hidden />
         </Button>
       </div>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">

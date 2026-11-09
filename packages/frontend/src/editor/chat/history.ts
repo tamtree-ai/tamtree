@@ -38,6 +38,26 @@ export function editorChats(items: readonly StudioRunGroupItem[]): StudioConvers
   );
 }
 
+/** The picker's search: the chat's name, case-insensitive, all words. */
+export function matchesChat(chat: StudioConversationGroup, query: string): boolean {
+  const name = (chat.title ?? '').toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => name.includes(word));
+}
+
+/** A row's tooltip: what the name and the age leave out. */
+export function chatSummary(chat: StudioConversationGroup): string {
+  const parts = [`${chat.turns} ${chat.turns === 1 ? 'turn' : 'turns'}`];
+  if (chat.failed_turns > 0) parts.push(`${chat.failed_turns} failed`);
+  if (chat.latest.status === 'running' || chat.latest.status === 'awaiting_human') {
+    parts.push('still going');
+  }
+  return parts.join(' · ');
+}
+
 function entryItems(entries: readonly TranscriptEntry[]): ChatItem[] {
   const items: ChatItem[] = [];
   entries.forEach((entry, index) => {

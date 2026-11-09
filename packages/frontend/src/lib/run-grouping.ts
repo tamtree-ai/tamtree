@@ -41,7 +41,7 @@ export function useGroupChats(): [boolean, (grouped: boolean) => void] {
   return [grouped, setGrouped];
 }
 
-export function turnsWord(count: number): string {
+function turnsWord(count: number): string {
   return count === 1 ? 'turn' : 'turns';
 }
 

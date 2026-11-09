@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Check, History, RotateCcw } from 'lucide-react';
 
-import { Button, Menu, MenuContent, MenuItem, MenuTrigger, Switch } from '../components/ui';
+import { Button, Menu, MenuContent, MenuItem, MenuTrigger, Skeleton, Switch } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import { getConversation, listRunsGrouped } from '../lib/flows';
@@ -326,7 +326,16 @@ export function CrewChatPanel({
             </Button>
           </MenuTrigger>
           <MenuContent className="w-72">
-            {history.isLoading && <p className="px-4 py-2 text-sm text-ink-3">Loading…</p>}
+            {history.isLoading && (
+              <div
+                role="status"
+                aria-label="Loading earlier conversations"
+                className="flex flex-col gap-2 px-4 py-2"
+              >
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-4 w-40" />
+              </div>
+            )}
             {history.isError && (
               <p className="px-4 py-2 text-sm text-danger-ink">Couldn’t load earlier conversations.</p>
             )}

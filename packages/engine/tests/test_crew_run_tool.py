@@ -149,7 +149,6 @@ async def _execute(client: Client, ctx: RuntimeContext, run_id: str) -> RunOutpu
         flow_version=1,
         workspace_id="ws-1",
         conversation_id=f"conv-{run_id}",
-        step_mode=True,
     )
     async with AsyncExitStack() as stack:
         # The segment's queue and the tools' own: a `run_tool` with no poller
@@ -260,14 +259,13 @@ async def test_a_finished_tool_is_not_run_again_when_the_next_segment_fails(
 # -- S4: the step-mode patch --------------------------------------------------
 
 
-async def _history(client: Client, ctx: RuntimeContext, run_id: str, *, step_mode: bool) -> Any:
+async def _history(client: Client, ctx: RuntimeContext, run_id: str) -> Any:
     run = CrewRunInput(
         run_id=run_id,
         flow_id="flow-crew",
         flow_version=1,
         workspace_id="ws-1",
         conversation_id=f"conv-{run_id}",
-        step_mode=step_mode,
     )
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(create_worker(client, ctx, TQ_DEFAULT))
@@ -289,30 +287,13 @@ def _markers(history: Any) -> list[str]:
     ]
 
 
-async def test_a_run_without_step_mode_never_asks_for_the_step_mode_patch(
-    env: WorkflowEnvironment,
-) -> None:
-    """S4: a run that did not start in step mode records no `crew-step-mode`
-    marker, so its history replays on code before or after the patch, and it
-    replays deterministically on today's."""
-    runner = ScriptedRunner([_FINAL])
-    history = await _history(
-        env.client, _ctx(runner, FakeTools({})), "run-step-off", step_mode=False
-    )
-    assert not any("crew-step-mode" in marker for marker in _markers(history))
-
-    replayer = Replayer(
-        workflows=[CrewWorkflow],
-        data_converter=pydantic_data_converter,
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    )
-    await replayer.replay_workflow(history)
-
-
-async def test_a_step_mode_run_records_the_patch_and_replays(env: WorkflowEnvironment) -> None:
+async def test_a_run_records_the_deprecated_patch_and_replays(env: WorkflowEnvironment) -> None:
+    """O16: the `crew-step-mode` patch is deprecated, not dropped. A run still
+    records its marker, so a history from before the removal (which carries
+    it) and one from after replay on the same code."""
     runner = ScriptedRunner([_parked(_call("int-a", "lookup")), _FINAL])
     tools = FakeTools({"lookup": [_ok({"rows": 1})]})
-    history = await _history(env.client, _ctx(runner, tools), "run-step-on", step_mode=True)
+    history = await _history(env.client, _ctx(runner, tools), "run-step-on")
     assert any("crew-step-mode" in marker for marker in _markers(history))
 
     replayer = Replayer(

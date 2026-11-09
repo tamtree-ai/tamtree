@@ -333,10 +333,11 @@ _RELEASE_CLAIMS_PATCH = "records-release-claims"
 # rolls over into a run with no turns left. Runs already in flight replay the
 # old way.
 _CREW_TURN_LIMIT_PATCH = "crew-turn-limit"
-# Crew step mode (Phase H S4): a step-mode run's segment is one model call,
-# with its own timeouts, and it may roll over when Temporal suggests it. Only
-# a run started with `step_mode` reaches these branches; the marker keeps
-# them out of any history recorded before them all the same.
+# Crew step mode (Phase H S4): a segment is one model call, with its own
+# timeouts, and the run may roll over when Temporal suggests it. Deprecated
+# 2026-11-09 (O16): step mode is the only path and no run that began in
+# process is still open, so every history either carries the marker or
+# starts without it on the step path.
 _CREW_STEP_MODE_PATCH = "crew-step-mode"
 #: A step is one model call: G2's 600 s call deadline (`CREW_CALL_DEADLINE_S`
 #: in `tamtree_ai.providers`, restated, as the engine does not import it) plus
@@ -1532,10 +1533,6 @@ class PipelineWorkflow:
                     conversation_id=f"{inp.run_id}:{prefix}",
                     max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
                     output_schema=node.crew_output_schema,  # CE14: so does its shape
-                    # O9: every new crew run steps. A child's input is not part
-                    # of replay, so a pipeline already past this start is
-                    # unaffected; one that has not reached it starts a step run.
-                    step_mode=True,
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,
@@ -2183,16 +2180,16 @@ def _member_run(inp: CrewRunInput) -> CrewRunInput:
     )
 
 
-def _may_roll_over(turns: int, crew: CrewSpec, *, step_mode: bool = False) -> bool:
+def _may_roll_over(turns: int, crew: CrewSpec) -> bool:
     """§6.4 Continue-As-New, but only while turns remain: a run rolled over
     with its turns spent would leave the loop at once, without what this one
     knew (`last_said`). Asked of the patch only where the answer differs.
 
-    Step mode (S4) also rolls over when Temporal suggests it: a step-mode run
-    makes many short activities, so its history can outgrow Temporal's limit
+    Step mode (S4) also rolls over when Temporal suggests it: a run makes
+    many short activities, so its history can outgrow Temporal's limit
     well before 40 turns. Every caller asks between steps, with no activity
     or child workflow still running."""
-    if step_mode and turns < crew.max_iterations and workflow.info().is_continue_as_new_suggested():
+    if turns < crew.max_iterations and workflow.info().is_continue_as_new_suggested():
         return True
     if turns < _CONTINUE_AS_NEW_TURNS:
         return False
@@ -2513,7 +2510,7 @@ class CrewWorkflow:
         # across Continue-As-New (via `carried_binary`), so the crew node's
         # output item carries the full set — not just the last generation's.
         binary: dict[str, BinaryRef] = dict(inp.carried_binary)
-        step_mode = inp.step_mode and workflow.patched(_CREW_STEP_MODE_PATCH)
+        workflow.deprecate_patch(_CREW_STEP_MODE_PATCH)
         while turns < crew.max_iterations:
             segment_input = CrewSegmentInput(
                 run=inp,
@@ -2530,14 +2527,11 @@ class CrewWorkflow:
                 seg: SegmentResult = await workflow.execute_activity_method(
                     CrewActivities.run_crew_segment,
                     segment_input,
-                    start_to_close_timeout=_STEP_TIMEOUT if step_mode else timedelta(minutes=30),
-                    heartbeat_timeout=_STEP_HEARTBEAT if step_mode else timedelta(seconds=90),
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                    heartbeat_timeout=_STEP_HEARTBEAT,
                     retry_policy=_SEGMENT_RETRY,
-                    # O18: a step's workspace fairness; an in-process run keeps
-                    # the default (and MS4's per-worker cap) until it drains.
-                    priority=(
-                        Priority(fairness_key=inp.workspace_id) if step_mode else Priority.default
-                    ),
+                    # O18: a step's workspace fairness.
+                    priority=Priority(fairness_key=inp.workspace_id),
                 )
             except ActivityError as error:
                 if is_cancelled_exception(error):
@@ -2604,7 +2598,7 @@ class CrewWorkflow:
                 if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
                     return outcome
                 resume = outcome
-                if _may_roll_over(turns, crew, step_mode=step_mode):
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "tool_calls":
@@ -2616,14 +2610,14 @@ class CrewWorkflow:
                 resume = outcome
                 binary.update(self._member_binary)  # S4b: refs a member's tools wrote
                 self._member_binary = {}
-                if _may_roll_over(turns, crew, step_mode=step_mode):
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "code_run":
                 # CE15: the agent called `code_run`. It runs on engine-workers
                 # (`tq-default`), never in the ai-worker that ran the segment.
                 resume = await self._code_run_resume(inp, seg.code_run or {}, turns)
-                if _may_roll_over(turns, crew, step_mode=step_mode):
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
@@ -2631,7 +2625,7 @@ class CrewWorkflow:
                     inp, crew, seg.human_kind or "input", seg.prompt or "", seg.pending_tool
                 )
             # seg.kind == "turn_budget": loop continues with a fresh segment
-            if _may_roll_over(turns, crew, step_mode=step_mode):
+            if _may_roll_over(turns, crew):
                 workflow.continue_as_new(inp.next_segment(turns, resume, binary))
         if not answered and workflow.patched(_CREW_TURN_LIMIT_PATCH):
             # Every turn used, no answer. Failing is the default: finishing

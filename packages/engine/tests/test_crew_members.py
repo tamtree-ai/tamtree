@@ -207,7 +207,6 @@ def _run(run_id: str) -> CrewRunInput:
         workspace_id="ws-1",
         conversation_id=f"conv-{run_id}",
         input_message_id=None,
-        step_mode=True,
     )
 
 

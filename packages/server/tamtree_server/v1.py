@@ -2657,7 +2657,6 @@ async def retry_conversation_turn(
             else None
         ),
         retry_message_id=str(message.id) if message is not None else None,
-        step_mode=True,  # O9: every new crew run steps (no switch, 2026-11-09)
     )
     return workflow_id, turn, str(conversation.task_queue)
 

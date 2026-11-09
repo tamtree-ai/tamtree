@@ -6,7 +6,7 @@ activity. The harness itself is faked behind the `SegmentRunner` seam;
 its real implementation is exercised in `packages/ai`."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, ClassVar
 
 import pytest
@@ -95,7 +95,11 @@ class ScriptedRunner:
         self.erased: list[tuple[str, list[str]]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)

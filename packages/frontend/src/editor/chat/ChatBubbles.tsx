@@ -259,6 +259,10 @@ export function AwaitingBanner({
               size="sm"
               disabled={disabled}
               onClick={() => onChoose?.(choice)}
+              /* A choice can be a whole sentence ("Enterprise - large orgs,
+                 regulated industries, long sales cycles"): let it wrap inside
+                 the bubble instead of running past it. */
+              className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left"
             >
               {choice}
             </Button>

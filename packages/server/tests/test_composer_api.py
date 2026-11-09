@@ -470,7 +470,8 @@ async def test_context_chips_win_over_the_selection_and_are_deduplicated(
         context_node_ids=["set_1", "code_1", "set_1"],
     )
     assert accepted.status_code == 202, accepted.text
-
+    # The turn runs on the worker after the 202: wait for it to finish.
+    await _collect_stream(api, flow_id, accepted.json()["turn_id"])
     assert runner.documents[0]["context_node_ids"] == ["set_1", "code_1"]
 
 
@@ -487,7 +488,8 @@ async def test_whole_flow_sends_no_context_at_all(
 
     accepted = await _message(api, flow_id)
     assert accepted.status_code == 202, accepted.text
-
+    # The turn runs on the worker after the 202: wait for it to finish.
+    await _collect_stream(api, flow_id, accepted.json()["turn_id"])
     assert runner.documents[0]["context_node_ids"] == []
 
 

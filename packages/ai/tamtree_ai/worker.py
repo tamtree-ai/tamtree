@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         SkillStore,
     )
     from tamtree_ai.rate_limits import ProviderLimiter
+    from tamtree_ai.usage_middleware import Reserve
 
 __all__ = [
     "LazyComposerRunner",
@@ -120,9 +121,17 @@ class LazyCrewSegmentRunner:
         return self._runner
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: "Reserve | None" = None,
     ) -> dict[str, Any]:
-        return await (await self._get()).run_segment(segment, heartbeat=heartbeat)
+        # `reserve` (S4d) is passed only in step mode with a cost cap. Missing it
+        # here failed every capped crew in production with a TypeError, because
+        # the tests drive `CrewSegmentRunner` directly; see
+        # `test_lazy_runner_forwards_the_real_runners_signature`.
+        return await (await self._get()).run_segment(segment, heartbeat=heartbeat, reserve=reserve)
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
         """Forward the engine's `SegmentRunner.extract_memory` (P6.4). This

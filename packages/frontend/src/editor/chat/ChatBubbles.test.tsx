@@ -193,3 +193,36 @@ describe('ChatMessageList questions', () => {
     expect(screen.queryByText('Which region?')).toBeNull();
   });
 });
+
+describe('AssistantBubble markdown', () => {
+  it('renders a markdown answer as elements, and markup as text', () => {
+    const { container } = render(
+      <ChatMessageList
+        items={[
+          {
+            id: 'a1',
+            seq: 1,
+            type: 'assistant',
+            content: [
+              '# Executive Brief',
+              '',
+              '**Go**, with conditions.',
+              '',
+              '| Metric | Base |',
+              '|---|--:|',
+              '| Revenue | 1.2m |',
+              '',
+              '<script>alert(1)</script>',
+            ].join('\n'),
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Executive Brief' })).toBeInTheDocument();
+    expect(screen.getByText('Go').tagName).toBe('STRONG');
+    expect(screen.getByRole('columnheader', { name: 'Base' })).toHaveClass('text-right');
+    expect(screen.getByRole('cell', { name: 'Revenue' })).toBeInTheDocument();
+    expect(container.querySelector('script')).toBeNull();
+    expect(screen.getByText('<script>alert(1)</script>')).toBeInTheDocument();
+  });
+});

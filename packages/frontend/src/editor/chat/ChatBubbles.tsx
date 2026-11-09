@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { Markdown } from '../../components/templates/ReadmeMarkdown';
 import { Badge, Button, Input } from '../../components/ui';
 import type { QueuedMessage } from '../../lib/conversations';
 import { cn } from '../../lib/utils';
@@ -42,9 +43,12 @@ export function QueuedMessages({ items }: { items: QueuedMessage[] }) {
 }
 
 export function AssistantBubble({ content, streaming }: { content: string; streaming?: boolean }) {
+  // A crew's answer is usually a markdown report (headings, tables, lists).
+  // `Markdown` builds elements from a closed AST, never an HTML string, so a
+  // model's output can't put markup on the page.
   return (
-    <div className="max-w-[78%] self-start whitespace-pre-line rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
-      {content}
+    <div className="min-w-0 max-w-[78%] self-start rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
+      <Markdown source={content} />
       {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
     </div>
   );

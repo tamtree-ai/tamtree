@@ -242,6 +242,32 @@ async def test_a_big_result_travels_as_a_ref(env: WorkflowEnvironment) -> None:
     assert stored["output"] == {"page": big}
 
 
+async def test_two_big_results_with_the_same_call_id_are_stored_apart(
+    env: WorkflowEnvironment,
+) -> None:
+    """Crew economy A1: some providers number call ids per reply, so two
+    members working at once can both hold `call-lookup`. Each result is
+    stored under its own call's idempotency key, and reads back as its own."""
+    first, second = _call("int-a", "lookup"), _call("int-b", "lookup", q="y")
+    first["tool"]["idempotency_key"] = "run:m:1:call-a:1:call-lookup"
+    second["tool"]["idempotency_key"] = "run:m:1:call-b:1:call-lookup"
+    runner = ScriptedRunner([_parked(first, second), _FINAL])
+    pages = ["a" * (TOOL_RESULT_INLINE_BYTES + 1), "b" * (TOOL_RESULT_INLINE_BYTES + 1)]
+    tools = FakeTools({"lookup": [_ok({"page": page}) for page in pages]})
+    ctx = _ctx(runner, tools)
+    await _execute(env.client, ctx, "run-tool-same-id")
+
+    answers = runner.calls[1]["resume_value"]
+    assert answers["int-a"]["output_ref"] != answers["int-b"]["output_ref"]
+    assert ctx.object_store is not None
+    read = set()
+    for interrupt in ("int-a", "int-b"):
+        stored = await ctx.object_store.get_json(answers[interrupt]["output_ref"])
+        assert stored is not None
+        read.add(stored["output"]["page"])
+    assert read == set(pages)
+
+
 async def test_a_finished_tool_is_not_run_again_when_the_next_segment_fails(
     env: WorkflowEnvironment,
 ) -> None:

@@ -343,6 +343,8 @@ def _noop_heartbeat(*details: Any) -> None:
 #: The categories whose tool failure the model reads as a result (R2), as in
 #: `tamtree_engine.workflows._TOOL_FAILURE_IS_A_RESULT`.
 _TOOL_FAILURE_IS_A_RESULT = frozenset({ErrorCategory.TRANSIENT, ErrorCategory.PLATFORM})
+#: `tamtree_engine.activities.crew.TOOL_RESULT_INLINE_BYTES`.
+_TOOL_RESULT_INLINE_BYTES = 32 * 1024
 
 
 async def _run_parked_tool(
@@ -383,7 +385,7 @@ async def _run_parked_tool(
             "code": failure.code,
             "ref": failure.ref,
         }
-    return {
+    outcome = {
         "ok": result.ok,
         "output": result.output,
         "error": result.error,
@@ -392,6 +394,20 @@ async def _run_parked_tool(
             name: ref.model_dump(mode="json") for name, ref in (result.binary or {}).items()
         },
     }
+    if len(json.dumps(outcome, default=str)) > _TOOL_RESULT_INLINE_BYTES:
+        # As the activity does: too big for history, so stored and sent as
+        # a ref, under the key the engine builds (crew economy A1).
+        from tamtree_engine.stores import tool_result_key
+
+        key = tool_result_key(
+            run["workspace_id"],
+            run["run_id"],
+            str(tool.get("idempotency_key") or ""),
+            str(tool["call_id"]),
+        )
+        await runner._store.put_json(key, outcome)
+        return {"ok": result.ok, "output_ref": key}
+    return outcome
 
 
 async def _run_delegation(
@@ -1795,6 +1811,98 @@ async def test_a_parallel_member_that_raises_is_an_error_result_for_the_lead() -
     assert "No result came back." in str(results["call-a"].content)
     assert results["call-b"].status != "error"
     assert "beta done" in str(results["call-b"].content)
+
+
+class _SameIdMembers(FanOutModel):
+    """Two members that both name their tool call `call_0`, as a provider
+    that numbers ids per reply would, and keep what each was shown."""
+
+    shown: dict[str, list[list[Any]]] = Field(default_factory=dict)
+
+    async def _agenerate(self, messages: list[Any], *a: Any, **k: Any) -> Any:
+        from langchain_core.outputs import ChatGeneration
+
+        role = self._role(messages)
+        if role == "lead":
+            return await super()._agenerate(messages, *a, **k)
+        self.shown.setdefault(role, []).append(list(messages))
+        if isinstance(messages[-1], ToolMessage):
+            message = AIMessage(content=f"{role} done")
+        else:
+            message = AIMessage(
+                content="",
+                tool_calls=[{"name": "lookup", "args": {"input": {"who": role}}, "id": "call_0"}],
+            )
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+class _BodyPerCaller:
+    """`lookup` returns a 40 KB body that names who asked for it."""
+
+    async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
+        from tamtree_plugin_sdk.tools import ToolResult
+
+        who = str(input["who"])
+        body = f"BODY-{who} " + f"{who} " * 8000
+        return ToolResult(ok=True, output={"body": body}, error=None, duration_ms=1)
+
+
+class _BothWriteFirst(MemoryObjectStore):
+    """Holds each stored tool result until the other member's is stored too,
+    so both writes land before either member reads its own back."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.barrier = asyncio.Barrier(2)
+
+    async def put_json(self, key: str, value: Any) -> None:
+        await super().put_json(key, value)
+        if "/tool-results/" in key:
+            await self.barrier.wait()
+
+
+async def test_two_members_with_the_same_tool_call_id_each_read_their_own_result() -> None:
+    """Crew economy A1 (criterion 3): two parallel members whose provider
+    gave both calls the id `call_0` each get their own large result back,
+    not whichever was stored last."""
+    model = _SameIdMembers(
+        member_delay=0.0,
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both halves are done."),
+        ],
+    )
+    tools = [{"id": "lookup", "kind": "native", "side_effecting": False}]
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "A.", "instructions": "MEMBER-ALPHA", "tools": tools},
+            {"name": "beta", "description": "B.", "instructions": "MEMBER-BETA", "tools": tools},
+        ]
+    )
+    store = _BothWriteFirst()
+    runner, _ = _runner(model, flow, store=store, tool_runtime=_BodyPerCaller())
+    result = await _drive(runner, _segment(), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    for member, other in (("alpha", "beta"), ("beta", "alpha")):
+        read = str(model.shown[member][-1][-1].content)
+        assert f"BODY-{member}" in read, f"{member} was shown: {read[:80]}"
+        assert f"BODY-{other}" not in read
+    assert len([key for key in store.docs if "/tool-results/" in key]) == 2
 
 
 class _RaisingRuntime:
@@ -6059,6 +6167,46 @@ async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
         if tainted:
             assert second["human_kind"] == "approval"
             assert second["pending_tool"]["name"] == "deploy"
+
+
+async def test_a_parallel_call_slower_to_park_still_parks_in_the_same_step() -> None:
+    """LangGraph reports each task's interrupt as it happens. The segment
+    stopped reading at the first, which closed the stream and cancelled any
+    call still on its way to its own interrupt (an intermittent failure of
+    the test below). All three calls park together."""
+    flow = crew_flow(members=[{"name": "specialist", "description": "Reads."}])
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": f"Read part {n}.", "subagent_type": "specialist"},
+                        "id": f"call-task-{n}",
+                    }
+                    for n in range(3)
+                ],
+            )
+        ]
+    )
+    from tamtree_ai.member_events import DelegationScopeMiddleware
+
+    scope = DelegationScopeMiddleware.awrap_tool_call
+
+    async def third_is_slow(self: Any, request: Any, handler: Any) -> Any:
+        # The third call reaches its interrupt after its siblings reach theirs.
+        if request.tool_call.get("id") == "call-task-2":
+            await asyncio.sleep(0.2)
+        return await scope(self, request, handler)
+
+    runner, _ = _runner(model, flow)
+    with patch.object(DelegationScopeMiddleware, "awrap_tool_call", third_is_slow):
+        first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert first["kind"] == "tool_calls"
+    parked = sorted(call["delegate"]["call_id"] for call in first["tool_calls"])
+    assert parked == ["call-task-0", "call-task-1", "call-task-2"]
 
 
 async def test_parallel_members_that_all_read_outside_content_taint_the_lead_once() -> None:

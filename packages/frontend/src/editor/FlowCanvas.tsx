@@ -6684,8 +6684,8 @@ function FlowCanvasInner({
       onStartResize={runDrawer.startResize}
       onResetLayout={runDrawer.resetLayout}
       rightInset={drawerRightInset(runDrawer.mode, panelOpen)}
-      title={pinnedRunId ? 'Run' : 'Runs'}
-      ariaLabel={pinnedRunId ? 'Run' : 'Runs'}
+      title={pinnedRunId ? 'Run' : isCrew ? 'Conversations' : 'Runs'}
+      ariaLabel={pinnedRunId ? 'Run' : isCrew ? 'Conversations' : 'Runs'}
       subtitle={
         pinnedRunId ? (
           <RunHeadline

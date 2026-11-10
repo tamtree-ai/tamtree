@@ -32,6 +32,7 @@ export { RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, TdTi
 export { DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL, DETAIL_RAIL_SCROLLING } from './detail-layout';
 export { Disclosure } from './disclosure';
 export type { DisclosureProps } from './disclosure';
+export { ExpandableText, isLongText } from './expandable-text';
 export { EmptyState } from './empty-state';
 export type { EmptyStateProps } from './empty-state';
 export { EntityCard, EntityCardSkeleton } from './entity-card';

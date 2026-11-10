@@ -20,6 +20,13 @@
  * to each decision, the way the Trust Centre's activity log does (C5). Each
  * says what the check did in plain words, not the detector's slug.
  *
+ * Readability (crew-trace-readable): a tool call and its result are **one row**
+ * (`pairToolCalls`) that says what was fetched and how it went, and opens to
+ * the result as text; long reasoning and results are clamped with Show more,
+ * never cut by the page; and checks are lifted out of the story into one
+ * summary at the top of the section (`ChecksSummary`). The shaping rules live
+ * in `trace-shape.ts`.
+ *
  * Two absences are normal and neither is an error:
  *  - a run from before this feature shipped has no events at all;
  *  - a workspace with prompt capture off has no `llm_call` rows, so the prompt
@@ -27,11 +34,14 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { AlertTriangle, Check, Loader2, ShieldCheck, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Disclosure } from '../ui/disclosure';
+import { ExpandableText } from '../ui/expandable-text';
 import { IconChip } from '../ui/icon-chip';
+import { LogBlock } from '../ui/log-block';
 import { getRunEventPayload, type RunEventOut } from '../../lib/flows';
 import {
   actionOutcome,
@@ -47,6 +57,14 @@ import { detectorIcon } from '../../lib/icons';
 import { getObservabilityConfig } from '../../lib/observability';
 import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import {
+  groupChecks,
+  pairToolCalls,
+  readToolResult,
+  shortUrl,
+  splitChecks,
+  type ToolCall,
+} from './trace-shape';
 
 /**
  * Does a step of this **type** have agent internals worth a trace panel?
@@ -124,7 +142,9 @@ export type TraceItem =
       /** The member's returned result has not come back yet. */
       open: boolean;
     }
-  | { kind: 'guardrails'; events: RunEventOut[] };
+  | { kind: 'guardrails'; events: RunEventOut[] }
+  /** A tool call with the result that answered it. */
+  | { kind: 'tool'; call: ToolCall };
 
 /** Same check, same outcome, same member: one row, not several. */
 function guardrailKey(event: RunEventOut): string | null {
@@ -189,17 +209,29 @@ export function traceItems(events: readonly RunEventOut[]): TraceItem[] {
     }
     items.push({ kind: 'event', event });
   }
-  return collapseGuardrails(items);
+  return pairItems(collapseGuardrails(items));
+}
+
+/** `pairToolCalls` over trace items: a tool `act` and its `observe` become one
+ *  `tool` item. */
+export function pairItems(items: readonly TraceItem[]): TraceItem[] {
+  return pairToolCalls(
+    items,
+    (item) => (item.kind === 'event' ? item.event : null),
+    (call): TraceItem => ({ kind: 'tool', call }),
+  );
 }
 
 export function TraceItemRow({ runId, item }: { runId: string; item: TraceItem }) {
   if (item.kind === 'delegation') return <DelegationRow runId={runId} item={item} />;
   if (item.kind === 'guardrails') return <GuardrailGroupRow events={item.events} />;
+  if (item.kind === 'tool') return <ToolCallRow call={item.call} />;
   return <TraceRow runId={runId} event={item.event} />;
 }
 
 export function itemKey(item: TraceItem): number {
   if (item.kind === 'delegation') return item.act.seq;
+  if (item.kind === 'tool') return item.call.act.seq;
   if (item.kind === 'guardrails') return item.events[0].seq;
   return item.event.seq;
 }
@@ -218,34 +250,61 @@ export interface CrewPart {
   id: string;
   /** The member asked, or `null` for the whole conversation. */
   member: string | null;
+  /** The story, checks lifted out (see `checks`). */
   items: TraceItem[];
+  /** This part's guardrail decisions, shown once as a summary. */
+  checks: RunEventOut[];
+  /** What the member handed back to the lead; `null` while out, or never. */
+  result: RunEventOut | null;
   open: boolean;
   /** The member's own steps — what the row counts. */
   stepCount: number;
+  /** Its tool calls, and how many of them failed or were blocked. */
+  toolCalls: number;
+  troubledCalls: number;
 }
 
 export function crewParts(events: readonly RunEventOut[]): CrewPart[] {
-  const top = traceItems(events);
-  const parts: CrewPart[] = [{ id: 'whole', member: null, items: top, open: false, stepCount: 0 }];
+  const { checks, rest } = splitChecks(events);
+  const top = traceItems(rest);
+  const parts: CrewPart[] = [
+    {
+      id: 'whole',
+      member: null,
+      items: top,
+      checks,
+      result: null,
+      open: false,
+      stepCount: 0,
+      toolCalls: 0,
+      troubledCalls: 0,
+    },
+  ];
   for (const item of top) {
     if (item.kind !== 'delegation') continue;
     const callId = stringField(item.act, 'call_id');
     const result = top.find(
-      (other) =>
+      (other): other is Extract<TraceItem, { kind: 'event' }> =>
         other.kind === 'event' &&
         other.event.event === 'observe' &&
         stringField(other.event, 'call_id') === callId,
     );
+    const steps = pairItems(item.steps.map((event) => ({ kind: 'event' as const, event })));
+    const calls = steps.flatMap((step) => (step.kind === 'tool' ? [step.call] : []));
     parts.push({
       id: `delegation:${item.act.seq}`,
       member: String(item.act.payload.target ?? ''),
-      items: [
-        { kind: 'event', event: item.act },
-        ...collapseGuardrails(item.steps.map((event) => ({ kind: 'event' as const, event }))),
-        ...(result ? [result] : []),
-      ],
+      items: steps,
+      checks: checks.filter(
+        (check) => stringField(check, 'delegation_id') === callId,
+      ),
+      result: result?.event ?? null,
       open: item.open,
       stepCount: item.steps.length,
+      toolCalls: calls.length,
+      troubledCalls: calls.filter(
+        (call) => call.result && readToolResult(summaryOf(call.result)).outcome !== 'ok',
+      ).length,
     });
   }
   return parts;
@@ -280,11 +339,11 @@ function DelegationRow({
         <p className="text-sm text-ink-3">{target} is working…</p>
       ) : (
         <div className="space-y-2">
-          {collapseGuardrails(item.steps.map((event) => ({ kind: 'event', event }))).map(
-            (step) => (
-              <TraceItemRow key={itemKey(step)} runId={runId} item={step} />
-            ),
-          )}
+          {pairItems(
+            collapseGuardrails(item.steps.map((event) => ({ kind: 'event', event }))),
+          ).map((step) => (
+            <TraceItemRow key={itemKey(step)} runId={runId} item={step} />
+          ))}
         </div>
       )}
     </Disclosure>
@@ -506,10 +565,11 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
   if (event.event === 'think') {
     return (
-      <p className="rounded bg-surface-2 px-3 py-2 text-sm text-ink-2">
-        {label}
-        {summaryOf(event) || 'Thinking…'}
-      </p>
+      <ExpandableText
+        className="rounded bg-surface-2 px-3 py-2 text-sm text-ink-2"
+        prefix={label}
+        text={summaryOf(event) || 'Thinking…'}
+      />
     );
   }
 
@@ -525,11 +585,17 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   }
 
   if (event.event === 'observe') {
-    return (
-      <p className="border-l-2 border-line-2 pl-2 text-sm text-ink-3">
-        {label}
-        {summaryOf(event) || 'Got a result back.'}
-      </p>
+    // A member's returned work (it carries the member, not a delegation of
+    // its own) reads as what it is; anything else is a result without its call.
+    const returned = Boolean(member) && !stringField(event, 'delegation_id');
+    return returned ? (
+      <ReturnedBlock event={event} />
+    ) : (
+      <ResultText
+        className="border-l-2 border-line-2 pl-2 text-sm text-ink-3"
+        prefix={label}
+        summary={summaryOf(event) || 'Got a result back.'}
+      />
     );
   }
 
@@ -553,6 +619,159 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   }
 
   return null;
+}
+
+/** Why a result ends where it does, when the worker cut it. */
+function CutNote() {
+  return (
+    <p className="mt-1 text-xs text-ink-3">
+      Cut at 500 characters when it was recorded — the rest wasn’t kept.
+    </p>
+  );
+}
+
+/** A result as text: escapes turned back into characters, JSON laid out. */
+export function ResultText({
+  summary,
+  prefix,
+  className,
+}: {
+  summary: string;
+  prefix?: ReactNode;
+  className?: string;
+}) {
+  const view = readToolResult(summary);
+  return (
+    <ExpandableText
+      className={className}
+      prefix={prefix}
+      text={view.body}
+      note={view.cut ? <CutNote /> : undefined}
+    />
+  );
+}
+
+const OUTCOME: Record<
+  ReturnType<typeof readToolResult>['outcome'] | 'pending',
+  { icon: typeof Check; tone: string; label: string | null }
+> = {
+  ok: { icon: Check, tone: 'text-good-ink', label: null },
+  failed: { icon: X, tone: 'text-danger-ink', label: 'Failed' },
+  blocked: { icon: AlertTriangle, tone: 'text-warn-ink', label: 'Blocked' },
+  pending: { icon: Loader2, tone: 'text-ink-3', label: 'No result' },
+};
+
+/**
+ * One tool call, one row: what it reached for (the address or title its
+ * result names), how it went, and — opened — the result as text. Closed by
+ * default: forty fetches are forty lines, not forty paragraphs.
+ */
+export function ToolCallRow({ call }: { call: ToolCall }) {
+  const tool = String(call.act.payload.target ?? '');
+  const view = call.result ? readToolResult(summaryOf(call.result)) : null;
+  const outcome = view ? view.outcome : 'pending';
+  const { icon: Icon, tone, label } = OUTCOME[outcome];
+  const subject = view?.url ? shortUrl(view.url) : (view?.title ?? null);
+  const status = view?.status ?? null;
+  return (
+    <Disclosure
+      dense
+      title={
+        <>
+          <Icon aria-hidden className={cn('size-3.5 shrink-0', tone)} />
+          {label && <span className="sr-only">{label}:</span>}
+          <MemberLabel member={call.act.member} />
+          <span className="shrink-0 font-mono text-xs text-ink">{tool}</span>
+          {subject && (
+            <span className="min-w-0 truncate text-ink-3" title={view?.url ?? undefined}>
+              {subject}
+            </span>
+          )}
+        </>
+      }
+      aside={
+        (status !== null || label) && (
+          <span className={cn('shrink-0 text-xs font-medium tabular-nums', tone)}>
+            {[status, label].filter((part) => part !== null).join(' · ')}
+          </span>
+        )
+      }
+    >
+      {view ? (
+        <>
+          {view.title && view.url && <p className="mb-1 text-sm font-medium text-ink">{view.title}</p>}
+          {view.url && (
+            <a
+              href={view.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mb-2 block truncate text-xs text-brand hover:underline"
+            >
+              {view.url}
+            </a>
+          )}
+          <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
+            {view.body}
+          </LogBlock>
+          {view.cut && <CutNote />}
+        </>
+      ) : (
+        <p className="text-sm text-ink-3">No result was recorded for this call.</p>
+      )}
+    </Disclosure>
+  );
+}
+
+/** What a member handed back to the lead — the point of the delegation, so it
+ *  reads as an answer, not as one more trace line. */
+export function ReturnedBlock({ event }: { event: RunEventOut }) {
+  return (
+    <section className="rounded border border-line bg-surface px-3 py-2.5">
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-3">
+        {event.member ? `${event.member} returned` : 'Returned'}
+      </p>
+      <ResultText className="text-sm text-ink-2" summary={summaryOf(event)} />
+    </section>
+  );
+}
+
+/**
+ * A section's guardrail decisions as one block at its top, not interleaved
+ * with the work: a privacy check fires on most model calls, and twenty cards
+ * between the steps were most of what a member's story showed. Each group
+ * still lists every decision, with its time.
+ */
+export function ChecksSummary({ checks }: { checks: readonly RunEventOut[] }) {
+  if (checks.length === 0) return null;
+  const groups = groupChecks(checks);
+  return (
+    <Disclosure
+      dense
+      title={
+        <>
+          <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+          <span>
+            {checks.length} {checks.length === 1 ? 'check' : 'checks'} acted
+          </span>
+          <span className="min-w-0 truncate text-ink-3">
+            {groups
+              .map((group) => `${ruleHeadline(String(group[0].payload.rule ?? ''))} ×${group.length}`)
+              .join(' · ')}
+          </span>
+        </>
+      }
+    >
+      <div className="space-y-2">
+        {groups.map((group) =>
+          group.length === 1 ? (
+            <GuardrailRow key={group[0].seq} event={group[0]} />
+          ) : (
+            <GuardrailGroupRow key={group[0].seq} events={group} />
+          ),
+        )}
+      </div>
+    </Disclosure>
+  );
 }
 
 interface Props {
@@ -599,7 +818,8 @@ export function AgentTracePanel({ runId, stepId, events, loading, standalone = f
         </p>
       ) : (
         <div className="mt-2 space-y-2">
-          {traceItems(mine).map((item) => (
+          <ChecksSummary checks={splitChecks(mine).checks} />
+          {traceItems(splitChecks(mine).rest).map((item) => (
             <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
           ))}
           {noModelCalls && captureOff && <CaptureOffNote />}

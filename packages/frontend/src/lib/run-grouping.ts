@@ -31,7 +31,8 @@ export function writeGroupChats(grouped: boolean): void {
   }
 }
 
-/** The remembered "Group chats" choice as state, shared by both run lists. */
+/** The remembered "Group chats" choice as state, for `/runs`. The editor's
+ *  run drawer has no toggle: a crew's list there is always its conversations. */
 export function useGroupChats(): [boolean, (grouped: boolean) => void] {
   const [grouped, setGroupedState] = useState(readGroupChats);
   const setGrouped = useCallback((next: boolean) => {

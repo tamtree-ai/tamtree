@@ -222,6 +222,51 @@ describe('ChatMessageList questions', () => {
     expect(screen.queryByRole('button', { name: 'Enterprise' })).toBeNull();
     // The open one is asked by the live banner, not the list.
     expect(screen.queryByText('Which region?')).toBeNull();
+    // The card shows the reply, so it is not printed again as a bubble.
+    expect(screen.getAllByText('Mid-market')).toHaveLength(1);
+  });
+
+  it('quotes a reply in the person\'s own words inside the card, once', () => {
+    render(
+      <ChatMessageList
+        items={[
+          {
+            id: 'q1',
+            seq: 1,
+            type: 'question',
+            prompt: 'Which region?',
+            choices: ['EU', 'APAC'],
+            answer: 'Latin America, Brazil first',
+          },
+          { id: 'u1', seq: 2, type: 'user', content: 'Latin America, Brazil first' },
+        ]}
+      />,
+    );
+    expect(screen.getAllByText('Latin America, Brazil first')).toHaveLength(1);
+    expect(screen.getByText('Your answer:')).toBeInTheDocument();
+  });
+
+  it('keeps a later message that differs from the answer', () => {
+    render(
+      <ChatMessageList
+        items={[
+          {
+            id: 'q1',
+            seq: 1,
+            type: 'question',
+            prompt: 'Which region?',
+            choices: ['EU'],
+            answer: 'EU',
+          },
+          { id: 'u1', seq: 2, type: 'user', content: 'EU' },
+          { id: 'a1', seq: 3, type: 'assistant', content: 'Done.' },
+          { id: 'u2', seq: 4, type: 'user', content: 'EU' },
+        ]}
+      />,
+    );
+    // Only the reply right after the question is folded in; a later, separate
+    // message with the same text is still the person's own turn.
+    expect(screen.getAllByText('EU')).toHaveLength(2);
   });
 });
 

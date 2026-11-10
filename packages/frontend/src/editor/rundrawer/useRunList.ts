@@ -22,12 +22,15 @@
  *   you are reading does not shove the page down; it becomes a quiet
  *   affordance you click. That affordance is the honest version of the
  *   substitution the editor used to perform silently.
- * - **A4 — a crew's chats are grouped.** A crew leaves one run per chat turn,
- *   so for a `groupable` flow (and while the viewer has "Group chats" on, the
- *   preference `/runs` shares) the list asks `/api/runs/grouped` and a row is
- *   a whole conversation. Both endpoints come back as `StudioRunGroupItem`s,
- *   so the view has one shape to draw. A chat written to mid-read rises above
- *   the anchor and is offered like a new run, never inserted (B6).
+ * - **A4 — a crew's list is its conversations.** A crew leaves one run per
+ *   chat turn, so for a `groupable` flow the list always asks
+ *   `/api/runs/grouped` and a row is a whole conversation. There is no "Group
+ *   chats" toggle here (`/runs` keeps its own): in a crew's editor the chat is
+ *   the unit its author tests with, and a flat page of `Chat · 1 turn` rows
+ *   said nothing about which chat was which. Both endpoints come back as
+ *   `StudioRunGroupItem`s, so the view has one shape to draw. A chat written
+ *   to mid-read rises above the anchor and is offered like a new run, never
+ *   inserted (B6).
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -40,7 +43,6 @@ import {
   type StudioRunGroupItem,
   type StudioRunGroupPage,
 } from '../../lib/flows';
-import { useGroupChats } from '../../lib/run-grouping';
 import { useCursorPager } from '../../lib/use-cursor-pager';
 import { useEditorParams } from '../use-editor-run';
 import { MOVING_STATUSES } from './run-list';
@@ -129,8 +131,8 @@ export interface RunListController {
   newer: StudioRunGroupItem[];
   /** Let the held-back runs in. */
   showNewer: () => void;
-  /** A4: `available` only for a groupable flow; `on` is the shared preference. */
-  grouping: { available: boolean; on: boolean; set: (grouped: boolean) => void };
+  /** A4: whether the rows are conversations — always, for a crew. */
+  grouped: boolean;
 }
 
 export function useRunList({
@@ -142,8 +144,7 @@ export function useRunList({
 }: UseRunListArgs): RunListController {
   const { params, setParams } = useEditorParams();
   const pager = useCursorPager();
-  const [groupChats, setGroupChats] = useGroupChats();
-  const grouped = groupable && groupChats;
+  const grouped = groupable;
 
   const status = params.get(STATUS_PARAM) ?? '';
   const trust = params.get(TRUST_PARAM) ?? '';
@@ -283,6 +284,6 @@ export function useRunList({
     },
     newer,
     showNewer: () => setAnchorId(fetched[0] ? runListItemKey(fetched[0]) : null),
-    grouping: { available: groupable, on: grouped, set: setGroupChats },
+    grouped,
   };
 }

@@ -288,6 +288,10 @@ export function AwaitingBanner({
 
 function AnsweredQuestion({ state, answer }: { state: AwaitingHumanState; answer?: string }) {
   const choices = state.choices ?? [];
+  /* The card is where the reply is read: the transcript drops the reply's own
+     bubble (see `answerBubbleIds`). A picked choice is ticked in the list; a
+     reply of the person's own words is quoted under it. */
+  const ownWords = answer !== undefined && answer !== '' && !choices.includes(answer);
   return (
     <div className="rounded-md border border-line bg-surface-2 px-4 py-3 text-sm text-ink-2">
       <b className="mb-0.5 block text-ink">
@@ -317,8 +321,34 @@ function AnsweredQuestion({ state, answer }: { state: AwaitingHumanState; answer
           })}
         </ul>
       )}
+      {ownWords && (
+        <p className="mt-2 rounded-btn bg-surface px-2 py-1 font-medium whitespace-pre-wrap text-ink">
+          <span className="mr-1.5 text-good-ink" aria-hidden>
+            ✓
+          </span>
+          <span className="sr-only">Your answer: </span>
+          {answer}
+        </p>
+      )}
     </div>
   );
+}
+
+/**
+ * The user items that only repeat an answered question's reply. The question
+ * card already shows the reply — ticked among its choices, or quoted — so
+ * printing it again as a bubble right under the card said everything twice.
+ * A reply is the first user item after its question; only that one is
+ * dropped, and only when its text is the recorded answer.
+ */
+export function answerBubbleIds(items: readonly ChatItem[]): Set<string> {
+  const ids = new Set<string>();
+  items.forEach((item, index) => {
+    if (item.type !== 'question' || item.answer === undefined) return;
+    const reply = items.slice(index + 1).find((later) => later.type === 'user');
+    if (reply?.type === 'user' && reply.content === item.answer) ids.add(reply.id);
+  });
+  return ids;
 }
 
 export function RunBanner({
@@ -611,9 +641,10 @@ export function ChatMessageList({
   // reply is the evidence. Failed and stopped turns keep theirs.
   const shown = items.filter((item) => item.type !== 'banner' || item.status !== 'succeeded');
   const firstSkipped = showTrace ? undefined : items.find((item) => detectorError(item) !== null);
-  const visible = showTrace
-    ? shown
-    : shown.filter((item) => !isTraceItem(item) || item === firstSkipped);
+  const answerBubbles = answerBubbleIds(items);
+  const visible = (
+    showTrace ? shown : shown.filter((item) => !isTraceItem(item) || item === firstSkipped)
+  ).filter((item) => !answerBubbles.has(item.id));
 
   return (
     <div className="flex flex-col gap-2.5">

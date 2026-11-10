@@ -288,6 +288,25 @@ describe('applyRunEvent', () => {
     expect(progress.usage).toEqual({ tokensIn: 120, tokensOut: 45, costUsd: 0.014 });
   });
 
+  it('adds a later turn\'s usage to the chat\'s, not over it', () => {
+    let turn1 = applyRunEvent(newRunProgress('run-1'), {
+      event: 'usage',
+      tokens_in: 100,
+      tokens_out: 50,
+      cost_usd: 0.01,
+    });
+    turn1 = applyRunEvent(turn1, { event: 'usage', tokens_in: 120, tokens_out: 45, cost_usd: 0.014 });
+    // The next turn starts from the chat's total, then each of its own
+    // (run-cumulative) readings is added to that, never put in its place.
+    let turn2 = continueRunProgress('run-2', turn1);
+    expect(turn2.usage).toEqual(turn1.usage);
+    turn2 = applyRunEvent(turn2, { event: 'usage', tokens_in: 10, tokens_out: 5, cost_usd: 0.001 });
+    turn2 = applyRunEvent(turn2, { event: 'usage', tokens_in: 30, tokens_out: 15, cost_usd: 0.003 });
+    expect(turn2.usage?.tokensIn).toBe(150);
+    expect(turn2.usage?.tokensOut).toBe(60);
+    expect(turn2.usage?.costUsd).toBeCloseTo(0.017);
+  });
+
   it('adds a guardrail badge', () => {
     const progress = play([
       {

@@ -472,7 +472,7 @@ describe('RunListView — a run that arrives while you are reading', () => {
   });
 });
 
-describe('RunListView — a crew groups its chats (A4)', () => {
+describe('RunListView — a crew lists its conversations (A4)', () => {
   const chat: StudioConversationGroup = {
     conversation_id: '01a00f00-0000-7000-8000-0000000c0001',
     flow_id: 'flow-1',
@@ -483,6 +483,7 @@ describe('RunListView — a crew groups its chats (A4)', () => {
     first_at: '2026-08-17T08:00:00Z',
     last_active_at: '2026-08-17T09:00:00Z',
     latest: run({ id: '01a00f00-0000-7000-8000-0000000a0003', trigger_type: 'chat', turn: 3 }),
+    title: 'Market entry for oat milk in Japan',
     total_cost_usd: 0,
     tokens_in: 0,
     tokens_out: 0,
@@ -490,7 +491,7 @@ describe('RunListView — a crew groups its chats (A4)', () => {
   const turnId = (turn: number) => `01a00f00-0000-7000-8000-0000000a000${turn}`;
 
   /** Routes the grouped list, a chat's turns, and the flat list apart. */
-  function stubCrew() {
+  function stubCrew(group: StudioConversationGroup = chat) {
     const calls: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -498,7 +499,7 @@ describe('RunListView — a crew groups its chats (A4)', () => {
         const url = String(input);
         calls.push(url);
         const body = url.includes('/api/runs/grouped')
-          ? { items: [{ kind: 'conversation', conversation: chat }], next_cursor: null }
+          ? { items: [{ kind: 'conversation', conversation: group }], next_cursor: null }
           : url.includes('conversation_id=')
             ? {
                 items: [3, 2, 1].map((turn) =>
@@ -518,49 +519,63 @@ describe('RunListView — a crew groups its chats (A4)', () => {
     return calls;
   }
 
-  it('lists a chat as one row that expands to its turns, oldest first', async () => {
+  it('names a chat by its first message; picking it lists its runs, and a run opens', async () => {
     const calls = stubCrew();
     const onSelect = vi.fn();
     mount(<Harness groupable onSelect={onSelect} />);
 
-    const row = await screen.findByRole('row', { name: /Support crew chat/ });
-    expect(within(row).getByText('Chat · 3 turns')).toBeInTheDocument();
+    const row = await screen.findByRole('row', {
+      name: 'Conversation: Market entry for oat milk in Japan',
+    });
+    expect(screen.getByRole('table', { name: 'Conversations of this workflow' })).toBeInTheDocument();
     expect(calls.some((url) => url.includes('/api/runs/grouped'))).toBe(true);
     // The latest turn passed; the row still says a turn before it broke.
     expect(within(row).getByText('1 of 3 turns failed')).toBeInTheDocument();
 
+    // Picking the conversation lists its runs; it opens none of them.
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(onSelect).not.toHaveBeenCalled();
     const labels = await screen.findAllByText(/^Turn \d$/);
     expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
 
-    // Picking a turn pins that run, exactly as picking a run does.
+    // Picking a run opens the run view, pinning that run.
     fireEvent.click(labels[0]);
     expect(onSelect).toHaveBeenCalledWith(turnId(1));
+
+    // Picking the conversation again folds its runs away.
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('calls a chat with no first message an untitled chat', async () => {
+    stubCrew({ ...chat, title: null });
+    mount(<Harness groupable />);
+    expect(
+      await screen.findByRole('row', { name: 'Conversation: Untitled chat' }),
+    ).toBeInTheDocument();
   });
 
   it('opens the conversation in a new tab without expanding the row', async () => {
     stubCrew();
-    mount(<Harness groupable />);
+    const onSelect = vi.fn();
+    mount(<Harness groupable onSelect={onSelect} />);
 
-    const row = await screen.findByRole('row', { name: /Support crew chat/ });
+    const row = await screen.findByRole('row', { name: /^Conversation:/ });
     const open = within(row).getByRole('link', { name: 'Open conversation' });
     expect(open).toHaveAttribute('href', `/conversations/${chat.conversation_id}`);
     expect(open).toHaveAttribute('target', '_blank');
 
     fireEvent.click(open);
+    expect(onSelect).not.toHaveBeenCalled();
     expect(row).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('lists every turn flat once "Group chats" is off', async () => {
-    const calls = stubCrew();
+  it('offers no "Group chats" toggle: a crew is always grouped', async () => {
+    stubCrew();
     mount(<Harness groupable />);
-    await screen.findByText('Chat · 3 turns');
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Group chats' }));
-
-    expect(await screen.findByText('Turn 3')).toBeInTheDocument();
-    expect(calls.at(-1)).toMatch(/\/api\/runs\?/);
+    await screen.findByRole('row', { name: /^Conversation:/ });
+    expect(screen.queryByRole('checkbox', { name: 'Group chats' })).not.toBeInTheDocument();
   });
 
   it('never groups, nor offers to, for a pipeline', async () => {

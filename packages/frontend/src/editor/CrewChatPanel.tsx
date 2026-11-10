@@ -45,7 +45,13 @@ import {
   QueuedMessages,
   UsageFooter,
 } from './chat/ChatBubbles';
-import { chatSummary, editorChats, matchesChat, reopenConversation } from './chat/history';
+import {
+  chatSummary,
+  editorChats,
+  loadTurnTraces,
+  matchesChat,
+  reopenConversation,
+} from './chat/history';
 import {
   applyRunEvent,
   continueRunProgress,
@@ -269,7 +275,9 @@ export function CrewChatPanel({
       setError(null);
       try {
         const conversation = await getConversation(id);
-        const { progress: reopened, liveRunId } = reopenConversation(conversation);
+        // Each finished turn's model steps come back from its stored trace.
+        const traces = await loadTurnTraces(conversation);
+        const { progress: reopened, liveRunId } = reopenConversation(conversation, traces);
         restart();
         // The channel is the chat's own, fixed when it began (§6.8).
         setAsCustomer(Boolean(conversation.preview_untrusted));

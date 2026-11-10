@@ -600,6 +600,111 @@ describe('CrewChatPanel history picker', () => {
     expect(screen.getByRole('switch', { name: 'Chat as a customer' })).toBeChecked();
   });
 
+  it('brings back each finished turn’s model steps from its stored trace', async () => {
+    const ev = (seq: number, event: string, payload: Record<string, unknown>) => ({
+      seq,
+      event,
+      member: null,
+      iteration: 1,
+      step_id: 'crew',
+      created_at: '2026-11-09T10:00:00Z',
+      payload: { event, ...payload },
+    });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/runs/grouped')) {
+        return json({
+          items: [
+            {
+              kind: 'conversation',
+              conversation: {
+                conversation_id: 'conv-old',
+                flow_id: 'flow-1',
+                flow_name: 'crew',
+                title: 'Plan the launch',
+                turns: 1,
+                matching_turns: 1,
+                failed_turns: 0,
+                first_at: '2026-11-09T10:00:00Z',
+                last_active_at: '2026-11-09T10:05:00Z',
+                latest: run('run-1', 'succeeded'),
+                total_cost_usd: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+              },
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.includes('/api/runs/run-1/events')) {
+        return json({
+          items: [
+            ev(1, 'human_message', { content: 'Plan the launch' }),
+            ev(2, 'think', { iteration: 1, summary: 'Scoping the market first' }),
+            ev(3, 'awaiting_human', {
+              kind: 'input',
+              prompt: 'Which region?',
+              payload: { choices: ['ANZ', 'EU'] },
+            }),
+            ev(4, 'human_message', { content: 'ANZ' }),
+            // A delegation whose result never came back: the finished turn
+            // must not leave the member "working".
+            ev(5, 'act', {
+              iteration: 2,
+              act_type: 'delegate',
+              target: 'Financial Modeler',
+              call_id: 'call-1',
+            }),
+          ],
+          next_after_seq: null,
+        });
+      }
+      if (url.includes('/api/conversations/conv-old')) {
+        return json({
+          conversation_id: 'conv-old',
+          flow_id: 'flow-1',
+          tokens_in: 190000,
+          tokens_out: 1005,
+          total_cost_usd: 0.42,
+          turns: [run('run-1', 'succeeded')],
+          transcript: [
+            { run_id: 'run-1', turn: 1, kind: 'user', text: 'Plan the launch', seq: 1 },
+            { run_id: 'run-1', turn: 1, kind: 'question', text: 'Which region?', question_kind: 'input', seq: 3 },
+            { run_id: 'run-1', turn: 1, kind: 'user', text: 'ANZ', seq: 4 },
+            { run_id: 'run-1', turn: 1, kind: 'answer', text: 'Here is the brief.' },
+          ],
+        });
+      }
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    renderPanel(<CrewChatPanel flowId="flow-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier conversations' }));
+    const list = await screen.findByRole('list', { name: 'Earlier conversations' });
+    fireEvent.click(await within(list).findByRole('button', { name: /Plan the launch/ }));
+
+    expect(await screen.findByText('Here is the brief.')).toBeInTheDocument();
+    // The steps are back, behind the same trace toggle a live chat has.
+    fireEvent.click(screen.getByRole('button', { name: /Show trace/ }));
+    expect(screen.getByText(/Scoping the market first/)).toBeInTheDocument();
+    // The question keeps its choices, with the reply ticked, and only there.
+    expect(screen.getByText('(your answer)').closest('li')).toHaveTextContent('ANZ');
+    expect(screen.getAllByText('ANZ')).toHaveLength(1);
+    // Asked in seq order: message, question, answer.
+    const order = ['Plan the launch', 'Which region?', 'Here is the brief.'].map((text) =>
+      screen.getAllByText(text).at(-1)!,
+    );
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/is working/)).toBeNull();
+    // The footer is the chat's spend, not zero.
+    expect(screen.getByText('191005')).toBeInTheDocument();
+    expect(screen.getByText('$0.4200')).toBeInTheDocument();
+  });
+
   it('searches the list by name, and New conversation clears the panel', async () => {
     const group = (id: string, title: string) => ({
       kind: 'conversation',

@@ -664,6 +664,9 @@ describe('CrewChatPanel history picker', () => {
         return json({
           conversation_id: 'conv-old',
           flow_id: 'flow-1',
+          tokens_in: 190000,
+          tokens_out: 1005,
+          total_cost_usd: 0.42,
           turns: [run('run-1', 'succeeded')],
           transcript: [
             { run_id: 'run-1', turn: 1, kind: 'user', text: 'Plan the launch', seq: 1 },
@@ -697,6 +700,9 @@ describe('CrewChatPanel history picker', () => {
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/is working/)).toBeNull();
+    // The footer is the chat's spend, not zero.
+    expect(screen.getByText('191005')).toBeInTheDocument();
+    expect(screen.getByText('$0.4200')).toBeInTheDocument();
   });
 
   it('searches the list by name, and New conversation clears the panel', async () => {

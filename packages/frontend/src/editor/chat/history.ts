@@ -22,6 +22,7 @@ import {
   type RunEventOut,
   type StudioConversation,
   type StudioConversationGroup,
+  type StudioRun,
   type StudioRunGroupItem,
   type TranscriptEntry,
 } from '../../lib/flows';
@@ -31,6 +32,7 @@ import {
   idleChatProgress,
   type ChatItem,
   type RunProgress,
+  type UsageState,
 } from '../run';
 
 /** Turn states the stream still has something to say about. */
@@ -209,6 +211,25 @@ function turnMessages(
   return [...replayed, ...ending, ...closer];
 }
 
+/**
+ * The footer's figures for a reopened chat: what the whole chat has spent, less
+ * the live turn's, because that turn's stream replays its own `usage` events
+ * and they are added on top (`usageBase`). The conversation's totals rather than
+ * a sum over `turns`, which is one page of a long chat. `null` when nothing was
+ * spent, so the footer stays hidden as it does on a new chat.
+ */
+function settledUsage(conversation: StudioConversation, live: StudioRun | null): UsageState | null {
+  const tokensIn = conversation.tokens_in - (live?.tokens_in ?? 0);
+  const tokensOut = conversation.tokens_out - (live?.tokens_out ?? 0);
+  const costUsd = conversation.total_cost_usd - (live?.total_cost_usd ?? 0);
+  if (tokensIn <= 0 && tokensOut <= 0 && costUsd <= 0) return null;
+  return {
+    tokensIn: Math.max(0, tokensIn),
+    tokensOut: Math.max(0, tokensOut),
+    costUsd: Math.max(0, costUsd),
+  };
+}
+
 export function reopenConversation(
   conversation: StudioConversation,
   traces: ReadonlyMap<string, readonly RunEventOut[]> = new Map(),
@@ -234,6 +255,7 @@ export function reopenConversation(
     ...idleChatProgress(),
     runId: latest?.id ?? '',
     messages,
+    usage: settledUsage(conversation, live),
   };
   if (live) return { progress: continueRunProgress(live.id, settled), liveRunId: live.id };
   return {

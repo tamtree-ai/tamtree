@@ -253,6 +253,15 @@ export interface RunProgress {
    * gathered at the top. Set by `continueRunProgress`; absent means 0.
    */
   seqBase?: number;
+  /**
+   * What the chat had spent before this run: the earlier turns' total. A
+   * `usage` event is cumulative for its **run** only, so without this the
+   * footer of a chat's second turn dropped back to that turn's own spend the
+   * moment its first call reported, and a reopened chat showed nothing. The
+   * footer reads `usageBase` + the run's own figure: the whole chat. Set by
+   * `continueRunProgress`; absent means nothing before.
+   */
+  usageBase?: UsageState | null;
 }
 
 /** §17.4's per-run monotonic ordering — every wire event carries it except
@@ -470,12 +479,14 @@ export function newRunProgress(
 
 /** The next turn of a chat whose transcript is already on screen: a fresh run
  *  that keeps `previous`'s messages and usage, with its wire `seq` shifted past
- *  everything already there so its items sort after them (see `seqBase`). */
+ *  everything already there so its items sort after them (see `seqBase`), and
+ *  its spend added to the chat's so far (see `usageBase`). */
 export function continueRunProgress(runId: string, previous: RunProgress): RunProgress {
   return {
     ...newRunProgress(runId),
     messages: previous.messages,
     usage: previous.usage,
+    usageBase: previous.usage,
     seqBase: nextChatSeq(previous.messages) - 1,
   };
 }
@@ -926,15 +937,18 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
         ],
       };
     }
-    case 'usage':
+    case 'usage': {
+      // The event is this run's running total; the footer is the chat's.
+      const base = progress.usageBase;
       return {
         ...progress,
         usage: {
-          tokensIn: data.tokens_in,
-          tokensOut: data.tokens_out,
-          costUsd: data.cost_usd,
+          tokensIn: (base?.tokensIn ?? 0) + data.tokens_in,
+          tokensOut: (base?.tokensOut ?? 0) + data.tokens_out,
+          costUsd: (base?.costUsd ?? 0) + data.cost_usd,
         },
       };
+    }
     case 'flow_edit':
       // Chip strip only. The canvas is not touched until `composer_done`, so a
       // turn the user stops mid-way leaves their draft exactly as it was.

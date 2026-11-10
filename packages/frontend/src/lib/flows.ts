@@ -1129,6 +1129,12 @@ export const getRunEvents = (runId: string, types = TRACE_EVENT_TYPES) =>
     `/api/runs/${runId}/events?types=${encodeURIComponent(types)}&limit=500`,
   );
 
+/** One page of a run's persisted trace after `afterSeq` (OB-T1). */
+export const getRunEventsAfter = (runId: string, types: string, afterSeq = 0) =>
+  api<{ items: RunEventOut[]; next_after_seq: number | null }>(
+    `/api/runs/${runId}/events?types=${encodeURIComponent(types)}&after_seq=${afterSeq}&limit=500`,
+  );
+
 export const getRunEventPayload = (runId: string, seq: number) =>
   api<RunEventPayload>(`/api/runs/${runId}/events/${seq}/payload`);
 

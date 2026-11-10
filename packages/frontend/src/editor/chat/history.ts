@@ -7,15 +7,31 @@
  * A latest turn that is still going is left out of the transcript: the panel
  * follows that run over its stream instead, which replays the turn's events
  * (its question included, so the "Waiting for you" banner comes back).
+ *
+ * A finished turn is rebuilt from its **persisted trace** when it has one: the
+ * same events the panel folded in live (each member's think / act / observe,
+ * the checks, the question with its choices, the reply), replayed through the
+ * same reducer, then the turn's answer from the transcript. The transcript
+ * alone keeps only messages, so a chat left and reopened used to come back
+ * with every model step gone. A turn whose trace can't be read (pruned, or the
+ * request failed) falls back to its transcript lines, as before.
  */
 
-import type {
-  StudioConversation,
-  StudioConversationGroup,
-  StudioRunGroupItem,
-  TranscriptEntry,
+import {
+  getRunEventsAfter,
+  type RunEventOut,
+  type StudioConversation,
+  type StudioConversationGroup,
+  type StudioRunGroupItem,
+  type TranscriptEntry,
 } from '../../lib/flows';
-import { continueRunProgress, idleChatProgress, type ChatItem, type RunProgress } from '../run';
+import {
+  applyRunEvent,
+  continueRunProgress,
+  idleChatProgress,
+  type ChatItem,
+  type RunProgress,
+} from '../run';
 
 /** Turn states the stream still has something to say about. */
 const LIVE = new Set(['queued', 'running', 'awaiting_human']);
@@ -58,10 +74,10 @@ export function chatSummary(chat: StudioConversationGroup): string {
   return parts.join(' · ');
 }
 
-function entryItems(entries: readonly TranscriptEntry[]): ChatItem[] {
+function entryItems(entries: readonly TranscriptEntry[], firstSeq = 1): ChatItem[] {
   const items: ChatItem[] = [];
   entries.forEach((entry, index) => {
-    const seq = items.length + 1;
+    const seq = firstSeq + items.length;
     const id = `history-${entry.run_id}-${index}`;
     switch (entry.kind) {
       case 'user': {
@@ -105,11 +121,114 @@ export interface ReopenedChat {
   liveRunId: string | null;
 }
 
-export function reopenConversation(conversation: StudioConversation): ReopenedChat {
+/** The trace events a reopened turn is rebuilt from: what the panel shows
+ *  live, less the token stream (never persisted) and the run lifecycle. */
+export const TURN_TRACE_TYPES = 'think,act,observe,guardrail,awaiting_human,human_message';
+
+/** Pages a turn's trace may take: 500 events each. A turn longer than this
+ *  shows its first 5,000 steps, then its answer. */
+const TRACE_PAGES = 10;
+
+/** One turn's persisted trace, oldest first; `null` when it can't be read. */
+async function loadTurnTrace(runId: string): Promise<RunEventOut[] | null> {
+  const events: RunEventOut[] = [];
+  let after = 0;
+  try {
+    for (let page = 0; page < TRACE_PAGES; page += 1) {
+      const result = await getRunEventsAfter(runId, TURN_TRACE_TYPES, after);
+      events.push(...result.items);
+      if (result.next_after_seq === null) break;
+      after = result.next_after_seq;
+    }
+  } catch {
+    return null;
+  }
+  return events;
+}
+
+/** The traces of a conversation's finished turns, by run id. The live turn is
+ *  left out: its stream replays it. Failures are per turn, never the reopen. */
+export async function loadTurnTraces(
+  conversation: StudioConversation,
+): Promise<Map<string, RunEventOut[]>> {
+  const settled = conversation.turns.filter((turn) => !LIVE.has(turn.status));
+  const traces = await Promise.all(settled.map((turn) => loadTurnTrace(turn.id)));
+  const byRun = new Map<string, RunEventOut[]>();
+  settled.forEach((turn, index) => {
+    const trace = traces[index];
+    if (trace) byRun.set(turn.id, trace);
+  });
+  return byRun;
+}
+
+/** What the transcript adds to a replayed turn: how it ended. Its messages and
+ *  questions came from the trace. */
+const ENDINGS = new Set<TranscriptEntry['kind']>(['answer', 'error', 'notice']);
+
+/**
+ * A finished turn, appended after `before`: replayed from its trace when the
+ * trace holds the turn's messages, otherwise its transcript lines. A trace
+ * without the turn's `human_message` is one that was cut short or pruned, and
+ * replaying it would lose the person's own words.
+ */
+function turnMessages(
+  before: ChatItem[],
+  runId: string,
+  entries: readonly TranscriptEntry[],
+  trace: readonly RunEventOut[] | undefined,
+): ChatItem[] {
+  const nextSeq = before.reduce((max, item) => Math.max(max, item.seq), 0) + 1;
+  const replayable =
+    trace !== undefined &&
+    (trace.some((event) => event.event === 'human_message') ||
+      !entries.some((entry) => entry.kind === 'user'));
+  if (!replayable) return [...before, ...entryItems(entries, nextSeq)];
+
+  let progress: RunProgress = {
+    ...idleChatProgress(),
+    runId,
+    messages: before,
+    seqBase: nextSeq - 1,
+  };
+  for (const event of trace) {
+    progress = applyRunEvent(progress, { ...event.payload, event: event.event, seq: event.seq });
+  }
+  const replayed = progress.messages;
+  const endSeq = replayed.reduce((max, item) => Math.max(max, item.seq), 0) + 1;
+  const ending = entryItems(
+    entries.filter((entry) => ENDINGS.has(entry.kind)),
+    endSeq,
+  );
+  // A finished turn closes as a live one does: a failure or a stop has its
+  // own banner; a success gets the hidden one, which also closes any
+  // delegation whose result never arrived, so no "… is working" lingers.
+  const closed = ending.some((item) => item.type === 'banner');
+  const closer: ChatItem[] = closed
+    ? []
+    : [{ id: `history-${runId}-done`, seq: endSeq + ending.length, type: 'banner', status: 'succeeded' }];
+  return [...replayed, ...ending, ...closer];
+}
+
+export function reopenConversation(
+  conversation: StudioConversation,
+  traces: ReadonlyMap<string, readonly RunEventOut[]> = new Map(),
+): ReopenedChat {
   const latest = conversation.turns.at(-1) ?? null;
   const live = latest && LIVE.has(latest.status) ? latest : null;
-  const messages = entryItems(
-    live ? conversation.transcript.filter((entry) => entry.run_id !== live.id) : conversation.transcript,
+  const settledEntries = live
+    ? conversation.transcript.filter((entry) => entry.run_id !== live.id)
+    : conversation.transcript;
+  // Turn by turn, in the transcript's order.
+  const runIds = [...new Set(settledEntries.map((entry) => entry.run_id))];
+  const messages = runIds.reduce<ChatItem[]>(
+    (acc, runId) =>
+      turnMessages(
+        acc,
+        runId,
+        settledEntries.filter((entry) => entry.run_id === runId),
+        traces.get(runId),
+      ),
+    [],
   );
   const settled: RunProgress = {
     ...idleChatProgress(),

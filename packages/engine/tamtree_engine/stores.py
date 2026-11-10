@@ -9,6 +9,7 @@ an S3-compatible store lands with WS8.
 """
 
 import contextlib
+import hashlib
 import json
 import re
 import secrets
@@ -189,11 +190,18 @@ def tool_calls_key(workspace_id: str, run_id: str) -> str:
     return f"ws/{workspace_id}/runs/{run_id}/toolcalls.json"
 
 
-def tool_result_key(workspace_id: str, run_id: str, call_id: str) -> str:
+def tool_result_key(workspace_id: str, run_id: str, idempotency_key: str, call_id: str) -> str:
     """Crew step mode S3: a `run_tool` result too big for workflow history.
-    Keyed by the tool call, so a retried activity overwrites its own doc; the
-    harness reads it back when the parked call resumes."""
-    return f"ws/{workspace_id}/runs/{run_id}/tool-results/{call_id}.json"
+    Keyed by the call's idempotency key, so a retried activity overwrites its
+    own doc; the harness reads back the key it is handed.
+
+    Crew economy A1: not by the bare call id. Some providers number ids per
+    reply, so two members working at once can both hold `call_0`; the
+    idempotency key carries the member's delegation and turn as well. It is
+    hashed because it holds `:` and a provider-chosen id, neither of which
+    belongs in an object path. With no idempotency key, the call id."""
+    name = hashlib.sha256(idempotency_key.encode()).hexdigest()[:32] if idempotency_key else call_id
+    return f"ws/{workspace_id}/runs/{run_id}/tool-results/{name}.json"
 
 
 def member_reply_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:

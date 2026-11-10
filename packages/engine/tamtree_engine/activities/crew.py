@@ -750,7 +750,7 @@ class CrewActivities:
             },
         }
         if store is not None and len(json.dumps(outcome, default=str)) > TOOL_RESULT_INLINE_BYTES:
-            key = tool_result_key(run.workspace_id, run.run_id, inp.call_id)
+            key = tool_result_key(run.workspace_id, run.run_id, inp.idempotency_key, inp.call_id)
             await store.put_json(key, outcome)
             return {"ok": result.ok, "output_ref": key}
         return outcome

@@ -20,7 +20,15 @@
 
 import { useMemo, useRef, useState } from 'react';
 
-import { AgentTracePanel, crewParts, itemKey, TraceItemRow, type CrewPart } from './AgentTracePanel';
+import {
+  AgentTracePanel,
+  ChecksSummary,
+  crewParts,
+  itemKey,
+  ReturnedBlock,
+  TraceItemRow,
+  type CrewPart,
+} from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { isRunInFlight } from '../../editor/use-editor-run';
@@ -49,9 +57,19 @@ function partDescription(part: CrewPart, status: string): string {
   if (status === 'running') return 'Working…';
   if (status === 'failed') return 'Didn’t finish';
   if (status === 'cancelled') return 'Stopped';
-  return part.stepCount === 0
-    ? 'No steps of its own'
-    : `${part.stepCount} ${part.stepCount === 1 ? 'step' : 'steps'}`;
+  return workSummary(part);
+}
+
+/** What a member's work came to, in the words a reader scans for: how many
+ *  tools it used and how many of those went wrong. A member that used none
+ *  answered from what it was given. */
+export function workSummary(part: CrewPart): string {
+  if (part.toolCalls > 0) {
+    const calls = `${part.toolCalls} tool ${part.toolCalls === 1 ? 'call' : 'calls'}`;
+    return part.troubledCalls > 0 ? `${calls} · ${part.troubledCalls} failed or blocked` : calls;
+  }
+  if (part.stepCount > 0) return `${part.stepCount} ${part.stepCount === 1 ? 'step' : 'steps'}`;
+  return 'Answered without tools';
 }
 
 export function CrewRunBody({ runId, events, loading, runStatus, expanded }: CrewRunBodyProps) {
@@ -137,10 +155,21 @@ export function CrewRunBody({ runId, events, loading, runStatus, expanded }: Cre
         ) : (
           <section>
             <p className="text-sm font-semibold text-ink">What {selected.member} did</p>
+            <p className="text-xs text-ink-3">{workSummary(selected)}</p>
             <div className="mt-2 space-y-2">
+              <ChecksSummary checks={selected.checks} />
               {selected.items.map((item) => (
                 <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
               ))}
+              {selected.result ? (
+                <ReturnedBlock event={selected.result} />
+              ) : (
+                <p className="text-sm text-ink-3">
+                  {isRunInFlight(runStatus)
+                    ? `${selected.member} is still working.`
+                    : `${selected.member} didn’t hand anything back to the lead.`}
+                </p>
+              )}
             </div>
           </section>
         )}

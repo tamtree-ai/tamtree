@@ -119,7 +119,9 @@ describe('AgentTracePanel', () => {
     mount([
       event({ event: 'observe', seq: 1, member: 'researcher', payload: { summary: 'Found it.' } }),
     ]);
-    expect(screen.getByText('researcher')).toBeTruthy();
+    // A member's result with no delegation of its own is its returned work.
+    expect(screen.getByText('researcher returned')).toBeTruthy();
+    expect(screen.getByText('Found it.')).toBeTruthy();
   });
 
   it('colours a blocking guardrail differently from an advisory one', () => {
@@ -151,7 +153,7 @@ describe('AgentTracePanel', () => {
     ).toBeTruthy();
   });
 
-  it('collapses a burst of identical guardrail decisions into one row', () => {
+  it('lifts every guardrail decision out of the story into one summary', () => {
     // Run 01a1a43a: twenty "Guardrail redact · pii" rows, none telling the
     // reader anything the first had not.
     const redact = (seq: number, detail: string) =>
@@ -167,17 +169,19 @@ describe('AgentTracePanel', () => {
       event({ event: 'think', seq: 4, payload: { summary: 'Reading the results.' } }),
       redact(5, 'redacted 1 span(s): phone'),
     ]);
-    expect(screen.getByText('×3')).toBeTruthy();
-    expect(
-      screen.getByText('Hid 12 values (key or token, email address) · in what the agent was given'),
-    ).toBeTruthy();
+    // One block above the story, not cards between its steps: the four
+    // decisions are one group, whether or not they were adjacent.
+    const summary = screen.getByText('4 checks acted').closest('details')!;
+    expect(screen.getByText('×4')).toBeTruthy();
+    expect(summary).toContainElement(screen.getByText('×4'));
     // Expanding lists each decision.
     expect(screen.getByText('Hid 9 values (keys or tokens)')).toBeTruthy();
-    // Not adjacent to the burst, so it stays a row of its own.
-    expect(screen.getByText('Hid 1 value (phone number) · in what the agent was given')).toBeTruthy();
+    expect(screen.getByText('Hid 1 value (phone number)')).toBeTruthy();
+    // The story itself is only the work.
+    expect(summary).not.toContainElement(screen.getByText('Reading the results.'));
   });
 
-  it('nests a member’s guardrail decision under that member’s delegation', () => {
+  it('lifts a member’s check into the summary, labelled with the member', () => {
     mount([
       event({
         event: 'act',
@@ -202,7 +206,9 @@ describe('AgentTracePanel', () => {
         payload: { summary: 'Done.', call_id: 'call-task' },
       }),
     ]);
-    expect(screen.getByText('1 step')).toBeTruthy();
+    const summary = screen.getByText('1 check acted').closest('details')!;
+    expect(summary).toHaveTextContent('researcher');
+    expect(summary).toHaveTextContent('Personal data hidden');
   });
 
   it('offers the setting when prompt capture is off', () => {
@@ -386,7 +392,10 @@ describe('AgentTracePanel', () => {
         payload: { summary: 'drafting', delegation_id: 'call-other' },
       });
       mount([delegate, other, ...inner, otherStep]);
-      const groups = Array.from(document.querySelectorAll('details'));
+      const groups = screen
+        .getAllByText('Asked')
+        .map((asked) => asked.closest('details'))
+        .filter((group): group is HTMLDetailsElement => group !== null);
       expect(groups).toHaveLength(2);
       expect(groups[0]).toContainElement(screen.getByText('web_fetch'));
       expect(groups[1]).toContainElement(screen.getByText('drafting'));
@@ -409,5 +418,73 @@ describe('AgentTracePanel', () => {
     mount([], { loading: true });
     expect(screen.getByText('Loading…')).toBeTruthy();
     expect(screen.queryByText('No agent trace was recorded for this run.')).toBeNull();
+  });
+});
+
+describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
+  const fetchAct = (seq: number, callId: string) =>
+    event({
+      event: 'act',
+      seq,
+      member: 'Fact Checker',
+      payload: { act_type: 'tool', target: 'web_fetch', call_id: callId },
+    });
+  const fetchResult = (seq: number, callId: string, summary: string) =>
+    event({ event: 'observe', seq, member: 'Fact Checker', payload: { summary, call_id: callId, delegation_id: 'd' } });
+
+  it('shows a call and its result as one row: what was fetched and how it went', () => {
+    mount([
+      fetchAct(1, 'c1'),
+      fetchAct(2, 'c2'),
+      fetchResult(
+        3,
+        'c1',
+        '{"output": {"url": "https://www.idc.com/getdoc.jsp?id=1", "status": 403, "title": "403 Forbidden"}}',
+      ),
+      fetchResult(
+        4,
+        'c2',
+        '{"output": {"url": "https://artificialintelligenceact.eu/timeline/", "status": 200, "title": "Timeline", "text": "Line one\\nLine two \\u2019quoted\\u2019"}}',
+      ),
+    ]);
+    const rows = screen.getAllByText('web_fetch').map((tool) => tool.closest('details')!);
+    expect(rows).toHaveLength(2);
+    // The address, not "Used web_fetch" twice and two orphan results.
+    expect(rows[0]).toHaveTextContent('idc.com/getdoc.jsp?id=1');
+    expect(rows[0]).toHaveTextContent('403 · Failed');
+    expect(rows[1]).toHaveTextContent('artificialintelligenceact.eu/timeline');
+    expect(rows[1]).not.toHaveTextContent('Failed');
+    // Closed by default; the result inside is text, escapes undone.
+    expect(rows[1]).not.toHaveAttribute('open');
+    expect(rows[1].textContent).toContain('Line one\nLine two ’quoted’');
+  });
+
+  it('calls a bot-check page blocked, though it answered', () => {
+    mount([
+      fetchAct(1, 'c1'),
+      fetchResult(
+        2,
+        'c1',
+        '{"output": {"url": "https://duckduckgo.com/html/?q=x", "status": 202, "text": "Please confirm this search was made by a human."}}',
+      ),
+    ]);
+    expect(screen.getByText('web_fetch').closest('details')).toHaveTextContent('202 · Blocked');
+  });
+
+  it('says a result was cut when it was recorded, rather than ending mid-word', () => {
+    const long = `{"output": {"url": "https://example.com", "text": "${'x'.repeat(520)}`.slice(0, 499) + '…';
+    mount([fetchAct(1, 'c1'), fetchResult(2, 'c1', long)]);
+    expect(screen.getByText(/Cut at 500 characters when it was recorded/)).toBeInTheDocument();
+  });
+
+  it('clamps long reasoning with Show more instead of cutting it', () => {
+    const thought = 'I will verify the most checkable claims first. '.repeat(10);
+    mount([event({ event: 'think', seq: 1, payload: { summary: thought } })]);
+    const more = screen.getByRole('button', { name: 'Show more' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(more);
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+    // The whole text is in the page either way.
+    expect(screen.getByText(thought.trim(), { exact: false })).toBeInTheDocument();
   });
 });

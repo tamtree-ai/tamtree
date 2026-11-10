@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
-import { CrewRunBody, crewPartStatus } from './CrewRunBody';
+import { CrewRunBody, crewPartStatus, workSummary } from './CrewRunBody';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -78,12 +78,14 @@ describe('crewParts', () => {
     const parts = crewParts(EVENTS);
     expect(parts.map((part) => part.member)).toEqual([null, 'researcher', 'fact_checker']);
     const [, researcher, checker] = parts;
-    // Asked, its own step, and what came back.
-    expect(researcher.items).toHaveLength(3);
+    // Its own step; what came back is the part's result, not one more row.
+    expect(researcher.items).toHaveLength(1);
+    expect(researcher.result?.payload.summary).toBe('TAM is 4.2B.');
     expect(researcher.open).toBe(false);
     expect(researcher.stepCount).toBe(1);
     // Never came back.
-    expect(checker.items).toHaveLength(2);
+    expect(checker.items).toHaveLength(1);
+    expect(checker.result).toBeNull();
     expect(checker.open).toBe(true);
   });
 
@@ -132,5 +134,73 @@ describe('CrewRunBody', () => {
       'aria-selected',
       'true',
     );
+  });
+});
+
+describe('a member’s part (crew-trace-readable)', () => {
+  const delegate = event({
+    event: 'act',
+    seq: 1,
+    payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'task-1' },
+  });
+  const call = (seq: number, id: string, status: number) => [
+    event({
+      event: 'act',
+      seq,
+      member: 'Fact Checker',
+      payload: { act_type: 'tool', target: 'web_fetch', call_id: id, delegation_id: 'task-1' },
+    }),
+    event({
+      event: 'observe',
+      seq: seq + 1,
+      member: 'Fact Checker',
+      payload: {
+        summary: `{"output": {"url": "https://example.com/${id}", "status": ${status}}}`,
+        call_id: id,
+        delegation_id: 'task-1',
+      },
+    }),
+  ];
+  const check = event({
+    event: 'guardrail',
+    seq: 9,
+    member: 'Fact Checker',
+    payload: { rule: 'pii', action: 'redact', detail: 'redacted 1 span(s): secret', delegation_id: 'task-1' },
+  });
+  const returned = event({
+    event: 'observe',
+    seq: 10,
+    member: 'Fact Checker',
+    payload: { summary: 'Four of five claims hold.', call_id: 'task-1' },
+  });
+
+  it('counts its tool calls and the ones that went wrong', () => {
+    const [, part] = crewParts([delegate, ...call(2, 'a', 200), ...call(4, 'b', 403), check, returned]);
+    expect(part.toolCalls).toBe(2);
+    expect(part.troubledCalls).toBe(1);
+    expect(part.checks).toHaveLength(1);
+    expect(workSummary(part)).toBe('2 tool calls · 1 failed or blocked');
+  });
+
+  it('says a member that used no tools answered without them', () => {
+    const [, part] = crewParts([delegate, returned]);
+    expect(workSummary(part)).toBe('Answered without tools');
+  });
+
+  it('reads as checks, then the work, then what it returned', () => {
+    mount('succeeded', [delegate, ...call(2, 'a', 200), check, returned]);
+    fireEvent.click(screen.getByRole('option', { name: /Asked Fact Checker/ }));
+    const pane = screen.getByTestId('crew-run-part');
+    expect(within(pane).getByText('1 tool call')).toBeInTheDocument();
+    expect(within(pane).getByText('1 check acted')).toBeInTheDocument();
+    expect(within(pane).getByText('example.com/a')).toBeInTheDocument();
+    expect(within(pane).getByText('Fact Checker returned')).toBeInTheDocument();
+    expect(within(pane).getByText('Four of five claims hold.')).toBeInTheDocument();
+  });
+
+  it('says plainly when a member never handed anything back', () => {
+    mount('failed', [delegate, ...call(2, 'a', 200)]);
+    const pane = screen.getByTestId('crew-run-part');
+    expect(within(pane).getByText('Fact Checker didn’t hand anything back to the lead.')).toBeInTheDocument();
   });
 });

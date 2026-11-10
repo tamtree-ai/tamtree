@@ -2802,6 +2802,8 @@ class CrewSegmentRunner:
 
         async def _emit_interrupt() -> None:
             nonlocal pending_interrupt, at_step_boundary
+            if pending_interrupt is not None:
+                return  # several calls interrupted in one step: asked once
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
             if pending is None:
@@ -2891,8 +2893,14 @@ class CrewSegmentRunner:
                     if stopped and at_step_boundary:
                         continue  # `_stream_steps` decides whether to go on
                     if stopped:
+                        # Read on to the end of the superstep. LangGraph
+                        # reports each task's interrupt as it happens, so
+                        # breaking at the first one closed the stream and
+                        # cancelled a parallel call still on its way to its
+                        # own interrupt; it re-ran a step later, after its
+                        # siblings, instead of beside them.
                         interrupted = True
-                        break
+                        continue
                     for payload in update.values():
                         messages = payload.get("messages") if isinstance(payload, dict) else None
                         for message in messages or []:

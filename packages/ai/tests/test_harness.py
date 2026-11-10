@@ -6169,6 +6169,46 @@ async def test_a_member_s_outside_read_taints_the_lead_in_step_mode() -> None:
             assert second["pending_tool"]["name"] == "deploy"
 
 
+async def test_a_parallel_call_slower_to_park_still_parks_in_the_same_step() -> None:
+    """LangGraph reports each task's interrupt as it happens. The segment
+    stopped reading at the first, which closed the stream and cancelled any
+    call still on its way to its own interrupt (an intermittent failure of
+    the test below). All three calls park together."""
+    flow = crew_flow(members=[{"name": "specialist", "description": "Reads."}])
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": f"Read part {n}.", "subagent_type": "specialist"},
+                        "id": f"call-task-{n}",
+                    }
+                    for n in range(3)
+                ],
+            )
+        ]
+    )
+    from tamtree_ai.member_events import DelegationScopeMiddleware
+
+    scope = DelegationScopeMiddleware.awrap_tool_call
+
+    async def third_is_slow(self: Any, request: Any, handler: Any) -> Any:
+        # The third call reaches its interrupt after its siblings reach theirs.
+        if request.tool_call.get("id") == "call-task-2":
+            await asyncio.sleep(0.2)
+        return await scope(self, request, handler)
+
+    runner, _ = _runner(model, flow)
+    with patch.object(DelegationScopeMiddleware, "awrap_tool_call", third_is_slow):
+        first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert first["kind"] == "tool_calls"
+    parked = sorted(call["delegate"]["call_id"] for call in first["tool_calls"])
+    assert parked == ["call-task-0", "call-task-1", "call-task-2"]
+
+
 async def test_parallel_members_that_all_read_outside_content_taint_the_lead_once() -> None:
     """Hosted 2026-11-09 (ERR-01a1bdc68b5a7f76a191f54c15cb8d9c): four members
     delegated in one step all read the web, so each `task` resume wrote

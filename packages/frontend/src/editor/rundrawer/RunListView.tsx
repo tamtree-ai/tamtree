@@ -21,10 +21,10 @@
  *
  * **A crew's list is its conversations (A4).** Each row is named by the
  * chat's first message — the same name the Test panel's history list gives it
- * — with its turns, last activity and cost. Picking the row opens its latest
- * turn in the run view; its chevron expands it in place to every turn, oldest
- * first, and picking a turn pins that run exactly as picking a run does — so
- * `?run=` links keep working. "Open conversation" opens the conversation view
+ * — with its turns, last activity and cost. Picking the row expands it in
+ * place to its runs, every turn oldest first, and picking one of those opens
+ * the run view, pinning that run exactly as picking a run does — so `?run=`
+ * links keep working. "Open conversation" opens the conversation view
  * in a new tab and leaves the canvas where it is. Per-run columns a chat has
  * no single figure for (duration, steps) are not drawn as a column of dashes.
  */
@@ -302,8 +302,6 @@ export function RunListView({
                       group={item.conversation}
                       expanded={expanded.has(item.conversation.conversation_id)}
                       onToggle={() => toggleExpanded(item.conversation.conversation_id)}
-                      pinned={item.conversation.latest.id === pinnedRunId}
-                      onSelect={onSelect}
                       matchCount={matchCountLabel(item.conversation, {
                         status: filters.status,
                         trustStatus: filters.trust,
@@ -367,25 +365,20 @@ export function conversationName(group: StudioConversationGroup): string {
 
 /**
  * A whole chat as one row of the crew's list (A4). The status is the
- * **latest** turn's, and picking the row opens that turn — the one a reader
- * coming back to a chat almost always wants. The chevron is its own button,
- * so expanding to the other turns is never mistaken for opening one. The last
- * cell opens the conversation view in a new tab.
+ * **latest** turn's. Picking the row shows its runs underneath: a
+ * conversation is opened by choosing which of its runs to look at, not by
+ * jumping to one, and it is not a run itself, so it has nothing to pin. The
+ * last cell opens the conversation view in a new tab.
  */
 function ConversationRow({
   group,
   expanded,
   onToggle,
-  pinned,
-  onSelect,
   matchCount,
 }: {
   group: StudioConversationGroup;
   expanded: boolean;
   onToggle: () => void;
-  /** The latest turn is the run the editor is showing. */
-  pinned: boolean;
-  onSelect: (runId: string) => void;
   matchCount: string | null;
 }) {
   const latest = group.latest;
@@ -394,16 +387,14 @@ function ConversationRow({
   return (
     <Tr
       interactive
-      aria-current={pinned ? 'true' : undefined}
+      aria-expanded={expanded}
       aria-label={`Conversation: ${name}`}
-      className={cn(pinned && 'bg-brand-soft-2')}
-      onClick={() => onSelect(latest.id)}
+      onClick={onToggle}
       tabIndex={0}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-        onSelect(latest.id);
+        onToggle();
       }}
     >
       <Td tone={runRowTone(latest.status)}>
@@ -413,26 +404,14 @@ function ConversationRow({
         </span>
       </Td>
       <Td className="w-[40%] max-w-0">
-        <span className="flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Hide turns' : 'Show turns'}
-            title={expanded ? 'Hide turns' : 'Show turns'}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle();
-            }}
-            className="flex shrink-0 items-center justify-center rounded-btn p-0.5 text-ink-3 hover:bg-hover hover:text-ink"
-          >
-            <ChevronRight
-              aria-hidden
-              className={cn(
-                'h-3.5 w-3.5 transition-transform duration-short ease-standard',
-                expanded && 'rotate-90',
-              )}
-            />
-          </button>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              'h-3.5 w-3.5 shrink-0 text-ink-3 transition-transform duration-short ease-standard',
+              expanded && 'rotate-90',
+            )}
+          />
           <span title={name} className="truncate font-semibold text-ink">
             {name}
           </span>

@@ -519,7 +519,7 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     return calls;
   }
 
-  it('names a chat by its first message and opens its latest turn', async () => {
+  it('names a chat by its first message; picking it lists its runs, and a run opens', async () => {
     const calls = stubCrew();
     const onSelect = vi.fn();
     mount(<Harness groupable onSelect={onSelect} />);
@@ -532,28 +532,20 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     // The latest turn passed; the row still says a turn before it broke.
     expect(within(row).getByText('1 of 3 turns failed')).toBeInTheDocument();
 
+    // Picking the conversation lists its runs; it opens none of them.
     fireEvent.click(row);
-    expect(onSelect).toHaveBeenCalledWith(chat.latest.id);
-  });
-
-  it('expands a chat to its turns, oldest first, from its chevron', async () => {
-    stubCrew();
-    const onSelect = vi.fn();
-    mount(<Harness groupable onSelect={onSelect} />);
-
-    const row = await screen.findByRole('row', { name: /^Conversation:/ });
-    const toggle = within(row).getByRole('button', { name: 'Show turns' });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    // Expanding is not opening.
+    expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(onSelect).not.toHaveBeenCalled();
-
     const labels = await screen.findAllByText(/^Turn \d$/);
     expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
 
-    // Picking a turn pins that run, exactly as picking a run does.
+    // Picking a run opens the run view, pinning that run.
     fireEvent.click(labels[0]);
     expect(onSelect).toHaveBeenCalledWith(turnId(1));
+
+    // Picking the conversation again folds its runs away.
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('calls a chat with no first message an untitled chat', async () => {
@@ -564,7 +556,7 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens the conversation in a new tab without opening a turn', async () => {
+  it('opens the conversation in a new tab without expanding the row', async () => {
     stubCrew();
     const onSelect = vi.fn();
     mount(<Harness groupable onSelect={onSelect} />);
@@ -576,6 +568,7 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
 
     fireEvent.click(open);
     expect(onSelect).not.toHaveBeenCalled();
+    expect(row).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('offers no "Group chats" toggle: a crew is always grouped', async () => {

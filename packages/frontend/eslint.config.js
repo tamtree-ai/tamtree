@@ -53,4 +53,21 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    rules: {
+      // The editor is extended through `src/ext` and never the other way round:
+      // nothing here may import from an extension's folder or packages.
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/ee/**', '@tamtree/ee-*'],
+              message: 'The editor never imports an extension. Extensions register through src/ext.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

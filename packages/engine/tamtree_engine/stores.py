@@ -121,6 +121,7 @@ __all__ = [
     "WorkspaceObjectStore",
     "WorkspaceRuntimeReconciler",
     "crew_fs_key",
+    "crew_member_fs_key",
     "draft_definition_key",
     "member_reply_key",
     "nested_trigger_input_key",
@@ -139,6 +140,14 @@ def crew_fs_key(workspace_id: str, run_id: str) -> str:
     import `tamtree_ai`; CE15's `code_run` activity reads and writes it while
     the segment that owns it is parked."""
     return f"ws/{workspace_id}/runs/{run_id}/crew-fs.json"
+
+
+def crew_member_fs_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew economy B1: one delegation's own scratch filesystem doc. Members
+    run at the same time, each writing its doc back whole, so they cannot share
+    the lead's. Under the run, so deleting the run's prefix reaches it. The
+    same key as `tamtree_ai.fsbackend.crew_member_fs_key`."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs/{lead_turn}-{call_id}.json"
 
 
 def step_output_key(workspace_id: str, run_id: str, node_id: str) -> str:

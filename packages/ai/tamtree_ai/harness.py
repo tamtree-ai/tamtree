@@ -134,7 +134,7 @@ from tamtree_ai.events import (
     set_provider_retries,
     set_token_sink,
 )
-from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
+from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key, crew_member_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
@@ -889,6 +889,46 @@ def _run_pipeline_tool() -> BaseTool:
 # before it mints a ref, so the harness trusts `content_type` to pick the
 # model-input shape (§6.2 refs-not-payloads: only the ref rode history; the
 # harness fetches the bytes here, at segment build).
+#: Crew economy O7: a tool result over this many tokens is moved to a file and
+#: the agent is shown a reference. The library default, passed explicitly to
+#: the lead and every member from here, so the two follow one rule and a
+#: library upgrade cannot move it unseen.
+TOOL_RESULT_EVICT_TOKENS = 20_000
+
+#: Crew economy B1: a member's file tools, read-only. It reads back what was
+#: offloaded (and what its `code_run` wrote); it does not keep files of its own.
+_MEMBER_FILE_TOOLS = frozenset({"ls", "read_file", "glob", "grep"})
+
+_MEMBER_FILESYSTEM_PROMPT = """## Files `ls`, `read_file`, `glob`, `grep`
+
+You can read files with these tools. All file paths start with /.
+
+- ls: list files in a directory
+- read_file: read a file; use offset and limit to read a large one in parts
+- glob: find files matching a pattern (e.g. "**/*.csv")
+- grep: search for text within files
+
+When a tool result is too large it is saved to a file under
+`/large_tool_results/` and you are shown its path instead. Read the parts you
+need with `read_file`, or search it with `grep`. Files written by `code_run`
+are under `/out/`."""
+
+
+def _member_filesystem(backend: ObjectStoreBackend) -> FilesystemMiddleware:
+    """Crew economy B1: a member's large tool results move to its own scratch
+    doc, with read-only tools to read them back. Same offload rule as the
+    lead's (`TOOL_RESULT_EVICT_TOKENS`)."""
+    middleware = FilesystemMiddleware(
+        backend=backend,
+        system_prompt=_MEMBER_FILESYSTEM_PROMPT,
+        tool_token_limit_before_evict=TOOL_RESULT_EVICT_TOKENS,
+    )
+    # Eviction writes through the backend, not through a tool, so the write
+    # tools can go without disabling it.
+    middleware.tools = [tool for tool in middleware.tools if tool.name in _MEMBER_FILE_TOOLS]
+    return middleware
+
+
 _IMAGE_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 _TEXT_CONTENT_TYPES = frozenset({"text/plain", "text/markdown", "text/csv"})
 # Cap the inline-extracted text so one large upload can't blow the context
@@ -1967,7 +2007,9 @@ class CrewSegmentRunner:
         guard = await self._guardrail_middleware(run, emitter)
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
             TodoListMiddleware(),
-            FilesystemMiddleware(backend=backend),
+            FilesystemMiddleware(
+                backend=backend, tool_token_limit_before_evict=TOOL_RESULT_EVICT_TOKENS
+            ),
         ]
         if config.members or config.allow_general_subagents:
             # CE1: scopes each `task` call so the member's events know which
@@ -2107,12 +2149,18 @@ class CrewSegmentRunner:
         *,
         key_scope: str = "",
         reservation: AgentMiddleware[Any, Any, Any] | None = None,
+        backend: ObjectStoreBackend | None = None,
     ) -> SubAgent:
         """One named member's whole stack (CW3), as a deepagents `SubAgent`:
         run in process by the lead's `task` tool, or compiled on its own by a
         member's step (S4b, `_member_graph`). In a member's own step its tools
         park like the lead's (S3); in process they never do, because in step
-        mode the lead's `task` parks and no member runs in process."""
+        mode the lead's `task` parks and no member runs in process.
+
+        `backend` (crew economy B1): the member's own scratch doc, given only
+        for a member's step. With it the member offloads large tool results
+        and summarises its thread, as the lead does. The lead describing its
+        members passes none: nothing runs there."""
         if member.model_profile or member.model_tier:
             member_model, member_profile = await self._routed_model(
                 run.workspace_id, member.model_profile, member.model_tier
@@ -2146,6 +2194,8 @@ class CrewSegmentRunner:
             ToolArgumentsMiddleware(_envelope_specs(member_specs)),
             *([kit.guard] if kit.guard is not None else []),
         ]
+        if backend is not None:
+            member_middleware.append(_member_filesystem(backend))
         member_always = (
             None if run.untrusted_channel else always_gate(member.builtin_tools, member_specs)
         )
@@ -2165,7 +2215,18 @@ class CrewSegmentRunner:
                 )
                 if member_taint_gate is not None:
                     member_middleware.append(member_taint_gate)
+        if backend is not None:
+            # After untrusted-content detection, as in the lead's stack, so the
+            # evidence is seen before compaction. Crew economy O9: the summary
+            # is written from the whole dropped part, not a trimmed tail that
+            # must start on a human message (a member's thread has one).
+            member_middleware.append(
+                create_summarization_middleware(
+                    member_model, backend, trim_tokens_to_summarize=None
+                )
+            )
         # C2: inside the guardrail, so the nudge is never checked as input.
+        # After summarization, so it counts the history the model gets.
         member_middleware.append(ReflectionCadenceMiddleware())
         # T4: last = innermost, so it wraps the model call itself and
         # counts a guardrail `regenerate`'s second call too. This is the
@@ -2232,6 +2293,7 @@ class CrewSegmentRunner:
         tool_runtime: ToolRuntime | None,
         binary_sink: dict[str, BinaryRef],
         reservation: AgentMiddleware[Any, Any, Any] | None = None,
+        backend: ObjectStoreBackend | None = None,
     ) -> tuple[Any, UntrustedLedger]:
         """Crew step mode S4b: one member's agent as its own checkpointed
         graph, for a step its `CrewMemberWorkflow` child runs. The stack is the
@@ -2263,6 +2325,7 @@ class CrewSegmentRunner:
                 kit,
                 key_scope=step.scope,
                 reservation=reservation,
+                backend=backend,
             )
         elif config.allow_general_subagents and step.name == GENERAL_PURPOSE_SUBAGENT["name"]:
             spec = await self._general_subagent(emitter, kit)
@@ -2613,7 +2676,17 @@ class CrewSegmentRunner:
             definition, self._registry, agents=self._agents, workspace_id=run.workspace_id
         )
 
-        fs_key = crew_fs_key(run.workspace_id, run.run_id)
+        member_step = seg.member  # S4b: a member's step in its own child workflow
+        # Crew economy B1: a member's step reads and writes only its own doc.
+        # Members run at once and a doc is written back whole, so a shared one
+        # would keep only the last writer's files.
+        fs_key = (
+            crew_member_fs_key(
+                run.workspace_id, run.run_id, member_step.lead_turn, member_step.call_id
+            )
+            if member_step is not None
+            else crew_fs_key(run.workspace_id, run.run_id)
+        )
         backend = ObjectStoreBackend(await self._store.get_json(fs_key) or {})
         # Phase H S2: the run's turn count at this segment, not at this
         # workflow generation. `start_turns` moves only on Continue-As-New, so
@@ -2625,7 +2698,6 @@ class CrewSegmentRunner:
         # the lead and every member (like `clock`); attached to the crew's
         # final-answer output so a downstream Save Asset can persist them.
         binary_sink: dict[str, BinaryRef] = {}
-        member_step = seg.member  # S4b: a member's step in its own child workflow
         # P4.9: everything in the segment prices at the lead profile's rate —
         # the primary (first) candidate of the lead's route (P6.6). A cascade
         # that fails over to a cheaper/pricier profile mid-segment is a flat
@@ -2681,7 +2753,15 @@ class CrewSegmentRunner:
         )
         if member_step is not None:
             graph, ledger = await self._member_graph(
-                config, run, member_step, clock, emitter, tool_runtime, binary_sink, reservation
+                config,
+                run,
+                member_step,
+                clock,
+                emitter,
+                tool_runtime,
+                binary_sink,
+                reservation,
+                backend,
             )
         else:
             recall_query = await self._current_user_message(seg, run)

@@ -1334,6 +1334,10 @@ class RunCodeToolInput(BaseModel):
     code: str
     data: Any = None
     files: list[str] = Field(default_factory=list)
+    # Crew economy B1: a member's call stages from and writes to its own
+    # scratch doc (`crew_member_fs_key`); unset, the lead's.
+    member_lead_turn: int | None = None
+    member_call_id: str | None = None
 
 
 class RunToolInput(BaseModel):

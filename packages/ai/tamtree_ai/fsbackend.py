@@ -33,12 +33,19 @@ from deepagents.backends.utils import (
     update_file_data,
 )
 
-__all__ = ["ObjectStoreBackend", "crew_fs_key"]
+__all__ = ["ObjectStoreBackend", "crew_fs_key", "crew_member_fs_key"]
 
 
 def crew_fs_key(workspace_id: str, run_id: str) -> str:
     """Deterministic per-run scratch-filesystem doc key."""
     return f"ws/{workspace_id}/runs/{run_id}/crew-fs.json"
+
+
+def crew_member_fs_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew economy B1: one delegation's own scratch filesystem doc, so
+    members running at once never overwrite each other's (or the lead's)
+    files. Restated as `tamtree_engine.stores.crew_member_fs_key`."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs/{lead_turn}-{call_id}.json"
 
 
 class ObjectStoreBackend(BackendProtocol):

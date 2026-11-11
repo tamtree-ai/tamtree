@@ -1996,9 +1996,16 @@ async def _run_parked_tool(inp: CrewRunInput, tool: dict[str, Any]) -> dict[str,
     return result
 
 
-async def _run_code_call(inp: CrewRunInput, call: dict[str, Any], ordinal: str) -> dict[str, Any]:
+async def _run_code_call(
+    inp: CrewRunInput,
+    call: dict[str, Any],
+    ordinal: str,
+    member: MemberStep | None = None,
+) -> dict[str, Any]:
     """CE15: one `code_run` call on engine-workers (`tq-default`), never in
-    the ai-worker that ran the step. The caller keeps the per-turn cap."""
+    the ai-worker that ran the step. The caller keeps the per-turn cap.
+    `member` (crew economy B1): a member's call uses its own scratch doc. An
+    argument of the same activity, so a replay schedules the same command."""
     result: dict[str, Any] = await workflow.execute_activity_method(
         CrewActivities.run_code_tool,
         RunCodeToolInput(
@@ -2007,6 +2014,8 @@ async def _run_code_call(inp: CrewRunInput, call: dict[str, Any], ordinal: str) 
             code=str(call.get("code", "")),
             data=call.get("data"),
             files=[str(name) for name in call.get("files") or []],
+            member_lead_turn=member.lead_turn if member is not None else None,
+            member_call_id=member.call_id if member is not None else None,
         ),
         task_queue=TQ_DEFAULT,
         # 30 s of code plus staging; the sandbox kills the code at 30 s.
@@ -2163,7 +2172,7 @@ class CrewMemberWorkflow:
             }
         member = inp.member
         ordinal = f"m{member.lead_turn}.{member.call_id}.{turns}.{self._code_runs}"
-        return await _run_code_call(inp.run, call, ordinal)
+        return await _run_code_call(inp.run, call, ordinal, member)
 
 
 def _member_run(inp: CrewRunInput) -> CrewRunInput:

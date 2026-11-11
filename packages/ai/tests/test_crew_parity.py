@@ -20,6 +20,11 @@ in `_observe`, each where it happens, and nowhere else:
   results of one call's parallel tools are compared as a set: in process
   they reported as they finished (`_results_as_a_set`).
 - A failure's `ERR-…` ref is new on every run.
+- Crew economy B1: a member's system message gains the file tools section
+  (`_MEMBER_FILESYSTEM_PROMPT`) after its own prompt. It is checked present
+  and then removed (`_without_member_files`), and the scripted model bills
+  the message without it (`_billed_text`); the member's own prompt, its
+  tokens and its cost are still compared exactly.
 
 Re-recording is not expected: the baseline path no longer exists. If it
 must be, check out `1dc5792b` in a worktree, copy this file into its
@@ -74,7 +79,7 @@ class _Transcribed(FanOutModel):
         self.shown.append((self._role(messages), list(messages)))
         result = await super()._agenerate(messages, *a, **k)
         reply = result.generations[0].message
-        tokens_in = fake_token_count(" ".join(str(m.content) for m in messages))
+        tokens_in = fake_token_count(" ".join(_billed_text(m) for m in messages))
         tokens_out = len(str(reply.content).split()) + 1
         reply.usage_metadata = {
             "input_tokens": tokens_in,
@@ -82,6 +87,19 @@ class _Transcribed(FanOutModel):
             "total_tokens": tokens_in + tokens_out,
         }
         return result
+
+
+def _billed_text(message: BaseMessage) -> str:
+    """What the recording billed: a member's system message without B1's
+    file tools section (see `_without_member_files`)."""
+    content = message.content
+    if message.type == "system" and isinstance(content, list):
+        from tamtree_ai.harness import _MEMBER_FILESYSTEM_PROMPT
+
+        texts = [str(block["text"]) for block in content if isinstance(block, dict)]
+        if texts and texts[-1].strip() == _MEMBER_FILESYSTEM_PROMPT:
+            return texts[0] if len(texts) == 2 else str(texts[:-1])
+    return str(content)
 
 
 class _BrokenTool(RecordingToolRuntime):
@@ -185,6 +203,23 @@ def _message(message: BaseMessage) -> dict[str, Any]:
     return view
 
 
+def _without_member_files(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """B1's one intended change to what a member is shown: its system message
+    ends with the file tools section. Asserted there, then removed, so the
+    rest of the message is compared as recorded."""
+    from tamtree_ai.harness import _MEMBER_FILESYSTEM_PROMPT
+
+    system = views[0]
+    assert system["type"] == "system", system
+    blocks = system["content"]
+    assert isinstance(blocks, list), blocks
+    texts = [block["text"] for block in blocks]
+    assert texts[-1].strip() == _MEMBER_FILESYSTEM_PROMPT, texts
+    rest = texts[:-1]
+    content: Any = rest[0] if len(rest) == 1 else [{"type": "text", "text": t} for t in rest]
+    return [{**system, "content": content}, *views[1:]]
+
+
 def _jsonable(value: dict[str, Any]) -> dict[str, Any]:
     text = json.dumps(value, default=lambda v: str(v) if isinstance(v, Decimal) else repr(v))
     loaded: dict[str, Any] = json.loads(re.sub(r"ERR-[0-9a-f]+", "ERR-…", text))
@@ -266,7 +301,10 @@ async def _observe(name: str, drive: Drive) -> dict[str, Any]:
         shown = [("lead", list(messages)) for messages in model.calls]
     calls: dict[str, list[list[dict[str, Any]]]] = {}
     for role, messages in shown:
-        calls.setdefault(role, []).append([_message(m) for m in messages])
+        views = [_message(m) for m in messages]
+        if role != "lead":
+            views = _without_member_files(views)
+        calls.setdefault(role, []).append(views)
 
     by_member: dict[str, list[dict[str, Any]]] = {}
     for event in events.lifecycle:

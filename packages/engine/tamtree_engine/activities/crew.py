@@ -57,6 +57,7 @@ from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import (
     SegmentRunner,
     crew_fs_key,
+    crew_member_fs_key,
     draft_definition_key,
     member_reply_key,
     nested_trigger_input_key,
@@ -782,7 +783,7 @@ class CrewActivities:
             refusal = check_code(inp.code)
         files: dict[str, str] = {}
         if refusal is None:
-            files, refusal = await self._code_run_files(run, inp.files)
+            files, refusal = await self._code_run_files(_code_run_fs_key(inp), inp.files)
         if refusal is not None:
             outcome: dict[str, Any] = {"ok": False, "error": refusal, "refused": True}
             await self._record_code_run(inp, outcome, started)
@@ -813,7 +814,9 @@ class CrewActivities:
             if output.get("error_line"):
                 outcome["line"] = output["error_line"]
         else:
-            written = await self._save_code_run_files(run, output.get("files_written") or {})
+            written = await self._save_code_run_files(
+                _code_run_fs_key(inp), output.get("files_written") or {}
+            )
             value = output.get("result")
             if len(json.dumps(value, default=str)) > CODE_RUN_MAX_RESULT_BYTES:
                 value = "[result over 256 KB: write large output to a file in ./out/ instead]"
@@ -828,7 +831,7 @@ class CrewActivities:
         return outcome
 
     async def _code_run_files(
-        self, run: CrewRunInput, names: list[str]
+        self, key: str, names: list[str]
     ) -> tuple[dict[str, str], str | None]:
         """The named scratch files as {relative path: text}, or why not. Read
         from the crew's scratch filesystem doc, which the segment persisted
@@ -838,7 +841,7 @@ class CrewActivities:
             return {}, None
         if self._ctx.object_store is None:
             raise worker_misconfigured("an object store")
-        doc = await self._ctx.object_store.get_json(crew_fs_key(run.workspace_id, run.run_id))
+        doc = await self._ctx.object_store.get_json(key)
         stored: dict[str, Any] = doc if isinstance(doc, dict) else {}
         files: dict[str, str] = {}
         total = 0
@@ -857,15 +860,15 @@ class CrewActivities:
             files[path.lstrip("/")] = text
         return files, None
 
-    async def _save_code_run_files(self, run: CrewRunInput, written: dict[str, str]) -> list[str]:
+    async def _save_code_run_files(self, key: str, written: dict[str, str]) -> list[str]:
         """Write what the code left in ./out/ back to the scratch filesystem
         under `/out/`, and return the paths the model can read them at. The
-        segment is parked, so nothing else writes the doc meanwhile."""
+        doc is the calling agent's own (B1: a member has one per delegation),
+        and its step is parked, so nothing else writes it meanwhile."""
         if not written:
             return []
         if self._ctx.object_store is None:
             raise worker_misconfigured("an object store")
-        key = crew_fs_key(run.workspace_id, run.run_id)
         doc = await self._ctx.object_store.get_json(key)
         stored: dict[str, Any] = dict(doc) if isinstance(doc, dict) else {}
         now = datetime.now(UTC).isoformat()
@@ -925,3 +928,14 @@ class CrewActivities:
                 logs=list(outcome.get("output") or []),
             )
         )
+
+
+def _code_run_fs_key(inp: RunCodeToolInput) -> str:
+    """The scratch doc a `code_run` call stages from and writes to: the
+    member's own for a member's call (crew economy B1), else the lead's."""
+    run = inp.run
+    if inp.member_call_id is not None:
+        return crew_member_fs_key(
+            run.workspace_id, run.run_id, inp.member_lead_turn or 0, inp.member_call_id
+        )
+    return crew_fs_key(run.workspace_id, run.run_id)

@@ -261,6 +261,7 @@ async def test_two_delegations_run_as_children_and_resume_the_lead_together(
         "lead_turn": 1,
         "events_shown": 0,
         "events_hidden": 0,
+        "last_step": False,  # C3: 12 steps by default, this is the first
     }
     assert first["turn_budget"] == 1
     assert first["run"]["input_message_id"] is None
@@ -624,3 +625,92 @@ async def test_a_step_is_held_for_what_its_agent_already_wrote(
     runner = CrewRunner([_parked(_delegate("call-b")), _FINAL], {"call-b": [_answer("B.")]})
     await _execute(env.client, _ctx(runner, runs=WroteBefore()), "run-no-cap")
     assert runner.member_calls("call-b")[0].get("output_allowance") is None
+
+
+class ToolsUntilTheLastStep(CrewRunner):
+    """A member that would call tools forever: it answers only on a step the
+    workflow marks as its last (crew economy C3)."""
+
+    async def run_segment(
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
+        member = segment.get("member")
+        if member is None:
+            return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+        self.calls.append(segment)
+        if member.get("last_step"):
+            return _answer("Here is what I found before the limit.")
+        n = len(self.member_calls(member["call_id"]))
+        return _parked(_tool(f"{member['call_id']}-{n}"))
+
+
+async def test_a_member_answers_on_its_last_step_instead_of_losing_its_work(
+    env: WorkflowEnvironment,
+) -> None:
+    """C3 (O2): a delegation has 12 steps by default and its 12th is marked
+    last; the lead receives that answer as a normal reply."""
+    runner = ToolsUntilTheLastStep([_parked(_delegate("call-a")), _FINAL])
+    output = await _execute(env.client, _ctx(runner, SlowTools()), "run-member-last")
+
+    assert output.status == "succeeded"
+    steps = runner.member_calls("call-a")
+    assert len(steps) == 12
+    assert [s["member"]["last_step"] for s in steps] == [False] * 11 + [True]
+    reply = runner.lead_calls()[1]["resume_value"]["int-call-a"]
+    assert reply["ok"] is True
+    assert reply["reply"] == "Here is what I found before the limit."
+
+
+async def test_a_crew_with_fewer_iterations_keeps_its_lower_member_limit(
+    env: WorkflowEnvironment,
+) -> None:
+    runner = ToolsUntilTheLastStep([_parked(_delegate("call-a")), _FINAL])
+    flow = crew_flow(max_iterations=5)
+    await _execute(env.client, _ctx(runner, SlowTools(), flow=flow), "run-member-five")
+    assert len(runner.member_calls("call-a")) == 5
+
+
+async def test_a_member_resumed_after_a_person_counts_its_steps_from_where_it_stopped(
+    env: WorkflowEnvironment,
+) -> None:
+    """S4b-3 with C3: the member asks on its third step; its next generation
+    goes on from there, so its last step is still its 12th in all."""
+
+    class AsksThenWorks(ToolsUntilTheLastStep):
+        async def run_segment(
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[[], None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
+        ) -> dict[str, Any]:
+            member = segment.get("member")
+            if member is not None and len(self.member_calls(member["call_id"])) == 2:
+                self.calls.append(segment)
+                return {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"}
+            return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+
+    runner = AsksThenWorks([_parked(_delegate("call-a")), _FINAL])
+    ctx = _ctx(runner, SlowTools())
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(create_worker(env.client, ctx, TQ_DEFAULT))
+        await stack.enter_async_context(create_worker(env.client, ctx, TQ_TOOL))
+        handle = await env.client.start_workflow(
+            CrewWorkflow.run,
+            _run("run-member-asks-last"),
+            id="wf-run-member-asks-last",
+            task_queue=TQ_DEFAULT,
+        )
+        await handle.signal(CrewWorkflow.human_input, HumanMessage(content="eu-west"))
+        output: RunOutput = await handle.result()
+
+    assert output.status == "succeeded"
+    steps = runner.member_calls("call-a")
+    assert len(steps) == 12
+    assert [s["segment_seq"] for s in steps] == list(range(12))
+    assert steps[-1]["member"]["last_step"] is True
+    assert not any(s["member"]["last_step"] for s in steps[:-1])

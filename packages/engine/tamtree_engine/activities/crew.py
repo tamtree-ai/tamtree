@@ -141,6 +141,10 @@ CODE_RUN_OFF = (
 )
 CODE_RUN_UNAVAILABLE = "code_run isn't available on this deployment."
 
+#: Crew economy C3 (O2, 2026-11-11): how many steps one delegation may take
+#: by default; its last step is asked to answer. No authoring surface yet.
+MEMBER_MAX_TURNS = 12
+
 #: Crew economy C1: a call is held at this many times the most the agent has
 #: written in one step of the run (the harness keeps its own floor).
 OUTPUT_ALLOWANCE_FACTOR = 1.25
@@ -261,6 +265,12 @@ class CrewActivities:
             knobs["error_flow_id"] = definition.settings.error_flow_id
         # S4b (ADR L3): a step's member children run at most this many at once.
         knobs["max_parallel_members"] = max(1, self._ctx.settings.ws_max_concurrent_heavy)
+        # Crew economy C3 (O2): a delegation's own step limit, never above the
+        # crew's. Set here, an activity result, so the workflow never reads a
+        # default of its own (replay-safe).
+        knobs["member_max_turns"] = min(
+            MEMBER_MAX_TURNS, int(knobs.get("max_iterations", CrewSpec().max_iterations))
+        )
         # A nested crew-as-node (P4.10b) shares the parent run row, already
         # `running` — the parent owns its lifecycle, so skip the transition.
         if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op

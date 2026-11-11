@@ -6518,3 +6518,53 @@ async def test_a_profile_output_limit_sizes_the_hold() -> None:
     # 500 output tokens at $1 per 1K, plus the prompt: under even the flat
     # floor's 4,096 (and far under the 25K the record alone would hold).
     assert asked and asked[0] < 4.096
+
+
+# -- Crew economy C3: a member's last step answers ------------------------------
+
+
+class _ToolChoiceSeen(FakeModel):
+    """Records the `tool_choice` each call was bound with."""
+
+    choices: list[Any] = Field(default_factory=list)
+
+    def bind_tools(self, tools: Any, *, tool_choice: Any = None, **kwargs: Any) -> Any:
+        self.choices.append(tool_choice)
+        return super().bind_tools(tools, tool_choice=tool_choice, **kwargs)
+
+
+@pytest.mark.parametrize(("provider", "choice"), [("fake", "none"), ("bedrock", None)])
+async def test_a_member_s_last_step_is_told_to_answer_and_not_to_call_tools(
+    provider: str, choice: str | None
+) -> None:
+    from tamtree_ai.last_step import LAST_STEP_INSTRUCTION
+
+    class _OnProvider(FixedProfiles):
+        async def resolve_route(self, workspace_id: str, **_: Any) -> list[dict[str, Any]]:
+            return [{**PROFILE, "provider": provider}]
+
+    model = _ToolChoiceSeen(responses=[AIMessage(content="From what I have: May.")])
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
+    runner._models = _OnProvider()
+    result = await runner.run_segment(_member_segment(last_step=True), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "final_answer"
+    [shown] = model.calls
+    assert shown[-1].content == LAST_STEP_INSTRUCTION
+    assert model.choices[-1] == choice
+    # Not written into the thread: the next step would not see it again.
+    thread = runner._threads.config_for("ws-1", "conv-1/m/run-1/1/call-task")
+    state = await runner._threads.saver.aget_tuple(thread)
+    assert state is not None
+    kept = state.checkpoint["channel_values"]["messages"]
+    assert not any(m.content == LAST_STEP_INSTRUCTION for m in kept)
+
+
+async def test_a_member_s_other_steps_carry_no_last_step_instruction() -> None:
+    from tamtree_ai.last_step import LAST_STEP_INSTRUCTION
+
+    model = _ToolChoiceSeen(responses=[AIMessage(content="May.")])
+    runner, _ = _runner(model, _specialist_with_lookup(), tool_runtime=RecordingToolRuntime())
+    await runner.run_segment(_member_segment(), heartbeat=_noop_heartbeat)
+    assert all(m.content != LAST_STEP_INSTRUCTION for m in model.calls[0])
+    assert model.choices[-1] is None

@@ -2077,7 +2077,8 @@ class CrewMemberWorkflow:
                     turn_budget=1,
                     segment_seq=turns,
                     max_cost_usd=inp.max_cost_usd,
-                    member=member,
+                    # C3: an argument only, so replay does not compare it.
+                    member=member.model_copy(update={"last_step": turns + 1 >= inp.max_turns}),
                 ),
                 start_to_close_timeout=_STEP_TIMEOUT,
                 heartbeat_timeout=_STEP_HEARTBEAT,
@@ -2826,7 +2827,9 @@ class CrewWorkflow:
                             run=_member_run(inp),
                             member=step,
                             thread_id=f"{inp.conversation_id}/m/{inp.run_id}/{turns}/{call_id}",
-                            max_turns=crew.max_iterations,
+                            # C3: the delegation's own limit; None in a
+                            # history from before it, so the crew's.
+                            max_turns=crew.member_max_turns or crew.max_iterations,
                             max_cost_usd=crew.max_cost_usd,
                             start_turns=start_turns,
                             resume_value=resume,

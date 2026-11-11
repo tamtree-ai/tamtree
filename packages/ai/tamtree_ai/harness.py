@@ -142,6 +142,7 @@ from tamtree_ai.events import (
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key, crew_member_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
+from tamtree_ai.last_step import LastStepMiddleware, forbids_tools_by_choice
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.progress import ProgressMiddleware, heartbeating
@@ -1297,6 +1298,8 @@ class _MemberStep(BaseModel):
     # emitter is new each step). Shown, then held back.
     events_shown: int = 0
     events_hidden: int = 0
+    # Crew economy C3: the delegation's last allowed step (answer now).
+    last_step: bool = False
 
     @property
     def scope(self) -> str:
@@ -2170,6 +2173,7 @@ class CrewSegmentRunner:
         key_scope: str = "",
         reservation: AgentMiddleware[Any, Any, Any] | None = None,
         backend: ObjectStoreBackend | None = None,
+        last_step: bool = False,
     ) -> SubAgent:
         """One named member's whole stack (CW3), as a deepagents `SubAgent`:
         run in process by the lead's `task` tool, or compiled on its own by a
@@ -2255,6 +2259,15 @@ class CrewSegmentRunner:
         # C2: inside the guardrail, so the nudge is never checked as input.
         # After summarization, so it counts the history the model gets.
         member_middleware.append(ReflectionCadenceMiddleware())
+        if last_step:
+            # Crew economy C3: answer now; inside the guardrail like the nudge.
+            member_middleware.append(
+                LastStepMiddleware(
+                    tool_choice_none=forbids_tools_by_choice(
+                        str(member_profile.get("provider", ""))
+                    )
+                )
+            )
         # T4: last = innermost, so it wraps the model call itself and
         # counts a guardrail `regenerate`'s second call too. This is the
         # only place a member's spend is visible — its messages never
@@ -2355,6 +2368,7 @@ class CrewSegmentRunner:
                 key_scope=step.scope,
                 reservation=reservation,
                 backend=backend,
+                last_step=step.last_step,
             )
         elif config.allow_general_subagents and step.name == GENERAL_PURPOSE_SUBAGENT["name"]:
             spec = await self._general_subagent(emitter, kit)

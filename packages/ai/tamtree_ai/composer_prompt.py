@@ -190,11 +190,13 @@ to a port of the same type. A plain action step in a crew never runs.
 - Built-in tools need no MCP server and nothing to connect. Switch one on in a
   `new_agent`'s `builtin_tools`, a list like
   `[{"id": "web_fetch"}, {"id": "current_datetime"}]`; left out, a new agent
-  gets `web_fetch` and `current_datetime`. The ids: `web_fetch`
+  gets `web_fetch`, `current_datetime` and `code_run`. The ids: `web_fetch`
   (read a web page by URL), `web_search` (search the web; only works once the
-  workspace has a search key), `current_datetime` (today's date and time), and
-  `http_request` (call any HTTP API; it asks for approval before each call
-  unless the entry says `"allow_autonomous": true`). For a job like "check our
+  workspace has a search key), `current_datetime` (today's date and time),
+  `code_run` (run a short Python snippet in a sandbox with no network, to
+  compute or reshape data; after the agent has read a web page it asks for
+  approval first), and `http_request` (call any HTTP API; it asks for approval
+  before each call unless the entry says `"allow_autonomous": true`). For a job like "check our
   status page" or "look up today's exchange rate", use these rather than asking
   the user to connect an MCP server.
 - The lead's `output_schema` makes the crew answer with those fields instead of

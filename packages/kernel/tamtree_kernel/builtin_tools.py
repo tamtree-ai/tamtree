@@ -24,9 +24,16 @@ __all__ = [
 BuiltinToolId = Literal["web_fetch", "http_request", "web_search", "current_datetime", "code_run"]
 BUILTIN_TOOL_IDS: Final[frozenset[str]] = frozenset(get_args(BuiltinToolId))
 
-#: D5 (CE8): what a newly created agent starts with — the read-only pair, which
-#: never needs approval. Existing agents are not backfilled.
-DEFAULT_BUILTIN_TOOLS: Final[tuple[BuiltinToolId, ...]] = ("web_fetch", "current_datetime")
+#: D5 (CE8): what a newly created agent starts with. Existing agents are not
+#: backfilled. The read-only pair never needs approval; `code_run` (crew economy
+#: O8, 2026-11-11: compute a reshaping rather than write it out token by token)
+#: keeps its default mode, `after_untrusted_content`, so once the agent has read
+#: a web page its next `code_run` asks a person first.
+DEFAULT_BUILTIN_TOOLS: Final[tuple[BuiltinToolId, ...]] = (
+    "web_fetch",
+    "current_datetime",
+    "code_run",
+)
 
 #: CE15 (D7): when `code_run` asks a person first. `after_untrusted_content`
 #: parks it once the agent has read web content in the run (CE5's flag).

@@ -199,12 +199,13 @@ describe('built-in tools (crew-essentials CE7/CE8)', () => {
     ],
   };
 
-  it('a new agent starts with the read-only pair, like the server', () => {
+  it('a new agent starts with the read-only pair and code_run, like the server', () => {
     const form = emptyAgentForm();
-    expect(form.builtin_tools).toEqual(['web_fetch', 'current_datetime']);
+    expect(form.builtin_tools).toEqual(['web_fetch', 'current_datetime', 'code_run']);
     expect(formToCreate(form, 'New').builtin_tools).toEqual([
       { id: 'web_fetch', allow_autonomous: false },
       { id: 'current_datetime', allow_autonomous: false },
+      { id: 'code_run', allow_autonomous: false, approval: 'after_untrusted_content' },
     ]);
   });
 

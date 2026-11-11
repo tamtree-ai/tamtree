@@ -993,8 +993,12 @@ async def test_apply_creates_the_agents_a_turn_asked_for(app_api: httpx.AsyncCli
     assert lead["name"] == "Support desk lead"
     assert lead["description"] == "Runs the desk."
     assert lead["instructions"] == "Lead the desk."
-    # Built-ins left out: the pair every new agent gets.
-    assert [entry["id"] for entry in lead["builtin_tools"]] == ["web_fetch", "current_datetime"]
+    # Built-ins left out: what every new agent gets (the pair + code_run, O8).
+    assert [entry["id"] for entry in lead["builtin_tools"]] == [
+        "web_fetch",
+        "current_datetime",
+        "code_run",
+    ]
     researcher = (await app_api.get(f"/api/agents/{member['agent_id']}")).json()
     assert researcher["name"] == "Support desk · Researcher"
     assert researcher["description"] == "Finds sources."

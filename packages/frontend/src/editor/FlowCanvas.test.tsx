@@ -1861,6 +1861,56 @@ describe('the Composer on the canvas (§20.3)', () => {
     expect(screen.queryByLabelText('Chat as a customer')).not.toBeInTheDocument();
     expect(screen.queryByText('Talk to your draft crew')).not.toBeInTheDocument();
   });
+
+  /* A crew run viewed while it runs: its trace was fetched once, froze at the
+     delegations, and once the run finished every member read as one that never
+     came back — "Failed" on a run that succeeded. The trace follows the run to
+     its end. */
+  it('fetches a pinned crew run’s trace again once the run finishes', async () => {
+    stubResizeObserver();
+    let status = 'running';
+    const eventCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const json = (body: unknown) =>
+          Promise.resolve(
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        if (url.includes('/api/runs/run-live/events')) {
+          eventCalls.push(status);
+          return json({ items: [] });
+        }
+        if (/\/api\/runs\/run-live(\?|$)/.test(url)) {
+          return json({ id: 'run-live', flow_id: 'flow-1', status });
+        }
+        return json({ items: [] });
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/flow-1/edit?run=run-live']}>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewLeadOnly()}
+              manifests={CREW_MANIFESTS}
+              readOnly
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(eventCalls).toContain('running'));
+    status = 'succeeded';
+    await waitFor(() => expect(eventCalls).toContain('succeeded'), { timeout: 4000 });
+  });
 });
 
 describe('crew members on the canvas (Task 2.2)', () => {

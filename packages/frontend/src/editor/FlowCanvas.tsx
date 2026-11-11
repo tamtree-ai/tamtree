@@ -3304,7 +3304,20 @@ function FlowCanvasInner({
     enabled:
       Boolean(pinnedRunId) &&
       (parked || (runDrawer.mode !== 'collapsed' && (hasAgentStep || isCrew))),
+    /* The trace keeps growing while the run does. Fetched once, a crew run's
+       events froze at the delegations: the members' returns landed after, the
+       record went terminal, and every delegation read as one that never came
+       back — "Failed" on a run that succeeded. So it polls alongside the
+       record, and the terminal flip below takes the last frame. */
+    refetchInterval: pinnedInFlight ? PINNED_RUN_POLL_MS : false,
   });
+  const wasInFlight = useRef(pinnedInFlight);
+  useEffect(() => {
+    if (wasInFlight.current && !pinnedInFlight && pinnedRunId) {
+      void queryClient.invalidateQueries({ queryKey: ['run-events', pinnedRunId] });
+    }
+    wasInFlight.current = pinnedInFlight;
+  }, [pinnedInFlight, pinnedRunId, queryClient]);
   const pendingGate = useMemo(
     () =>
       pinnedRun.data && runEvents.data

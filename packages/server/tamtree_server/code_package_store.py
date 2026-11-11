@@ -38,7 +38,7 @@ from tamtree_nodes.packages import PackagePaths, PackageUnavailable
 
 from tamtree_server.telemetry import record_package_cache
 
-__all__ = ["PgCodePackageStore"]
+__all__ = ["PgCodePackageStore", "cached_paths"]
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,18 @@ class PgCodePackageStore:
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def ensure(self, *, workspace_id: str, language: str, set_hash: str) -> PackagePaths:
+        key = await self.ensure_entry(
+            workspace_id=workspace_id, language=language, set_hash=set_hash
+        )
+        return cached_paths(language, key)
+
+    async def ensure_entry(self, *, workspace_id: str, language: str, set_hash: str) -> str:
+        """Build the cache entry if missing and return its content key.
+
+        The code executor's half of `ensure` (code-execution-independent, O5):
+        the app builds, because building needs the database and the package
+        index, and sends the key; the executor, which has neither, resolves
+        the same entry on the shared cache volume with `cached_paths`."""
         resolved = await self._lockfile(workspace_id, language, set_hash)
         # Keyed on the *resolved* lockfile, not the declared spec (CP-C3). The
         # declaration identifies the database row; the directory holds whatever
@@ -95,16 +107,7 @@ class PgCodePackageStore:
                     record_package_cache(language, "failed")
                     raise
                 record_package_cache(language, "miss", time.monotonic() - started)
-
-        if language == "python":
-            site = _site_packages(target)
-            if site is None:
-                raise PackageUnavailable(
-                    "this step's packages are installed but unreadable — try saving "
-                    "the step again to rebuild them"
-                )
-            return PackagePaths(python_path=str(site), read_roots=(str(target),))
-        return PackagePaths(deno_dir=str(target), read_roots=(str(target),))
+        return key
 
     # --- the lockfile ------------------------------------------------------
 
@@ -249,6 +252,32 @@ def _check_size(staging: Path) -> None:
         raise PackageUnavailable(
             f"this step's packages come to more than {_SET_MAX_MB} MB — use fewer or smaller ones"
         )
+
+
+def cached_paths(language: str, key: str) -> PackagePaths:
+    """The paths of a built, trusted cache entry, or `PackageUnavailable`.
+
+    Pure filesystem: no database, no build. The app calls it right after
+    building; the code executor calls it with a key the app sent, against the
+    same cache mounted read-only, so the sentinel check is repeated there
+    rather than taken on trust."""
+    if language not in ("python", "javascript") or not key.isalnum():
+        raise PackageUnavailable("this step's packages could not be found")
+    target = _cache_root() / language / key
+    if not _sentinel_ok(target, key):
+        raise PackageUnavailable(
+            "this step's packages are not in the shared package cache — "
+            "check that the app and the code executor mount the same TAMTREE_PKG_CACHE"
+        )
+    if language == "python":
+        site = _site_packages(target)
+        if site is None:
+            raise PackageUnavailable(
+                "this step's packages are installed but unreadable — try saving "
+                "the step again to rebuild them"
+            )
+        return PackagePaths(python_path=str(site), read_roots=(str(target),))
+    return PackagePaths(deno_dir=str(target), read_roots=(str(target),))
 
 
 def _sentinel_ok(target: Path, key: str) -> bool:

@@ -35,6 +35,7 @@ from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolS
 __all__ = [
     "APP_WAKE_BUDGET_S",
     "CLIENT_NOT_INSTALLED",
+    "CODE_ISOLATION_UNAVAILABLE",
     "CONTRACT_MAJOR",
     "NO_APP_RUNTIME_CONFIGURED",
     "NO_WORKSPACE_RUNTIME",
@@ -93,8 +94,21 @@ NO_APP_RUNTIME_CONFIGURED: Final = (
     "configure one, or ask whoever operates this Tamtree to"
 )
 
+#: E4 (code-execution-independent): a network-off code step on a host that
+#: cannot put it in an empty network namespace. One rule for every code path,
+#: and no silent fallback to the in-process guards; the fix is the operator's.
+CODE_ISOLATION_UNAVAILABLE: Final = (
+    "this server can't isolate code from the network, so code steps can't run here — "
+    "the code executor service (TAMTREE_CODE_EXECUTOR_URL) runs them isolated"
+)
+
 _CONFIGURATION_REFUSALS: Final = frozenset(
-    {CLIENT_NOT_INSTALLED, NO_WORKSPACE_RUNTIME, NO_APP_RUNTIME_CONFIGURED}
+    {
+        CLIENT_NOT_INSTALLED,
+        NO_WORKSPACE_RUNTIME,
+        NO_APP_RUNTIME_CONFIGURED,
+        CODE_ISOLATION_UNAVAILABLE,
+    }
 )
 
 
@@ -196,8 +210,14 @@ class GrpcWorkspaceRuntime:
         handshake_timeout_s: float = 5.0,
         deadline_grace_s: float = 2.0,
         wake_budget_s: float = APP_WAKE_BUDGET_S,
+        label: str = "the App Runtime for this workspace",
     ) -> None:
         self._resolver = resolver
+        # What the step's error calls the far end. The built-in code executor
+        # speaks this same contract (code-execution-independent, O2), and a
+        # Code step failing with "the App Runtime could not be reached" would
+        # send its reader looking for a feature they never turned on.
+        self._label = label
         self._channel_factory = channel_factory
         self._contract_major = contract_major
         self._handshake_timeout_s = handshake_timeout_s
@@ -418,12 +438,12 @@ class GrpcWorkspaceRuntime:
             response_deserializer=rt.HealthResponse.FromString,
         )(rt.HealthRequest(), timeout=self._handshake_timeout_s)
         if health.status != rt.ServingStatus.SERVING_STATUS_SERVING:
-            return "the App Runtime for this workspace is not ready yet"
+            return f"{self._label} is not ready yet"
         if health.contract_version != self._contract_major:
             return (
-                f"this worker speaks App Runtime contract v{self._contract_major} and the "
-                f"runtime answers v{health.contract_version} — refusing to dispatch until "
-                "they match"
+                f"this worker speaks runtime contract v{self._contract_major} and "
+                f"{self._label} answers v{health.contract_version} — refusing to dispatch "
+                "until they match"
             )
         self._verified[endpoint.target] = health.contract_version
         return None
@@ -433,12 +453,12 @@ class GrpcWorkspaceRuntime:
         if code == grpc.StatusCode.DEADLINE_EXCEEDED:
             return f"this step ran longer than its {limits.timeout_s}s timeout and was stopped"
         if code == grpc.StatusCode.UNAVAILABLE:
-            return "the App Runtime for this workspace could not be reached"
+            return f"{self._label} could not be reached"
         if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
-            return "the App Runtime refused this step: it is over its configured limits"
+            return f"{self._label} refused this step: it is over its configured limits"
         if code == grpc.StatusCode.UNIMPLEMENTED:
-            return "the App Runtime does not support this call yet"
-        return f"the App Runtime failed this step ({code.name.lower()})"
+            return f"{self._label} does not support this call yet"
+        return f"{self._label} failed this step ({code.name.lower()})"
 
 
 class _PayloadTooLarge(Exception):

@@ -8,8 +8,10 @@ idempotency — so the composition lives here once rather than being duplicated
 per entry point.
 
 **This is also the driver selection point** (D16, §17.6 driver model). Code
-execution (the Code node, crew code tools, `code_run`) is built in and always
-runs in this app's sandbox; only an App step goes to the App Runtime. Deciding
+execution (the Code node, crew code tools, `code_run`) is built in: it runs in
+the built-in code executor when `TAMTREE_CODE_EXECUTOR_URL` is set, otherwise
+in this app's own sandbox, and outside dev only where that sandbox can isolate
+it (code-execution-independent E3/E4). Only an App step goes to the App Runtime. Deciding
 it here and nowhere else keeps the studio's Run-Code test and a published run
 on the same driver: a step must never behave differently because of where it
 was run from.
@@ -38,6 +40,7 @@ from tamtree_server.builtin_tools import (
     WebFetchRuntime,
     WebSearchRuntime,
 )
+from tamtree_server.code_executor import CodeExecutorRuntime
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -52,7 +55,12 @@ from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.settings import Settings
 
-__all__ = ["bind_node_runtimes", "build_app_runtime", "build_tool_runtime"]
+__all__ = [
+    "bind_node_runtimes",
+    "build_app_runtime",
+    "build_tool_runtime",
+    "configure_code_execution",
+]
 
 #: Which node runs on which driver. The Code node is built-in code execution
 #: and always runs in this app's sandbox; the App node runs a hosted
@@ -186,6 +194,26 @@ def build_app_runtime(
     )
 
 
+def configure_code_execution(
+    subprocess_runtime: ToolRuntime, settings: Settings, *, packages: PgCodePackageStore | None
+) -> None:
+    """Where code runs, and under which rule (code-execution-independent E3/E4).
+
+    Set on the registry's singleton, the one object every code path reaches —
+    the Code node (bound below), `code_run` and crew code tools (through the
+    composite), Studio "Run code", and knowledge-ingest prep scripts — so no
+    path can end up on a different driver or a weaker rule than another.
+    """
+    set_rule = getattr(subprocess_runtime, "set_isolation_required", None)
+    if set_rule is not None:
+        set_rule(settings.env != "dev")
+    set_executor = getattr(subprocess_runtime, "set_code_executor", None)
+    if set_executor is None:
+        return
+    url = (settings.code_executor_url or "").strip()
+    set_executor(CodeExecutorRuntime(url, packages=packages) if url else None)
+
+
 def build_tool_runtime(
     *,
     db_engine: AsyncEngine,
@@ -212,9 +240,11 @@ def build_tool_runtime(
     # CN6/T3.2: attach the package cache to the registry's singleton, so the
     # worker and the studio Run Code path share one cache and one code path (I3)
     # — a step cannot behave differently depending on where it was run from.
+    packages = PgCodePackageStore(db_engine)
     attach = getattr(subprocess_runtime, "set_package_provider", None)
     if attach is not None:
-        attach(PgCodePackageStore(db_engine))
+        attach(packages)
+    configure_code_execution(subprocess_runtime, Settings(), packages=packages)
     app_runtime = build_app_runtime(Settings(), subprocess_runtime, db_engine=db_engine)
     bind_node_runtimes(registry, code_runtime=subprocess_runtime, app_runtime=app_runtime)
     resolver = models or PostgresModelResolver(db_engine, crypto)

@@ -1,4 +1,4 @@
-"""E2 (code-execution-independent): the built-in code executor, over the wire.
+"""E2-E4 (code-execution-independent): the built-in code executor, over the wire.
 
 A real gRPC server on a loopback port, dialled through the real
 `GrpcWorkspaceRuntime`, running real code through `SubprocessToolRuntime`.
@@ -34,10 +34,12 @@ _CODE_RUN = ToolSpec(id="code_run", kind="code", entrypoint="code_run")
 _LIMITS = ToolLimits(network="off", timeout_s=15, memory_mb=256)
 
 
-async def _serve() -> tuple[Any, str]:
+async def _serve(*, strict: bool = False) -> tuple[Any, str]:
     server = grpc.aio.server()
     port = server.add_insecure_port("127.0.0.1:0")
-    rt.add_RuntimeServiceServicer_to_server(CodeExecutorService(concurrency=4), server)
+    rt.add_RuntimeServiceServicer_to_server(
+        CodeExecutorService(concurrency=4, strict=strict), server
+    )
     await server.start()
     return server, f"127.0.0.1:{port}"
 
@@ -146,18 +148,18 @@ async def test_a_failure_carries_its_logs_and_line(executor: GrpcWorkspaceRuntim
     assert remote.output["logs"] == ["before"]
 
 
-async def test_packages_are_refused_not_run_without_them(
+async def test_packages_without_a_cache_key_are_refused(
     executor: GrpcWorkspaceRuntime,
 ) -> None:
-    """E3 carries package sets. Until then the step fails; it never runs
-    without the packages it declared."""
+    """A bare client sends no cache key (only `CodeExecutorRuntime` builds
+    one). The step fails; it never runs without the packages it declared."""
     _, remote = await _both(
         _CODE,
         {"code": "items = []", "language": "python", "package_set_hash": "sha256:abc"},
         executor,
     )
     assert not remote.ok
-    assert "package support isn't configured" in (remote.error or "")
+    assert remote.error == "this step's packages did not arrive with the request"
 
 
 async def test_an_app_step_is_refused() -> None:
@@ -226,3 +228,209 @@ class TestCodeExecutorContract(ToolRuntimeContract):
         return ToolSpec(
             id="tool_code", kind="code", side_effecting=side_effecting, entrypoint="code"
         )
+
+
+# --- E3: the app's driver, end to end --------------------------------------
+
+
+@pytest.fixture
+async def executor_url() -> AsyncIterator[str]:
+    server, address = await _serve()
+    try:
+        yield address
+    finally:
+        await server.stop(None)
+
+
+async def test_the_code_node_runs_through_the_executor_with_binaries(executor_url: str) -> None:
+    """The real Code node, on a `SubprocessToolRuntime` wired to the executor:
+    an input file goes over as bytes, the written file comes back as bytes,
+    and the item ends up with a real ref in the run's own store."""
+    from tamtree_nodes import CodeNode
+    from tamtree_nodes.testing import NodeTestContext
+    from tamtree_plugin_sdk import Item
+    from tamtree_server.code_executor import CodeExecutorRuntime
+
+    local = SubprocessToolRuntime()
+    local.set_code_executor(CodeExecutorRuntime(executor_url))
+    code = (
+        "import os\n"
+        "data = open(items[0]['binary']['in']['path'], 'rb').read()\n"
+        "open('out.bin', 'wb').write(data + str(os.getpid()).encode())\n"
+        "output_files = [{'path': 'out.bin', 'item': 0, 'name': 'result',"
+        " 'mime_type': 'application/octet-stream'}]\n"
+        "items = [{'json': {'ok': True}}]\n"
+    )
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={"language": "python", "code": code, "materialize_binaries": True},
+    )
+    ref = await ctx.put_binary(b"hello-", "text/plain", "in.txt")
+    ctx._inputs = {"main": [Item(binary={"in": ref})]}
+    outputs = await CodeNode(local).execute(ctx)
+    item = outputs["main"][0]
+    assert item.json_ == {"ok": True}
+    assert item.binary is not None
+    out = item.binary["result"]
+    assert out.storage_key.startswith("ws/"), "the placeholder ref was not swapped"
+    assert (await ctx.get_binary(out)).startswith(b"hello-")
+
+
+async def test_packages_resolve_from_the_shared_cache(
+    executor_url: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """O5: the app builds and sends the key; the executor reads the entry from
+    the same cache and re-checks its sentinel."""
+    from tamtree_server.code_executor import CodeExecutorRuntime
+
+    key = "abc123"
+    site = tmp_path / "python" / key / "site-packages"
+    site.mkdir(parents=True)
+    (site / "tamtree_fixture_pkg.py").write_text("VALUE = 41\n")
+    (tmp_path / "python" / key / ".complete").write_text(key)
+    monkeypatch.setenv("TAMTREE_PKG_CACHE", str(tmp_path))
+
+    class Packages:
+        async def ensure_entry(self, *, workspace_id: str, language: str, set_hash: str) -> str:
+            assert set_hash == "sha256:set"
+            return key
+
+    runtime = CodeExecutorRuntime(executor_url, packages=Packages())
+    result = await runtime.execute(
+        _CODE,
+        {
+            "code": (
+                "import tamtree_fixture_pkg\n"
+                "items = [{'json': {'v': tamtree_fixture_pkg.VALUE + 1}}]"
+            ),
+            "language": "python",
+            "package_set_hash": "sha256:set",
+        },
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert result.output["items"][0]["json"] == {"v": 42}
+
+
+async def test_a_tampered_cache_entry_is_not_used(
+    executor_url: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tamtree_server.code_executor import CodeExecutorRuntime
+
+    (tmp_path / "python" / "abc123" / "site-packages").mkdir(parents=True)
+    (tmp_path / "python" / "abc123" / ".complete").write_text("someotherkey")
+    monkeypatch.setenv("TAMTREE_PKG_CACHE", str(tmp_path))
+
+    class Packages:
+        async def ensure_entry(self, **_: str) -> str:
+            return "abc123"
+
+    result = await CodeExecutorRuntime(executor_url, packages=Packages()).execute(
+        _CODE,
+        {"code": "items = []", "language": "python", "package_set_hash": "sha256:set"},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert not result.ok
+    assert "not in the shared package cache" in (result.error or "")
+
+
+async def test_an_unreachable_executor_fails_the_step_and_names_itself() -> None:
+    from tamtree_server.code_executor import CodeExecutorRuntime
+
+    local = SubprocessToolRuntime()
+    local.set_code_executor(CodeExecutorRuntime("127.0.0.1:1"))
+    result = await local.execute(
+        _CODE,
+        {"code": "items = []", "language": "python"},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert not result.ok
+    assert result.error == "the code executor could not be reached"
+
+
+async def test_the_executor_url_scheme_is_optional(executor_url: str) -> None:
+    from tamtree_server.code_executor import CodeExecutorRuntime
+
+    result = await CodeExecutorRuntime(f"grpc://{executor_url}").execute(
+        _CODE,
+        {"code": "items = [{'json': {'n': 1}}]", "language": "python"},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+
+
+# --- E4: one isolation rule ------------------------------------------------
+
+
+async def test_a_strict_executor_without_a_netns_refuses_network_off_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tamtree_nodes.code as code_module
+    from tamtree_kernel.workspace_runtime import CODE_ISOLATION_UNAVAILABLE
+
+    monkeypatch.setattr(code_module, "netns_isolation_available", lambda: False)
+    server, address = await _serve(strict=True)
+    try:
+        result = await GrpcWorkspaceRuntime(StaticEndpointResolver(address)).execute(
+            _CODE,
+            {"code": "items = []", "language": "python"},
+            workspace_id="ws",
+            idempotency_key=None,
+            limits=_LIMITS,
+        )
+    finally:
+        await server.stop(None)
+    assert result.error == CODE_ISOLATION_UNAVAILABLE
+
+
+def test_strict_isolation_gaps_name_every_missing_control() -> None:
+    from tamtree_server.code_executor import isolation_gaps
+
+    gaps = isolation_gaps(
+        {
+            "uid_pool_size": 0,
+            "uid_pool_error": None,
+            "network_namespace": False,
+            "pid_namespace": False,
+        }
+    )
+    assert len(gaps) == 3
+    assert (
+        isolation_gaps(
+            {
+                "uid_pool_size": 64,
+                "uid_pool_error": None,
+                "network_namespace": True,
+                "pid_namespace": True,
+            }
+        )
+        == []
+    )
+
+
+def test_wiring_sets_the_rule_and_the_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tamtree_server.code_executor import CodeExecutorRuntime
+    from tamtree_server.settings import Settings
+    from tamtree_server.tool_runtime_wiring import configure_code_execution
+
+    runtime = SubprocessToolRuntime()
+    monkeypatch.setenv("TAMTREE_ENV", "prod")
+    monkeypatch.setenv("TAMTREE_CODE_EXECUTOR_URL", "code-exec:50061")
+    configure_code_execution(runtime, Settings(), packages=None)
+    assert runtime._isolation_required is True
+    assert isinstance(runtime._executor, CodeExecutorRuntime)
+
+    monkeypatch.setenv("TAMTREE_ENV", "dev")
+    monkeypatch.delenv("TAMTREE_CODE_EXECUTOR_URL")
+    configure_code_execution(runtime, Settings(), packages=None)
+    assert runtime._isolation_required is False
+    assert runtime._executor is None

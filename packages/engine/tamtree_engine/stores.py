@@ -434,6 +434,14 @@ class RunStore(Protocol):
         run's `run_steps` usage columns, for the terminal event."""
         ...
 
+    async def largest_output_tokens(
+        self, workspace_id: str, run_id: str, *, member: str | None
+    ) -> int:
+        """Crew economy C1: the most output one step of this agent has
+        recorded in the run — the lead's (`member=None`) or one member's,
+        across its delegations — read from its `crew.usage` rows. 0 if none."""
+        ...
+
     async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
         """CE13: what the steps under `step_prefix` of this run have cost so
         far. A crew's lead, members and pipeline-as-tool children all write

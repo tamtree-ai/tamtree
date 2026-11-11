@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -139,6 +140,10 @@ CODE_RUN_OFF = (
     " the user an admin can allow it in workspace settings."
 )
 CODE_RUN_UNAVAILABLE = "code_run isn't available on this deployment."
+
+#: Crew economy C1: a call is held at this many times the most the agent has
+#: written in one step of the run (the harness keeps its own floor).
+OUTPUT_ALLOWANCE_FACTOR = 1.25
 
 
 def _trigger_item(value: dict[str, Any] | str | None) -> dict[str, Any]:
@@ -328,6 +333,18 @@ class CrewActivities:
         # cap before it is made, so agents running at once cannot all spend
         # past it. The step's usage rows settle the hold, which is then dropped.
         reservation = _reservation_key(inp) if self._reserves(inp) else None
+        if reservation is not None and self._ctx.runs is not None:
+            # Crew economy C1: size each call's hold from what this agent has
+            # actually written, not a flat 4,096 tokens.
+            largest = await self._ctx.runs.largest_output_tokens(
+                workspace_id,
+                inp.run.run_id,
+                member=inp.member.name if inp.member is not None else None,
+            )
+            if largest:
+                traced = traced.model_copy(
+                    update={"output_allowance": math.ceil(largest * OUTPUT_ALLOWANCE_FACTOR)}
+                )
         extra: dict[str, Any] = {}
         if reservation is not None:
             extra["reserve"] = self._reserver(inp, reservation)

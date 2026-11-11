@@ -44,6 +44,7 @@ __all__ = [
     "MemberUsageMiddleware",
     "SummaryMeter",
     "estimate_call_usd",
+    "output_allowance",
 ]
 
 ReportUsage = Callable[[str, int, int], Awaitable[None]]
@@ -97,10 +98,16 @@ RESERVED_OUTPUT_TOKENS = 4096
 Reserve = Callable[[float], Awaitable[bool]]
 
 
-def estimate_call_usd(request: ModelRequest, rates: dict[str, Any] | None) -> float:
+def estimate_call_usd(
+    request: ModelRequest,
+    rates: dict[str, Any] | None,
+    output_tokens: int = RESERVED_OUTPUT_TOKENS,
+) -> float:
     """S4d: what one call may cost: the prompt's tokens (approximate) at the
-    input rate, plus `RESERVED_OUTPUT_TOKENS` at the output rate. An unpriced
-    model reserves nothing, so the cap still holds for the spend recorded."""
+    input rate, plus `output_tokens` at the output rate (crew economy C1: the
+    agent's allowance, `output_allowance`; `RESERVED_OUTPUT_TOKENS` by
+    default). An unpriced model reserves nothing, so the cap still holds for
+    the spend recorded."""
     if rates is None:
         return 0.0
     messages = list(request.messages)
@@ -109,11 +116,22 @@ def estimate_call_usd(request: ModelRequest, rates: dict[str, Any] | None) -> fl
     return float(
         step_cost_usd(
             count_tokens_approximately(messages),
-            RESERVED_OUTPUT_TOKENS,
+            output_tokens,
             input_per_1k=rates["input_per_1k"],
             output_per_1k=rates["output_per_1k"],
         )
     )
+
+
+def output_allowance(profile_limit: Any, recorded: int | None) -> int:
+    """Crew economy C1: what one call of an agent is held for. The model
+    profile's own output limit (`params.max_tokens`) when it sets one — the
+    call cannot write more. Otherwise what the run recorded for this agent
+    (already x1.25, by the activity), never below `RESERVED_OUTPUT_TOKENS`;
+    an agent's first call has no record and gets the floor."""
+    if isinstance(profile_limit, int) and not isinstance(profile_limit, bool) and profile_limit > 0:
+        return profile_limit
+    return max(RESERVED_OUTPUT_TOKENS, recorded or 0)
 
 
 class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
@@ -130,11 +148,13 @@ class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
         reserve: Reserve,
         rates: Callable[[], dict[str, Any] | None],
         refuse: Callable[[], None],
+        output_tokens: int = RESERVED_OUTPUT_TOKENS,
     ) -> None:
         super().__init__()
         self._reserve = reserve
         self._rates = rates
         self._refuse = refuse
+        self._output_tokens = output_tokens
         self._held = 0.0
 
     async def awrap_model_call(
@@ -142,7 +162,7 @@ class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        if not await self.hold(estimate_call_usd(request, self._rates())):
+        if not await self.hold(estimate_call_usd(request, self._rates(), self._output_tokens)):
             return ModelResponse(result=[AIMessage(content=COST_CAP_REPLY)])
         return await handler(request)
 

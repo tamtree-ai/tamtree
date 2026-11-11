@@ -597,3 +597,30 @@ async def test_members_that_cannot_all_fit_under_the_cap_stop_the_run(
     assert runs.held == {}  # every hold dropped once its step was recorded
     assert output.status == "failed"
     assert output.error is not None and "cost limit" in output.error
+
+
+async def test_a_step_is_held_for_what_its_agent_already_wrote(
+    env: WorkflowEnvironment,
+) -> None:
+    """Crew economy C1, criterion 4's engine half: under a cap, the activity
+    reads the most each agent wrote in one step of the run and hands the step
+    1.25x that as its output allowance — per agent, the lead apart from a
+    member. With no record (an agent's first step) it sets none."""
+
+    class WroteBefore(ReservingRuns):
+        async def largest_output_tokens(
+            self, workspace_id: str, run_id: str, *, member: str | None
+        ) -> int:
+            return {None: 0, "researcher": 20_000}.get(member, 0)
+
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
+    flow = crew_flow(max_cost_usd=100.0)
+    await _execute(env.client, _ctx(runner, flow=flow, runs=WroteBefore()), "run-allowance")
+
+    assert [call.get("output_allowance") for call in runner.lead_calls()] == [None, None]
+    assert [call.get("output_allowance") for call in runner.member_calls("call-a")] == [25_000]
+
+    # No cap, no reservation: the activity does not read it at all.
+    runner = CrewRunner([_parked(_delegate("call-b")), _FINAL], {"call-b": [_answer("B.")]})
+    await _execute(env.client, _ctx(runner, runs=WroteBefore()), "run-no-cap")
+    assert runner.member_calls("call-b")[0].get("output_allowance") is None

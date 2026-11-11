@@ -6452,3 +6452,69 @@ async def test_a_step_prunes_its_thread_and_calls_under_the_shared_limit() -> No
         for limits in model.seen
     )
     assert CHECKPOINTS_KEPT >= 5  # one step writes about five (S0)
+
+
+# -- Crew economy C1: a step reserves what it is likely to spend -------------------
+
+
+def test_the_output_allowance_is_the_profile_limit_else_the_record_else_the_floor() -> None:
+    from tamtree_ai.usage_middleware import RESERVED_OUTPUT_TOKENS, output_allowance
+
+    assert output_allowance(32_000, None) == 32_000  # the call cannot write more
+    assert output_allowance(1_000, 25_000) == 1_000  # the profile's limit wins
+    assert output_allowance(None, 25_000) == 25_000  # 1.25x the record, from the activity
+    assert output_allowance(None, 2_000) == RESERVED_OUTPUT_TOKENS  # never below the floor
+    assert output_allowance(None, None) == RESERVED_OUTPUT_TOKENS  # a first call
+    assert output_allowance("lots", None) == RESERVED_OUTPUT_TOKENS  # junk is ignored
+
+
+async def test_a_step_sized_from_what_its_agent_wrote_is_refused_before_the_call() -> None:
+    """Criterion 4, the harness's half: an agent that wrote 20K tokens a call
+    is held for 25K on its next (the activity's `output_allowance`). At $1 per
+    1K output a cap with $10 left fits the flat 4,096 but not that, so the
+    second round is refused before the model is called."""
+    model = FakeModel(responses=[AIMessage(content="Long report.")])
+    asked: list[float] = []
+
+    async def reserve(amount: float) -> bool:
+        asked.append(amount)
+        return amount <= 10.0
+
+    runner, _ = _runner(model, crew_flow())
+    runner._models = _PricedProfiles()
+    flat = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat, reserve=reserve)
+    assert flat["kind"] == "final_answer" and len(model.calls) == 1  # 4,096 fits
+
+    model = FakeModel(responses=[AIMessage(content="Long report.")])
+    runner, _ = _runner(model, crew_flow())
+    runner._models = _PricedProfiles()
+    sized = await runner.run_segment(
+        {**_segment(run_id="run-2"), "output_allowance": 25_000},
+        heartbeat=_noop_heartbeat,
+        reserve=reserve,
+    )
+    assert sized["kind"] == "cost_cap"
+    assert model.calls == []
+    assert asked[-1] > 25.0  # 25K tokens at $1 per 1K, plus the prompt
+
+
+async def test_a_profile_output_limit_sizes_the_hold() -> None:
+    model = FakeModel(responses=[AIMessage(content="Short.")])
+    asked: list[float] = []
+
+    async def reserve(amount: float) -> bool:
+        asked.append(amount)
+        return True
+
+    class _Limited(_PricedProfiles):
+        async def resolve_route(self, workspace_id: str, **_: Any) -> list[dict[str, Any]]:
+            return [{**PROFILE, "params": {"max_tokens": 500}}]
+
+    runner, _ = _runner(model, crew_flow())
+    runner._models = _Limited()
+    await runner.run_segment(
+        {**_segment(), "output_allowance": 25_000}, heartbeat=_noop_heartbeat, reserve=reserve
+    )
+    # 500 output tokens at $1 per 1K, plus the prompt: under even the flat
+    # floor's 4,096 (and far under the 25K the record alone would hold).
+    assert asked and asked[0] < 4.096

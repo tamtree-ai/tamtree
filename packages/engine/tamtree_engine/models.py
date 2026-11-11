@@ -671,6 +671,11 @@ class CrewSegmentInput(BaseModel):
     # already recorded, read by the activity. The live `usage` event adds it,
     # so the chat footer shows the run's total, not this attempt's alone.
     usage_base: UsageTotals | None = None
+    # Crew economy C1: what one model call of this agent may write, for its
+    # cost reservation: 1.25x the most it has written in a step of this run,
+    # never below the harness's floor. Set by the activity (never the
+    # workflow), and only when the step reserves.
+    output_allowance: int | None = None
     # Crew step mode S4b: set when the segment is a member's step.
     member: MemberStep | None = None
 

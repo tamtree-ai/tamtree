@@ -168,6 +168,7 @@ from tamtree_ai.usage_middleware import (
     MemberUsageMiddleware,
     Reserve,
     SummaryMeter,
+    output_allowance,
 )
 
 __all__ = [
@@ -1318,6 +1319,8 @@ class _SegmentInput(BaseModel):
     cost_budget_usd: float | None = None
     # Answer delivery C1: the run's recorded spend before this attempt.
     usage_base: _UsageBase | None = None
+    # Crew economy C1: set by the activity when the step reserves.
+    output_allowance: int | None = None
     # Crew step mode S4b: set when the segment is a member's step.
     member: _MemberStep | None = None
 
@@ -2373,6 +2376,27 @@ class CrewSegmentRunner:
         )
         return graph, kit.ledger
 
+    async def _agent_profile(
+        self,
+        workspace_id: str,
+        config: CrewConfig,
+        member_step: _MemberStep | None,
+        lead_profile: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Crew economy C1: the profile a step's agent calls on — a member's
+        own when it names one, else the lead's — for its output limit."""
+        member = (
+            next((m for m in config.members if m.name == member_step.name), None)
+            if member_step is not None
+            else None
+        )
+        if member is not None and (member.model_profile or member.model_tier):
+            route = await self._models.resolve_route(
+                workspace_id, tier=member.model_tier, profile_name=member.model_profile
+            )
+            return dict(route[0]) if route else {}
+        return dict(lead_profile or {})
+
     async def _summarization(
         self,
         run: _SegmentRun,
@@ -2824,6 +2848,12 @@ class CrewSegmentRunner:
                 reserve=reserve,
                 rates=lambda: emitter.rates_for(member_step.name if member_step else None),
                 refuse=emitter.refuse_cost,
+                output_tokens=output_allowance(
+                    (await self._agent_profile(run.workspace_id, config, member_step, lead_profile))
+                    .get("params", {})
+                    .get("max_tokens"),
+                    seg.output_allowance,
+                ),
             )
             if reserve is not None
             else None

@@ -603,6 +603,32 @@ class PostgresRunStore:
             ).scalar_one_or_none()
         return bool(allowed)
 
+    async def largest_output_tokens(
+        self, workspace_id: str, run_id: str, *, member: str | None
+    ) -> int:
+        """Crew economy C1: the largest `tokens_out` of one step's usage row
+        for this agent. The lead's rows are `crew-usage:<step>`; a member's are
+        `crew-usage:m:<turn>:<call>:<step>:<member>` (ADR 0025 L7), whatever
+        delegation. Summary rows (`…:<agent>-summary`) match neither."""
+        if member is None:
+            where = "node_id ~ '^crew-usage:[0-9]+$'"
+            params: dict[str, Any] = {"run_id": run_id}
+        else:
+            where = "node_id LIKE 'crew-usage:m:%' AND right(node_id, length(:suffix)) = :suffix"
+            params = {"run_id": run_id, "suffix": f":{member}"}
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            largest = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(MAX(tokens_out), 0) FROM run_steps"
+                        f" WHERE run_id = :run_id AND node_type = 'crew.usage' AND {where}"
+                    ),
+                    params,
+                )
+            ).scalar_one()
+        return int(largest)
+
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         """P4.9 §6.5 record_usage read-back: the run's summed step usage."""
         async with self._engine.begin() as conn:

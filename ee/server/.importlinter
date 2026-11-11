@@ -1,0 +1,44 @@
+# The enterprise edition's import surface. Run by `make ee-check`:
+#   lint-imports --config ee/server/.importlinter
+#
+# The edition may import the kernel, the plugin SDK and the one facade the
+# server declares for it, `tamtree_server.ext`. Everything else in the core is
+# private to the core and may change without notice.
+[importlinter]
+root_packages =
+    tamtree_ee
+    tamtree_kernel
+    tamtree_plugin_sdk
+    tamtree_exec
+    tamtree_engine
+    tamtree_server
+    tamtree_ai
+    tamtree_guardrails
+    tamtree_evals
+    tamtree_nodes
+    tamtree_runner
+    tamtree_authoring
+
+[importlinter:contract:surface]
+name = The edition reaches the core only through the kernel, the plugin SDK and tamtree_server.ext
+type = forbidden
+source_modules =
+    tamtree_ee
+forbidden_modules =
+    tamtree_server
+    tamtree_engine
+    tamtree_ai
+    tamtree_guardrails
+    tamtree_evals
+    tamtree_nodes
+    tamtree_runner
+    tamtree_exec
+    tamtree_authoring
+ignore_imports =
+    tamtree_ee -> tamtree_server.ext
+    tamtree_ee -> tamtree_server.ext.**
+    tamtree_ee.** -> tamtree_server.ext
+    tamtree_ee.** -> tamtree_server.ext.**
+# The facade itself imports the server; that is its job.
+allow_indirect_imports = True
+unmatched_ignore_imports_alerting = none

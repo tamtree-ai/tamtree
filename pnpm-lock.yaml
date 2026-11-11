@@ -20,6 +20,18 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  ee/editor:
+    devDependencies:
+      eslint:
+        specifier: ^10.11.0
+        version: 10.11.0(jiti@2.7.0)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      typescript-eslint:
+        specifier: ^8.62.1
+        version: 8.62.1(eslint@10.11.0(jiti@2.7.0))(typescript@6.0.3)
+
   packages/frontend:
     dependencies:
       '@codemirror/autocomplete':

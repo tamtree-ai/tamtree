@@ -134,7 +134,21 @@ async def _rolled_over(client: Client, run_id: str) -> dict[str, Any]:
     return {"lead": first}
 
 
+async def _member_runs_long(client: Client, run_id: str) -> dict[str, Any]:
+    """Crew economy C3: a member that runs 14 tool steps before it answers,
+    more than the member step limit C3 introduces (12). Recorded before C3,
+    so its limit and last-step flag are checked against a history they did
+    not write."""
+    steps = [_parked(_tool(f"call-a-{n}")) for n in range(14)]
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [*steps, _answer("A.")]})
+    flow = crew_flow(max_iterations=30)
+    lead = await _to_the_end(client, _ctx(runner, SlowTools(), flow=flow), run_id)
+    member = client.get_workflow_handle(f"wf-{run_id}:m:1:call-a")
+    return {"lead": lead, "member-call-a": member}
+
+
 SCENARIOS: dict[str, Recorder] = {
+    "member-runs-long": _member_runs_long,
     "lead-parallel-tools": _lead_parallel_tools,
     "lead-three-members": _lead_three_members,
     "lead-parked-on-person": _lead_parked_on_person,

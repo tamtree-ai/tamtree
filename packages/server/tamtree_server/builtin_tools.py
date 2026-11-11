@@ -43,6 +43,7 @@ __all__ = [
     "HTTP_REQUEST",
     "WEB_FETCH",
     "WEB_SEARCH",
+    "CodeRunAvailability",
     "CurrentDatetimeRuntime",
     "HttpRequestRuntime",
     "SearchSetup",
@@ -424,11 +425,12 @@ CODE_RUN_OFF = (
 CODE_RUN_NO_RUNTIME = "Needs the code runtime, which this deployment doesn't have yet."
 
 
-async def code_run_hint(conn: AsyncConnection, workspace_id: str, *, hosted: bool) -> str | None:
+async def code_run_hint(conn: AsyncConnection, workspace_id: str, *, runtime: bool) -> str | None:
     """None when agents in this workspace may switch on `code_run`, else why
-    not. Hosted multi-tenant has no code runtime yet, and `code_run` never
-    falls back to the subprocess sandbox there (SEC-D3)."""
-    if hosted:
+    not. `runtime` is `Settings.code_run_available()`: hosted multi-tenant has
+    no code runtime yet, and `code_run` never falls back to the subprocess
+    sandbox there (SEC-D3); an App Runtime endpoint's agent doesn't run it."""
+    if not runtime:
         return CODE_RUN_NO_RUNTIME
     allowed = (
         await conn.execute(
@@ -436,3 +438,23 @@ async def code_run_hint(conn: AsyncConnection, workspace_id: str, *, hosted: boo
         )
     ).scalar_one_or_none()
     return None if allowed else CODE_RUN_OFF
+
+
+class CodeRunAvailability:
+    """Crew economy C5: whether `code_run` can run for a workspace, asked by
+    the harness before binding it (`CompositeToolRuntime.unavailable_natives`),
+    so an agent is never offered a tool every call of which is refused. The
+    engine still checks both again on every call."""
+
+    def __init__(self, *, engine: AsyncEngine, runtime: bool) -> None:
+        self._engine = engine
+        self._runtime = runtime
+
+    async def __call__(self, workspace_id: str) -> str | None:
+        if not self._runtime:
+            return CODE_RUN_NO_RUNTIME
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await code_run_hint(conn, workspace_id, runtime=True)

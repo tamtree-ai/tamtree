@@ -399,10 +399,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             error_report_retention_days=settings.error_report_retention_days,
             max_suspend_s=settings.max_suspend_s,
             public_url=settings.public_url,
-            code_run_available=(
-                not settings.is_hosted_profile()
-                and not (settings.app_runtime_endpoint or "").strip()
-            ),
+            code_run_available=settings.code_run_available(),
         ),
         object_store=object_store,
         flows=flows,

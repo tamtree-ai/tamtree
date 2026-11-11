@@ -724,10 +724,22 @@ async def test_a_killed_run_takes_its_background_processes_with_it(uid_pool) -> 
     )
     run = await _python(script, timeout_s=2)
     assert run.timed_out
-    leftovers = subprocess.run(
-        ["pgrep", "-u", "20010"], capture_output=True, text=True, check=False
-    )
-    assert leftovers.stdout.strip() == ""
+    assert not _processes_of_uid(20010)
+
+
+def _processes_of_uid(uid: int) -> list[str]:
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/status") as handle:
+                for line in handle:
+                    if line.startswith("Uid:") and int(line.split()[1]) == uid:
+                        found.append(pid)
+        except (OSError, ValueError):
+            continue
+    return found
 
 
 @_needs_executor_rights

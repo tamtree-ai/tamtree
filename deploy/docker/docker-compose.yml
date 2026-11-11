@@ -105,9 +105,18 @@ x-app-env: &app-env
   # that silently does nothing, which is how an operator comes to believe it did
   # something.
   TAMTREE_APP_RUNTIME_ENDPOINT: ${TAMTREE_APP_RUNTIME_ENDPOINT:-}
+  # Where every code step runs (code-execution-independent, E3/E5): the
+  # `code-exec` service below. On by default: outside dev, code that cannot be
+  # isolated does not run (E4), and the app container itself has none of the
+  # rights isolation needs. Empty runs code in the app's own sandbox, which
+  # only a dev install (TAMTREE_ENV=dev) or a host granting the app
+  # CAP_SYS_ADMIN can use.
+  TAMTREE_CODE_EXECUTOR_URL: ${TAMTREE_CODE_EXECUTOR_URL-code-exec:50061}
   # Code-node package cache. Sized per node, not per workspace: up to
   # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/self-hosting/size-and-cost/sizing.md).
-  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/tmp/tamtree-packages}
+  # A named volume (`pkgcache`) the app builds into and `code-exec` reads
+  # read-only, so the path must be the same in both.
+  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/var/lib/tamtree/packages}
   TAMTREE_CODE_PKG_SET_MAX_MB: ${TAMTREE_CODE_PKG_SET_MAX_MB:-250}
   TAMTREE_CODE_INSTALL_TIMEOUT_S: ${TAMTREE_CODE_INSTALL_TIMEOUT_S:-60}
   # Age (days) an orphaned binary must exceed before the daily GC sweep takes
@@ -265,14 +274,83 @@ services:
     ports:
       - "8000:8000" # api + studio SPA
       - "8001:8001" # webhook ingress
+    networks: [default, code-exec]
     volumes:
       - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
     healthcheck:
       test:
         ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
       interval: 30s
       timeout: 5s
       start_period: 20s
+      retries: 3
+
+  # ---- code-exec: the built-in code executor (code-execution-independent) ---
+  # Every code step runs here: the Code node, `code_run` in crews, crew code
+  # tools, Studio "Run code", knowledge-ingest prep scripts. Same image as the
+  # app, different command and a different set of rights:
+  #
+  # - It HAS what isolating a run needs: root, CAP_SYS_ADMIN (namespaces,
+  #   mounting each run's /proc) and CAP_NET_ADMIN (loopback inside a run's
+  #   empty network), plus the few capabilities root needs to hand a run its
+  #   own user and clean up after it. Docker's default AppArmor profile denies
+  #   `mount`, hence apparmor:unconfined; seccomp stays on its default.
+  # - It HAS NOT what the app has: no database URL, no secrets, no object
+  #   store, no cloud identity, no route to postgres/redis/minio. It is not on
+  #   the `default` network at all.
+  #
+  # Each run gets its own uid (TAMTREE_SANDBOX_UID_POOL), its own PID
+  # namespace and /proc, an empty network namespace unless the step asked for
+  # network, a private workdir, and the SEC-D1 limits. Outside dev it refuses
+  # to start without all of these, so a host that cannot isolate fails loudly
+  # here rather than quietly running code with less.
+  #
+  # Networks: `code-exec` is internal (app <-> executor only). `code-egress`
+  # is the way out for Code steps set to "only these websites" or "full
+  # access" (O3); `code_run` and network-off steps never get it, they run in
+  # an empty namespace. All runs share one kernel: see ADR 0027.
+  code-exec:
+    <<: *app-build
+    command: ["code-executor"]
+    user: root
+    environment:
+      TAMTREE_ENV: ${TAMTREE_ENV:-prod}
+      TAMTREE_LOG_LEVEL: ${TAMTREE_LOG_LEVEL:-info}
+      TAMTREE_CODE_EXECUTOR_ADDRESS: 0.0.0.0:50061
+      TAMTREE_SANDBOX_UID_POOL: ${TAMTREE_SANDBOX_UID_POOL:-20000-20063}
+      TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/var/lib/tamtree/packages}
+      TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+    networks: [code-exec, code-egress]
+    expose:
+      - "50061"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+      - SETUID
+      - SETGID
+      - CHOWN
+      - KILL
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - apparmor:unconfined
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # Each run's workdir; `exec` because a step may write and run a file.
+      - /tmp:exec,mode=1777,size=1g
+    volumes:
+      - pkgcache:/var/lib/tamtree/packages:ro
+    pids_limit: 2048
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',50061),3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
       retries: 3
 
   # ---- profile: local-ai — Ollama pre-wired as a local model backend --------
@@ -408,7 +486,15 @@ secrets:
   minio_root_password:
     file: ./secrets/minio_root_password.txt
 
+networks:
+  # App <-> code executor, and nothing else. `internal` means no route out.
+  code-exec:
+    internal: true
+  # The code executor's way out, for network-enabled Code steps only (O3).
+  code-egress: {}
+
 volumes:
+  pkgcache:
   pgdata:
   objects:
   ollama:

@@ -520,3 +520,170 @@ async def test_fifty_crews_across_five_workspaces(
     # their three attempts and fail crews, which `crew` above would catch.
     assert retries <= model_calls
     assert max(kept, default=0) <= CHECKPOINTS_KEPT
+
+
+# --- Crew economy D3: does workspace fairness do anything? -----------------
+#
+# One workspace starts 40 crews, then four others start 2 each, against one
+# worker with too few activity slots, so a backlog forms on `tq-crew` before
+# the quiet workspaces arrive. Every crew step carries
+# `Priority(fairness_key=<workspace>)`. It runs twice: on a dev server with
+# fairness off (Temporal's default) and with `matching.enableFairness=true`.
+# It reports each workspace's queue wait for crew steps, and passes as long as
+# every crew answers: its value is the numbers, recorded in the subproject's
+# handover. (The dev server the SDK starts is newer than the hosted 1.29.7.)
+
+NOISY_CREWS = 40
+QUIET_WORKSPACES = 4
+QUIET_CREWS = 2
+#: Crew-step slots on the one worker: small enough that a queue forms.
+NOISY_SLOTS = int(os.environ.get("TAMTREE_CREW_LOAD_SLOTS", "4"))
+
+
+def _noisy_workspace(workflow_id: str) -> str:
+    """`wf-noisy-<mode>-<workspace>-<k>[:m:…]` → `<workspace>`."""
+    return workflow_id.split(":")[0].split("-")[3]
+
+
+async def _crew_step_waits(client: Client, prefix: str) -> dict[str, list[float]]:
+    """Each workspace's first-attempt queue waits for crew steps."""
+    waits: dict[str, list[float]] = {}
+    async for execution in client.list_workflows(f"WorkflowId STARTS_WITH '{prefix}'"):
+        workspace = _noisy_workspace(execution.id)
+        history = await client.get_workflow_handle(
+            execution.id, run_id=execution.run_id
+        ).fetch_history()
+        scheduled: dict[int, tuple[str, float]] = {}
+        for event in history.events:
+            if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
+                attrs = event.activity_task_scheduled_event_attributes
+                scheduled[event.event_id] = (
+                    attrs.activity_type.name,
+                    event.event_time.ToDatetime().timestamp(),
+                )
+            elif event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED:
+                attrs = event.activity_task_started_event_attributes
+                kind, at = scheduled[attrs.scheduled_event_id]
+                if attrs.attempt > 1 or kind != "run_crew_segment":
+                    continue
+                waits.setdefault(workspace, []).append(
+                    event.event_time.ToDatetime().timestamp() - at
+                )
+    return waits
+
+
+@pytest.mark.parametrize("fairness", [False, True], ids=["fairness-off", "fairness-on"])
+async def test_one_busy_workspace_and_four_quiet_ones(migrated_db: str, fairness: bool) -> None:
+    from tamtree_engine.temporal import (
+        _HEARTBEAT_THROTTLE,
+        _WORKFLOW_RUNNER,
+        worker_activities,
+        workflows_for,
+    )
+    from temporalio.worker import Worker
+
+    mode = "on" if fairness else "off"
+    environment = await WorkflowEnvironment.start_local(
+        data_converter=pydantic_data_converter,
+        dev_server_extra_args=(
+            ["--dynamic-config-value", "matching.enableFairness=true"] if fairness else []
+        ),
+    )
+    url = _libpq(migrated_db)
+    db = create_engine(migrated_db)
+    threads, pool = await _threads(url)
+    tools = _Tools()
+    registry = PluginRegistry()
+    root = _RootNode()
+    registry.register(GROUP_NODES, root.manifest.name, root, plugin="load")
+    flow = _flow()
+    model = _LoadModel()
+    runner = CrewSegmentRunner(
+        registry=registry,
+        flows=_Flows(flow),
+        models=_Profiles(),
+        object_store=InMemoryObjectStore(),
+        threads=threads,
+        tool_runtime=tools,
+        model_factory=lambda profile: model,
+        provider_limiter=PgProviderLimiter(db),
+        # Not what is measured here: high enough never to make a call wait.
+        provider_rpm=1_000_000,
+    )
+    ctx = RuntimeContext(
+        registry=registry,
+        settings=EngineSettings(),
+        object_store=InMemoryObjectStore(),
+        flows=InMemoryFlowProvider({("flow-load", 1): flow}),
+        runs=_Runs(),
+        crew=runner,
+        tool_runtime=tools,
+    )
+    client = environment.client
+    prefix = f"wf-noisy-{mode}-"
+    finished: dict[str, list[float]] = {}
+
+    async def crew(workspace: str, k: int, started: float) -> None:
+        run_id = f"noisy-{mode}-{workspace}-{k}"
+        handle = await client.start_workflow(
+            CrewWorkflow.run,
+            CrewRunInput(
+                run_id=run_id,
+                flow_id="flow-load",
+                flow_version=1,
+                workspace_id=workspace,
+                conversation_id=f"conv-{run_id}",
+                input_message_id=None,
+            ),
+            id=f"{prefix}{workspace}-{k}",
+            task_queue=TQ_CREW,
+        )
+        output = await handle.result()
+        assert output.status == "succeeded", (run_id, output)
+        finished.setdefault(workspace, []).append(time.monotonic() - started)
+
+    try:
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(
+                Worker(
+                    client,
+                    task_queue=TQ_CREW,
+                    workflows=workflows_for(None),
+                    activities=worker_activities(ctx),
+                    workflow_runner=_WORKFLOW_RUNNER,
+                    max_heartbeat_throttle_interval=_HEARTBEAT_THROTTLE,
+                    max_concurrent_activities=NOISY_SLOTS,
+                )
+            )
+            await stack.enter_async_context(create_worker(client, ctx, TQ_TOOL))
+            started = time.monotonic()
+            noisy = [asyncio.create_task(crew("busy", k, started)) for k in range(NOISY_CREWS)]
+            # Let the busy workspace's backlog form before the others arrive.
+            await asyncio.sleep(1.0)
+            quiet = [
+                asyncio.create_task(crew(f"quiet{w}", k, started))
+                for w in range(QUIET_WORKSPACES)
+                for k in range(QUIET_CREWS)
+            ]
+            await asyncio.gather(*noisy, *quiet)
+            wall = time.monotonic() - started
+        waits = await _crew_step_waits(client, prefix)
+    finally:
+        await pool.close()
+        await db.dispose()
+        await environment.shutdown()
+
+    print(
+        f"\nfairness {mode}: {NOISY_CREWS} busy crews + {QUIET_WORKSPACES} x {QUIET_CREWS} quiet,"
+        f" {NOISY_SLOTS} crew-step slots: {wall:.1f} s wall"
+    )
+    for workspace in sorted(waits):
+        values = waits[workspace]
+        print(
+            f"  {workspace}: {len(values)} crew steps, queue wait median"
+            f" {statistics.median(values):.2f} s, worst {max(values):.2f} s;"
+            f" crews median {statistics.median(finished[workspace]):.1f} s,"
+            f" worst {max(finished[workspace]):.1f} s"
+        )
+    assert len(finished["busy"]) == NOISY_CREWS
+    assert all(len(finished[f"quiet{w}"]) == QUIET_CREWS for w in range(QUIET_WORKSPACES))

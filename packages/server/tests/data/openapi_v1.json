@@ -24553,7 +24553,7 @@
       "WorkspaceOut": {
         "properties": {
           "agents_may_run_code": {
-            "default": false,
+            "default": true,
             "title": "Agents May Run Code",
             "type": "boolean"
           },

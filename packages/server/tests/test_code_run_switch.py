@@ -61,24 +61,12 @@ _CODE_AGENT = {
 }
 
 
-async def test_code_run_is_off_until_an_admin_allows_it(
+async def test_code_run_is_on_until_an_admin_switches_it_off(
     owner: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
+    """D2: code execution is built in, so a new workspace has the switch on."""
     client, workspace_id = owner
-    assert (await client.get("/api/workspaces")).json()["agents_may_run_code"] is False
-    assert await _status(client) == {"id": "code_run", "available": False, "hint": CODE_RUN_OFF}
-    # C5: switching it on is not refused (a default agent has it); the crew
-    # leaves it out and the engine refuses each call until an admin allows it.
-    early = await client.post(
-        "/api/agents", json={**_CODE_AGENT, "name": "Early analyst"}, headers=CSRF
-    )
-    assert early.status_code == 201, early.text
-
-    allowed = await client.patch(
-        "/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF
-    )
-    assert allowed.status_code == 200, allowed.text
-    assert allowed.json()["agents_may_run_code"] is True
+    assert (await client.get("/api/workspaces")).json()["agents_may_run_code"] is True
     assert (await _status(client))["available"] is True
     created = await client.post("/api/agents", json=_CODE_AGENT, headers=CSRF)
     assert created.status_code == 201, created.text
@@ -86,7 +74,18 @@ async def test_code_run_is_off_until_an_admin_allows_it(
         {"id": "code_run", "allow_autonomous": False, "approval": "after_untrusted_content"}
     ]
 
-    # Who allowed it is on the audit log.
+    off = await client.patch("/api/workspaces", json={"agents_may_run_code": False}, headers=CSRF)
+    assert off.status_code == 200, off.text
+    assert off.json()["agents_may_run_code"] is False
+    assert await _status(client) == {"id": "code_run", "available": False, "hint": CODE_RUN_OFF}
+    # C5: switching it on in an agent is not refused; the crew leaves it out and
+    # the engine refuses each call until an admin allows it again.
+    late = await client.post(
+        "/api/agents", json={**_CODE_AGENT, "name": "Late analyst"}, headers=CSRF
+    )
+    assert late.status_code == 201, late.text
+
+    # Who switched it off is on the audit log.
     async with admin_engine.begin() as conn:
         audited = (
             await conn.execute(
@@ -97,7 +96,7 @@ async def test_code_run_is_off_until_an_admin_allows_it(
                 {"ws": workspace_id},
             )
         ).scalar_one()
-    assert audited == {"agents_may_run_code": True}
+    assert audited == {"agents_may_run_code": False}
 
 
 async def test_an_agent_with_code_run_stays_saveable_after_the_switch_goes_off(
@@ -141,9 +140,10 @@ async def test_the_crew_check_says_why_code_run_cannot_run(
 
     client, workspace_id = owner
     check = CodeRunAvailability(engine=app_engine, runtime=True)
+    assert await check(workspace_id) is None  # D2: on by default
+    off = await client.patch("/api/workspaces", json={"agents_may_run_code": False}, headers=CSRF)
+    assert off.status_code == 200, off.text
     assert await check(workspace_id) == CODE_RUN_OFF
-    await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
-    assert await check(workspace_id) is None
     no_runtime = CodeRunAvailability(engine=app_engine, runtime=False)
     assert await no_runtime(workspace_id) == CODE_RUN_NO_RUNTIME
 

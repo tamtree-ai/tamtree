@@ -1148,8 +1148,8 @@ function CodeSecurityPanel() {
 }
 
 /**
- * CE15: the workspace switch for the `code_run` built-in. Off by default; with
- * it off, no agent can switch `code_run` on, and agents that already have it
+ * CE15: the workspace switch for the `code_run` built-in. On by default (code
+ * execution is built in); with it off, no agent can switch `code_run` on, and agents that already have it
  * stop running code at their next call. Saved as soon as it is changed, and
  * audited as `workspace.update`.
  */

@@ -19,7 +19,7 @@ class WorkspaceOut:
         id (str):
         name (str):
         slug (str):
-        agents_may_run_code (Union[Unset, bool]):  Default: False.
+        agents_may_run_code (Union[Unset, bool]):  Default: True.
         max_concurrent_runs (Union[None, Unset, int]):
     """
 
@@ -27,7 +27,7 @@ class WorkspaceOut:
     id: str
     name: str
     slug: str
-    agents_may_run_code: Union[Unset, bool] = False
+    agents_may_run_code: Union[Unset, bool] = True
     max_concurrent_runs: Union[None, Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

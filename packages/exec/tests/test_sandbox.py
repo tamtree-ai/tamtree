@@ -125,21 +125,36 @@ async def test_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     # measured against the *real UID*, so on a dev machine sharing the developer's
     # UID the fork is refused before it can prove anything (see the T2.1 note in
     # the subproject handover).
-    pidfile = tmp_path / "grandchild.pid"
+    # Found by a unique token on its command line, not by pid: under a PID
+    # namespace (E1) the pid the grandchild sees is not the one this process
+    # would have to signal.
+    token = f"tamtree-grandchild-{os.getpid()}-{id(tmp_path)}"
     script = (
-        "import os,time\n"
+        "import os,sys,time\n"
         "if os.fork() == 0:\n"
-        f"    open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
-        "    time.sleep(120)\n"
+        "    os.execv(sys.executable,"
+        f" [sys.executable, '-c', 'import time; time.sleep(120)', {token!r}])\n"
         "else:\n"
         "    time.sleep(120)\n"
     )
     run = await _python(script, timeout_s=2)
     assert run.timed_out
-    grandchild = int(pidfile.read_text())
     await asyncio.sleep(0.5)
-    with pytest.raises(ProcessLookupError):
-        os.kill(grandchild, 0)
+    assert not _processes_with(token)
+
+
+def _processes_with(token: str) -> list[str]:
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                if token.encode() in handle.read():
+                    found.append(pid)
+        except OSError:
+            continue
+    return found
 
 
 # --- rlimits (MC-4) --------------------------------------------------------
@@ -480,6 +495,9 @@ async def test_no_atfork_handler_runs_when_a_step_is_spawned(tmp_path: Path) -> 
     assert not marker.exists(), "the spawn forked the worker instead of vfork+exec"
 
 
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="as root, the uid drop succeeds"
+)
 async def test_a_control_that_cannot_be_applied_is_not_a_failed_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -657,6 +675,8 @@ async def test_two_concurrent_runs_cannot_see_each_other(uid_pool) -> None:  # t
     first_script = (
         "import os, time;"
         f"open({marker!r}, 'w').write(os.getcwd());"
+        # Shared on purpose: runs default to umask 077, which is the point.
+        f"os.chmod({marker!r}, 0o644);"
         "open('secret', 'w').write('mine');"
         "time.sleep(4)"
     )

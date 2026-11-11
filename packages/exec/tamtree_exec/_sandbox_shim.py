@@ -91,14 +91,23 @@ class _SetupFailure(Exception):
         self.detail = detail
 
 
-def _libc() -> Any:
-    import ctypes
-    import ctypes.util
+_LIBC: Any = None
 
-    libc_name = ctypes.util.find_library("c")
-    if libc_name is None:  # pragma: no cover - no libc means no unshare either
-        raise OSError("libc not found")
-    return ctypes.CDLL(libc_name, use_errno=True)
+
+def _libc() -> Any:
+    """The process's own libc, loaded once.
+
+    `CDLL(None)` rather than `ctypes.util.find_library("c")`: the latter spawns
+    `ldconfig` to search, and a child spawned after `unshare(CLONE_NEWPID)`
+    becomes PID 1 of the new namespace. When that helper exits the namespace is
+    dead, and the run's own `fork` fails with ENOMEM.
+    """
+    global _LIBC
+    if _LIBC is None:
+        import ctypes
+
+        _LIBC = ctypes.CDLL(None, use_errno=True)
+    return _LIBC
 
 
 def _unshare(flags: int, what: str) -> None:

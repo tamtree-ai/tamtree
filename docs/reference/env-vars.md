@@ -121,6 +121,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | Variable | Read by |
 |---|---|
 | `TAMTREE_API_KEY` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
+| `TAMTREE_APPLICATION_EXTENSION` | `kernel/tamtree_kernel/application.py` |
 | `TAMTREE_AWS_PRINCIPAL_ARN` | `nodes/tamtree_nodes/functions/aws_identity.py` |
 | `TAMTREE_BINARY_SOURCE_KEY` | `plugin-sdk/tamtree_plugin_sdk/items.py` |
 | `TAMTREE_CODE_EXECUTOR_ADDRESS` | `server/tamtree_server/cli.py` |

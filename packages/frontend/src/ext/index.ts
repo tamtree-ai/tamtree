@@ -21,3 +21,7 @@ export type { ApiErrorBody } from '../lib/api';
 // Who is signed in.
 export { useSession } from '../lib/session';
 export type { SessionUser } from '../lib/session';
+
+// Which edition is running, and which features it turned on.
+export { hasFeature, useEdition } from '../lib/edition';
+export type { Edition } from '../lib/edition';

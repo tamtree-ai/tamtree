@@ -8,6 +8,8 @@ describe('the editor extension surface', () => {
     expect(typeof ext.api).toBe('function');
     expect(typeof ext.ApiError).toBe('function');
     expect(typeof ext.useSession).toBe('function');
+    expect(typeof ext.useEdition).toBe('function');
+    expect(typeof ext.hasFeature).toBe('function');
   });
 
   it('re-exports every design-system primitive unchanged', () => {

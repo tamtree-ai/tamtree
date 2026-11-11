@@ -587,8 +587,11 @@ def create_worker(
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=workflows_for(namespace),
-        activities=worker_activities(ctx, eval_runs_client=eval_runs_client, namespace=namespace),
+        workflows=[*workflows_for(namespace), *ctx.extra_workflows],
+        activities=[
+            *worker_activities(ctx, eval_runs_client=eval_runs_client, namespace=namespace),
+            *ctx.extra_activities,
+        ],
         workflow_runner=_WORKFLOW_RUNNER,
         max_heartbeat_throttle_interval=_HEARTBEAT_THROTTLE,
     )

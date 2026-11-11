@@ -31,6 +31,12 @@ from tamtree_server.access_log import redact_access_log
 from tamtree_server.account_api import account_router
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
+from tamtree_server.application import (
+    boot_api_extension,
+    edition_router,
+    ensure_extension_schedules,
+    extension_routers,
+)
 from tamtree_server.apps_api import apps_router, apps_v1_router
 from tamtree_server.assets_api import assets_router, assets_v1_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
@@ -43,7 +49,7 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
-from tamtree_server.authz import RoleTablePolicy, enforce_studio_authz
+from tamtree_server.authz import RoleTablePolicy, enforce_extension_authz, enforce_studio_authz
 from tamtree_server.authz_api import authz_router
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.callbacks import callbacks_v1_router
@@ -310,6 +316,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # H11/O2: the same installed set, in the current-state table the rollout
     # view reads (instance audit rows are unreadable past RLS by design).
     await record_plugin_set_boot(engine, registry, component="api")
+    # An installed application extension boots last, after the server's own
+    # hooks are in place, so a hook it registers is the one that wins.
+    await boot_api_extension(registry, engine, settings, audit_sink)
     app.state.registry = registry
     app.state.settings = settings
 
@@ -450,6 +459,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-image-gc schedule bootstrap failed: %s", exc)
+                # An application extension keeps its schedules beside these.
+                await ensure_extension_schedules(temporal_system)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -609,6 +620,14 @@ def create_app(
         studio_routers.append(templates_router)  # template export/import + gallery (P9.4)
     for router in studio_routers:
         app.include_router(router, dependencies=[Depends(enforce_studio_authz)])
+    # Which edition is running: any signed-in member may ask, so it sits outside
+    # the role matrix beside `/api/auth/me`.
+    app.include_router(edition_router)
+    # Routes an application extension contributes mount under `/api/x/{name}`,
+    # behind their own gate: the role matrix cannot rank a route it has never
+    # heard of. None when no extension is installed.
+    for router, prefix, dependencies in extension_routers(enforce_extension_authz):
+        app.include_router(router, prefix=prefix, dependencies=dependencies)
 
     # P9.5 audit sweep: one audit_log row per mutating /api request (WS7 +
     # SEC-H1); registered before csrf_guard so the CSRF 403 (no session

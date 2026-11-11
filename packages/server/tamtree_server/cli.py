@@ -589,6 +589,14 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
             await record_plugin_set_boot(report_engine, context.registry, component="worker")
         finally:
             await report_engine.dispose()
+        # An installed application extension boots here and adds its workflows
+        # and activities to the context. It gets an engine of its own, so its
+        # pool is sized and exhausted apart from the worker's.
+        from tamtree_server.application import application_extension, attach_to_worker
+
+        if application_extension() is not None:
+            extension_engine = create_engine(settings.worker_database_url())
+            context = await attach_to_worker(context, extension_engine, settings)
         await run_worker(context)
 
     asyncio.run(_main())

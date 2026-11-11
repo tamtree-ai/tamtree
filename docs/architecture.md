@@ -1665,6 +1665,33 @@ class AuthorizationPolicy(Protocol):
 
 Plugins register via entry point group `tamtree.plugins`; core resolves at startup through the §17.8 registry (last registration wins; OSS defaults otherwise).
 
+#### The application extension
+
+Hooks are registered by the application, never by a plugin (a plugin's registrar refuses `register_hook`). Code that ships apart from the core reaches them through one seam: **at most one application extension**, a trusted first-party package the operator installs beside the server, found through the entry-point group `tamtree.application`. That group is not a plugin family: it has no manifest and no allow-list, and plugin discovery never reads it.
+
+```python
+class ApplicationExtension(Protocol):          # tamtree_kernel.application
+    name: str                                  # routes mount under /api/x/{name}
+    edition: str                               # reported by GET /api/edition
+    ext_version: str                           # caret range of EXT_VERSION it supports
+    def features(self) -> list[str]: ...
+    def routers(self) -> list[APIRouter]: ...
+    async def on_api_boot(self, registry, engine, settings) -> None: ...
+    async def on_worker_boot(self, registry, engine, settings) -> None: ...
+    def workflows(self, namespace) -> list[type]: ...
+    def activities(self, namespace) -> list[Callable]: ...
+    async def ensure_schedules(self, client) -> None: ...
+    def migrations(self) -> ExtensionMigrations | None: ...
+    async def nudge(self, kind, workspace_id) -> None: ...
+```
+
+- **Loading.** None installed changes nothing. Two installed, or one whose `ext_version` excludes the server's `EXT_VERSION`, refuses to boot and names both. `TAMTREE_APPLICATION_EXTENSION=off` boots without it.
+- **API.** `on_api_boot` runs after the server registers its own hooks, so a hook the extension registers wins. Its routers mount under `/api/x/{name}`, outside the role matrix and behind `enforce_extension_authz`, which requires a session and then denies: nothing is reachable until an authorisation policy grants it. Its schedules are ensured beside the core's.
+- **Worker.** `on_worker_boot` runs before polling starts; its workflows and activities ride on `RuntimeContext.extra_workflows` / `extra_activities`, so the engine imports nothing from the server.
+- **What it may import.** `tamtree_kernel`, `tamtree_plugin_sdk` and the facade `tamtree_server.ext` (in the editor, `src/ext`). The facade is versioned as `EXT_VERSION`, separately from `CONTRACTS_VERSION`: adding a name is a minor change, changing or removing one is major.
+- **`GET /api/edition`** answers `{edition, features, ext_version}` to any signed-in member: `community` and an empty list with no extension.
+- **The core never names an extension.** `make edition-check` fails on any reference in the published tree; `make community-check` builds and tests the committed tree with the extension's folder removed.
+
 ### 17.8 Plugin system: protocols, entry points, manifest, registry
 
 #### Two authoring tiers

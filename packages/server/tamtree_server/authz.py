@@ -75,6 +75,7 @@ __all__ = [
     "Rule",
     "current_authz",
     "enforce",
+    "enforce_extension_authz",
     "enforce_studio_authz",
     "key_is_wildcard",
     "policy_of",
@@ -142,6 +143,9 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/auth/email/change"),
         ("POST", "/api/auth/email/confirm"),
         ("GET", "/api/users/{user_id}/avatar"),
+        # Which edition is running and which features are on: the editor asks
+        # before it knows anything else, so any signed-in member may read it.
+        ("GET", "/api/edition"),
     }
 )
 
@@ -1390,3 +1394,19 @@ def key_is_wildcard(auth: ApiKeyAuth) -> bool:
     """Whether a key *declares* the `admin` scope. `/v1/mcp` refuses such keys
     whatever they resolve to: the rule is about what was minted."""
     return auth.declared_admin
+
+
+async def enforce_extension_authz(
+    request: Request,
+    ctx: Annotated[WorkspaceContext, Depends(require_workspace)],
+) -> WorkspaceContext:
+    """The gate on every route an application extension mounts (`/api/x/…`).
+
+    Those routes are outside `STUDIO_AUTHZ_MATRIX`: the core cannot know what
+    they are, so it cannot rank them on the role ladder. A session is required,
+    and beyond that nothing here grants access — every request is refused until
+    an authorisation policy says otherwise. Default deny, like a studio route
+    missing from the matrix.
+    """
+    request.state.authz_denied = True  # the audit sweep records the attempt
+    raise ApiError(403, "forbidden", "No authorization policy grants this route")

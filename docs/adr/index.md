@@ -44,3 +44,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0023](0023-builtin-tools-are-native-specs.md) | Built-in tools are synthetic native specs bound by the harness, not catalog rows | Accepted | 2026-11-02 |
 | [0024](0024-crew-agents-are-workspace-agents.md) | Every agent in a crew is a workspace agent; enforced at publish, not at save | Accepted | 2026-11-04 |
 | [0025](0025-crew-step-mode.md) | A crew runs one model call per activity; the workflow runs its tools and members | Accepted | 2026-11-09 |
+| [0026](0026-code-execution-is-built-in.md) | Code execution (Code node, `code_run`) is built in and never runs on the App Runtime; hosted runs it too | Accepted | 2026-11-11 |

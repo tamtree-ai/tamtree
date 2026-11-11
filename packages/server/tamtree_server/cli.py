@@ -519,6 +519,17 @@ def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
     print(f"[tamtree worker] debugpy listening on {host}:{port} — attach your debugger")
 
 
+def _run_code_executor(address: str | None) -> None:
+    """`tamtree code-executor` (code-execution-independent, E2). Deliberately
+    boots nothing of the app's: no settings that need a database, no registry,
+    no telemetry with credentials. Its container is given none of them."""
+    import os
+
+    from tamtree_server.code_executor import DEFAULT_ADDRESS, serve
+
+    serve(address or os.environ.get("TAMTREE_CODE_EXECUTOR_ADDRESS") or DEFAULT_ADDRESS)
+
+
 def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
     import asyncio
 
@@ -3437,6 +3448,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="supervisor: run api + webhook + runs/system workers as child processes (§18.2)",
     )
 
+    code_executor = subparsers.add_parser(
+        "code-executor",
+        help="run the built-in code executor: the isolated service every code step runs in",
+    )
+    code_executor.add_argument(
+        "--address",
+        default=None,
+        help="host:port to serve on (default: TAMTREE_CODE_EXECUTOR_ADDRESS or 0.0.0.0:50061)",
+    )
+
     worker = subparsers.add_parser("worker", help="run a Temporal worker (P1.3)")
     worker.add_argument(
         "--queues",
@@ -3892,6 +3913,8 @@ def main(argv: list[str] | None = None) -> int:
         _provision_roles()
     elif args.command == "all":
         return _run_all()
+    elif args.command == "code-executor":
+        _run_code_executor(args.address)
     elif args.command == "worker":
         _run_worker(
             [q.strip() for q in args.queues.split(",") if q.strip()],

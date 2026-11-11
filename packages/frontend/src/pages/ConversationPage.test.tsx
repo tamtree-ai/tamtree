@@ -139,7 +139,9 @@ describe('ConversationPage (A7)', () => {
     }
     expect(screen.getByText('Approved')).toBeInTheDocument();
     // A question its turn replied to reads as answered, not as still waiting.
-    expect(screen.getByText('Refund $20?').closest('div')).toHaveTextContent('Approval · Answered');
+    expect(screen.getByText('· Answered').closest('div')).toHaveTextContent(
+      'Approval · AnsweredRefund $20?',
+    );
     expect(screen.queryByText(/Waiting for/)).toBeNull();
 
     const markers = screen.getAllByRole('link', { name: /open this run/ });

@@ -262,7 +262,9 @@ export function AwaitingBanner({
   return (
     <div className="rounded-md border-[1.5px] border-warn bg-warn-soft px-4 py-3 text-sm text-warn-ink">
       <b className="mb-0.5 block">✋ {title}</b>
-      {state.prompt}
+      {/* A model writes its question in markdown (bold, a numbered list of
+          things to answer). As plain text that ran into one unreadable block. */}
+      <Markdown source={state.prompt} />
       {choices.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-2">
           {choices.map((choice) => (
@@ -298,7 +300,7 @@ function AnsweredQuestion({ state, answer }: { state: AwaitingHumanState; answer
         {state.kind === 'approval' ? 'Approval' : 'Question'}{' '}
         <span className="font-normal text-ink-3">· Answered</span>
       </b>
-      {state.prompt}
+      <Markdown source={state.prompt} />
       {choices.length > 0 && (
         <ul className="mt-2 flex flex-col gap-1">
           {choices.map((choice) => {

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ChatItem } from '../run';
-import { ApprovalCard, ChatMessageList } from './ChatBubbles';
+import { ApprovalCard, AwaitingBanner, ChatMessageList } from './ChatBubbles';
 
 const ITEMS: ChatItem[] = [
   { id: 'u1', seq: 1, type: 'user', content: 'Ship the order' },
@@ -300,5 +300,29 @@ describe('AssistantBubble markdown', () => {
     expect(screen.getByRole('cell', { name: 'Revenue' })).toBeInTheDocument();
     expect(container.querySelector('script')).toBeNull();
     expect(screen.getByText('<script>alert(1)</script>')).toBeInTheDocument();
+  });
+});
+
+describe('AwaitingBanner markdown', () => {
+  it('renders a question written in markdown as elements, not one run-on block', () => {
+    render(
+      <AwaitingBanner
+        state={{
+          kind: 'input',
+          prompt: [
+            'To scope this I need a bit more detail.',
+            '',
+            'Tell me:',
+            '1. **AI service mix** - which matches you?',
+            '2. **Target market** - which region?',
+          ].join('\n'),
+          pendingTool: null,
+          nodeId: null,
+        }}
+      />,
+    );
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('AI service mix').tagName).toBe('STRONG');
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
   });
 });

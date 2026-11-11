@@ -40,9 +40,8 @@ PAGE_BYTES = 8 * 1024
 REPLY_BYTES = 4 * 1024
 
 #: What the scenario's crew sets for itself (O6): summarise from 8,000 tokens
-#: and keep the last 6 messages. On `main` there is no trigger field yet, so
-#: only the keep is set; B3 adds the trigger here.
-BUDGETER: dict[str, Any] = {"keep_recent_turns": 3}
+#: and keep the last 6 messages (three turns).
+BUDGETER: dict[str, Any] = {"keep_recent_turns": 3, "summarize_at_tokens": 8_000}
 
 _SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -284,3 +283,24 @@ async def test_the_measuring_scenario_completes_and_the_answer_names_every_membe
     assert sorted(tools.fetched) == sorted(
         (m, r, n) for m, r in rounds for n in range(1, CALLS_PER_MEMBER + 1)
     )
+
+
+#: P0.4's numbers on `main` @ `84e0e7f3`, before any context work.
+BASELINE_TOTAL = 2_681_132
+BASELINE_MEMBER = 444_500
+
+
+async def test_criterion_2_a_member_s_last_call_is_at_most_twice_its_third() -> None:
+    """Crew economy B1 + B3, criterion 2: with the crew's own trigger
+    (8,000 tokens here) a member's thread stops growing call by call. Measured
+    2026-11-11: total 1,080,588 (summary calls 315,870 of it); each member
+    ~125,000 over 21 calls, third call 4,380, last 6,568. The lead's largest
+    call is 7,912, under the trigger, so the lead is not summarised here."""
+    _, measured, _ = await run_scenario()
+    rounds = [f"{m}#r1" for m in MEMBERS] + [f"{m}#r2" for m in SECOND_ROUND]
+    for agent in rounds:
+        calls = measured.of(agent)
+        assert calls[-1].tokens <= 2 * calls[2].tokens, (agent, calls[2], calls[-1])
+        assert sum(c.tokens for c in calls) < BASELINE_MEMBER // 2, agent
+    assert measured.of("summariser"), "no thread was summarised"
+    assert measured.total < BASELINE_TOTAL // 2

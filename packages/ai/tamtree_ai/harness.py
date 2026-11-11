@@ -68,9 +68,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
-from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
+from deepagents.middleware import (
+    FilesystemMiddleware,
+    SubAgentMiddleware,
+    SummarizationMiddleware,
+)
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT, SubAgent
-from deepagents.middleware.summarization import create_summarization_middleware
+from deepagents.middleware.summarization import compute_summarization_defaults
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     HumanInTheLoopMiddleware,
@@ -158,7 +162,12 @@ from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
 from tamtree_ai.tool_failures import ToolFailureMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
-from tamtree_ai.usage_middleware import CostReservationMiddleware, MemberUsageMiddleware, Reserve
+from tamtree_ai.usage_middleware import (
+    CostReservationMiddleware,
+    MemberUsageMiddleware,
+    Reserve,
+    SummaryMeter,
+)
 
 __all__ = [
     "CrewConfig",
@@ -1525,6 +1534,8 @@ class _MemberKit:
     ledger: UntrustedLedger
     # T4: each member profile's rates, looked up once per segment.
     rates_by_profile: dict[tuple[str, str], dict[str, Any] | None]
+    # Crew economy B3: the crew's context policy; members follow the lead's.
+    budgeter: ContextBudgeter | None = None
 
 
 def _untrusted_ids(config: CrewConfig) -> set[str]:
@@ -2045,6 +2056,7 @@ class CrewSegmentRunner:
             untrusted_ids=untrusted_ids,
             ledger=ledger,
             rates_by_profile={},
+            budgeter=config.context_budgeter,
         )
         subagents: list[SubAgent] = [
             await self._member_subagent(member, run, clock, emitter, tool_runtime, binary_sink, kit)
@@ -2073,14 +2085,15 @@ class CrewSegmentRunner:
             )
         middleware.extend(
             [
-                create_summarization_middleware(
-                    lead_model,
+                await self._summarization(
+                    run,
                     backend,
-                    trim_tokens_to_summarize=(
-                        config.context_budgeter.threshold_tokens
-                        if config.context_budgeter is not None
-                        else None
-                    ),
+                    emitter,
+                    kit,
+                    agent="lead",
+                    model=lead_model,
+                    profile=lead_profile,
+                    reservation=reservation,
                 ),
                 # Dangling tool-call repair (§5.1), saying why (answer delivery B2).
                 InterruptedCallsMiddleware(),
@@ -2221,8 +2234,15 @@ class CrewSegmentRunner:
             # is written from the whole dropped part, not a trimmed tail that
             # must start on a human message (a member's thread has one).
             member_middleware.append(
-                create_summarization_middleware(
-                    member_model, backend, trim_tokens_to_summarize=None
+                await self._summarization(
+                    run,
+                    backend,
+                    emitter,
+                    kit,
+                    agent=member.name,
+                    model=member_model,
+                    profile=member_profile,
+                    reservation=reservation,
                 )
             )
         # C2: inside the guardrail, so the nudge is never checked as input.
@@ -2312,6 +2332,7 @@ class CrewSegmentRunner:
             untrusted_ids=_untrusted_ids(config),
             ledger=UntrustedLedger(),
             rates_by_profile={},
+            budgeter=config.context_budgeter,
         )
         member = next((m for m in config.members if m.name == step.name), None)
         if member is not None:
@@ -2346,6 +2367,57 @@ class CrewSegmentRunner:
             checkpointer=self._threads.saver,
         )
         return graph, kit.ledger
+
+    async def _summarization(
+        self,
+        run: _SegmentRun,
+        backend: ObjectStoreBackend,
+        emitter: CrewEventEmitter,
+        kit: _MemberKit,
+        *,
+        agent: str,
+        model: BaseChatModel,
+        profile: dict[str, Any],
+        reservation: AgentMiddleware[Any, Any, Any] | None,
+    ) -> SummarizationMiddleware:
+        """Crew economy B3: one agent's summarisation, the lead's or a
+        member's, from the crew's `ContextBudgeter` (its defaults when it has
+        none). Built from the library's public constructor so the trigger and
+        keep are explicit; argument truncation keeps the factory's defaults.
+
+        The summary model is `summarization_profile`'s when set, else the
+        agent's own. Its calls are metered under `<agent>-summary` at that
+        model's rates and held on the agent's reservation (`SummaryMeter`):
+        made inside the middleware's own wrap, they reach neither."""
+        budgeter = kit.budgeter or ContextBudgeter()
+        summary_model, summary_profile = model, profile
+        if budgeter.summarization_profile:
+            summary_model, summary_profile = await self._routed_model(
+                run.workspace_id, budgeter.summarization_profile
+            )
+        name = f"{agent}-summary"
+        await self._register_member_usage(emitter, name, summary_profile, kit.rates_by_profile)
+        meter = SummaryMeter(
+            name=name,
+            report=emitter.on_member_usage,
+            rates=lambda: emitter.rates_for(name),
+            over_budget=lambda: emitter.over_cost_budget,
+            reservation=reservation if isinstance(reservation, CostReservationMiddleware) else None,
+        )
+        # A copy: the agent's own calls must not carry the meter.
+        metered = summary_model.model_copy(
+            update={"callbacks": [*(summary_model.callbacks or []), meter]}  # type: ignore[misc]
+        )
+        return SummarizationMiddleware(
+            metered,
+            backend=backend,
+            trigger=("tokens", budgeter.summarize_at_tokens),
+            keep=("messages", budgeter.keep_recent_turns * 2),
+            # O9: written from everything dropped, not a tail that must start
+            # on a human message (a member's thread has one, at the start).
+            trim_tokens_to_summarize=None,
+            truncate_args_settings=compute_summarization_defaults(model)["truncate_args_settings"],
+        )
 
     async def _register_member_usage(
         self,

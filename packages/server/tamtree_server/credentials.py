@@ -157,6 +157,12 @@ class EnvelopeEncryptionProvider:
         try:
             parsed = json.loads(plaintext)
         except json.JSONDecodeError as error:
+            # A model profile stores its key as the bare string (models_api
+            # `_store_model_credential`), and the Credentials page lists that
+            # row like any other. Read it as the type's one field, so the page
+            # can show it and merge a new key in instead of failing with a 500.
+            if str(row.type) == "api_key":
+                return "api_key", {"api_key": plaintext}
             raise ValueError("credential payload is not valid JSON") from error
         if not isinstance(parsed, dict):
             raise ValueError("credential payload must be a JSON object")

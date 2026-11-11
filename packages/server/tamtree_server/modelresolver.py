@@ -118,7 +118,23 @@ def _profile_credential(
             external_id=str(fields.get("external_id") or "").strip(),
         )
         return None, {}, reference
-    return decrypted, {}, None
+    return _bearer_key(decrypted), {}, None
+
+
+def _bearer_key(decrypted: str) -> str:
+    """The key itself, whichever way the row was written: a model profile stores
+    the bare string, the Credentials page stores `{"api_key": ...}` (and its
+    merge-save rewrites a profile's row that way). Sending the JSON text as the
+    bearer key would fail every call with the provider's auth error."""
+    if decrypted.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(decrypted)
+        except json.JSONDecodeError:
+            return decrypted
+        key = parsed.get("api_key") if isinstance(parsed, dict) else None
+        if isinstance(key, str):
+            return key
+    return decrypted
 
 
 class PostgresModelResolver:

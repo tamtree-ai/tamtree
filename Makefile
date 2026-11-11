@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -104,7 +104,14 @@ infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up temporal-namespaces
 
 infra-down: ## stop the dev infra containers (keeps volumes)
-	$(COMPOSE) down
+	$(COMPOSE) --profile code-exec down
+
+code-exec: ## build + start the code executor; then set TAMTREE_CODE_EXECUTOR_URL=localhost:50061 and restart api/workers
+	$(COMPOSE) --profile code-exec up -d --build --wait code-exec
+	@echo "code executor on localhost:50061 — set TAMTREE_CODE_EXECUTOR_URL=localhost:50061 in .env, then restart make dev + make worker"
+
+code-exec-down: ## stop the code executor (code steps then fail until TAMTREE_CODE_EXECUTOR_URL is unset)
+	$(COMPOSE) --profile code-exec stop code-exec
 
 dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxies /api)
 	@for port in 8000 5173; do \

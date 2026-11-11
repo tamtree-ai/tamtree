@@ -96,5 +96,59 @@ services:
       timeout: 5s
       retries: 12
 
+  # Opt-in: `make code-exec`. The built-in code executor, so code from
+  # `make dev` / `make worker` runs the way it does on a deployed stack —
+  # own uid, own PID and network namespace — instead of in-process on macOS,
+  # which has neither. Then set TAMTREE_CODE_EXECUTOR_URL=localhost:50061 in
+  # .env and restart the api and workers.
+  #
+  # Same rights as the base file's `code-exec`, except the port is published
+  # to localhost (the app runs on the host here) and there is no package
+  # cache: packages built on macOS are darwin wheels the Linux executor
+  # cannot load, so Code steps with packages fail here, with a message
+  # saying so. Built from the working tree: re-run `make code-exec` after
+  # changing executor-side code (tamtree_exec, the code runtime).
+  code-exec:
+    profiles: ["code-exec"]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: tamtree:dev-code-exec
+    command: ["code-executor"]
+    user: root
+    environment:
+      # Strict on purpose: it refuses to start without its isolation, so a
+      # running dev executor is proof the controls are there.
+      TAMTREE_ENV: prod
+      TAMTREE_CODE_EXECUTOR_ADDRESS: 0.0.0.0:50061
+      TAMTREE_SANDBOX_UID_POOL: 20000-20063
+      TAMTREE_EGRESS_BLOCK_PRIVATE: "true"
+    ports:
+      - "127.0.0.1:50061:50061"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+      - SETUID
+      - SETGID
+      - CHOWN
+      - KILL
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - apparmor:unconfined
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1g
+    pids_limit: 2048
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',50061),3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
 volumes:
   pgdata:

@@ -110,6 +110,7 @@ from tamtree_ai.builtin_tools import (
     unavailable_note,
     with_builtin_tools,
 )
+from tamtree_ai.call_ids import UniqueToolCallIdsMiddleware
 from tamtree_ai.code_run import (
     CODE_RUN,
     CODE_RUN_ENTRYPOINT,
@@ -2126,6 +2127,9 @@ class CrewSegmentRunner:
         schema = output_schema(run.output_schema or config.output_schema)
         if schema is not None:
             middleware.append(StructuredAnswerMiddleware(schema))
+        # O10: inside every hook that keys on a call id, so they all see the
+        # renamed ones.
+        middleware.append(UniqueToolCallIdsMiddleware())
         if reservation is not None:
             # S4d: innermost, beside the model, so every call reserves first.
             middleware.append(reservation)
@@ -2262,6 +2266,7 @@ class CrewSegmentRunner:
                 over_budget=lambda: emitter.over_cost_budget,
             )
         )
+        member_middleware.append(UniqueToolCallIdsMiddleware())  # O10, as the lead's
         if reservation is not None:
             # S4d: innermost of all, beside the model; only in a member's own step.
             member_middleware.append(reservation)

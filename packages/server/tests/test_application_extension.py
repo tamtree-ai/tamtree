@@ -3,6 +3,8 @@ the edition endpoint, route mounting behind the default-deny gate, hook
 override at boot, and what a worker gains. Uses the test kit's fake; nothing
 here knows any real extension."""
 
+import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Iterator
 
@@ -26,6 +28,21 @@ from tamtree_testkit.application import (
 )
 
 CSRF = {"X-Tamtree-Client": "studio"}
+
+
+def test_what_a_worker_imports_at_boot_stays_inside_its_budget() -> None:
+    """`tamtree worker` imports these two modules whether or not an extension
+    is installed, so neither may load what `test_import_budget` keeps out of a
+    worker. That test probes `build_runtime_context`, which is before this."""
+    probe = (
+        "import sys, tamtree_server.application, tamtree_server.db.extension_migrations\n"
+        "banned = ['tamtree_server.auth', 'tamtree_server.v1', 'alembic', 'litellm', 'boto3']\n"
+        "print(','.join(m for m in banned if m in sys.modules))"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert loaded == ""
 
 
 class RecordingSink:

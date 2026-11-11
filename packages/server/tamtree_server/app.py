@@ -33,7 +33,6 @@ from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.application import (
     boot_api_extension,
-    edition_router,
     ensure_extension_schedules,
     extension_routers,
 )
@@ -65,6 +64,7 @@ from tamtree_server.db import (
     ensure_default_workspace,
     require_non_superuser,
 )
+from tamtree_server.edition_api import edition_router
 from tamtree_server.email_settings_api import email_settings_router
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router

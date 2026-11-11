@@ -701,6 +701,10 @@ DENO_DENIED_NET = (
 )
 
 
+#: `DENO_DIR` for a JavaScript run with no package set — inside its workdir.
+SCRATCH_DENO_DIR = ".deno"
+
+
 def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnPlan:
     if language == "python":
         # The launcher puts the cache on sys.path itself (it is in the payload),
@@ -754,7 +758,11 @@ def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnP
     return SpawnPlan(
         argv=argv,
         files={LAUNCHER_FILENAME: JS_LAUNCHER},
-        extra_env=({"DENO_DIR": paths.deno_dir} if paths.deno_dir else {}),
+        # Deno will not start without a cache directory. With no package set it
+        # would fall back to the home directory, and a pooled uid has none (no
+        # passwd entry, no `HOME`), so it gets a private one in the scratch dir:
+        # relative, so Deno resolves it against the cwd, which is the workdir.
+        extra_env={"DENO_DIR": paths.deno_dir or SCRATCH_DENO_DIR},
         # SEC-D1 divergence, flagged not silent: V8 reserves a multi-terabyte
         # virtual-memory cage at startup, so `RLIMIT_AS = memory_mb` makes Deno
         # fail to boot rather than cap it. Memory is capped at the V8 heap

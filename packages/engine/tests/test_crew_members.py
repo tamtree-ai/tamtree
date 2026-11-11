@@ -9,6 +9,7 @@ scripts. What is exercised is the engine's half: the children, their bound
 failed for good, a big reply by ref, and replay."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
@@ -714,3 +715,92 @@ async def test_a_member_resumed_after_a_person_counts_its_steps_from_where_it_st
     assert [s["segment_seq"] for s in steps] == list(range(12))
     assert steps[-1]["member"]["last_step"] is True
     assert not any(s["member"]["last_step"] for s in steps[:-1])
+
+
+class _DyingStepRunner(CrewRunner):
+    """`CrewRunner`, except that member `call_id`'s step `step` hangs on its
+    first attempt without another heartbeat, as one does whose worker was
+    killed mid-call: Temporal times it out and runs the step again."""
+
+    def __init__(self, *args: Any, call_id: str, step: int, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.dying = (call_id, step)
+        self.died = False
+
+    async def run_segment(
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
+        member = segment.get("member")
+        if (
+            member is not None
+            and not self.died
+            and member["call_id"] == self.dying[0]
+            and len(self.member_calls(self.dying[0])) == self.dying[1]
+        ):
+            self.died = True
+            heartbeat()
+            self.calls.append(segment)
+            await asyncio.sleep(24 * 3600)  # the dead worker's call never returns
+        return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+
+
+async def _step_attempts(client: Client, workflow_id: str) -> list[int]:
+    """The attempt of every `run_crew_segment` start in one workflow."""
+    history = await client.get_workflow_handle(workflow_id).fetch_history()
+    scheduled = {
+        event.event_id: event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    }
+    return [
+        event.activity_task_started_event_attributes.attempt
+        for event in history.events
+        if event.HasField("activity_task_started_event_attributes")
+        and scheduled[event.activity_task_started_event_attributes.scheduled_event_id]
+        == "run_crew_segment"
+    ]
+
+
+@pytest.mark.crew_load
+@pytest.mark.skipif(
+    os.environ.get("TAMTREE_CREW_LOAD") != "1",
+    reason="waits out the real 60 s step heartbeat timeout: TAMTREE_CREW_LOAD=1",
+)
+async def test_a_member_step_whose_worker_dies_is_run_again_and_nothing_else_is(
+    env: WorkflowEnvironment,
+) -> None:
+    """ADR 0025's first criterion, locally (crew economy D2): two members run at
+    once; member `a`'s second step dies mid-call after its first step's tool
+    ran. Only that step runs a second attempt — not member `b`'s steps, not the
+    lead's — the tool is not run again, and the turn finishes. The runbook
+    `02-worker-kill-runbook.md` checks the same on a deployment.
+
+    A history writes a retried step's start once, with its last attempt, so
+    member `a`'s two steps read `[1, 2]`. It waits out the real step
+    heartbeat timeout (60 s: time cannot skip while an activity runs), so it
+    is gated with the load tests."""
+    runner = _DyingStepRunner(
+        [_parked(_delegate("a"), _delegate("b")), _FINAL],
+        {
+            "a": [_parked(_tool("a")), _answer("a done.")],
+            "b": [_parked(_tool("b")), _answer("b done.")],
+        },
+        call_id="a",
+        step=1,
+    )
+    tools = SlowTools()
+    output = await _execute(env.client, _ctx(runner, tools), "run-member-dies")
+
+    assert output.status == "succeeded"
+    assert runner.died
+    assert await _step_attempts(env.client, "wf-run-member-dies:m:1:a") == [1, 2]
+    assert await _step_attempts(env.client, "wf-run-member-dies:m:1:b") == [1, 1]
+    assert await _step_attempts(env.client, "wf-run-member-dies") == [1, 1]
+    assert sorted(tools.keys) == [
+        "run:m:1:a:1:tool-a",
+        "run:m:1:b:1:tool-b",
+    ]  # each tool once

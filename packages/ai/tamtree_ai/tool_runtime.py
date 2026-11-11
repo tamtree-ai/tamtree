@@ -1,7 +1,7 @@
 """Production `ToolRuntime` wiring (P5.5): routes by `ToolSpec.kind` — plus
 the P7.4 simulate-mode wrapper (WS4)."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -36,8 +36,12 @@ class CompositeToolRuntime:
         native_runtimes: dict[str, ToolRuntime] | None = None,
         mcp_auth_resolver: AuthResolver | None = None,
         mcp_block_private: bool = True,
+        availability: dict[str, Callable[[str], Awaitable[str | None]]] | None = None,
     ) -> None:
         self._subprocess = code_runtime
+        # Crew economy C5: availability for a built-in with no native runtime
+        # (`code_run` runs in the engine, not here), by entrypoint.
+        self._availability = dict(availability or {})
         # Injected rather than imported: the curated runtime lives in
         # `tamtree_nodes`, which this package may not depend on (§20.2). The
         # host resolves it out of the plugin registry and passes it in.
@@ -61,6 +65,10 @@ class CompositeToolRuntime:
             if check is None:
                 continue
             reason = await check(workspace_id)
+            if reason is not None:
+                missing[entrypoint] = reason
+        for entrypoint, available in self._availability.items():
+            reason = await available(workspace_id)
             if reason is not None:
                 missing[entrypoint] = reason
         return missing

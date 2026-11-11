@@ -31,6 +31,7 @@ from tamtree_server.builtin_tools import (
     HTTP_REQUEST,
     WEB_FETCH,
     WEB_SEARCH,
+    CodeRunAvailability,
     CurrentDatetimeRuntime,
     HttpRequestRuntime,
     WebFetchRuntime,
@@ -118,6 +119,10 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
         )
 
     return resolve
+
+
+#: `code_run`'s entrypoint (ADR 0023): never a native runtime, only checked.
+CODE_RUN_ENTRYPOINT = "builtin.code_run"
 
 
 def build_code_runtime(
@@ -251,4 +256,10 @@ def build_tool_runtime(
         native_runtimes=native_runtimes,
         mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
         mcp_block_private=Settings().egress_block_private_effective(),  # M5
+        # C5: `code_run` is left out of a crew where it cannot run.
+        availability={
+            CODE_RUN_ENTRYPOINT: CodeRunAvailability(
+                engine=db_engine, runtime=Settings().code_run_available()
+            )
+        },
     )

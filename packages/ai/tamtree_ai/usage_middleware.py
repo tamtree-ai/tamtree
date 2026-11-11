@@ -29,8 +29,10 @@ from langchain.agents.middleware.types import (
     ModelRequest,
     ModelResponse,
 )
-from langchain_core.messages import AIMessage
+from langchain_core.callbacks import AsyncCallbackHandler
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.outputs import LLMResult
 from tamtree_kernel.pricing import step_cost_usd
 
 from tamtree_ai.events import usage_from_message
@@ -40,7 +42,9 @@ __all__ = [
     "RESERVED_OUTPUT_TOKENS",
     "CostReservationMiddleware",
     "MemberUsageMiddleware",
+    "SummaryMeter",
     "estimate_call_usd",
+    "output_allowance",
 ]
 
 ReportUsage = Callable[[str, int, int], Awaitable[None]]
@@ -94,10 +98,16 @@ RESERVED_OUTPUT_TOKENS = 4096
 Reserve = Callable[[float], Awaitable[bool]]
 
 
-def estimate_call_usd(request: ModelRequest, rates: dict[str, Any] | None) -> float:
+def estimate_call_usd(
+    request: ModelRequest,
+    rates: dict[str, Any] | None,
+    output_tokens: int = RESERVED_OUTPUT_TOKENS,
+) -> float:
     """S4d: what one call may cost: the prompt's tokens (approximate) at the
-    input rate, plus `RESERVED_OUTPUT_TOKENS` at the output rate. An unpriced
-    model reserves nothing, so the cap still holds for the spend recorded."""
+    input rate, plus `output_tokens` at the output rate (crew economy C1: the
+    agent's allowance, `output_allowance`; `RESERVED_OUTPUT_TOKENS` by
+    default). An unpriced model reserves nothing, so the cap still holds for
+    the spend recorded."""
     if rates is None:
         return 0.0
     messages = list(request.messages)
@@ -106,11 +116,22 @@ def estimate_call_usd(request: ModelRequest, rates: dict[str, Any] | None) -> fl
     return float(
         step_cost_usd(
             count_tokens_approximately(messages),
-            RESERVED_OUTPUT_TOKENS,
+            output_tokens,
             input_per_1k=rates["input_per_1k"],
             output_per_1k=rates["output_per_1k"],
         )
     )
+
+
+def output_allowance(profile_limit: Any, recorded: int | None) -> int:
+    """Crew economy C1: what one call of an agent is held for. The model
+    profile's own output limit (`params.max_tokens`) when it sets one — the
+    call cannot write more. Otherwise what the run recorded for this agent
+    (already x1.25, by the activity), never below `RESERVED_OUTPUT_TOKENS`;
+    an agent's first call has no record and gets the floor."""
+    if isinstance(profile_limit, int) and not isinstance(profile_limit, bool) and profile_limit > 0:
+        return profile_limit
+    return max(RESERVED_OUTPUT_TOKENS, recorded or 0)
 
 
 class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
@@ -127,11 +148,13 @@ class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
         reserve: Reserve,
         rates: Callable[[], dict[str, Any] | None],
         refuse: Callable[[], None],
+        output_tokens: int = RESERVED_OUTPUT_TOKENS,
     ) -> None:
         super().__init__()
         self._reserve = reserve
         self._rates = rates
         self._refuse = refuse
+        self._output_tokens = output_tokens
         self._held = 0.0
 
     async def awrap_model_call(
@@ -139,9 +162,87 @@ class CostReservationMiddleware(AgentMiddleware[Any, Any, Any]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        total = self._held + estimate_call_usd(request, self._rates())
+        if not await self.hold(estimate_call_usd(request, self._rates(), self._output_tokens)):
+            return ModelResponse(result=[AIMessage(content=COST_CAP_REPLY)])
+        return await handler(request)
+
+    async def hold(self, usd: float) -> bool:
+        """Add `usd` to the step's reservation. Refused, the step stops as at
+        the cap. Crew economy B3: a summary call, made outside this wrap,
+        holds its estimate here too (`SummaryMeter`)."""
+        total = self._held + usd
         if not await self._reserve(total):
             self._refuse()
-            return ModelResponse(result=[AIMessage(content=COST_CAP_REPLY)])
+            return False
         self._held = total
-        return await handler(request)
+        return True
+
+
+class SummaryRefused(RuntimeError):
+    """A summary call refused before it was made: the run is at its cost cap."""
+
+
+class SummaryMeter(AsyncCallbackHandler):
+    """Crew economy B3: meters and reserves an agent's summary calls.
+
+    The summariser's model call is made inside the summarisation middleware's
+    own wrap, so it never reaches the agent's `CostReservationMiddleware` or
+    `MemberUsageMiddleware`, and its reply is not on the lead's stream. This
+    handler sits on the summary model instead: it holds the call's estimate on
+    the agent's reservation before the call, and reports what it spent after,
+    under `name` (registered with the summary model's own rates).
+
+    Refused, it raises, so no unreserved call is made. The middleware then
+    keeps its dropped messages unsummarised ("Error generating summary"), and
+    the agent's own call meets the same cap and answers `COST_CAP_REPLY`."""
+
+    raise_error = True
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        report: ReportUsage,
+        rates: Callable[[], dict[str, Any] | None],
+        over_budget: Callable[[], bool],
+        reservation: CostReservationMiddleware | None = None,
+    ) -> None:
+        super().__init__()
+        self._name = name
+        self._report = report
+        self._rates = rates
+        self._over_budget = over_budget
+        self._reservation = reservation
+
+    async def on_chat_model_start(
+        self, serialized: dict[str, Any], messages: list[list[BaseMessage]], **kwargs: Any
+    ) -> None:
+        if self._over_budget():
+            raise SummaryRefused(COST_CAP_REPLY)
+        if self._reservation is None:
+            return
+        rates = self._rates()
+        if rates is None:
+            return  # an unpriced model reserves nothing (as `estimate_call_usd`)
+        prompt = [message for batch in messages for message in batch]
+        usd = float(
+            step_cost_usd(
+                count_tokens_approximately(prompt),
+                RESERVED_OUTPUT_TOKENS,
+                input_per_1k=rates["input_per_1k"],
+                output_per_1k=rates["output_per_1k"],
+            )
+        )
+        if not await self._reservation.hold(usd):
+            raise SummaryRefused(COST_CAP_REPLY)
+
+    async def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+        tokens_in = tokens_out = 0
+        for generations in response.generations:
+            for generation in generations:
+                message = getattr(generation, "message", None)
+                if isinstance(message, AIMessage):
+                    delta_in, delta_out = usage_from_message(message)
+                    tokens_in += delta_in
+                    tokens_out += delta_out
+        await self._report(self._name, tokens_in, tokens_out)

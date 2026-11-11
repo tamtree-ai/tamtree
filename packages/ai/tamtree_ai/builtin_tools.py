@@ -219,6 +219,13 @@ _UNAVAILABLE_NOTES = {
         " pages with web_fetch. Work from what you have, and say what you could"
         " not look up."
     ),
+    # Crew economy C5: a default agent where code cannot run (no runtime on
+    # this deployment, or the workspace has not allowed it).
+    "code_run": (
+        "Running code is not available in this workspace, so you have no code_run"
+        " tool. Work things out without it, and say where an exact calculation"
+        " would have helped."
+    ),
 }
 
 

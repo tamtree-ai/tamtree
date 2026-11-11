@@ -9,6 +9,7 @@ scripts. What is exercised is the engine's half: the children, their bound
 failed for good, a big reply by ref, and replay."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
@@ -261,6 +262,7 @@ async def test_two_delegations_run_as_children_and_resume_the_lead_together(
         "lead_turn": 1,
         "events_shown": 0,
         "events_hidden": 0,
+        "last_step": False,  # C3: 12 steps by default, this is the first
     }
     assert first["turn_budget"] == 1
     assert first["run"]["input_message_id"] is None
@@ -597,3 +599,208 @@ async def test_members_that_cannot_all_fit_under_the_cap_stop_the_run(
     assert runs.held == {}  # every hold dropped once its step was recorded
     assert output.status == "failed"
     assert output.error is not None and "cost limit" in output.error
+
+
+async def test_a_step_is_held_for_what_its_agent_already_wrote(
+    env: WorkflowEnvironment,
+) -> None:
+    """Crew economy C1, criterion 4's engine half: under a cap, the activity
+    reads the most each agent wrote in one step of the run and hands the step
+    1.25x that as its output allowance — per agent, the lead apart from a
+    member. With no record (an agent's first step) it sets none."""
+
+    class WroteBefore(ReservingRuns):
+        async def largest_output_tokens(
+            self, workspace_id: str, run_id: str, *, member: str | None
+        ) -> int:
+            return {None: 0, "researcher": 20_000}.get(member, 0)
+
+    runner = CrewRunner([_parked(_delegate("call-a")), _FINAL], {"call-a": [_answer("A.")]})
+    flow = crew_flow(max_cost_usd=100.0)
+    await _execute(env.client, _ctx(runner, flow=flow, runs=WroteBefore()), "run-allowance")
+
+    assert [call.get("output_allowance") for call in runner.lead_calls()] == [None, None]
+    assert [call.get("output_allowance") for call in runner.member_calls("call-a")] == [25_000]
+
+    # No cap, no reservation: the activity does not read it at all.
+    runner = CrewRunner([_parked(_delegate("call-b")), _FINAL], {"call-b": [_answer("B.")]})
+    await _execute(env.client, _ctx(runner, runs=WroteBefore()), "run-no-cap")
+    assert runner.member_calls("call-b")[0].get("output_allowance") is None
+
+
+class ToolsUntilTheLastStep(CrewRunner):
+    """A member that would call tools forever: it answers only on a step the
+    workflow marks as its last (crew economy C3)."""
+
+    async def run_segment(
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
+        member = segment.get("member")
+        if member is None:
+            return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+        self.calls.append(segment)
+        if member.get("last_step"):
+            return _answer("Here is what I found before the limit.")
+        n = len(self.member_calls(member["call_id"]))
+        return _parked(_tool(f"{member['call_id']}-{n}"))
+
+
+async def test_a_member_answers_on_its_last_step_instead_of_losing_its_work(
+    env: WorkflowEnvironment,
+) -> None:
+    """C3 (O2): a delegation has 12 steps by default and its 12th is marked
+    last; the lead receives that answer as a normal reply."""
+    runner = ToolsUntilTheLastStep([_parked(_delegate("call-a")), _FINAL])
+    output = await _execute(env.client, _ctx(runner, SlowTools()), "run-member-last")
+
+    assert output.status == "succeeded"
+    steps = runner.member_calls("call-a")
+    assert len(steps) == 12
+    assert [s["member"]["last_step"] for s in steps] == [False] * 11 + [True]
+    reply = runner.lead_calls()[1]["resume_value"]["int-call-a"]
+    assert reply["ok"] is True
+    assert reply["reply"] == "Here is what I found before the limit."
+
+
+async def test_a_crew_with_fewer_iterations_keeps_its_lower_member_limit(
+    env: WorkflowEnvironment,
+) -> None:
+    runner = ToolsUntilTheLastStep([_parked(_delegate("call-a")), _FINAL])
+    flow = crew_flow(max_iterations=5)
+    await _execute(env.client, _ctx(runner, SlowTools(), flow=flow), "run-member-five")
+    assert len(runner.member_calls("call-a")) == 5
+
+
+async def test_a_member_resumed_after_a_person_counts_its_steps_from_where_it_stopped(
+    env: WorkflowEnvironment,
+) -> None:
+    """S4b-3 with C3: the member asks on its third step; its next generation
+    goes on from there, so its last step is still its 12th in all."""
+
+    class AsksThenWorks(ToolsUntilTheLastStep):
+        async def run_segment(
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[[], None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
+        ) -> dict[str, Any]:
+            member = segment.get("member")
+            if member is not None and len(self.member_calls(member["call_id"])) == 2:
+                self.calls.append(segment)
+                return {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"}
+            return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+
+    runner = AsksThenWorks([_parked(_delegate("call-a")), _FINAL])
+    ctx = _ctx(runner, SlowTools())
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(create_worker(env.client, ctx, TQ_DEFAULT))
+        await stack.enter_async_context(create_worker(env.client, ctx, TQ_TOOL))
+        handle = await env.client.start_workflow(
+            CrewWorkflow.run,
+            _run("run-member-asks-last"),
+            id="wf-run-member-asks-last",
+            task_queue=TQ_DEFAULT,
+        )
+        await handle.signal(CrewWorkflow.human_input, HumanMessage(content="eu-west"))
+        output: RunOutput = await handle.result()
+
+    assert output.status == "succeeded"
+    steps = runner.member_calls("call-a")
+    assert len(steps) == 12
+    assert [s["segment_seq"] for s in steps] == list(range(12))
+    assert steps[-1]["member"]["last_step"] is True
+    assert not any(s["member"]["last_step"] for s in steps[:-1])
+
+
+class _DyingStepRunner(CrewRunner):
+    """`CrewRunner`, except that member `call_id`'s step `step` hangs on its
+    first attempt without another heartbeat, as one does whose worker was
+    killed mid-call: Temporal times it out and runs the step again."""
+
+    def __init__(self, *args: Any, call_id: str, step: int, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.dying = (call_id, step)
+        self.died = False
+
+    async def run_segment(
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
+        member = segment.get("member")
+        if (
+            member is not None
+            and not self.died
+            and member["call_id"] == self.dying[0]
+            and len(self.member_calls(self.dying[0])) == self.dying[1]
+        ):
+            self.died = True
+            heartbeat()
+            self.calls.append(segment)
+            await asyncio.sleep(24 * 3600)  # the dead worker's call never returns
+        return await super().run_segment(segment, heartbeat=heartbeat, reserve=reserve)
+
+
+async def _step_attempts(client: Client, workflow_id: str) -> list[int]:
+    """The attempt of every `run_crew_segment` start in one workflow."""
+    history = await client.get_workflow_handle(workflow_id).fetch_history()
+    scheduled = {
+        event.event_id: event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    }
+    return [
+        event.activity_task_started_event_attributes.attempt
+        for event in history.events
+        if event.HasField("activity_task_started_event_attributes")
+        and scheduled[event.activity_task_started_event_attributes.scheduled_event_id]
+        == "run_crew_segment"
+    ]
+
+
+@pytest.mark.crew_load
+@pytest.mark.skipif(
+    os.environ.get("TAMTREE_CREW_LOAD") != "1",
+    reason="waits out the real 60 s step heartbeat timeout: TAMTREE_CREW_LOAD=1",
+)
+async def test_a_member_step_whose_worker_dies_is_run_again_and_nothing_else_is(
+    env: WorkflowEnvironment,
+) -> None:
+    """ADR 0025's first criterion, locally (crew economy D2): two members run at
+    once; member `a`'s second step dies mid-call after its first step's tool
+    ran. Only that step runs a second attempt — not member `b`'s steps, not the
+    lead's — the tool is not run again, and the turn finishes. The runbook
+    `02-worker-kill-runbook.md` checks the same on a deployment.
+
+    A history writes a retried step's start once, with its last attempt, so
+    member `a`'s two steps read `[1, 2]`. It waits out the real step
+    heartbeat timeout (60 s: time cannot skip while an activity runs), so it
+    is gated with the load tests."""
+    runner = _DyingStepRunner(
+        [_parked(_delegate("a"), _delegate("b")), _FINAL],
+        {
+            "a": [_parked(_tool("a")), _answer("a done.")],
+            "b": [_parked(_tool("b")), _answer("b done.")],
+        },
+        call_id="a",
+        step=1,
+    )
+    tools = SlowTools()
+    output = await _execute(env.client, _ctx(runner, tools), "run-member-dies")
+
+    assert output.status == "succeeded"
+    assert runner.died
+    assert await _step_attempts(env.client, "wf-run-member-dies:m:1:a") == [1, 2]
+    assert await _step_attempts(env.client, "wf-run-member-dies:m:1:b") == [1, 1]
+    assert await _step_attempts(env.client, "wf-run-member-dies") == [1, 1]
+    assert sorted(tools.keys) == [
+        "run:m:1:a:1:tool-a",
+        "run:m:1:b:1:tool-b",
+    ]  # each tool once

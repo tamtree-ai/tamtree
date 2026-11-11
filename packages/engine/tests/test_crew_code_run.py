@@ -271,3 +271,40 @@ async def test_a_failure_of_the_code_is_an_ordinary_result(env: WorkflowEnvironm
         "line": 2,
         "duration_ms": 5,
     }
+
+
+async def test_a_member_s_call_uses_the_member_s_own_scratch_doc(
+    env: WorkflowEnvironment,
+) -> None:
+    """Crew economy B1: a member stages from and writes to its own doc, the
+    one its steps read, never the lead's (which another member, or the lead,
+    may be rewriting at the same time)."""
+    from tamtree_engine.stores import crew_member_fs_key
+
+    from .test_crew_members import CrewRunner, _answer, _delegate, _parked
+
+    runner = CrewRunner(
+        [_parked(_delegate("call-a")), _FINAL],
+        {"call-a": [_code_seg(files=["/notes/orders.csv"]), _answer("A ran it.")]},
+    )
+    ctx, _, code = _runtime(runner)  # type: ignore[arg-type]
+    assert ctx.object_store is not None
+    member_key = crew_member_fs_key("ws-1", "run-code-m", 1, "call-a")
+    await ctx.object_store.put_json(
+        member_key, {"/notes/orders.csv": {"content": "id,qty\n2,5\n", "encoding": "utf-8"}}
+    )
+    await ctx.object_store.put_json(
+        crew_fs_key("ws-1", "run-code-m"),
+        {"/notes/orders.csv": {"content": "the lead's copy", "encoding": "utf-8"}},
+    )
+    output = await _execute(env.client, ctx, "run-code-m")
+    assert output.status == "succeeded"
+
+    ((call, _),) = code.calls
+    assert call["code_run"] == {"files": {"notes/orders.csv": "id,qty\n2,5\n"}}
+    member_fs: dict[str, Any] = await ctx.object_store.get_json(member_key) or {}
+    assert member_fs["/out/total.json"]["content"] == '{"total": 7}'
+    lead_fs: dict[str, Any] = (
+        await ctx.object_store.get_json(crew_fs_key("ws-1", "run-code-m")) or {}
+    )
+    assert set(lead_fs) == {"/notes/orders.csv"}

@@ -69,9 +69,10 @@ export const DEFAULT_CODE_RUN_APPROVAL: CodeRunApproval = 'after_untrusted_conte
 
 const APPROVALS = new Set<string>(CODE_RUN_APPROVALS.map((option) => option.value));
 
-/** D5 (CE8): what a new agent starts with — the read-only pair. Matches the
+/** D5 (CE8): what a new agent starts with — the read-only pair and, since
+ *  crew economy O8, `code_run` on its default approval mode. Matches the
  *  server's `AgentCreate` default. */
-export const DEFAULT_BUILTIN_TOOLS: BuiltinToolId[] = ['web_fetch', 'current_datetime'];
+export const DEFAULT_BUILTIN_TOOLS: BuiltinToolId[] = ['web_fetch', 'current_datetime', 'code_run'];
 
 /** The wire entries off the form's enabled ids and sparse-truthy opt-outs. */
 export function builtinEntries(

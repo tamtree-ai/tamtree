@@ -8,6 +8,11 @@ from typing import Any
 
 
 class PollStoreStubs:
+    async def largest_output_tokens(
+        self, workspace_id: str, run_id: str, *, member: str | None
+    ) -> int:
+        return 0
+
     async def reserve_cost(
         self,
         workspace_id: str,

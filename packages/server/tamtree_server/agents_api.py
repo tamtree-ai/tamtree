@@ -1317,21 +1317,22 @@ async def _check_builtin_setup(
     *,
     before: list[BuiltinToolEntry] | None = None,
 ) -> None:
-    """Refuse switching `web_search` on where no search provider is set up,
-    and `code_run` where the workspace hasn't allowed it (CE15). Only a newly
-    switched-on tool is refused: an agent that already has it stays saveable
-    after the key is removed or the switch turned off (the tool then tells
-    the model why it can't run)."""
+    """Refuse switching `web_search` on where no search provider is set up.
+    Only a newly switched-on tool is refused: an agent that already has it
+    stays saveable after the key is removed (the tool is then left out of the
+    crew, and the agent told why).
+
+    `code_run` is not refused (crew economy C5, 2026-11-11): it is a built-in
+    every new agent starts with, and where it cannot run (no runtime on this
+    deployment, or the workspace's "Agents may run code" switch off) the crew
+    leaves it out and says why, and the engine re-checks both on every call.
+    Refusing it here made a default agent unsaveable in such a workspace."""
     had = {entry.id for entry in before or []}
     wanted = {entry.id for entry in fields.builtin_tools}
     if "web_search" in wanted - had:
         hint = await _search_hint(conn, registry, workspace_id)
         if hint is not None:
             raise ApiError(422, "web_search_not_set_up", hint)
-    if "code_run" in wanted - had:
-        hint = await code_run_hint(conn, workspace_id, hosted=Settings().is_hosted_profile())
-        if hint is not None:
-            raise ApiError(422, "code_run_not_allowed", hint)
 
 
 # Registered before `/{agent_id}`, like `/rollup`, so it is not read as an id.
@@ -1341,7 +1342,7 @@ async def list_builtin_tools(ctx: WorkspaceDep, deps: DepsDep) -> list[BuiltinTo
         hints = {
             "web_search": await _search_hint(conn, deps.registry, ctx.workspace_id),
             "code_run": await code_run_hint(
-                conn, ctx.workspace_id, hosted=Settings().is_hosted_profile()
+                conn, ctx.workspace_id, runtime=Settings().code_run_available()
             ),
         }
     return [

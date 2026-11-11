@@ -67,9 +67,12 @@ async def test_code_run_is_off_until_an_admin_allows_it(
     client, workspace_id = owner
     assert (await client.get("/api/workspaces")).json()["agents_may_run_code"] is False
     assert await _status(client) == {"id": "code_run", "available": False, "hint": CODE_RUN_OFF}
-    refused = await client.post("/api/agents", json=_CODE_AGENT, headers=CSRF)
-    assert refused.status_code == 422
-    assert refused.json()["error"]["code"] == "code_run_not_allowed"
+    # C5: switching it on is not refused (a default agent has it); the crew
+    # leaves it out and the engine refuses each call until an admin allows it.
+    early = await client.post(
+        "/api/agents", json={**_CODE_AGENT, "name": "Early analyst"}, headers=CSRF
+    )
+    assert early.status_code == 201, early.text
 
     allowed = await client.patch(
         "/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF
@@ -119,8 +122,35 @@ async def test_hosted_has_no_code_runtime(
     await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
     assert (await _status(client))["hint"] == CODE_RUN_NO_RUNTIME
-    refused = await client.post("/api/agents", json=_CODE_AGENT, headers=CSRF)
-    assert refused.status_code == 422
+    # C5: still saveable; the crew leaves it out here (no runtime).
+    saved = await client.post("/api/agents", json=_CODE_AGENT, headers=CSRF)
+    assert saved.status_code == 201, saved.text
+
+
+async def test_an_app_runtime_endpoint_also_means_no_code_runtime(
+    owner: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The editor's hint follows the engine's rule: an App Runtime endpoint's
+    agent doesn't run `code_run`, so it is not available there either."""
+    client, _ = owner
+    await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
+    monkeypatch.setenv("TAMTREE_APP_RUNTIME_ENDPOINT", "runtime:7443")
+    assert (await _status(client))["hint"] == CODE_RUN_NO_RUNTIME
+
+
+async def test_the_crew_check_says_why_code_run_cannot_run(
+    owner: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine
+) -> None:
+    """C5: what the harness asks before binding `code_run` for a crew."""
+    from tamtree_server.builtin_tools import CodeRunAvailability
+
+    client, workspace_id = owner
+    check = CodeRunAvailability(engine=app_engine, runtime=True)
+    assert await check(workspace_id) == CODE_RUN_OFF
+    await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
+    assert await check(workspace_id) is None
+    no_runtime = CodeRunAvailability(engine=app_engine, runtime=False)
+    assert await no_runtime(workspace_id) == CODE_RUN_NO_RUNTIME
 
 
 async def test_approval_belongs_to_code_run_only(owner: tuple[httpx.AsyncClient, str]) -> None:

@@ -603,6 +603,11 @@ class CrewSpec(BaseModel):
     # once. The rest wait in the workflow, not on the queue. Set by
     # `load_crew` from the workspace's MS4 heavy cap.
     max_parallel_members: int = Field(default=4, ge=1)
+    # Crew economy C3 (O2): how many steps one delegation may take. None is
+    # "the crew's `max_iterations`", which is what a history recorded before
+    # C3 holds (no such field), so it replays to the old limit. Set by
+    # `load_crew` for every run it loads.
+    member_max_turns: int | None = Field(default=None, ge=1)
 
 
 class UsageTotals(BaseModel):
@@ -627,6 +632,10 @@ class MemberStep(BaseModel):
     # CE2: the delegation's event cap so far (shown, then held back).
     events_shown: int = 0
     events_hidden: int = 0
+    # Crew economy C3: this is the delegation's last allowed step, so the
+    # member is asked to answer now from what it has. An argument only: set
+    # by `CrewMemberWorkflow` per step, never compared on replay.
+    last_step: bool = False
 
 
 class CrewMemberInput(BaseModel):
@@ -671,6 +680,11 @@ class CrewSegmentInput(BaseModel):
     # already recorded, read by the activity. The live `usage` event adds it,
     # so the chat footer shows the run's total, not this attempt's alone.
     usage_base: UsageTotals | None = None
+    # Crew economy C1: what one model call of this agent may write, for its
+    # cost reservation: 1.25x the most it has written in a step of this run,
+    # never below the harness's floor. Set by the activity (never the
+    # workflow), and only when the step reserves.
+    output_allowance: int | None = None
     # Crew step mode S4b: set when the segment is a member's step.
     member: MemberStep | None = None
 
@@ -1334,6 +1348,10 @@ class RunCodeToolInput(BaseModel):
     code: str
     data: Any = None
     files: list[str] = Field(default_factory=list)
+    # Crew economy B1: a member's call stages from and writes to its own
+    # scratch doc (`crew_member_fs_key`); unset, the lead's.
+    member_lead_turn: int | None = None
+    member_call_id: str | None = None
 
 
 class RunToolInput(BaseModel):

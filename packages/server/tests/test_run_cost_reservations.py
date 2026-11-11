@@ -177,3 +177,45 @@ async def test_deleting_the_run_takes_its_reservations(
     async with admin_engine.begin() as conn:
         await conn.execute(text("DELETE FROM runs WHERE id = :id"), {"id": run_id})
     assert await _rows(admin_engine, run_id) == {}
+
+
+async def test_the_largest_output_is_read_per_agent(
+    store: PostgresRunStore, seeded_run: tuple[str, str]
+) -> None:
+    """Crew economy C1: the most one step of an agent wrote — the lead's rows,
+    or a member's across its delegations — never a summary row's or another
+    agent's."""
+    ws_id, run_id = seeded_run
+
+    async def wrote(node_id: str, tokens_out: int) -> None:
+        await store.record_step(
+            StepRecord(
+                run_id=run_id,
+                workspace_id=ws_id,
+                node_id=node_id,
+                node_type="crew.usage",
+                step_index=0,
+                status="succeeded",
+                attempt=1,
+                tokens_in=10,
+                tokens_out=tokens_out,
+                cost_usd=Decimal("0.01"),
+                cost_source="listed",
+                provider="openai",
+                model="gpt-test",
+            )
+        )
+
+    assert await store.largest_output_tokens(ws_id, run_id, member=None) == 0
+    await wrote("crew-usage:0", 300)
+    await wrote("crew-usage:1", 900)
+    await wrote("crew-usage:1:lead-summary", 5_000)
+    await wrote("crew-usage:m:1:call-a:0:researcher", 20_000)
+    await wrote("crew-usage:m:3:call-b:2:researcher", 12_000)
+    await wrote("crew-usage:m:1:call-c:0:writer", 7_000)
+    await wrote("crew-usage:m:1:call-a:1:researcher-summary", 40_000)
+
+    assert await store.largest_output_tokens(ws_id, run_id, member=None) == 900
+    assert await store.largest_output_tokens(ws_id, run_id, member="researcher") == 20_000
+    assert await store.largest_output_tokens(ws_id, run_id, member="writer") == 7_000
+    assert await store.largest_output_tokens(ws_id, run_id, member="editor") == 0

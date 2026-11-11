@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -57,6 +58,7 @@ from tamtree_engine.runtime import RuntimeContext
 from tamtree_engine.stores import (
     SegmentRunner,
     crew_fs_key,
+    crew_member_fs_key,
     draft_definition_key,
     member_reply_key,
     nested_trigger_input_key,
@@ -138,6 +140,14 @@ CODE_RUN_OFF = (
     " the user an admin can allow it in workspace settings."
 )
 CODE_RUN_UNAVAILABLE = "code_run isn't available on this deployment."
+
+#: Crew economy C3 (O2, 2026-11-11): how many steps one delegation may take
+#: by default; its last step is asked to answer. No authoring surface yet.
+MEMBER_MAX_TURNS = 12
+
+#: Crew economy C1: a call is held at this many times the most the agent has
+#: written in one step of the run (the harness keeps its own floor).
+OUTPUT_ALLOWANCE_FACTOR = 1.25
 
 
 def _trigger_item(value: dict[str, Any] | str | None) -> dict[str, Any]:
@@ -255,6 +265,12 @@ class CrewActivities:
             knobs["error_flow_id"] = definition.settings.error_flow_id
         # S4b (ADR L3): a step's member children run at most this many at once.
         knobs["max_parallel_members"] = max(1, self._ctx.settings.ws_max_concurrent_heavy)
+        # Crew economy C3 (O2): a delegation's own step limit, never above the
+        # crew's. Set here, an activity result, so the workflow never reads a
+        # default of its own (replay-safe).
+        knobs["member_max_turns"] = min(
+            MEMBER_MAX_TURNS, int(knobs.get("max_iterations", CrewSpec().max_iterations))
+        )
         # A nested crew-as-node (P4.10b) shares the parent run row, already
         # `running` — the parent owns its lifecycle, so skip the transition.
         if not run.nested and self._ctx.runs is not None:  # queued -> running; retry no-op
@@ -327,6 +343,18 @@ class CrewActivities:
         # cap before it is made, so agents running at once cannot all spend
         # past it. The step's usage rows settle the hold, which is then dropped.
         reservation = _reservation_key(inp) if self._reserves(inp) else None
+        if reservation is not None and self._ctx.runs is not None:
+            # Crew economy C1: size each call's hold from what this agent has
+            # actually written, not a flat 4,096 tokens.
+            largest = await self._ctx.runs.largest_output_tokens(
+                workspace_id,
+                inp.run.run_id,
+                member=inp.member.name if inp.member is not None else None,
+            )
+            if largest:
+                traced = traced.model_copy(
+                    update={"output_allowance": math.ceil(largest * OUTPUT_ALLOWANCE_FACTOR)}
+                )
         extra: dict[str, Any] = {}
         if reservation is not None:
             extra["reserve"] = self._reserver(inp, reservation)
@@ -782,7 +810,7 @@ class CrewActivities:
             refusal = check_code(inp.code)
         files: dict[str, str] = {}
         if refusal is None:
-            files, refusal = await self._code_run_files(run, inp.files)
+            files, refusal = await self._code_run_files(_code_run_fs_key(inp), inp.files)
         if refusal is not None:
             outcome: dict[str, Any] = {"ok": False, "error": refusal, "refused": True}
             await self._record_code_run(inp, outcome, started)
@@ -813,7 +841,9 @@ class CrewActivities:
             if output.get("error_line"):
                 outcome["line"] = output["error_line"]
         else:
-            written = await self._save_code_run_files(run, output.get("files_written") or {})
+            written = await self._save_code_run_files(
+                _code_run_fs_key(inp), output.get("files_written") or {}
+            )
             value = output.get("result")
             if len(json.dumps(value, default=str)) > CODE_RUN_MAX_RESULT_BYTES:
                 value = "[result over 256 KB: write large output to a file in ./out/ instead]"
@@ -828,7 +858,7 @@ class CrewActivities:
         return outcome
 
     async def _code_run_files(
-        self, run: CrewRunInput, names: list[str]
+        self, key: str, names: list[str]
     ) -> tuple[dict[str, str], str | None]:
         """The named scratch files as {relative path: text}, or why not. Read
         from the crew's scratch filesystem doc, which the segment persisted
@@ -838,7 +868,7 @@ class CrewActivities:
             return {}, None
         if self._ctx.object_store is None:
             raise worker_misconfigured("an object store")
-        doc = await self._ctx.object_store.get_json(crew_fs_key(run.workspace_id, run.run_id))
+        doc = await self._ctx.object_store.get_json(key)
         stored: dict[str, Any] = doc if isinstance(doc, dict) else {}
         files: dict[str, str] = {}
         total = 0
@@ -857,15 +887,15 @@ class CrewActivities:
             files[path.lstrip("/")] = text
         return files, None
 
-    async def _save_code_run_files(self, run: CrewRunInput, written: dict[str, str]) -> list[str]:
+    async def _save_code_run_files(self, key: str, written: dict[str, str]) -> list[str]:
         """Write what the code left in ./out/ back to the scratch filesystem
         under `/out/`, and return the paths the model can read them at. The
-        segment is parked, so nothing else writes the doc meanwhile."""
+        doc is the calling agent's own (B1: a member has one per delegation),
+        and its step is parked, so nothing else writes it meanwhile."""
         if not written:
             return []
         if self._ctx.object_store is None:
             raise worker_misconfigured("an object store")
-        key = crew_fs_key(run.workspace_id, run.run_id)
         doc = await self._ctx.object_store.get_json(key)
         stored: dict[str, Any] = dict(doc) if isinstance(doc, dict) else {}
         now = datetime.now(UTC).isoformat()
@@ -925,3 +955,14 @@ class CrewActivities:
                 logs=list(outcome.get("output") or []),
             )
         )
+
+
+def _code_run_fs_key(inp: RunCodeToolInput) -> str:
+    """The scratch doc a `code_run` call stages from and writes to: the
+    member's own for a member's call (crew economy B1), else the lead's."""
+    run = inp.run
+    if inp.member_call_id is not None:
+        return crew_member_fs_key(
+            run.workspace_id, run.run_id, inp.member_lead_turn or 0, inp.member_call_id
+        )
+    return crew_fs_key(run.workspace_id, run.run_id)

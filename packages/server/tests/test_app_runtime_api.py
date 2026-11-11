@@ -108,11 +108,11 @@ async def _workspace_id(api: httpx.AsyncClient) -> str:
 # --- what the panel says ------------------------------------------------------
 
 
-async def test_a_self_host_workspace_reports_the_subprocess_tier(api: httpx.AsyncClient) -> None:
-    """No runtime, self-host profile: code runs in the worker's sandbox, and the
-    surface says so rather than showing an empty panel."""
+async def test_a_workspace_without_a_runtime_reports_unavailable(api: httpx.AsyncClient) -> None:
+    """No runtime: App steps cannot run. The tier is about App steps only; Code
+    steps run in the app's own sandbox regardless."""
     body = await _get(api)
-    assert body["tier"] == "subprocess"
+    assert body["tier"] == "unavailable"
     assert body["available"] is False
     assert body["status"] is None
 
@@ -127,7 +127,7 @@ async def test_requesting_a_runtime_does_not_pretend_to_have_one(
     body = resp.json()
     assert body["status"] == "requested"
     assert body["available"] is False
-    assert body["tier"] == "subprocess"  # self-host profile, still the sandbox
+    assert body["tier"] == "unavailable"  # requested is not ready
 
 
 async def test_a_ready_runtime_reports_the_app_runtime_tier(

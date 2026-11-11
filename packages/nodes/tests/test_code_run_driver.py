@@ -84,8 +84,8 @@ async def test_no_network_namespace_refuses_when_required(
     assert "network isolation" in (result.error or "")
 
 
-async def test_hosted_is_refused_before_anything_runs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(code_module, "_is_hosted_profile", lambda: True)
+async def test_hosted_profile_runs_code_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Code execution is built in: the hosted profile runs it in the sandbox too.
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
     result = await _run("result = 1")
-    assert not result.ok
-    assert result.output is None
+    assert result.ok

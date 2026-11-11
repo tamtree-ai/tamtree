@@ -18,10 +18,12 @@ IdempotencyFactory = Callable[[str], Any]
 class CompositeToolRuntime:
     """Dispatches tool execution to the v1 runtimes (code + curated + MCP HTTP + native).
 
-    `code_runtime` is whichever driver `build_tool_runtime` selected — the
-    worker's subprocess sandbox or the workspace's App Runtime pod (D16). This
-    class does not know which, and must not: the point of the driver model is
-    that everything above `ToolRuntime.execute()` is written once.
+    `code_runtime` runs `kind="code"`: the Code node, crew code tools and
+    `code_run`. It is always the main app's own sandbox — code execution is
+    built in and never depends on the App Runtime. `app_runtime` runs
+    `kind="app"`: the App node's hosted application (D16), which has nowhere
+    else to run. Left unset, an App falls to `code_runtime`, which refuses it
+    by naming the missing App Runtime.
     """
 
     name = "composite"
@@ -30,6 +32,7 @@ class CompositeToolRuntime:
         self,
         *,
         code_runtime: ToolRuntime | None = None,
+        app_runtime: ToolRuntime | None = None,
         curated_runtime: ToolRuntime | None = None,
         idempotency_factory: IdempotencyFactory | None = None,
         http_client: Any | None = None,
@@ -39,6 +42,7 @@ class CompositeToolRuntime:
         availability: dict[str, Callable[[str], Awaitable[str | None]]] | None = None,
     ) -> None:
         self._subprocess = code_runtime
+        self._app = app_runtime
         # Crew economy C5: availability for a built-in with no native runtime
         # (`code_run` runs in the engine, not here), by entrypoint.
         self._availability = dict(availability or {})
@@ -96,13 +100,12 @@ class CompositeToolRuntime:
             if cached is not None:
                 return ToolResult.model_validate({**cached, "deduplicated": True})
 
-        # `app` rides the same driver as `code` (D16, D-RT8): two node types at
-        # the surface, one execution path underneath, so every entitlement,
-        # limit and audit rule is written once. On a deployment with no App
-        # Runtime configured the subprocess driver refuses it by kind, which is
-        # the right answer — an App has nowhere to run there.
+        # Code and App are separate products on separate drivers: code runs in
+        # this app's sandbox, an App in its hosted runtime. With no App Runtime
+        # configured, an App reaches the sandbox, which refuses it by kind.
         if tool.kind in ("code", "app"):
-            if self._subprocess is None:
+            driver = self._app if tool.kind == "app" and self._app is not None else self._subprocess
+            if driver is None:
                 result = ToolResult(
                     ok=False,
                     output=None,
@@ -110,7 +113,7 @@ class CompositeToolRuntime:
                     duration_ms=0,
                 )
             else:
-                result = await self._subprocess.execute(
+                result = await driver.execute(
                     tool,
                     input,
                     workspace_id=workspace_id,

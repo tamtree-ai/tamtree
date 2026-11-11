@@ -8,11 +8,11 @@ this module is where they are answered, once, for every surface that asks:
 * **the dispatch path** — `PostgresEndpointResolver` turns a workspace id into
   the endpoint the driver dials, or `None`, which the driver treats as a refusal
   and never as a reason to run the code somewhere weaker;
-* **admission** — `evaluate_lift()` answers SEC-D3's lift condition for a
-  workspace: entitlement (a), a healthy runtime speaking a contract major we
-  know (b), and the isolation floor (c). Publish, the studio's Run Code, and the
-  admin surface all read the same answer, so the three cannot drift into
-  disagreeing about whether a workspace may run code.
+* **the admin surface** — `evaluate_lift()` answers whether a workspace's App
+  Runtime can take work: entitlement (a), a healthy runtime speaking a contract
+  major we know (b), and the isolation floor (c). It concerns App steps only:
+  Code steps and `code_run` are built-in code execution, run in the app's own
+  sandbox, and never wait on this answer.
 
 **Nothing is cached.** SEC-D3 says the lift is re-evaluated at admission and
 never held per deployment, and the reason is the failure it prevents: a

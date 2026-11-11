@@ -59,13 +59,11 @@ from tamtree_nodes.packages import (
     build_packages,
     set_hash,
 )
-from tamtree_nodes.runtime_base import CtxBinaryStore, is_hosted_profile
+from tamtree_nodes.runtime_base import CtxBinaryStore
 from tamtree_nodes.utility import _manifest
 
-# Shared with the curated-CLI runtime (T7b), kept under their historical private
-# names here so existing call sites and `from tamtree_nodes.code import
-# MissingRuntime` stay valid.
-_is_hosted_profile = is_hosted_profile
+# Shared with the curated-CLI runtime (T7b), kept under its historical private
+# name here so existing call sites stay valid.
 _CtxBinaryStore = CtxBinaryStore
 
 __all__ = [
@@ -161,22 +159,10 @@ def _clamp_timeout(raw: Any) -> int:
     return max(1, min(int(raw or 30), MAX_CODE_TIMEOUT_S))
 
 
-#: SEC-D3 / TI-4. The hosted gate itself is `is_hosted_profile` in
-#: `runtime_base` (shared with the curated runtime); this is the code-node's own
-#: refusal copy.
-_HOSTED_REFUSAL = (
-    "Code steps are turned off on this deployment. Running customer code in the "
-    "shared subprocess sandbox is only supported on self-hosted installations "
-    "(SEC-D3); hosted multi-tenant requires the per-tool pod runtime."
-)
-
-
 #: P14 T7. The per-invocation `RLIMIT_FSIZE` carve-out for a code step that opted
 #: into `materialize_binaries` — well above the 64 MB SEC-D1 default so a
 #: realistic short-form video render fits, config-overridable. Bounded by the
-#: workspace storage quota once T9.3 lands; a fixed ceiling until then. Only ever
-#: reached on the self-hosted subprocess path — SEC-D3 refuses all code on hosted
-#: (`_is_hosted_profile`) before materialization runs, so no extra gate is needed.
+#: workspace storage quota once T9.3 lands; a fixed ceiling until then.
 _MATERIALIZE_FSIZE_ENV = "TAMTREE_CODE_MATERIALIZE_FSIZE"
 _DEFAULT_MATERIALIZE_FSIZE = 512 * 1024 * 1024
 
@@ -487,13 +473,6 @@ class SubprocessToolRuntime:
             return fail(NO_APP_RUNTIME_CONFIGURED)
         if tool.kind != "code":
             return fail(f"SubprocessToolRuntime only executes code tools, got {tool.kind!r}")
-        # TI-4: refusal, not a warning, and before anything language-specific —
-        # this is the line between "shared worker" and "shared worker running
-        # attacker code", so adding a language must never add a second gate.
-        # Materialization is a subset of "code runs", so this also gates it off
-        # on hosted (SEC-D3) before any binary is fetched — no extra gate (T7).
-        if _is_hosted_profile():
-            return fail(_HOSTED_REFUSAL)
         language = input.get("language", "python")
         if language not in LANGUAGES:
             return fail(unsupported_language(language))
@@ -759,21 +738,16 @@ class CodeNode:
     def set_runtime(self, runtime: ToolRuntime) -> None:
         """Which driver this node's steps execute on (D16, §17.6).
 
-        The node is registered as an *instance*, built at import with the only
-        runtime a plugin can build for itself. That made the driver decision
-        `build_code_runtime()` takes unreachable from here: a worker configured
-        with an App Runtime still ran every pipeline Code step in its own
-        subprocess sandbox, and the step's declared packages were unavailable
-        because the cache is attached to the registry's tool singleton and not
-        to this second, private instance.
+        Code execution is built in: the boot binds the registry's own sandbox
+        here (`bind_node_runtimes()`), never the App Runtime. Without it the
+        node would keep a second, private sandbox instance, and the step's
+        declared packages would be unavailable, because the package cache is
+        attached to the registry's tool singleton. One instance means a step
+        cannot behave differently depending on where it was run from.
 
-        So the boot binds the chosen driver here, exactly as it already binds
-        the package cache with `set_package_provider` — same seam, same reason:
-        one decision point, and a step that cannot behave differently depending
-        on where it was run from. Left unbound (the in-memory dev engine, tests
-        that construct the node directly) the node keeps the subprocess runtime
-        it was built with, which is the behaviour every one of those callers
-        already expects.
+        Left unbound (the in-memory dev engine, tests that construct the node
+        directly) the node keeps the subprocess runtime it was built with,
+        which is the behaviour every one of those callers already expects.
         """
         self._runtime = runtime
 

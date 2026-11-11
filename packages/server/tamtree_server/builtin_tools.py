@@ -427,9 +427,8 @@ CODE_RUN_NO_RUNTIME = "Needs the code runtime, which this deployment doesn't hav
 
 async def code_run_hint(conn: AsyncConnection, workspace_id: str, *, runtime: bool) -> str | None:
     """None when agents in this workspace may switch on `code_run`, else why
-    not. `runtime` is `Settings.code_run_available()`: hosted multi-tenant has
-    no code runtime yet, and `code_run` never falls back to the subprocess
-    sandbox there (SEC-D3); an App Runtime endpoint's agent doesn't run it."""
+    not. `runtime` is `Settings.code_run_available()`, true on every
+    deployment: `code_run` is built in and runs in the app's own sandbox."""
     if not runtime:
         return CODE_RUN_NO_RUNTIME
     allowed = (

@@ -34,19 +34,20 @@ def _ctx(code: str, *, language: str = "python", **params: object) -> NodeTestCo
 # --- deployment-profile gate (TI-4, T2.3) ---------------------------------
 
 
-async def test_hosted_profile_refuses_to_run_code(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_hosted_profile_runs_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Code execution is built in and runs in the sandbox on every profile.
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
-    with pytest.raises(RuntimeError, match="Code steps are turned off on this deployment"):
-        await CodeNode().execute(_ctx("items = []"))
+    outputs = await CodeNode().execute(_ctx("items = [{'json': {'ok': True}}]"))
+    assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
 
 
 @needs_deno
-async def test_hosted_profile_refuses_javascript_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The gate sits before language dispatch, so a new language can never
-    # accidentally arrive without it.
+async def test_hosted_profile_runs_javascript_too(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
-    with pytest.raises(RuntimeError, match="Code steps are turned off on this deployment"):
-        await CodeNode().execute(_ctx("items = [];", language="javascript"))
+    outputs = await CodeNode().execute(
+        _ctx("items = [{ json: { ok: true } }];", language="javascript")
+    )
+    assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
 
 
 async def test_self_host_profile_is_unaffected(monkeypatch: pytest.MonkeyPatch) -> None:

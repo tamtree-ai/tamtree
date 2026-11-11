@@ -1,10 +1,8 @@
 """App Runtime admin surface — `/api/app-runtime` (D16, batch 3).
 
-The one screen that answers "where does this workspace's code actually run?".
-SEC-D3 requires it in as many words — *the admin surface must state which tier
-is active* — because the difference between a subprocess sandbox and a
-per-workspace pod is invisible from the editor and decides what the workspace
-may safely run.
+The one screen that answers "can this workspace's App steps run, and where?".
+Only App steps: Code steps and `code_run` are built-in code execution and
+always run in the app's own sandbox, whatever this screen says.
 
 **Desired state here, observed state from the reconciler.** A `POST` records
 that this workspace wants a runtime; a `DELETE` records that it no longer does.
@@ -75,12 +73,10 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class AppRuntimeOut(BaseModel):
     """What this workspace's compute looks like, in the order an admin asks it.
 
-    `tier` is the answer to the SEC-D3 question and takes three values, not two:
-    `app_runtime` (the pod runs this workspace's code), `subprocess` (the
-    self-host sandbox does), and `unavailable` — a hosted workspace with no
-    usable runtime, where the honest answer is that nothing may run code here.
-    Reporting that third state as `subprocess` would be the exact lie the
-    no-fallback rule exists to prevent.
+    `tier` is where this workspace's App steps run: `app_runtime` (its pod
+    can take them) or `unavailable` (no usable runtime, so App steps cannot
+    run). It says nothing about Code steps, which always run in the app's own
+    sandbox.
     """
 
     tier: str
@@ -197,9 +193,7 @@ def _out(
 
 
 def _tier(lifted: bool) -> str:
-    if lifted:
-        return "app_runtime"
-    return "unavailable" if Settings().is_hosted_profile() else "subprocess"
+    return "app_runtime" if lifted else "unavailable"
 
 
 @app_runtime_router.get("/app-runtime")

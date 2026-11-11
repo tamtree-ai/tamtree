@@ -403,12 +403,12 @@ class Settings(BaseSettings):
         return self.deployment_profile.strip().lower() == "hosted"
 
     def code_run_available(self) -> bool:
-        """CE15: whether this deployment can run `code_run` at all. It runs in
-        the engine worker's subprocess sandbox, which is never legal on hosted
-        multi-tenant (SEC-D3), and an App Runtime endpoint replaces that driver
-        with an agent that doesn't speak `code_run` yet. The one rule the
-        engine, the editor's hint and the crew's availability check share."""
-        return not self.is_hosted_profile() and not (self.app_runtime_endpoint or "").strip()
+        """CE15: whether this deployment can run `code_run` at all. Code
+        execution is built into the app and runs in its own sandbox on every
+        deployment profile; it never depends on the App Runtime. Kept as the
+        one rule the engine, the editor's hint and the crew's availability
+        check share, so a future deployment switch has one place to go."""
+        return True
 
     def app_runtime_reconcile_configured(self) -> bool:
         """True when settings alone say App Runtimes exist here, so the reconcile

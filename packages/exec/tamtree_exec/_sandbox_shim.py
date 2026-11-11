@@ -48,6 +48,10 @@ PROBE_NETNS = "--probe-netns"
 #: ... and whether `lo` can then be brought up inside it
 #: (`loopback_in_netns_available`) — a separate capability, `CAP_NET_ADMIN`.
 PROBE_LOOPBACK = "--probe-loopback"
+#: ... and whether this host can give a run its own PID namespace with a private
+#: `/proc` (`pidns_isolation_available`) — `CAP_SYS_ADMIN`, plus a mount policy
+#: (AppArmor, seccomp) that lets `mount` through.
+PROBE_PIDNS = "--probe-pidns"
 
 #: Status-pipe message kinds. The pipe exists so the parent can tell a sandbox
 #: that never started from user code that ran and failed — an exit code and a
@@ -61,6 +65,21 @@ STATUS_EXEC = "exec"
 _MAX_STATUS_BYTES = 1024
 
 _CLONE_NEWNET = 0x40000000
+_CLONE_NEWNS = 0x00020000
+_CLONE_NEWPID = 0x20000000
+
+_MS_NOSUID = 0x2
+_MS_NODEV = 0x4
+_MS_NOEXEC = 0x8
+_MS_REC = 0x4000
+_MS_PRIVATE = 0x40000
+
+_PR_SET_PDEATHSIG = 1
+
+#: Signals the shim parent turns into a SIGKILL of the run. Forwarding the
+#: signal itself would do nothing: the run is PID 1 of its namespace, and PID 1
+#: ignores every signal from outside it that it has no handler for, bar SIGKILL.
+_FORWARDED = ("SIGTERM", "SIGINT", "SIGHUP")
 
 
 class _SetupFailure(Exception):
@@ -72,6 +91,40 @@ class _SetupFailure(Exception):
         self.detail = detail
 
 
+def _libc() -> Any:
+    import ctypes
+    import ctypes.util
+
+    libc_name = ctypes.util.find_library("c")
+    if libc_name is None:  # pragma: no cover - no libc means no unshare either
+        raise OSError("libc not found")
+    return ctypes.CDLL(libc_name, use_errno=True)
+
+
+def _unshare(flags: int, what: str) -> None:
+    import ctypes
+
+    libc = _libc()
+    try:
+        unshare = libc.unshare
+    except AttributeError as error:  # no such syscall (macOS)
+        raise OSError("unshare is not available on this platform") from error
+    if unshare(flags) != 0:
+        errno_ = ctypes.get_errno()
+        raise OSError(errno_, f"unshare({what}) failed: {os.strerror(errno_)}")
+
+
+def _mount(source: str | None, target: str, fstype: str | None, flags: int) -> None:
+    import ctypes
+
+    def arg(value: str | None) -> bytes | None:
+        return value.encode() if value is not None else None
+
+    if _libc().mount(arg(source), arg(target), arg(fstype), flags, None) != 0:
+        errno_ = ctypes.get_errno()
+        raise OSError(errno_, f"mount {target} failed: {os.strerror(errno_)}")
+
+
 def unshare_netns() -> None:
     """Move this process into an empty network namespace (SEC-D1 network off).
 
@@ -79,19 +132,41 @@ def unshare_netns() -> None:
     with it) and probes by running this module with `--probe-netns`, so there
     is one implementation of the syscall rather than one per caller.
     """
-    import ctypes
-    import ctypes.util
+    _unshare(_CLONE_NEWNET, "CLONE_NEWNET")
 
-    libc_name = ctypes.util.find_library("c")
-    if libc_name is None:  # pragma: no cover - no libc means no unshare either
-        raise OSError("libc not found")
-    libc = ctypes.CDLL(libc_name, use_errno=True)
-    try:
-        unshare = libc.unshare
-    except AttributeError as error:  # no such syscall (macOS)
-        raise OSError("unshare is not available on this platform") from error
-    if unshare(_CLONE_NEWNET) != 0:
-        raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNET) failed")
+
+def unshare_pidns() -> None:
+    """Give this process's *next child* its own PID namespace, and this process
+    a mount namespace of its own to mount that child's `/proc` in.
+
+    `CLONE_NEWPID` does not move the caller — only its children land in the new
+    namespace, the first as its PID 1 — which is why the run forks after this.
+    The mount namespace is made private before anything is mounted in it, so
+    the `/proc` the child mounts never propagates back to the host's.
+    """
+    _unshare(_CLONE_NEWPID | _CLONE_NEWNS, "CLONE_NEWPID|CLONE_NEWNS")
+    _mount(None, "/", None, _MS_REC | _MS_PRIVATE)
+
+
+def mount_private_proc() -> None:
+    """Mount a `/proc` that shows this PID namespace and nothing else.
+
+    Must run *in the child*: a proc mount reflects the PID namespace of the
+    process that mounts it, and the forking parent is still in the old one.
+    Without this, the run would have its own PIDs and still read every other
+    run's command line out of the inherited `/proc`.
+    """
+    _mount("proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
+
+
+def _die_with_parent() -> None:
+    """`PR_SET_PDEATHSIG`: if the shim parent is SIGKILLed, so is this run.
+
+    Set *after* the credential drop because changing credentials clears it.
+    """
+    import signal
+
+    _libc().prctl(_PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
 
 
 def bring_up_loopback() -> None:
@@ -132,8 +207,8 @@ def bring_up_loopback() -> None:
         sock.close()
 
 
-def _apply(spec: dict[str, Any]) -> None:
-    """Apply the SEC-D1 controls, in the order the old `preexec_fn` applied them."""
+def _apply_namespaces(spec: dict[str, Any]) -> None:
+    """The controls that act on namespaces, applied before any fork."""
     if spec.get("netns"):
         # The parent already probed that this host can. A refusal here is the
         # same non-fatal downgrade it was inside the `preexec_fn`: the
@@ -145,6 +220,23 @@ def _apply(spec: dict[str, Any]) -> None:
             # this line is never reached, and `lo` is the *host's* — which this
             # must never touch.
             bring_up_loopback()
+    if spec.get("pidns"):
+        # Unlike the netns, no downgrade: the parent probed that this host can,
+        # and a run that was promised its own process view and silently got the
+        # shared one is the failure this control exists to prevent.
+        try:
+            unshare_pidns()
+        except OSError as error:
+            raise _SetupFailure(STATUS_SETUP, f"could not isolate processes: {error}") from error
+
+
+def _apply_in_run(spec: dict[str, Any]) -> None:
+    """The controls applied by the process that becomes the command."""
+    if spec.get("pidns"):
+        try:
+            mount_private_proc()
+        except OSError as error:
+            raise _SetupFailure(STATUS_SETUP, f"could not isolate processes: {error}") from error
 
     import resource
 
@@ -158,6 +250,11 @@ def _apply(spec: dict[str, Any]) -> None:
             resource.setrlimit(limit, (soft, hard))
         except (ValueError, OSError):
             continue
+
+    # Files the run creates are its own, not group- or world-readable: under a
+    # pooled uid that is what keeps a file dropped in a shared `/tmp` from the
+    # run that leases the next uid.
+    os.umask(0o077)
 
     credentials = spec.get("credentials")
     if credentials is not None:
@@ -174,6 +271,8 @@ def _apply(spec: dict[str, Any]) -> None:
             raise _SetupFailure(
                 STATUS_SETUP, f"could not drop to uid {uid}/gid {gid}: {error}"
             ) from error
+    if spec.get("pidns"):
+        _die_with_parent()
 
 
 def _report(status_fd: int, kind: str, detail: str) -> None:
@@ -186,7 +285,70 @@ def _report(status_fd: int, kind: str, detail: str) -> None:
     sys.stderr.flush()
 
 
+def _probe_pidns() -> int:
+    """Unshare, fork, mount `/proc` in the child: the run's path, minus the run."""
+    try:
+        unshare_pidns()
+    except OSError:
+        return 1
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the forked child
+        try:
+            mount_private_proc()
+            os._exit(0 if os.getpid() == 1 else 1)
+        except OSError:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    return 0 if os.waitstatus_to_exitcode(status) == 0 else 1
+
+
+def _supervise(child: int, alive_write: int) -> int:
+    """The shim parent's whole job once the run has forked: wait for it.
+
+    It stays the process `run_sandboxed` holds, so the worker's pid, process
+    group and exit status all keep meaning what they meant before the fork. A
+    termination signal becomes a SIGKILL of the run — and PID 1 dying takes
+    every other process in its namespace with it, which is what makes the run's
+    uid safe to lease out again.
+    """
+    import signal
+
+    received: list[int] = []
+
+    def forward(signum: int, _frame: Any) -> None:
+        received.append(signum)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+    for name in _FORWARDED:
+        signal.signal(getattr(signal, name), forward)
+    while True:
+        try:
+            _, status = os.waitpid(child, 0)
+            break
+        except InterruptedError:  # pragma: no cover - PEP 475 retries for us
+            continue
+    os.close(alive_write)
+    if received:
+        _reraise(received[0])
+    if os.WIFSIGNALED(status):
+        _reraise(os.WTERMSIG(status))
+    return os.waitstatus_to_exitcode(status)
+
+
+def _reraise(signum: int) -> None:
+    """Die of the run's signal, so the worker reads the same negative exit
+    status it read before the run had a parent of its own."""
+    import signal
+
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+    os._exit(128 + signum)  # pragma: no cover - SIGSTOP-style signals only
+
+
 def main(argv: list[str]) -> int:
+    if argv and argv[0] == PROBE_PIDNS:
+        return _probe_pidns()
     if argv and argv[0] in (PROBE_NETNS, PROBE_LOOPBACK):
         try:
             unshare_netns()
@@ -201,10 +363,42 @@ def main(argv: list[str]) -> int:
     status_fd = int(spec.get("status_fd", -1))
 
     try:
-        _apply(spec)
+        _apply_namespaces(spec)
     except _SetupFailure as failure:
         _report(status_fd, failure.kind, failure.detail)
         return EXIT_SETUP_FAILED
+
+    if spec.get("pidns"):
+        # A pipe only the parent writes to: the child reads EOF on it the moment
+        # the parent is gone, which closes the window before `PDEATHSIG` is set.
+        alive_read, alive_write = os.pipe()
+        child = os.fork()
+        if child != 0:
+            os.close(alive_read)
+            if status_fd >= 0:
+                # The run reports its own setup failures; the parent's copy
+                # would only keep the worker's read end from seeing EOF.
+                os.close(status_fd)
+            return _supervise(child, alive_write)
+        os.close(alive_write)
+        try:
+            _apply_in_run(spec)
+        except _SetupFailure as failure:
+            _report(status_fd, failure.kind, failure.detail)
+            return EXIT_SETUP_FAILED
+        os.set_blocking(alive_read, False)
+        try:
+            if os.read(alive_read, 1) == b"":
+                return EXIT_SETUP_FAILED  # the parent died before PDEATHSIG was armed
+        except BlockingIOError:
+            pass
+        os.close(alive_read)
+    else:
+        try:
+            _apply_in_run(spec)
+        except _SetupFailure as failure:
+            _report(status_fd, failure.kind, failure.detail)
+            return EXIT_SETUP_FAILED
 
     # Past this line the process is the command. Close the status pipe on exec
     # so user code never inherits a handle back to the worker; a failing exec

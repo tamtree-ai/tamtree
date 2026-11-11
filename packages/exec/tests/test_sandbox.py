@@ -16,9 +16,11 @@ with the node, in `packages/nodes/tests/test_code_sandbox_errors.py`.
 """
 
 import asyncio
+import contextlib
 import glob
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,7 @@ from tamtree_exec.sandbox import (
     UnsafeWorkdirPath,
     loopback_in_netns_available,
     netns_isolation_available,
+    pidns_isolation_available,
     run_sandboxed,
     safe_workdir_path,
     sandbox_env,
@@ -557,3 +560,162 @@ async def test_loopback_reaches_nothing_outside_the_namespace() -> None:
         [sys.executable, "-c", probe], b"", memory_mb=256, timeout_s=20, network_off=True
     )
     assert result.stdout.decode().strip() == "denied"
+
+
+# --- per-run isolation between runs (code-execution-independent, E1) -------
+
+
+@pytest.fixture
+def uid_pool(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """Configure `TAMTREE_SANDBOX_UID_POOL` and clear the cached pool around it."""
+
+    def configure(value: str | None) -> None:
+        if value is None:
+            monkeypatch.delenv("TAMTREE_SANDBOX_UID_POOL", raising=False)
+        else:
+            monkeypatch.setenv("TAMTREE_SANDBOX_UID_POOL", value)
+        sandbox._uid_pool.cache_clear()
+
+    yield configure
+    sandbox._uid_pool.cache_clear()
+
+
+def test_no_pool_configured_means_no_per_run_uids(uid_pool) -> None:  # type: ignore[no-untyped-def]
+    uid_pool(None)
+    assert sandbox._uid_pool() is None
+    assert sandbox.sandbox_uid_pool_size() == 0
+
+
+@pytest.mark.parametrize("raw", ["20000", "a-b", "0-10", "200-100", "-5-10"])
+def test_a_malformed_pool_is_refused_not_ignored(uid_pool, raw: str) -> None:  # type: ignore[no-untyped-def]
+    uid_pool(raw)
+    with pytest.raises(SandboxSetupError):
+        sandbox._uid_pool()
+
+
+def test_a_pool_needs_root(uid_pool, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(os, "geteuid", lambda: 999)
+    uid_pool("20000-20003")
+    with pytest.raises(SandboxSetupError, match="not root"):
+        sandbox._uid_pool()
+
+
+def test_a_pool_needs_a_pid_namespace(uid_pool, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    # Reuse is only safe when every process of a run dies with it.
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(sandbox, "pidns_isolation_available", lambda: False)
+    uid_pool("20000-20003")
+    with pytest.raises(SandboxSetupError, match="PID namespace"):
+        sandbox._uid_pool()
+
+
+def test_the_pool_leases_distinct_uids_and_refuses_when_empty() -> None:
+    pool = sandbox._UidPool(20000, 20001)
+    first, second = pool.lease(), pool.lease()
+    assert {first, second} == {20000, 20001}
+    with pytest.raises(SandboxSetupError, match="in use"):
+        pool.lease()
+    pool.release(first)
+    assert pool.lease() == first
+
+
+def test_the_pid_namespace_probe_is_linux_only() -> None:
+    if sys.platform != "linux":
+        assert pidns_isolation_available() is False
+
+
+_needs_executor_rights = pytest.mark.skipif(
+    sys.platform != "linux" or os.geteuid() != 0 or not pidns_isolation_available(),
+    reason="per-run uids and PID namespaces need Linux, root and CAP_SYS_ADMIN (the executor)",
+)
+
+_REPORT = (
+    "import json, os, sys;"
+    "procs = sorted(int(p) for p in os.listdir('/proc') if p.isdigit());"
+    "sys.stdout.write(json.dumps({'uid': os.getuid(), 'pid': os.getpid(),"
+    " 'cwd': os.getcwd(), 'procs': procs}))"
+)
+
+
+@_needs_executor_rights
+async def test_a_run_is_pid_1_and_sees_only_its_own_processes() -> None:
+    run = await _python(_REPORT)
+    assert run.returncode == 0, run.stderr
+    report = json.loads(run.stdout)
+    assert report["pid"] == 1
+    assert report["procs"] == [1]
+
+
+@_needs_executor_rights
+async def test_two_concurrent_runs_cannot_see_each_other(uid_pool) -> None:  # type: ignore[no-untyped-def]
+    """E1 acceptance: different users, no view of each other's folder or
+    processes, while both are alive at the same time."""
+    uid_pool("20000-20007")
+    # The first run publishes its workdir and sleeps; the second tries to list
+    # it and to find the first among its processes.
+    marker = tempfile.mktemp(prefix="tamtree-e1-")
+    first_script = (
+        "import os, time;"
+        f"open({marker!r}, 'w').write(os.getcwd());"
+        "open('secret', 'w').write('mine');"
+        "time.sleep(4)"
+    )
+    second_script = (
+        "import json, os, sys, time\n"
+        f"while not os.path.exists({marker!r}): time.sleep(0.05)\n"
+        f"other = open({marker!r}).read()\n"
+        "try:\n"
+        "    os.listdir(other); listed = True\n"
+        "except PermissionError:\n"
+        "    listed = False\n"
+        "try:\n"
+        "    open(os.path.join(other, 'secret')).read(); read = True\n"
+        "except (PermissionError, FileNotFoundError):\n"
+        "    read = False\n"
+        "procs = [p for p in os.listdir('/proc') if p.isdigit()]\n"
+        "sys.stdout.write(json.dumps({'uid': os.getuid(), 'listed': listed,"
+        " 'read': read, 'procs': procs}))\n"
+    )
+    try:
+        first, second = await asyncio.gather(
+            _python(first_script), _python(second_script, timeout_s=10)
+        )
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(marker)
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    report = json.loads(second.stdout)
+    assert 20000 <= report["uid"] <= 20007
+    assert report["listed"] is False
+    assert report["read"] is False
+    assert report["procs"] == ["1"]
+
+
+@_needs_executor_rights
+async def test_a_killed_run_takes_its_background_processes_with_it(uid_pool) -> None:  # type: ignore[no-untyped-def]
+    """A run that daemonizes a child must not leave it alive holding the uid."""
+    uid_pool("20010-20010")
+    script = (
+        "import os, subprocess, sys, time;"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'],"
+        " start_new_session=True);"
+        "time.sleep(60)"
+    )
+    run = await _python(script, timeout_s=2)
+    assert run.timed_out
+    leftovers = subprocess.run(
+        ["pgrep", "-u", "20010"], capture_output=True, text=True, check=False
+    )
+    assert leftovers.stdout.strip() == ""
+
+
+@_needs_executor_rights
+async def test_a_run_exit_status_survives_the_supervising_parent() -> None:
+    """The shim parent passes the run's exit back unchanged: a code, or the
+    negative signal a kernel-raised fault produces (so a crash still reads as
+    a crash)."""
+    exited = await _python("import sys; sys.exit(7)")
+    assert exited.returncode == 7
+    crashed = await _python("import ctypes; ctypes.string_at(0)")
+    assert crashed.returncode == -signal.SIGSEGV

@@ -102,9 +102,11 @@ def head_revision(migrations_dir: Path | None = None) -> str | None:
     return heads[0]
 
 
-async def _database_revision(engine: AsyncEngine) -> str | None:
+async def _database_revision(engine: AsyncEngine, table: str = "alembic_version") -> str | None:
+    """The single revision in `table`, or None. `table` is the core's version
+    table or an application extension's, already checked to be a plain name."""
     async with engine.connect() as conn:
-        rows = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
+        rows = (await conn.execute(text(f"SELECT version_num FROM {table}"))).scalars().all()
     if len(rows) != 1:
         return None
     return str(rows[0])

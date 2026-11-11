@@ -32,6 +32,7 @@ from tamtree_server.account_api import account_router
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.application import (
+    application_extension,
     boot_api_extension,
     ensure_extension_schedules,
     extension_routers,
@@ -64,6 +65,7 @@ from tamtree_server.db import (
     ensure_default_workspace,
     require_non_superuser,
 )
+from tamtree_server.db.extension_migrations import check_extension_revision
 from tamtree_server.edition_api import edition_router
 from tamtree_server.email_settings_api import email_settings_router
 from tamtree_server.endusers_api import endusers_router
@@ -265,6 +267,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # that keeps serving reads through a migration is the difference
         # between a rolling deploy and an outage.
         await check_schema_revision(engine, component="api", fatal=False)
+        await check_extension_revision(engine, application_extension(), component="api")
     except RuntimeError:
         raise
     except Exception as exc:  # runtime DB not up yet in dev — guard runs best-effort

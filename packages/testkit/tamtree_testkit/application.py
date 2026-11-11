@@ -12,11 +12,29 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from tamtree_kernel.application import ApplicationExtensionBase, ExtensionMigrations
 
-__all__ = ["FakeApplicationExtension", "installed_application_extension"]
+__all__ = [
+    "FAKE_VERSION_TABLE",
+    "FakeApplicationExtension",
+    "fake_extension_migrations",
+    "installed_application_extension",
+]
+
+FAKE_VERSION_TABLE = "x_fake_alembic_version"
+
+
+def fake_extension_migrations(requires_core: str) -> ExtensionMigrations:
+    """The fake extension's migrations: one revision (`fake_0001`) creating the
+    tenant table `x_fake_things`, recorded in `FAKE_VERSION_TABLE`."""
+    return ExtensionMigrations(
+        script_location=Path(__file__).parent / "fake_migrations",
+        version_table=FAKE_VERSION_TABLE,
+        requires_core=requires_core,
+    )
 
 
 class FakeApplicationExtension(ApplicationExtensionBase):

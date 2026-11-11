@@ -89,6 +89,35 @@ def _db_upgrade() -> int:
     return 0
 
 
+def _db_upgrade_extension() -> int:
+    """Run the installed application extension's migrations, if it has any,
+    after the core's. They are a separate Alembic environment with a separate
+    version table, so the core chain is the same with or without one."""
+    import sys
+
+    from tamtree_kernel.application import ApplicationExtensionError
+
+    from tamtree_server.application import application_extension
+    from tamtree_server.db.extension_migrations import ExtensionMigrationError, upgrade_extension
+
+    try:
+        extension = application_extension()
+        migrations = None if extension is None else extension.migrations()
+        if extension is None or migrations is None:
+            return 0
+        from tamtree_server.settings import Settings
+
+        upgrade_extension(Settings().database_url, extension.name, migrations)
+    except (ApplicationExtensionError, ExtensionMigrationError) as exc:
+        print(
+            f"{exc}\nThe core migrations were applied. "
+            "`tamtree db upgrade --core-only` skips the extension's.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 # The non-owner runtime roles the migrations create (§10.1). `provision-roles`
 # only ever touches this allowlist, so a mistyped runtime URL can never grant a
 # login to the owner or an arbitrary role.
@@ -569,6 +598,13 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
             # Refuse the whole `platform.schema_drift` class up front rather
             # than discovering it one failed tenant run at a time.
             await check_schema_revision(guard_engine, component="worker", fatal=True)
+            # The extension's own tables: warn-only, and a no-op without one.
+            from tamtree_server.application import application_extension
+            from tamtree_server.db.extension_migrations import check_extension_revision
+
+            await check_extension_revision(
+                guard_engine, application_extension(), component="worker"
+            )
         except RuntimeError:
             raise
         except Exception as exc:
@@ -3448,7 +3484,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     db = subparsers.add_parser("db", help="database operations")
     db_sub = db.add_subparsers(dest="db_command", required=True)
-    db_sub.add_parser("upgrade", help="apply Alembic migrations to head")
+    db_upgrade = db_sub.add_parser("upgrade", help="apply Alembic migrations to head")
+    db_upgrade.add_argument(
+        "--core-only",
+        action="store_true",
+        help="skip the installed application extension's own migrations",
+    )
     db_sub.add_parser(
         "provision-roles",
         help="give the non-owner runtime roles a LOGIN + password from the runtime URLs (SEC-C1)",
@@ -3919,7 +3960,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "webhook":
         _run_webhook(args.host, args.port, args.reload)
     elif args.command == "db" and args.db_command == "upgrade":
-        return _db_upgrade()
+        code = _db_upgrade()
+        if code != 0 or args.core_only:
+            return code
+        return _db_upgrade_extension()
     elif args.command == "db" and args.db_command == "provision-roles":
         _provision_roles()
     elif args.command == "all":

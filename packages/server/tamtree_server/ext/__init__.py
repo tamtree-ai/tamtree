@@ -18,10 +18,11 @@ This is not the plugin contract: `CONTRACTS_VERSION` is unaffected, and a
 plugin still reaches the platform through `tamtree_plugin_sdk` alone.
 
     ext.auth       the session's workspace context and the role check
-    ext.db         a workspace-scoped transaction; SQL for a tenant-isolated table
+    ext.db         a workspace-scoped transaction; SQL for a tenant-isolated table;
+                   the body of the extension's migration environment
     ext.temporal   the system namespace client and the queue names
 """
 
-EXT_VERSION = "1.0.0"
+EXT_VERSION = "1.1.0"
 
 __all__ = ["EXT_VERSION"]

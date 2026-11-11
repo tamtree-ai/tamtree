@@ -435,6 +435,15 @@ class Settings(BaseSettings):
         default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
     )
 
+    # code-execution-independent E3: where the built-in code executor answers
+    # (`tamtree code-executor`, the `code-exec` service). When set, every code
+    # step goes there and nowhere else; unreachable means the step fails. Unset,
+    # code runs in this process's own sandbox, which outside dev must itself
+    # have network isolation (E4) or code steps fail.
+    code_executor_url: str | None = Field(
+        default=None, validation_alias="TAMTREE_CODE_EXECUTOR_URL"
+    )
+
     # Edge ⑦'s client identity (D16, external-runtime batch 3). All three or
     # none: the platform CA that signs runtime pods, and this process's own
     # certificate and key, which the pod's mTLS sidecar requires. A hosted

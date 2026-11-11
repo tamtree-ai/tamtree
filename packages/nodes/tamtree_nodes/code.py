@@ -34,6 +34,7 @@ from tamtree_exec.sandbox import (
     safe_workdir_path,
 )
 from tamtree_kernel.workspace_runtime import (
+    CODE_ISOLATION_UNAVAILABLE,
     NO_APP_RUNTIME_CONFIGURED,
     is_runtime_configuration_refusal,
 )
@@ -385,6 +386,27 @@ class SubprocessToolRuntime:
     def __init__(self, packages: PackageProvider | None = None) -> None:
         self._ledger: dict[str, ToolResult] = {}
         self._packages = packages
+        self._isolation_required = False
+        self._executor: ToolRuntime | None = None
+
+    def set_code_executor(self, executor: ToolRuntime | None) -> None:
+        """E3 (code-execution-independent): hand every `kind="code"` call to
+        the built-in code executor. Set by the wiring when
+        `TAMTREE_CODE_EXECUTOR_URL` is, on the registry's singleton, which is
+        what the Code node, `code_run`, crew code tools, Studio "Run code" and
+        knowledge-ingest prep scripts all reach. There is no fallback: an
+        unreachable executor fails the step, it never runs here instead."""
+        self._executor = executor
+
+    def set_isolation_required(self, required: bool) -> None:
+        """E4 (code-execution-independent): one isolation rule for every code
+        path. When set, a step that runs with the network off fails if this
+        host cannot put it in an empty network namespace, rather than running
+        behind the in-process guards alone. Set by the wiring from
+        `TAMTREE_ENV` (strict everywhere but dev) on the registry's singleton,
+        so the Code node, `code_run` and Studio "Run code" share it. Off for a
+        bare construction, which is a test or a dev tool."""
+        self._isolation_required = required
 
     def set_package_provider(self, packages: PackageProvider | None) -> None:
         """Attach the package cache (T3.2). Set by `build_tool_runtime` on the
@@ -406,6 +428,15 @@ class SubprocessToolRuntime:
         # `materialize_binaries` path, which needs a bidirectional `BinaryStore`
         # (get + put). The Code node always hands one; any other caller's
         # put-only handle simply never triggers materialization.
+        if self._executor is not None and tool.kind == "code":
+            return await self._executor.execute(
+                tool,
+                input,
+                workspace_id=workspace_id,
+                idempotency_key=idempotency_key,
+                limits=limits,
+                binary_store=binary_store,
+            )
         if tool.side_effecting and idempotency_key is None:
             raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
         if idempotency_key is not None and idempotency_key in self._ledger:
@@ -483,6 +514,9 @@ class SubprocessToolRuntime:
         code_run = input.get("code_run")
         if code_run is not None:
             return await self._run_code_run(code, input, code_run, limits, fail)
+
+        if self._isolation_required and limits.network == "off" and not netns_isolation_available():
+            return fail(CODE_ISOLATION_UNAVAILABLE)
 
         # CN6: a declared package set must be `ready` *and* built before the
         # sandbox starts. Failing here keeps run time free of registry access.
@@ -570,7 +604,9 @@ class SubprocessToolRuntime:
         back as text in `files_written`."""
         if input.get("package_set_hash") or input.get("materialize_binaries"):
             return fail("code_run can't use packages or binaries")
-        if input.get("require_netns") and not netns_isolation_available():
+        if (
+            self._isolation_required or input.get("require_netns")
+        ) and not netns_isolation_available():
             # Stricter than a Code step, which only warns: without the network
             # namespace the in-process guard is all that stops a connection.
             return fail("code_run needs network isolation, which this worker doesn't have")

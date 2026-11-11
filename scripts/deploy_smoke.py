@@ -15,6 +15,7 @@ import argparse
 import sys
 import time
 import uuid
+from typing import Any
 
 import httpx
 
@@ -36,6 +37,34 @@ SMOKE_FLOW = {
     "nodes_in_order": ["start", "greet"],
 }
 
+#: `--code` appends a network-off Code step. It succeeds only where code runs
+#: isolated (code-execution-independent E4): on the shipped Compose stack that
+#: means the `code-exec` service is up and reachable from the app.
+CODE_NODE = {
+    "id": "compute",
+    "type": "tamtree.code",
+    "position": [400.0, 0.0],
+    "params": {
+        "language": "python",
+        "code": "items = [{'json': {'sum': sum(range(10))}} for _ in items]",
+    },
+}
+
+
+def smoke_flow(*, with_code: bool) -> dict[str, Any]:
+    if not with_code:
+        return SMOKE_FLOW
+    return {
+        **SMOKE_FLOW,
+        "nodes": [*SMOKE_FLOW["nodes"], CODE_NODE],
+        "connections": [
+            *SMOKE_FLOW["connections"],
+            {"from_node": "greet", "to_node": "compute"},
+        ],
+        "nodes_in_order": [*SMOKE_FLOW["nodes_in_order"], "compute"],
+    }
+
+
 TERMINAL = {"succeeded", "failed", "cancelled", "canceled", "error"}
 
 
@@ -56,6 +85,11 @@ def main() -> int:
             "skip TLS verification — for smoking the production overlay with "
             "DOMAIN=localhost, where Caddy issues from its own internal CA"
         ),
+    )
+    parser.add_argument(
+        "--code",
+        action="store_true",
+        help="also run a network-off Code step (needs the code-exec service)",
     )
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
@@ -104,7 +138,7 @@ def main() -> int:
         create = client.post(
             "/v1/flows",
             headers=auth,
-            json={"name": f"smoke-{suffix}", "definition": SMOKE_FLOW},
+            json={"name": f"smoke-{suffix}", "definition": smoke_flow(with_code=args.code)},
         )
         create.raise_for_status()
         flow_id = create.json()["id"]

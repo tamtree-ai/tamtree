@@ -131,6 +131,14 @@ services:
     mem_reservation: 1g
     logging: *json-logging
 
+  # The code executor (base file). Its memory cap bounds every run at once:
+  # each run is also capped by its own RLIMIT_AS, but many at once share this.
+  code-exec:
+    restart: unless-stopped
+    mem_limit: ${TAMTREE_CODE_EXEC_MEM_LIMIT:-2g}
+    mem_reservation: 128m
+    logging: *json-logging
+
   postgres:
     restart: unless-stopped
     # Measured 144 MiB idle; the rest is page cache, which is what makes a

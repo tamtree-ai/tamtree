@@ -159,6 +159,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # `PermissionError: [Errno 13] ... '/data/objects/ws'`. Creating it here, owned
 # by the runtime user, is what makes the shipped file:// store writable.
 RUN mkdir -p /data/objects && chown -R tamtree:tamtree /data
+# The Code-node package cache, a named volume shared with `code-exec` (which
+# mounts it read-only). Pre-created for the same reason as /data/objects: a
+# named volume takes its ownership from the image on first use.
+RUN mkdir -p /var/lib/tamtree/packages && chown tamtree:tamtree /var/lib/tamtree/packages
 USER tamtree
 EXPOSE 8000
 # Meaningful for the api role only (the worker serves no HTTP); compose/Helm

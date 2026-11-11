@@ -5,7 +5,7 @@
 
 Every `tamtree` command and flag, generated from the CLI's argument parser. For the commands arranged by task, with the mistakes to avoid, read [Using the CLI](../developer-guide/connect/cli.md).
 
-**28 top-level commands.**
+**29 top-level commands.**
 
 | Command | What it does |
 |---|---|
@@ -14,6 +14,7 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 | [`app`](#app) | deployable Apps: publish code the App node runs (D-RT9) |
 | [`app-runtime`](#app-runtime) | operator control of a workspace's App Runtime (D16) |
 | [`chat`](#chat) | terminal chat harness for a crew flow in a context (DP-C/C5) |
+| [`code-executor`](#code-executor) | run the built-in code executor: the isolated service every code step runs in |
 | [`compile`](#compile) | compile a code project's flows to dist/ (DP-B) |
 | [`context`](#context) | manage CLI contexts (DP-C/C1) |
 | [`db`](#db) | database operations |
@@ -116,6 +117,12 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 |---|---|---|---|
 | `flow` | yes | — | crew flow id or name on the instance |
 | `--context` | no | — | CLI context to chat against (else current) |
+
+### `code-executor`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--address` | no | — | host:port to serve on (default: TAMTREE_CODE_EXECUTOR_ADDRESS or 0.0.0.0:50061) |
 
 ### `compile`
 
@@ -375,6 +382,6 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 
 | Argument | Required | Default | Help |
 |---|---|---|---|
-| `--queues` | no | `tq-default,tq-crew,tq-heavy,tq-io` | comma-separated task queues to serve |
+| `--queues` | no | `tq-default,tq-crew,tq-heavy,tq-io,tq-tool` | comma-separated task queues to serve |
 | `--namespace` | no | — | Temporal namespace override |
 | `--debug` | no | — | attach a debugpy listener (dev-only; refused under TAMTREE_ENV=prod) |

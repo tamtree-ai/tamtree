@@ -10,6 +10,8 @@ from pathlib import Path
 CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".sql"}
 COMMERCIAL_MARKER = "Tamtree Enterprise Edition"
 HEAD_LINES = 5
+# Installed dependencies and build output are not our source.
+SKIP_PARTS = {"node_modules", ".venv", "dist", "__pycache__"}
 
 
 def head(path: Path) -> str:
@@ -23,7 +25,11 @@ def main() -> int:
     errors: list[str] = []
 
     for path in Path("ee").rglob("*"):
-        if path.suffix in CODE_SUFFIXES and COMMERCIAL_MARKER not in head(path):
+        if (
+            path.suffix in CODE_SUFFIXES
+            and not SKIP_PARTS.intersection(path.parts)
+            and COMMERCIAL_MARKER not in head(path)
+        ):
             errors.append(f"ee/ file missing commercial header: {path}")
 
     for path in Path("packages").rglob("*"):

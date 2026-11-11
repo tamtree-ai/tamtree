@@ -3041,7 +3041,12 @@ class CrewSegmentRunner:
             if result.get("kind") == "final_answer":
                 # CE5: whether the member read outside content travels back
                 # to the lead with its reply.
-                result["read_untrusted"] = (
+                # The ledger is filled by the detector's `before_model`, which
+                # runs in the step that reaches the breakpoint, not always the
+                # one that answers: after an in-process tool call (`think`,
+                # `read_file`) the answering step starts at the model node. The
+                # thread's checkpointed flag holds across steps.
+                result["read_untrusted"] = bool(state.values.get("untrusted_read")) or (
                     ledger is not None and delegation.delegation_id in ledger.delegations
                 )
                 await emitter.close_member_delegation(delegation)

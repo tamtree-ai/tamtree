@@ -1606,7 +1606,7 @@
         "type": "object"
       },
       "AppRuntimeOut": {
-        "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is the answer to the SEC-D3 question and takes three values, not two:\n`app_runtime` (the pod runs this workspace's code), `subprocess` (the\nself-host sandbox does), and `unavailable` \u2014 a hosted workspace with no\nusable runtime, where the honest answer is that nothing may run code here.\nReporting that third state as `subprocess` would be the exact lie the\nno-fallback rule exists to prevent.",
+        "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is where this workspace's App steps run: `app_runtime` (its pod\ncan take them) or `unavailable` (no usable runtime, so App steps cannot\nrun). It says nothing about Code steps, which always run in the app's own\nsandbox.",
         "properties": {
           "agent_version": {
             "anyOf": [

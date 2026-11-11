@@ -2349,9 +2349,11 @@ describe('Code node network control — App Runtime', () => {
 
   const codePanel = (values: Record<string, unknown>, appRuntime?: Record<string, unknown>) =>
     panel([NETWORK, HOSTS], values, [], { name: 'tamtree.code', appRuntime });
+  const appPanel = (values: Record<string, unknown>, appRuntime?: Record<string, unknown>) =>
+    panel([NETWORK, HOSTS], values, [], { name: 'tamtree.app', appRuntime });
 
   it('states the tier limits where the level is chosen', async () => {
-    codePanel(
+    appPanel(
       { network: 'allowlist', network_hosts: ['api.example.com'] },
       { tier: 'app_runtime', egress_allowlist: ['api.example.com'], egress_note: NOTE },
     );
@@ -2363,7 +2365,7 @@ describe('Code node network control — App Runtime', () => {
     // The ordinary warning is about what a step may reach. Here it would be
     // actively wrong: full access is not a risk this workspace is taking, it is
     // an option its runtime does not have.
-    codePanel({ network: 'full' }, { tier: 'app_runtime', egress_note: NOTE });
+    appPanel({ network: 'full' }, { tier: 'app_runtime', egress_note: NOTE });
 
     expect(await screen.findByText(/full internet access isn’t available/i)).toBeInTheDocument();
     expect(screen.queryByText(/any address this server can/i)).not.toBeInTheDocument();
@@ -2376,8 +2378,16 @@ describe('Code node network control — App Runtime', () => {
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 
+  it('keeps a Code step on the sandbox warning even with an App Runtime', async () => {
+    // Code execution is built in and never runs in the App Runtime.
+    codePanel({ network: 'full' }, { tier: 'app_runtime', egress_note: NOTE });
+
+    expect(await screen.findByText(/any address this server can/i)).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
   it('says nothing about egress when the step asks for none', async () => {
-    codePanel({ network: 'off' }, { tier: 'app_runtime', egress_note: NOTE });
+    appPanel({ network: 'off' }, { tier: 'app_runtime', egress_note: NOTE });
 
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });

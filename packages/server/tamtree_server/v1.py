@@ -68,7 +68,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.admission import budget_exceeded_conn, check_budget, check_concurrency
 from tamtree_server.api_errors import ApiError
-from tamtree_server.app_runtime import APP_RUNTIME_FEATURE, LiftDecision, evaluate_lift
+from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
 from tamtree_server.apps import STATUS_FAILED as APP_VERSION_FAILED
 from tamtree_server.audit import KEY_AUDIT_EXTRAS, current_surface, record_audit
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
@@ -589,14 +589,11 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
     return pinned
 
 
-# CodeNode.manifest.name — the one node that executes on `SubprocessToolRuntime`,
-# the compute-isolation surface SEC-D3 gates. Stable per §20.3 (append-only).
+# CodeNode.manifest.name: built-in code execution, run in the app's own sandbox.
 _CODE_NODE_TYPE = "tamtree.code"
 
-# AppNode.manifest.name (D16, D-RT8). The Code node's sibling at the surface and
-# its twin underneath — but not at admission, which is the one place the two
-# genuinely differ: a Code step *can* run in the worker's sandbox and is gated
-# on whether it may, while an App step has nowhere else to run at all.
+# AppNode.manifest.name (D16, D-RT8): a hosted application, run in the App
+# Runtime. A separate product from the Code node, gated on its own feature.
 _APP_NODE_TYPE = "tamtree.app"
 
 
@@ -607,25 +604,16 @@ async def check_compute_entitlements(
     registry: PluginRegistry,
     definition: FlowDefinition,
 ) -> None:
-    """SEC-D3 (§7.1.D) trust-boundary gate: the subprocess sandbox is
-    defence-in-depth *within* a workspace, not hostile-tenant isolation, so a
-    hosted multi-tenant deployment must not run Code nodes — or their network
-    egress — on the shared `SubprocessToolRuntime`. Consult the `EntitlementGate`
-    before a Code-node-bearing flow is published or test-run; the OSS default
-    (`AllowAllEntitlementGate`) allows everything, so single-tenant is
-    unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
-    audit row so the SaaS control plane sees the attempt. The control plane
-    swaps in its own gate via the hook registry (§17.7).
+    """Plan gate for compute steps, consulted before a flow that has them is
+    published or test-run. Code steps need `code_node` (and `network_egress`
+    when they ask for the network); App steps need `app_runtime`. The OSS
+    default (`AllowAllEntitlementGate`) allows everything; a SaaS control plane
+    swaps in its own gate via the hook registry (§17.7). A denial fails
+    **closed** with 403 + an `entitlement.denied` audit row.
 
-    **The lift (D16, §7.1.D).** The prohibition binds the *driver*, not the
-    tier, so a workspace the gate refuses is admitted anyway when its App
-    Runtime can take the work — entitlement on, runtime `ready` at a contract
-    major this build speaks, isolation floor met (`app_runtime.evaluate_lift`).
-    The code then executes in that workspace's own pod and never on this
-    worker's subprocess sandbox, which is what the gate was protecting.
-    Evaluated here, at admission, and never cached: a workspace whose runtime
-    went unhealthy loses `code_node` on its next publish, not on the next
-    redeploy."""
+    Code steps are built-in code execution and run in the app's own sandbox on
+    every deployment profile. Their admission never depends on the App
+    Runtime: there is no "lift" onto a workspace pod."""
     code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
     app_nodes = [node for node in definition.nodes if node.type == _APP_NODE_TYPE]
     if not code_nodes and not app_nodes:
@@ -653,24 +641,14 @@ async def check_compute_entitlements(
     features = ["code_node"]
     if any(bool(node.params.get("allow_network")) for node in code_nodes):
         features.append("network_egress")
-    lift: LiftDecision | None = None
     for feature in features:
         if await gate.check(ctx.workspace_id, feature):
             continue
-        # Both features lift on the same runtime and for the same reason: the
-        # pod's default-deny NetworkPolicy and its egress sidecar are where raw
-        # sockets are actually mediated (SEC-C3), which is the assurance the
-        # subprocess sandbox cannot give. Evaluated at most once per admission.
-        if lift is None:
-            lift = await evaluate_lift(engine, gate, ctx.workspace_id)
-        if lift.lifted:
-            continue
-        await _audit_entitlement_denied(engine, ctx, feature=feature, lift=lift)
+        await _audit_entitlement_denied(engine, ctx, feature=feature)
         raise ApiError(
             403,
             "entitlement_denied",
-            f"this workspace's plan does not permit {feature.replace('_', ' ')}"
-            " on the shared runtime (SEC-D3)",
+            f"this workspace's plan does not permit {feature.replace('_', ' ')}",
         )
 
 
@@ -679,17 +657,12 @@ async def _audit_entitlement_denied(
     ctx: WorkspaceContext,
     *,
     feature: str,
-    lift: "LiftDecision | None" = None,
 ) -> None:
     """Record one `entitlement.denied` row for a refused admission.
 
     In its own short transaction so the row commits even though the caller's
     publish/run transaction rolls back on the 403 (mirrors
-    `policies_api._audit_denied`). Where a lift was evaluated, the runtime's
-    state rides along: "their plan is wrong" and "their pod is unhealthy" are
-    the same 403 to the caller and completely different tickets to whoever
-    answers it. The App node evaluates no lift, so it carries no such columns —
-    the absence is the fact, not a gap.
+    `policies_api._audit_denied`).
     """
     async with engine.begin() as conn:
         await conn.execute(
@@ -702,11 +675,7 @@ async def _audit_entitlement_denied(
             action="entitlement.denied",
             target_type="flow",
             outcome="denied",
-            metadata={
-                "feature": feature,
-                "app_runtime_status": lift.status if lift else None,
-                "app_runtime_refusal": lift.reason if lift else None,
-            },
+            metadata={"feature": feature},
         )
 
 

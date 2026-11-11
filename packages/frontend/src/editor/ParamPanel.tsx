@@ -1028,13 +1028,13 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
   );
 }
 
-/** D-CN8 egress for the Code node: the level, the host rows that only matter at
+/** D-CN8 egress for the Code and App nodes: the level, the host rows that only matter at
  *  `allowlist`, and the warning that full access carries. Rendered as one section
  *  because the three only make sense together — a level select on its own leaves
  *  people wondering where to type the websites.
  *
- *  D16: what this control offers is not the same everywhere. Where the workspace
- *  runs code in the App Runtime, the pod's one route out is an HTTP proxy holding
+ *  D16: what this control offers is not the same for both. An App step runs in
+ *  the App Runtime, where the pod's one route out is an HTTP proxy holding
  *  the workspace's allowlist — so 'Full internet access' does not exist, a raw
  *  socket does not connect, and a workspace whose admin has allowed nothing
  *  reaches nothing where the sandbox reached everything. All three are silent
@@ -1046,18 +1046,26 @@ function NetworkControl({
   level,
   hosts,
   onChange,
+  isAppNode,
 }: {
   field: ParamField;
   level: string;
   hosts: unknown;
   onChange: (name: string, value: unknown) => void;
+  /** Only an App step runs in the App Runtime. A Code step is built-in code
+   *  execution and always runs in this app's own sandbox. */
+  isAppNode: boolean;
 }) {
   const rows = normalizeHostRows(hosts);
   const commit = (next: string[]) => onChange('network_hosts', next);
   // Every editor session asks once; the answer changes when an admin provisions
   // a runtime, not while a step is being edited.
-  const runtime = useQuery({ queryKey: ['app-runtime'], queryFn: getAppRuntime });
-  const inAppRuntime = runtime.data?.tier === 'app_runtime';
+  const runtime = useQuery({
+    queryKey: ['app-runtime'],
+    queryFn: getAppRuntime,
+    enabled: isAppNode,
+  });
+  const inAppRuntime = isAppNode && runtime.data?.tier === 'app_runtime';
   const note = inAppRuntime ? runtime.data?.egress_note : null;
   return (
     <PanelField label={field.label}>
@@ -2626,6 +2634,7 @@ export function ParamPanel({
                 level={typeof values.network === 'string' ? values.network : 'off'}
                 hosts={values.network_hosts}
                 onChange={onChange}
+                isAppNode={isAppNode}
               />
             ) : isCodeNode && field.name === 'packages' ? (
               <PackagesControl

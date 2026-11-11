@@ -115,27 +115,22 @@ async def test_an_agent_with_code_run_stays_saveable_after_the_switch_goes_off(
     assert patched.status_code == 200, patched.text
 
 
-async def test_hosted_has_no_code_runtime(
-    owner: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("env", "value"),
+    [
+        pytest.param("TAMTREE_DEPLOYMENT_PROFILE", "hosted", id="hosted"),
+        pytest.param("TAMTREE_APP_RUNTIME_ENDPOINT", "runtime:7443", id="app-runtime-endpoint"),
+    ],
+)
+async def test_code_run_is_available_whatever_the_app_runtime(
+    owner: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch, env: str, value: str
 ) -> None:
+    """`code_run` is built in and runs in the app's own sandbox: neither the
+    hosted profile nor an App Runtime endpoint takes it away."""
     client, _ = owner
     await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
-    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
-    assert (await _status(client))["hint"] == CODE_RUN_NO_RUNTIME
-    # C5: still saveable; the crew leaves it out here (no runtime).
-    saved = await client.post("/api/agents", json=_CODE_AGENT, headers=CSRF)
-    assert saved.status_code == 201, saved.text
-
-
-async def test_an_app_runtime_endpoint_also_means_no_code_runtime(
-    owner: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The editor's hint follows the engine's rule: an App Runtime endpoint's
-    agent doesn't run `code_run`, so it is not available there either."""
-    client, _ = owner
-    await client.patch("/api/workspaces", json={"agents_may_run_code": True}, headers=CSRF)
-    monkeypatch.setenv("TAMTREE_APP_RUNTIME_ENDPOINT", "runtime:7443")
-    assert (await _status(client))["hint"] == CODE_RUN_NO_RUNTIME
+    monkeypatch.setenv(env, value)
+    assert (await _status(client))["hint"] is None
 
 
 async def test_the_crew_check_says_why_code_run_cannot_run(

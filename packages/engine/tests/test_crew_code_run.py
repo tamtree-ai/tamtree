@@ -208,7 +208,7 @@ async def test_two_calls_in_one_turn_resume_together_keyed_by_interrupt(
     ("allowed", "available", "said"),
     [
         pytest.param(False, True, "switched off for this workspace", id="switch-off"),
-        pytest.param(True, False, "isn't available on this deployment", id="hosted"),
+        pytest.param(True, False, "isn't available on this deployment", id="no-runtime"),
     ],
 )
 async def test_a_refused_call_never_reaches_the_driver(

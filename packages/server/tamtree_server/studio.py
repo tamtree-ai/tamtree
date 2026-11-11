@@ -88,7 +88,6 @@ from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.agent_pins import agent_pins, strip_agent_pins
-from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -4167,25 +4166,12 @@ async def test_code(
     `test-run`. Editor tooling only — no run row, no Temporal, no idempotency
     ledger (code tools are not side-effecting) — but SEC-H1 audited (`code.test`).
 
-    Execution-dispatch seam: local subprocess now; hosted multi-tenant (TI-4/
-    TI-5) dispatches to a worker/pod instead — refused outright in v1 rather
-    than executing untrusted code inside the API host.
+    Code execution is built in: this runs in the app's own sandbox on every
+    deployment profile, the same driver a published Code step uses (I3), and
+    never in the App Runtime.
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
     `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
-    # TI-5 / ST-12: hosted multi-tenant refuses web-tier-local code execution —
-    # unless this workspace's App Runtime can take it (D16 lift), in which case
-    # the code never touches the web tier at all: `_studio_tool_runtime` has
-    # already selected `GrpcWorkspaceRuntime` on this profile, so what the
-    # editor runs is the pod, on the same driver a published run reaches (I3).
-    if Settings().is_hosted_profile():
-        lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
-        if not lift.lifted:
-            raise ApiError(
-                409,
-                "unavailable",
-                "Running code from the editor isn't available on this deployment.",
-            )
     if body.language not in ("python", "javascript"):
         raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
 

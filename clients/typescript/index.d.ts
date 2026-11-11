@@ -2008,12 +2008,10 @@ export interface components {
          * AppRuntimeOut
          * @description What this workspace's compute looks like, in the order an admin asks it.
          *
-         *     `tier` is the answer to the SEC-D3 question and takes three values, not two:
-         *     `app_runtime` (the pod runs this workspace's code), `subprocess` (the
-         *     self-host sandbox does), and `unavailable` — a hosted workspace with no
-         *     usable runtime, where the honest answer is that nothing may run code here.
-         *     Reporting that third state as `subprocess` would be the exact lie the
-         *     no-fallback rule exists to prevent.
+         *     `tier` is where this workspace's App steps run: `app_runtime` (its pod
+         *     can take them) or `unavailable` (no usable runtime, so App steps cannot
+         *     run). It says nothing about Code steps, which always run in the app's own
+         *     sandbox.
          */
         AppRuntimeOut: {
             /** Agent Version */

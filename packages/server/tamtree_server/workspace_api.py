@@ -155,7 +155,8 @@ class WorkspaceOut(BaseModel):
     # (`TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS`), 0 = explicitly unlimited.
     max_concurrent_runs: int | None = None
     # CE15: the admin's "Agents may run code" switch for the `code_run` built-in.
-    agents_may_run_code: bool = False
+    # On by default (D2, migration 1793700000); an admin may switch it off.
+    agents_may_run_code: bool = True
     created_at: datetime
 
 

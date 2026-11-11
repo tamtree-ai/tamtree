@@ -11065,7 +11065,7 @@ export interface components {
         WorkspaceOut: {
             /**
              * Agents May Run Code
-             * @default false
+             * @default true
              */
             agents_may_run_code: boolean;
             /**

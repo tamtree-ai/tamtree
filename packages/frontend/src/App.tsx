@@ -10,7 +10,16 @@
 
 import { Navigate, Route, Routes } from 'react-router';
 
+import {
+  extensionLanding,
+  extensionRoutes,
+  extensionSettingsSections,
+  extensionShells,
+  hasExtensionLanding,
+  type ExtensionRoute,
+} from './ext/registry';
 import { AppShell } from './layouts/AppShell';
+import { useEdition } from './lib/edition';
 // Side-effect import: fills the `load_options_method` registry the param
 // panel's dynamic dropdowns read. Here rather than in `main.tsx` so a test
 // that mounts `App` gets the same dropdowns the app has.
@@ -48,7 +57,6 @@ import { MemoriesPage } from './pages/MemoriesPage';
 import { ModelDetailPage } from './pages/ModelDetailPage';
 import { ModelNewPage } from './pages/ModelNewPage';
 import { ModelsPage } from './pages/ModelsPage';
-import { ObservabilityPage } from './pages/ObservabilityPage';
 import { PersonaDetailPage } from './pages/PersonaDetailPage';
 import { PersonaNewPage } from './pages/PersonaNewPage';
 import { PersonasPage } from './pages/PersonasPage';
@@ -83,6 +91,30 @@ function StartRedirect() {
   return <Navigate to={startPath(user)} replace />;
 }
 
+/** `/` for a build whose extension chooses where a session lands. It needs the
+ *  edition, so it waits for it; a build with no such extension never asks. */
+function ExtensionLanding() {
+  const { data: user } = useSession();
+  const edition = useEdition();
+  if (edition.isPending) return null;
+  const to = (user && edition.data && extensionLanding(user, edition.data)) || startPath(user);
+  return <Navigate to={to} replace />;
+}
+
+function Landing() {
+  return hasExtensionLanding() ? <ExtensionLanding /> : <StartRedirect />;
+}
+
+/** A registered route; inside a shell, `''` is the shell's index. */
+function extensionRoute(route: ExtensionRoute, prefix = '') {
+  const key = `${prefix}${route.path}`;
+  return route.path === '' ? (
+    <Route key={key} index element={route.element} />
+  ) : (
+    <Route key={key} path={route.path} element={route.element} />
+  );
+}
+
 export function App() {
   return (
     <Routes>
@@ -90,7 +122,7 @@ export function App() {
       <Route path="/register" element={<RegisterPage />} />
       <Route element={<RequireSession />}>
         <Route element={<AppShell />}>
-          <Route path="/" element={<StartRedirect />} />
+          <Route path="/" element={<Landing />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
@@ -163,7 +195,16 @@ export function App() {
               a viewer may read it while SettingsPage is admin-only (OB-T8). */}
           <Route path="/account" element={<AccountPage />} />
           <Route path="/confirm-email" element={<ConfirmEmailPage />} />
-          <Route path="/settings/observability" element={<ObservabilityPage />} />
+          {/* Settings pages of their own, registered rather than listed here
+              (`ext/registry`): Observability is the editor's own one. Ahead of
+              the `/settings/*` catch-all, which would otherwise swallow them. */}
+          {extensionSettingsSections().map((section) => (
+            <Route
+              key={section.path}
+              path={`/settings/${section.path}`}
+              element={section.element}
+            />
+          ))}
           <Route path="/settings/*" element={<SettingsPage />} />
           {/* The design-system reference, dev only. The guard is a static
               `import.meta.env.DEV` rather than a variable so Vite's define
@@ -182,8 +223,16 @@ export function App() {
           {import.meta.env.DEV && (
             <Route path="/foundations/form" element={<SampleFormPage />} />
           )}
+          {extensionRoutes().map((route) => extensionRoute(route))}
           <Route path="*" element={<Placeholder title="Not found" lands="a valid route" />} />
         </Route>
+        {/* Signed-in route trees beside the Studio shell, each under its own
+            layout. None unless an extension registers one. */}
+        {extensionShells().map((shell) => (
+          <Route key={shell.basePath} path={shell.basePath} element={shell.layout}>
+            {shell.routes.map((route) => extensionRoute(route, shell.basePath))}
+          </Route>
+        ))}
       </Route>
     </Routes>
   );

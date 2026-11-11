@@ -5,7 +5,10 @@
  * thing that knew a destination had an icon. A listing's hero draws that same
  * icon beside its title now, and a second copy of this list is a copy that goes
  * stale the first time a section is renamed or moved — so the list moved out
- * here, to a module that imports nothing from the app and can be read by both.
+ * here, to a module that imports no page or component and can be read by both.
+ *
+ * `NAV_GROUPS` is the editor's own list. `navGroups()` is what gets drawn: the
+ * same list plus whatever an editor extension registered (`ext/registry`).
  */
 
 import {
@@ -31,6 +34,8 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+
+import { extensionNav } from '../ext/registry';
 
 export interface NavItem {
   to: string;
@@ -121,6 +126,20 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/** The editor's groups with every registered item added: into the group it
+ *  names, or into a new group after the editor's own. */
+export function navGroups(): NavGroup[] {
+  const added = extensionNav();
+  if (added.length === 0) return NAV_GROUPS;
+  const groups = NAV_GROUPS.map((group) => ({ ...group, items: [...group.items] }));
+  for (const { group, item } of added) {
+    const existing = groups.find((candidate) => candidate.label === group);
+    if (existing) existing.items.push(item);
+    else groups.push({ label: group, items: [item] });
+  }
+  return groups;
+}
+
 export function matchesPath(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
@@ -148,7 +167,7 @@ export function isItemActive(pathname: string, item: NavItem): boolean {
  */
 export function navIconFor(pathname: string): LucideIcon | null {
   const at = pathname.replace(/\/+$/, '') || '/';
-  for (const group of NAV_GROUPS) {
+  for (const group of navGroups()) {
     for (const item of group.items) {
       if (item.to === at) return item.icon;
     }

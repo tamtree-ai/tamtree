@@ -25,3 +25,13 @@ export type { SessionUser } from '../lib/session';
 // Which edition is running, and which features it turned on.
 export { hasFeature, useEdition } from '../lib/edition';
 export type { Edition } from '../lib/edition';
+
+// Composing screens into the editor: routes, navigation, settings, shells.
+export { editorExtensions, registerEditorExtension } from './registry';
+export type {
+  EditorExtension,
+  ExtensionRoute,
+  ExtensionSettingsSection,
+  ExtensionShell,
+} from './registry';
+export type { NavItem } from '../layouts/nav-map';

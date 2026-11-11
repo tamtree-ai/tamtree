@@ -1,3 +1,7 @@
+// First, before `App` is loaded: the extension composed into this build
+// registers its screens here, and none is composed unless the build names one.
+import './ext/installed';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

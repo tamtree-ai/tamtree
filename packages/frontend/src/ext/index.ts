@@ -1,0 +1,23 @@
+/**
+ * The editor's extension surface: what an editor extension may import.
+ *
+ * An editor extension is first-party code that ships apart from the editor and
+ * is composed into it when the bundle is built. It imports from this module and
+ * from the generated API client, and from nothing else under `src/`: every
+ * other path is private to the editor and can change in any commit.
+ *
+ * Everything here is a re-export of something the editor already has. A name is
+ * added when an extension needs it, not before, and a name that is here is a
+ * contract: removing or changing one is a breaking change to the surface.
+ */
+
+// The design system: every shared primitive, including the page frames.
+export * from '../components/ui';
+
+// The session-authenticated API client and its typed error.
+export { api, ApiError } from '../lib/api';
+export type { ApiErrorBody } from '../lib/api';
+
+// Who is signed in.
+export { useSession } from '../lib/session';
+export type { SessionUser } from '../lib/session';

@@ -22,7 +22,7 @@ flowchart LR
 - Temporal keeps runs going when something restarts.
 - The `tamtree` container runs the app, the address that receives webhooks, and the workers: the part of Tamtree that carries out runs.
 
-Three short setup jobs also run once and stop: `temporal-namespaces` creates Temporal's two namespaces, `migrate` creates the database tables, and `provision-roles` gives the app and workers their own database logins.
+Four short setup jobs also run once and stop: `temporal-schema` creates Temporal's databases, `temporal-namespaces` creates its two namespaces, `migrate` creates the database tables, and `provision-roles` gives the app and workers their own database logins.
 
 ## Steps
 

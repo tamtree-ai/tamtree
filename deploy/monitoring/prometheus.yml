@@ -65,7 +65,7 @@ scrape_configs:
     static_configs:
       - targets: ["redis-exporter:9121"]
 
-  # Temporal's own server metrics. auto-setup exposes them on 8000 only when
+  # Temporal's own server metrics. The server exposes them on 8000 only when
   # PROMETHEUS_ENDPOINT is set (see the compose service); without it this target
   # stays down, which is why it is a separate job rather than a silent gap.
   - job_name: temporal

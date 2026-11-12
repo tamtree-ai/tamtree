@@ -531,7 +531,8 @@ async def test_fifty_crews_across_five_workspaces(
 # fairness off (Temporal's default) and with `matching.enableFairness=true`.
 # It reports each workspace's queue wait for crew steps, and passes as long as
 # every crew answers: its value is the numbers, recorded in the subproject's
-# handover. (The dev server the SDK starts is newer than the hosted 1.29.7.)
+# handover. (Bundled Compose runs 1.32.2 with fairness on for `tamtree-runs`;
+# the dev server the SDK starts sets the flag per test.)
 
 NOISY_CREWS = 40
 QUIET_WORKSPACES = 4

@@ -100,7 +100,7 @@ The chart enforces the security settings: every Tamtree pod runs as non-root, wi
 
 ## Temporal: development and production
 
-The bundled `temporalio/auto-setup` container is for development: one process that creates its own database schema. It is fine for Compose and for quick kind tests, but not for production.
+The bundled Temporal is one server process on the shared Postgres. On Compose it is `temporalio/server` (1.32.2) with a `temporal-schema` job that creates and upgrades its database schema; on Helm it is still the older `temporalio/auto-setup` demo container. Either is fine for Compose and for quick kind tests, but not for production. Compose's `deploy/docker/README.md` covers upgrading an existing install, one minor version at a time.
 
 In production, run a real Temporal cluster:
 

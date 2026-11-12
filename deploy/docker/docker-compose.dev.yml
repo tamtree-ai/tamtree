@@ -4,6 +4,15 @@
 
 name: tamtree-dev
 
+x-temporal-db: &temporal-db
+  DB: postgres12
+  DB_PORT: "5432"
+  POSTGRES_USER: tamtree
+  POSTGRES_PWD: tamtree
+  POSTGRES_SEEDS: postgres
+  DBNAME: temporal
+  VISIBILITY_DBNAME: temporal_visibility
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -31,35 +40,57 @@ services:
       timeout: 5s
       retries: 12
 
-  temporal:
-    image: temporalio/auto-setup:latest
+  # Same three-piece Temporal as docker-compose.yml (schema job, server,
+  # namespaces job) at the same pinned release; see the comment there.
+  # Upgrading an existing dev volume from an older release: step
+  # TEMPORAL_VERSION one minor at a time, as the README says for prod.
+  temporal-schema:
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:-1.32.2}
     depends_on:
       postgres:
         condition: service_healthy
+    restart: "no"
+    environment: *temporal-db
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        dir=/etc/temporal/schema/postgresql/v12
+        sql() {
+          temporal-sql-tool --plugin "$$DB" --ep "$$POSTGRES_SEEDS" -p "$$DB_PORT" \
+            -u "$$POSTGRES_USER" --pw "$$POSTGRES_PWD" --db "$$@"
+        }
+        for pair in "$$DBNAME:temporal" "$$VISIBILITY_DBNAME:visibility"; do
+          db="$${pair%%:*}"
+          kind="$${pair#*:}"
+          sql "$$db" create
+          sql "$$db" setup-schema -v 0.0
+          sql "$$db" update-schema -d "$$dir/$$kind/versioned"
+        done
+
+  temporal:
+    image: temporalio/server:${TEMPORAL_VERSION:-1.32.2}
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
     environment:
-      DB: postgres12
-      DB_PORT: "5432"
-      POSTGRES_USER: tamtree
-      POSTGRES_PWD: tamtree
-      POSTGRES_SEEDS: postgres
-      DBNAME: temporal
-      VISIBILITY_DBNAME: temporal_visibility
+      <<: *temporal-db
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/dynamicconfig.yaml
+    configs:
+      - source: temporal-dynamicconfig
+        target: /etc/temporal/dynamicconfig.yaml
     ports:
       - "7233:7233"
     healthcheck:
-      # auto-setup binds the frontend on the container IP, not loopback
-      test:
-        - CMD-SHELL
-        - >
-          temporal operator cluster health --address $$(hostname -i):7233 ||
-          tctl --address $$(hostname -i):7233 cluster health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7243/api/v1/system-info"]
       interval: 10s
       timeout: 10s
       retries: 18
       start_period: 30s
 
   temporal-namespaces:
-    image: temporalio/admin-tools:latest
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:-1.32.2}
     depends_on:
       temporal:
         condition: service_healthy
@@ -75,7 +106,7 @@ services:
         done
 
   temporal-ui:
-    image: temporalio/ui:latest
+    image: temporalio/ui:2.58.1
     depends_on:
       temporal:
         condition: service_healthy
@@ -149,6 +180,15 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+
+configs:
+  # Kept identical to docker-compose.yml's, so dev dispatches like prod.
+  temporal-dynamicconfig:
+    content: |
+      matching.enableFairness:
+        - value: true
+          constraints:
+            namespace: tamtree-runs
 
 volumes:
   pgdata:

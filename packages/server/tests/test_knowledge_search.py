@@ -632,6 +632,7 @@ async def test_degraded_results_tell_the_model_they_may_be_incomplete(
         limits=_LIMITS,
     )
     assert result.ok, result.error
+    assert result.output is not None
     assert result.output["degraded"] == ["embed_unavailable:keyword"]
     assert "incomplete" in result.output["note"]
     assert result.output["chunks"], "keyword search still answered"

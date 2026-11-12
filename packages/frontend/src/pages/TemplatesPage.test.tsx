@@ -670,8 +670,8 @@ describe('TemplatesPage workspace tier (B3)', () => {
     stubWorkspaceTier({ me: { ...ME, role: 'owner' } });
     renderPage();
 
-    const bundled = (await screen.findByText('Support crew')).closest('div.group')!;
-    const published = screen.getByText('Front-line support').closest('div.group')!;
+    const bundled = (await screen.findByText('Support crew')).closest<HTMLElement>('div.group')!;
+    const published = screen.getByText('Front-line support').closest<HTMLElement>('div.group')!;
     expect(within(bundled).queryByRole('button', { name: 'Manage' })).toBeNull();
     expect(within(published).getByRole('button', { name: 'Manage' })).toBeTruthy();
   });

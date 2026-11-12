@@ -23,8 +23,8 @@ import { listModelCollections } from '../../lib/model-collections';
 import {
   FX_VALUE,
   buildModelChoices,
-  decodeChoice,
   encodeChoice,
+  optionToChoice,
   type ModelChoice,
   type ModelChoiceOption,
 } from '../../lib/model-choices';
@@ -121,7 +121,10 @@ export function ModelChoiceSelect({
       action.onSelect();
       return;
     }
-    onChange(decodeChoice(next));
+    /* With the id, not just the name the value string carries: the agent form
+       stores `model_profile_id`, and an empty id there saves as "none" — every
+       pick read back as Workspace default. Name-keyed callers ignore it. */
+    onChange(optionToChoice(next, options));
   }
 
   return (

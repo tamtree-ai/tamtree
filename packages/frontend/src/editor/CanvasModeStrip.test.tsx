@@ -72,6 +72,26 @@ describe('CanvasModeStrip', () => {
     expect(onStartFromVersion).toHaveBeenCalledOnce();
   });
 
+  it('gives a crew run one face, and says what changed since it ran (C2/C3)', () => {
+    const onShowDifferences = vi.fn();
+    const onStartFromVersion = vi.fn();
+    render(
+      <CanvasModeStrip
+        mode={{ kind: 'run-view', runLabel: 'Run #71916a', version: 'v3', crew: true, stepsDiffer: 2 }}
+        onShowDifferences={onShowDifferences}
+        onStartFromVersion={onStartFromVersion}
+        onDraft={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: 'Canvas mode' })).toBeNull();
+    expect(screen.getByText('2 changes since this run')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show differences' }));
+    expect(onShowDifferences).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore this crew' }));
+    expect(onStartFromVersion).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Exit to the draft' })).toBeInTheDocument();
+  });
+
   it('says nothing about differences when the draft matches the run', () => {
     render(
       <CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'v2', stepsDiffer: 0 }} />,
@@ -93,8 +113,6 @@ describe('CanvasModeStrip', () => {
   /* Version clarity D2b: a published version, read-only, with its three ways on. */
   it('names a viewed version, who published it, and offers restore, tests and back', () => {
     const onDraft = vi.fn();
-    const onRestoreToDraft = vi.fn();
-    const onRunTestsOnVersion = vi.fn();
     render(
       <CanvasModeStrip
         mode={{
@@ -104,8 +122,6 @@ describe('CanvasModeStrip', () => {
           publishedBy: 'Alice',
         }}
         onDraft={onDraft}
-        onRestoreToDraft={onRestoreToDraft}
-        onRunTestsOnVersion={onRunTestsOnVersion}
       />,
     );
     const strip = screen.getByTestId('canvas-mode-strip');
@@ -113,11 +129,11 @@ describe('CanvasModeStrip', () => {
     expect(strip).toHaveTextContent('Viewing v3');
     expect(strip).toHaveTextContent(/published .*12.* by Alice/);
     expect(strip).toHaveTextContent('Read-only');
-    fireEvent.click(screen.getByRole('button', { name: 'Run tests on v3' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+    // D3 (toolbar-modes): Run tests on vN and Restore to draft are the
+    // toolbar's now; the band keeps only the way back.
+    expect(screen.queryByRole('button', { name: /Run tests on v3/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Restore to draft/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to draft' }));
-    expect(onRunTestsOnVersion).toHaveBeenCalledOnce();
-    expect(onRestoreToDraft).toHaveBeenCalledOnce();
     expect(onDraft).toHaveBeenCalledOnce();
   });
 

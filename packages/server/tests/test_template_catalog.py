@@ -103,7 +103,7 @@ def test_step_label_and_source_ref_never_leak_into_shape() -> None:
     flow = _pipeline([_node("t", "tamtree.schedule_trigger")])
     shape = extract_shape(flow, MANIFESTS)
     serialized = str(shape)
-    assert "t" not in [n.i for n in shape.nodes]  # sanity: i is an int, not the node id
+    assert all(isinstance(n.i, int) for n in shape.nodes)  # sanity: i is an int, not the node id
     assert "label" not in serialized
     assert "source_ref" not in serialized
 

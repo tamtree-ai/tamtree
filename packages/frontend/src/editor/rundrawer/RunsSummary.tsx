@@ -41,6 +41,9 @@ export function RunsSummary({ latest, now = Date.now() }: RunsSummaryProps) {
 
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
+      {/* A4: a run, never a conversation — with a crew's list grouped by chat,
+          an unlabelled status could be read as a whole chat's. */}
+      <span className="shrink-0">Last run</span>
       <RunStatusBadge dense status={latest.status} />
       <span className="truncate">{formatRelativeTime(latest.created_at, now)}</span>
     </span>

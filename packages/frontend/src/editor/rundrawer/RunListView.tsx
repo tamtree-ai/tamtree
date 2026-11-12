@@ -18,10 +18,19 @@
  * server `order` param plus a per-column cursor. `RunsPage.tsx` documents the
  * same trade-off from the other side. Newest-first, and "See all in Runs →" is
  * the escape hatch.
+ *
+ * **A crew's list is its conversations (A4).** Each row is named by the
+ * chat's first message — the same name the Test panel's history list gives it
+ * — with its turns, last activity and cost. Picking the row expands it in
+ * place to its runs, every turn oldest first, and picking one of those opens
+ * the run view, pinning that run exactly as picking a run does — so `?run=`
+ * links keep working. "Open conversation" opens the conversation view
+ * in a new tab and leaves the canvas where it is. Per-run columns a chat has
+ * no single figure for (duration, steps) are not drawn as a column of dashes.
  */
 
-import { ArrowRight, ArrowUp } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, ArrowUp, ChevronRight, CornerDownRight, ExternalLink } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
@@ -39,11 +48,25 @@ import {
   Pager,
   Table,
   TableSkeleton,
+  Td,
   Th,
   Tr,
 } from '../../components/ui';
-import type { StudioRun } from '../../lib/flows';
+import { RunFailureChip } from '../../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
+import {
+  formatDuration,
+  formatRunVersion,
+  formatTimestamp,
+  formatUsd,
+  runDurationMs,
+} from '../../lib/format';
+import type { StudioConversationGroup, StudioRun, StudioRunGroupItem } from '../../lib/flows';
+import { parseRunFailure } from '../../lib/run-errors';
+import { matchCountLabel, turnLabel, useConversationTurns } from '../../lib/run-grouping';
+import { cn } from '../../lib/utils';
 import { shortRunId } from '../use-editor-run';
+import { runDetailText, runRowTone } from './run-list';
 import { RunRow } from './RunRow';
 import type { RunListController } from './useRunList';
 
@@ -67,6 +90,8 @@ export interface RunListViewProps {
   canTestRun?: boolean;
 }
 
+/** Both tables are nine columns wide: the run table's, and the crew's
+ *  conversation table's (A4). */
 const COLUMNS = 9;
 
 export function RunListView({
@@ -78,6 +103,14 @@ export function RunListView({
 }: RunListViewProps) {
   const { filters } = list;
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleExpanded = (id: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const activeCount =
     (filters.status ? 1 : 0) +
     (filters.trust ? 1 : 0) +
@@ -110,9 +143,7 @@ export function RunListView({
             className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand-ink hover:opacity-80"
           >
             <ArrowUp className="h-3 w-3" aria-hidden />
-            {list.newer.length === 1
-              ? `1 new run · #${shortRunId(list.newer[0].id)}`
-              : `${list.newer.length} new runs`}
+            {newerLabel(list.newer)}
           </button>
         )}
       </div>
@@ -188,7 +219,7 @@ export function RunListView({
               dense
               className="m-2.5"
               variant="results"
-              title="No runs match these filters."
+              title={list.grouped ? 'No conversations match these filters.' : 'No runs match these filters.'}
               detail="Try a wider time range, or clear them."
               action={
                 <Button size="sm" variant="secondary" onClick={filters.clear}>
@@ -200,16 +231,16 @@ export function RunListView({
             <EmptyState
               dense
               className="m-2.5"
-              title="No runs yet."
+              title={list.grouped ? 'No conversations yet.' : 'No runs yet.'}
               detail={
                 canTestRun
-                  ? 'Press Run draft — every execution of this workflow lands here.'
+                  ? 'Press Plan run — every execution of this workflow lands here.'
                   : 'Send a message from the Test panel — every execution of this workflow lands here, along with anything a trigger starts.'
               }
             />
           ))}
 
-        {list.items.length > 0 && (
+        {list.items.length > 0 && !list.grouped && (
           <Table dense aria-label="Runs of this workflow">
             <thead>
               <Tr>
@@ -225,14 +256,67 @@ export function RunListView({
               </Tr>
             </thead>
             <tbody>
-              {list.items.map((run: StudioRun) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  pinned={run.id === pinnedRunId}
-                  onSelect={onSelect}
-                />
-              ))}
+              {list.items.map((item) =>
+                item.kind === 'run' ? (
+                  <RunRow
+                    key={item.run.id}
+                    run={item.run}
+                    pinned={item.run.id === pinnedRunId}
+                    onSelect={onSelect}
+                  />
+                ) : null,
+              )}
+            </tbody>
+          </Table>
+        )}
+
+        {list.items.length > 0 && list.grouped && (
+          <Table dense aria-label="Conversations of this workflow">
+            <thead>
+              <Tr>
+                <Th>Status</Th>
+                <Th>Conversation</Th>
+                <Th numeric>Turns</Th>
+                <Th>Version</Th>
+                <Th>Last active</Th>
+                <Th numeric>Cost</Th>
+                <Th>Started by</Th>
+                <Th>Detail</Th>
+                <Th aria-label="Open" />
+              </Tr>
+            </thead>
+            <tbody>
+              {list.items.map((item) =>
+                item.kind === 'run' ? (
+                  /* A run outside any chat — a trigger's, say — is still one
+                     row of the crew's list, in the same columns. */
+                  <CrewRunRow
+                    key={item.run.id}
+                    run={item.run}
+                    pinned={item.run.id === pinnedRunId}
+                    onSelect={onSelect}
+                  />
+                ) : (
+                  <Fragment key={item.conversation.conversation_id}>
+                    <ConversationRow
+                      group={item.conversation}
+                      expanded={expanded.has(item.conversation.conversation_id)}
+                      onToggle={() => toggleExpanded(item.conversation.conversation_id)}
+                      matchCount={matchCountLabel(item.conversation, {
+                        status: filters.status,
+                        trustStatus: filters.trust,
+                      })}
+                    />
+                    {expanded.has(item.conversation.conversation_id) && (
+                      <ConversationTurns
+                        conversationId={item.conversation.conversation_id}
+                        pinnedRunId={pinnedRunId}
+                        onSelect={onSelect}
+                      />
+                    )}
+                  </Fragment>
+                ),
+              )}
             </tbody>
           </Table>
         )}
@@ -261,5 +345,232 @@ export function RunListView({
         />
       </div>
     </div>
+  );
+}
+
+/** B6's offer, for a run or a chat that rose above the anchor. */
+function newerLabel(newer: StudioRunGroupItem[]): string {
+  if (newer.length > 1) return `${newer.length} new runs`;
+  const [item] = newer;
+  return item.kind === 'run'
+    ? `1 new run · #${shortRunId(item.run.id)}`
+    : `1 chat updated · #${shortRunId(item.conversation.latest.id)}`;
+}
+
+/** A chat's name: its first message, as the Test panel's history list shows
+ *  it. A chat with none kept as text still needs something to be called. */
+export function conversationName(group: StudioConversationGroup): string {
+  return group.title?.trim() || 'Untitled chat';
+}
+
+/**
+ * A whole chat as one row of the crew's list (A4). The status is the
+ * **latest** turn's. Picking the row shows its runs underneath: a
+ * conversation is opened by choosing which of its runs to look at, not by
+ * jumping to one, and it is not a run itself, so it has nothing to pin. The
+ * last cell opens the conversation view in a new tab.
+ */
+function ConversationRow({
+  group,
+  expanded,
+  onToggle,
+  matchCount,
+}: {
+  group: StudioConversationGroup;
+  expanded: boolean;
+  onToggle: () => void;
+  matchCount: string | null;
+}) {
+  const latest = group.latest;
+  const name = conversationName(group);
+  const failure = latest.status === 'failed' ? parseRunFailure(latest.error) : null;
+  return (
+    <Tr
+      interactive
+      aria-expanded={expanded}
+      aria-label={`Conversation: ${name}`}
+      onClick={onToggle}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onToggle();
+      }}
+    >
+      <Td tone={runRowTone(latest.status)}>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge dense status={latest.status} />
+          {failure && <RunFailureChip dense failure={failure} />}
+        </span>
+      </Td>
+      <Td className="w-[40%] max-w-0">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              'h-3.5 w-3.5 shrink-0 text-ink-3 transition-transform duration-short ease-standard',
+              expanded && 'rotate-90',
+            )}
+          />
+          <span title={name} className="truncate font-semibold text-ink">
+            {name}
+          </span>
+        </span>
+      </Td>
+      <Td numeric className="text-ink-2">
+        {group.turns}
+      </Td>
+      <Td
+        className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}
+      >
+        {formatRunVersion(latest.flow_version)}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(group.last_active_at)}</Td>
+      <Td numeric className="whitespace-nowrap text-ink-2">
+        {formatUsd(group.total_cost_usd)}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
+      <Td className="max-w-0">
+        {/* Under a filter, why the chat is listed (O1); otherwise whether any
+            turn before the latest broke — the latest's status cannot say. */}
+        <span className="block truncate text-ink-3">
+          {matchCount ??
+            (group.failed_turns > 0
+              ? `${group.failed_turns} of ${group.turns} turns failed`
+              : null)}
+        </span>
+      </Td>
+      <Td numeric className="w-6" onClick={(event) => event.stopPropagation()}>
+        <a
+          href={`/conversations/${group.conversation_id}`}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open conversation"
+          title="Open conversation"
+          className="ml-auto flex items-center justify-center rounded-btn p-0.5 text-ink-3 hover:bg-hover hover:text-ink"
+        >
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+        </a>
+      </Td>
+    </Tr>
+  );
+}
+
+/**
+ * One run in the crew's conversation columns: a turn under an expanded chat
+ * (indented, marked ⤷), or a run that belongs to no chat. Its own duration and
+ * steps go in Detail, since the table has no per-run columns for them.
+ */
+function CrewRunRow({
+  run,
+  pinned,
+  onSelect,
+  turnRow = false,
+}: {
+  run: StudioRun;
+  pinned: boolean;
+  onSelect: (runId: string) => void;
+  turnRow?: boolean;
+}) {
+  const turn = turnLabel(run.turn);
+  const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
+  const detail = runDetailText(run);
+  return (
+    <Tr
+      interactive
+      aria-current={pinned ? 'true' : undefined}
+      className={cn(pinned && 'bg-brand-soft-2')}
+      onClick={() => onSelect(run.id)}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onSelect(run.id);
+      }}
+    >
+      <Td tone={runRowTone(run.status)}>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge dense status={run.status} />
+          {failure && <RunFailureChip dense failure={failure} />}
+        </span>
+      </Td>
+      <Td className="whitespace-nowrap text-ink-2">
+        <span className={cn('flex items-center gap-1.5', turnRow && 'pl-5')}>
+          {turnRow && <CornerDownRight className="h-3 w-3 shrink-0 text-ink-3" aria-hidden />}
+          {turn && <span>{turn}</span>}
+          <span className="font-mono">#{shortRunId(run.id)}</span>
+        </span>
+      </Td>
+      <Td numeric className="text-ink-3">
+        {turnRow ? null : '—'}
+      </Td>
+      <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
+        {formatRunVersion(run.flow_version)}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td numeric className="whitespace-nowrap text-ink-3">
+        {formatUsd(run.total_cost_usd)}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
+      <Td className="max-w-0">
+        <span
+          title={detail.step ? `${detail.step} — ${detail.text}` : detail.text}
+          className={cn(
+            'block truncate',
+            detail.tone === 'danger' ? 'text-danger-ink' : 'text-ink-3',
+          )}
+        >
+          <span className="text-ink-3">
+            {formatDuration(runDurationMs(run))} · {run.step_count} steps ·{' '}
+          </span>
+          {detail.step && <span className="font-semibold">{detail.step} — </span>}
+          {detail.text}
+        </span>
+      </Td>
+      <Td numeric className="w-6 text-ink-3">
+        <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden />
+      </Td>
+    </Tr>
+  );
+}
+
+/** An expanded chat's turns, oldest first. Picking one pins it, as picking any
+ *  run does. */
+function ConversationTurns({
+  conversationId,
+  pinnedRunId,
+  onSelect,
+}: {
+  conversationId: string;
+  pinnedRunId: string | null;
+  onSelect: (runId: string) => void;
+}) {
+  const { turns, loading, error, truncated } = useConversationTurns(conversationId);
+  const note = loading
+    ? 'Loading turns…'
+    : error
+      ? 'Couldn’t load this chat’s turns.'
+      : truncated
+        ? 'Showing the latest turns — open the conversation for all of them.'
+        : null;
+  return (
+    <>
+      {note && (
+        <Tr>
+          <Td colSpan={COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
+            <span className="pl-5">{note}</span>
+          </Td>
+        </Tr>
+      )}
+      {turns.map((run) => (
+        <CrewRunRow
+          key={run.id}
+          run={run}
+          turnRow
+          pinned={run.id === pinnedRunId}
+          onSelect={onSelect}
+        />
+      ))}
+    </>
   );
 }

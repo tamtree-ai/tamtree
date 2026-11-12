@@ -20,6 +20,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tamtree_server import cli
 from tamtree_server.cli import main
+from tamtree_server.db._heads import HEADS
 from tamtree_server.db.preflight import packaged_heads
 
 MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
@@ -189,3 +190,12 @@ def test_db_upgrade_names_a_duplicate_id_as_such(
     stderr = capsys.readouterr().err
     assert "duplicate migration revision id(s): 0085" in stderr
     assert "make migration" in stderr
+
+
+# -- MO5: the generated heads the boot preflight reads -------------------------
+
+
+def test_migration_heads_are_current() -> None:
+    """`db/_heads.py` must name exactly the heads the scripts declare. If this
+    fails, run `make migration-heads` and commit the result."""
+    assert tuple(sorted(_script_dir(MIGRATIONS_DIR).get_heads())) == HEADS

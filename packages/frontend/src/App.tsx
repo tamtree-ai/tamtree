@@ -27,6 +27,7 @@ import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialEditPage } from './pages/CredentialEditPage';
 import { CredentialNewPage } from './pages/CredentialNewPage';
 import { CredentialsPage } from './pages/CredentialsPage';
+import { ConversationPage } from './pages/ConversationPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvalSuiteDetailPage } from './pages/EvalSuiteDetailPage';
 import { EvalsPage } from './pages/EvalsPage';
@@ -88,6 +89,8 @@ export function App() {
           <Route path="/templates/:source/:name" element={<TemplateDetailPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
+          {/* Chat run grouping A7: a chat read as one conversation. */}
+          <Route path="/conversations/:id" element={<ConversationPage />} />
           <Route path="/agents" element={<AgentsPage />} />
           {/* Before `:id` for readability; the router ranks the static
               segment higher either way, so /agents/new is never an agent. */}

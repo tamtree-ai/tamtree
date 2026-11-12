@@ -43,11 +43,20 @@ HARNESS_INJECTED_SECTIONS: tuple[str, ...] = (
 
 class ContextBudgeter(BaseModel):
     """Context policy for summarization middleware (crews) and rolling
-    summaries (single-shot nodes)."""
+    summaries (single-shot nodes).
+
+    Crews (crew economy B3): an agent's thread is summarised once what it
+    would send reaches `summarize_at_tokens`, keeping the last
+    `keep_recent_turns` turns (two messages each), and the summary is written
+    from everything dropped (O9) by `summarization_profile`'s model, or the
+    agent's own. A crew with no budgeter gets these defaults. The crew path no
+    longer reads `threshold_tokens` (it capped what the summary was written
+    from); no stored crew sets it, and its meaning is unchanged."""
 
     threshold_tokens: int = 12_000
-    keep_recent_turns: int = 6
+    keep_recent_turns: int = Field(default=6, ge=1)
     summarization_profile: str | None = None
+    summarize_at_tokens: int = Field(default=60_000, ge=1_000)
 
 
 class PromptAssemblyInput(BaseModel):

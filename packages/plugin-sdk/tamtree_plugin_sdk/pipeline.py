@@ -1,4 +1,4 @@
-"""Ingest and query stages as extension families (2.12.0; knowledge-plugins ADR D2).
+"""Ingest and query stages as extension families (2.14.0; knowledge-plugins ADR D2).
 
 A knowledge base's ingest pipeline is data — `parse → chunk → enrich → embed →
 write` — and each stage but the last two is filled by a plugin or a built-in:

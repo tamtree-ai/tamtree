@@ -58,6 +58,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -71,6 +72,7 @@ from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, Pl
 from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
@@ -109,6 +111,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_CHUNKERS: Chunker,
     GROUP_CHUNK_ENRICHERS: ChunkEnricher,
     GROUP_QUERY_TRANSFORMS: QueryTransform,
+    GROUP_SEARCH_PROVIDERS: SearchProvider,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -776,6 +779,11 @@ class PluginRegistry:
     def query_transforms(self) -> dict[str, QueryTransform]:
         """Query transforms retrieval may run (ADR D2), by `name`."""
         return cast(dict[str, QueryTransform], dict(self._families[GROUP_QUERY_TRANSFORMS]))
+
+    def search_providers(self) -> dict[str, SearchProvider]:
+        """The web search behind the built-in `web_search` tool (CE6), by
+        `name`. Tavily is core (`tamtree_ai`); empty on a kernel-only boot."""
+        return cast(dict[str, SearchProvider], dict(self._families[GROUP_SEARCH_PROVIDERS]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

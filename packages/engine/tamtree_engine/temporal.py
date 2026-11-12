@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
         AppBuildActivities,
         CodePackageActivities,
         ComposerActivities,
+        ConversationQueueActivities,
         CrewActivities,
         DigestActivities,
         EvalActivities,
@@ -43,7 +44,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from tamtree_engine.activities.boundary import run_error_boundary
     from tamtree_engine.digest import DigestSignaller
-    from tamtree_engine.runtime import NAMESPACE_RUNS, RuntimeContext
+    from tamtree_engine.runtime import NAMESPACE_RUNS, NAMESPACE_SYSTEM, RuntimeContext
     from tamtree_engine.workflows import (
         AppBuildSweepWorkflow,
         AppImageGcWorkflow,
@@ -53,6 +54,8 @@ with workflow.unsafe.imports_passed_through():
         CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
+        ConversationQueueSweepWorkflow,
+        CrewMemberWorkflow,
         CrewWorkflow,
         DigestSweepWorkflow,
         DigestWorkflow,
@@ -224,6 +227,7 @@ WORKFLOWS: list[type] = [
     CallbackDeliveryWorkflow,
     CodePackageResolveWorkflow,
     ComposerWorkflow,
+    CrewMemberWorkflow,
     CrewWorkflow,
     DigestSweepWorkflow,
     DigestWorkflow,
@@ -231,6 +235,7 @@ WORKFLOWS: list[type] = [
     GuardrailDriftWorkflow,
     HelloWorkflow,
     KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -249,6 +254,164 @@ WORKFLOWS: list[type] = [
 ]
 
 
+#: MO11: what each namespace's worker registers. Every workflow is started in
+#: exactly one namespace (`deps.temporal` → runs, `deps.temporal_system` →
+#: system; `test_namespace_registration` holds each call site to it), and its
+#: children run in the parent's. A worker on any other namespace (the tests'
+#: one, the local runner's, a deployment that renamed them) registers all of
+#: `WORKFLOWS`, so a namespace this cannot recognise keeps working as before.
+RUNS_WORKFLOWS: list[type] = [
+    CallbackDeliveryWorkflow,
+    CrewMemberWorkflow,
+    CrewWorkflow,
+    DigestWorkflow,
+    HelloWorkflow,
+    PipelineWorkflow,
+    PollFireWorkflow,
+    PollSampleWorkflow,
+    ScheduleFireWorkflow,
+    StepTestWorkflow,
+    TestConnectionWorkflow,
+]
+SYSTEM_WORKFLOWS: list[type] = [
+    AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
+    AssetExpiryWorkflow,
+    AssetTrashPurgeWorkflow,
+    BinaryGcWorkflow,
+    CodePackageResolveWorkflow,
+    ComposerWorkflow,
+    DigestSweepWorkflow,
+    EvalRunWorkflow,
+    GuardrailDriftWorkflow,
+    KbIngestWorkflow,
+    ConversationQueueSweepWorkflow,
+    KbSyncSweepWorkflow,
+    OnlineEvalWorkflow,
+    PartitionMaintenanceWorkflow,
+    PrivacyEraseWorkflow,
+    PromotionWorkflow,
+    ResumeTokenSweepWorkflow,
+    SkillScanWorkflow,
+    TraceRetentionWorkflow,
+    WorkspaceRuntimeSweepWorkflow,
+]
+
+#: The activities those workflows reach, by `Class.method`. Derived from the
+#: workflow code and checked against it by `test_namespace_registration`: an
+#: activity a namespace's workflow calls but its worker lacks would fail that
+#: run with "activity not registered", so the test is the safety net.
+RUNS_ACTIVITIES: frozenset[str] = frozenset(
+    {
+        "CrewActivities.advance_conversation",
+        "CrewActivities.collect_pipeline_call",
+        "CrewActivities.extract_user_memory",
+        "CrewActivities.finalize_conversation",
+        "CrewActivities.load_crew",
+        "CrewActivities.park_crew_for_human",
+        "CrewActivities.prepare_pipeline_call",
+        "CrewActivities.record_segment_usage",
+        "CrewActivities.resume_crew_from_human",
+        "CrewActivities.run_code_tool",
+        "CrewActivities.run_crew_segment",
+        "CrewActivities.run_tool",
+        "CrewActivities.take_turn_input",
+        "DigestActivities.digest_status",
+        "DigestActivities.release_digest",
+        "GuardrailActivities.run_async_guardrails",
+        "PipelineActivities.collect_loop_iteration",
+        "PipelineActivities.create_error_run",
+        "PipelineActivities.create_scheduled_run",
+        "PipelineActivities.emit_output",
+        "PipelineActivities.evaluate_loop_condition",
+        "PipelineActivities.execute_poll",
+        "PipelineActivities.finalize_loop_output",
+        "PipelineActivities.finalize_run",
+        "PipelineActivities.finish_node",
+        "PipelineActivities.finish_wait",
+        "PipelineActivities.load_execution_plan",
+        "PipelineActivities.park_for_approval",
+        "PipelineActivities.persist_crew_node_output",
+        "PipelineActivities.persist_error_output",
+        "PipelineActivities.persist_subflow_node_output",
+        "PipelineActivities.poll_node",
+        "PipelineActivities.prepare_wait_resume",
+        "PipelineActivities.record_poll_error",
+        "PipelineActivities.release_record_claims",
+        "PipelineActivities.resume_from_approval",
+        "PipelineActivities.run_agent_step",
+        "PipelineActivities.run_node",
+        "PipelineActivities.sample_poll",
+        "PipelineActivities.settle_waiting_step",
+        "PipelineActivities.stage_crew_input",
+        "PipelineActivities.stage_loop_iteration",
+        "PipelineActivities.stage_subflow_input",
+        "PipelineActivities.test_step",
+        "SystemActivities.probe_model_connection",
+        "SystemActivities.resolve_extension",
+    }
+)
+SYSTEM_ACTIVITIES: frozenset[str] = frozenset(
+    {
+        "AppBuildActivities.build_app_version",
+        "AppBuildActivities.collect_app_images",
+        "AppBuildActivities.reconcile_app_deployments",
+        "AppBuildActivities.scan_app_builds",
+        "CodePackageActivities.mark_resolve_failed",
+        "CodePackageActivities.resolve_code_packages",
+        "ComposerActivities.fail_composer_turn",
+        "ComposerActivities.run_composer_turn",
+        "CrewActivities.erase_threads",
+        "DigestActivities.sweep_digests",
+        "EvalActivities.finalize_eval_run",
+        "EvalActivities.judge_online_sample",
+        "EvalActivities.list_online_targets",
+        "EvalActivities.load_eval_plan",
+        "EvalActivities.rollup_quality",
+        "EvalActivities.run_eval_case",
+        "EvalActivities.sample_online_runs",
+        "GuardrailActivities.detect_guardrail_drift",
+        "GuardrailActivities.list_drift_targets",
+        "KbIngestActivities.complete_ingest",
+        "KbIngestActivities.fail_ingest",
+        "KbIngestActivities.mark_kbs_synced",
+        "KbIngestActivities.prepare_ingest",
+        "KbIngestActivities.run_ingest",
+        "ConversationQueueActivities.sweep_conversation_queues",
+        "KbIngestActivities.scan_due_kbs",
+        "PipelineActivities.ensure_partitions",
+        "PipelineActivities.purge_asset_trash",
+        "PipelineActivities.purge_expired_traces",
+        "PipelineActivities.sweep_expired_assets",
+        "PipelineActivities.sweep_orphan_binaries",
+        "PipelineActivities.sweep_resume_tokens",
+        "PromotionActivities.finalize_promotion",
+        "SkillScanActivities.mark_scan_failed",
+        "SkillScanActivities.run_skill_scan",
+        "WorkspaceRuntimeActivities.reconcile_egress_gateway",
+        "WorkspaceRuntimeActivities.reconcile_runtime",
+        "WorkspaceRuntimeActivities.scan_runtimes",
+    }
+)
+
+
+def workflows_for(namespace: str | None) -> list[type]:
+    """The workflows a worker on `namespace` registers (MO11)."""
+    if namespace == NAMESPACE_RUNS:
+        return RUNS_WORKFLOWS
+    if namespace == NAMESPACE_SYSTEM:
+        return SYSTEM_WORKFLOWS
+    return WORKFLOWS
+
+
+def _activities_for(namespace: str | None) -> frozenset[str] | None:
+    if namespace == NAMESPACE_RUNS:
+        return RUNS_ACTIVITIES
+    if namespace == NAMESPACE_SYSTEM:
+        return SYSTEM_ACTIVITIES
+    return None
+
+
 async def connect(address: str, namespace: str) -> Client:
     """Client with the Pydantic payload converter — every payload through
     history is a Pydantic model (§6.5)."""
@@ -258,9 +421,13 @@ async def connect(address: str, namespace: str) -> Client:
 
 
 def worker_activities(
-    ctx: RuntimeContext, *, eval_runs_client: Client | None = None
+    ctx: RuntimeContext,
+    *,
+    eval_runs_client: Client | None = None,
+    namespace: str | None = None,
 ) -> list[Callable[..., Any]]:
-    """Every activity this worker serves, bound to the boot-time context.
+    """Every activity this worker serves, bound to the boot-time context, or
+    only those `namespace`'s workflows reach when it is a known one (MO11).
 
     Separate from `create_worker` so it can be read without a Temporal client
     — the T1.3 reflection test walks exactly this list to prove no activity
@@ -284,6 +451,9 @@ def worker_activities(
     pipeline = PipelineActivities(ctx, digest_signaller=digest_signaller)
     digest = DigestActivities(ctx, signaller=digest_signaller)
     crew = CrewActivities(ctx)
+    conversations = ConversationQueueActivities(
+        ctx, runs_client=_eval_runs_client if eval_runs_client is not None else _connect_runs
+    )
     composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
@@ -296,7 +466,7 @@ def worker_activities(
     code_packages = CodePackageActivities(ctx)
     workspace_runtimes = WorkspaceRuntimeActivities(ctx)
     app_builds = AppBuildActivities(ctx)
-    return [
+    activities: list[Callable[..., Any]] = [
         system.resolve_extension,
         system.probe_model_connection,
         pipeline.load_execution_plan,
@@ -338,13 +508,18 @@ def worker_activities(
         pipeline.finalize_run,
         crew.load_crew,
         crew.run_crew_segment,
+        crew.record_segment_usage,
         crew.park_crew_for_human,
         crew.resume_crew_from_human,
         crew.finalize_conversation,
+        crew.advance_conversation,
+        crew.take_turn_input,
         crew.extract_user_memory,
         crew.erase_threads,
         crew.prepare_pipeline_call,
         crew.collect_pipeline_call,
+        crew.run_code_tool,
+        crew.run_tool,
         composer.run_composer_turn,
         composer.fail_composer_turn,
         kb_ingest.prepare_ingest,
@@ -352,6 +527,7 @@ def worker_activities(
         kb_ingest.complete_ingest,
         kb_ingest.fail_ingest,
         kb_ingest.scan_due_kbs,
+        conversations.sweep_conversation_queues,
         kb_ingest.mark_kbs_synced,
         workspace_runtimes.scan_runtimes,
         workspace_runtimes.reconcile_egress_gateway,
@@ -376,23 +552,45 @@ def worker_activities(
         code_packages.resolve_code_packages,
         code_packages.mark_resolve_failed,
     ]
+    wanted = _activities_for(namespace)
+    if wanted is None:
+        return activities
+    return [fn for fn in activities if fn.__qualname__ in wanted]
+
+
+#: Crew segment resilience A3: a crew segment's heartbeat carries its usage so
+#: far, and Temporal keeps only what reached the server. The SDK's default
+#: throttle (min(0.8 x heartbeat_timeout, 60 s)) held a 40 s-old dead attempt to
+#: its first, empty beat in the A4 kill test; 15 s bounds what a dead attempt can
+#: leave unledgered, for one heartbeat RPC per 15 s per long activity.
+_HEARTBEAT_THROTTLE = timedelta(seconds=15)
 
 
 def create_worker(
-    client: Client, ctx: RuntimeContext, task_queue: str, *, eval_runs_client: Client | None = None
+    client: Client,
+    ctx: RuntimeContext,
+    task_queue: str,
+    *,
+    eval_runs_client: Client | None = None,
+    namespace: str | None = None,
 ) -> Worker:
     """One worker per task queue; activities share the boot-time context.
 
     `eval_runs_client` overrides the runs-namespace client the P7.4
     `run_eval_case` activity starts child runs through (tests inject the
     time-skipping environment's client); by default the activity connects
-    to `ctx.settings.temporal_address` / `tamtree-runs` on first use."""
+    to `ctx.settings.temporal_address` / `tamtree-runs` on first use.
+
+    `namespace` narrows registration to that namespace's work (MO11). `None`,
+    the default, registers everything, which is what the tests' single
+    namespace needs; `run_worker` passes the namespace it polls."""
     return Worker(
         client,
         task_queue=task_queue,
-        workflows=WORKFLOWS,
-        activities=worker_activities(ctx, eval_runs_client=eval_runs_client),
+        workflows=workflows_for(namespace),
+        activities=worker_activities(ctx, eval_runs_client=eval_runs_client, namespace=namespace),
         workflow_runner=_WORKFLOW_RUNNER,
+        max_heartbeat_throttle_interval=_HEARTBEAT_THROTTLE,
     )
 
 
@@ -405,7 +603,10 @@ async def run_worker(ctx: RuntimeContext) -> None:
     # local runner, the tests) gets the same log shape.
     install_worker_log_hygiene()
     client = await connect(ctx.settings.temporal_address, ctx.settings.namespace)
-    workers = [create_worker(client, ctx, queue) for queue in ctx.settings.task_queues]
+    workers = [
+        create_worker(client, ctx, queue, namespace=ctx.settings.namespace)
+        for queue in ctx.settings.task_queues
+    ]
     async with asyncio.TaskGroup() as group:
         for worker in workers:
             group.create_task(worker.run())

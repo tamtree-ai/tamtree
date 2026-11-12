@@ -126,7 +126,7 @@ async def test_boto_node_dry_run_builds_no_client(
     def refuse(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError(f"{name} built a boto3 client in a dry run")
 
-    monkeypatch.setattr("tamtree_nodes.connectors.launch.boto3.client", refuse)
+    monkeypatch.setattr("boto3.client", refuse)
     fixture = BOTO_FIXTURES[name]
     kit = (
         NodeTestKit(type(DRY_RUN_NODES[name])())
@@ -144,9 +144,7 @@ async def test_boto_node_dry_run_builds_no_client(
 
 @pytest.mark.parametrize("name", sorted(RECORD_FIXTURES))
 async def test_record_node_dry_run_writes_nothing(name: str) -> None:
-    source = InMemoryRecordSource(
-        {"videos": [{"Title": "Coffee", "Status": "TODO", "Order": 1}]}
-    )
+    source = InMemoryRecordSource({"videos": [{"Title": "Coffee", "Status": "TODO", "Order": 1}]})
     ctx = FakeExecutionContext(
         run_id="run_1",
         inputs={"main": [Item()]},

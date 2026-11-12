@@ -654,10 +654,34 @@ class CrewNode:
                 # working untouched.
                 "type": "crew_reference",
                 "required": True,
+                # CE10: the step has no message param of its own, so say where
+                # the crew's opening message comes from.
                 "description": (
-                    "The published crew to run at this step — publish a crew to see it here."
+                    "The published crew to run at this step. It reads its message from the"
+                    " items it receives: a `message`, `text` or `prompt` field."
                 ),
-            }
+            },
+            {
+                "name": "max_cost_usd",
+                "label": "Cost limit (USD)",
+                "type": "number",
+                "description": (
+                    "Stop the crew once this step has spent this much. Replaces the crew's"
+                    " own limit here; leave empty to keep it."
+                ),
+            },
+            {
+                # CE14: named like the Code step's, so later steps can offer
+                # these fields before the step has run.
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the crew answers with; they become this step's output, so"
+                    " later steps can read them. Replaces the crew's own answer shape"
+                    " here; leave empty to keep it."
+                ),
+            },
         ],
     )
 

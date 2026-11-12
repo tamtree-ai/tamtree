@@ -538,8 +538,8 @@ from typing import Final
 # It exists because a Code step and an App step both captured `print()`,
 # returned it with the result, and then dropped it into `ctx.logger` — the
 # platform's log, an operator's view. The author of the code had no way to read
-# their own output back, which `docs/developer-guide/add-capabilities/apps.md` said in as many words.
-# 1.44.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
+# their own output back, which `docs/developer-guide/add-capabilities/apps.md` said in as many
+# words. 1.44.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
 # app_calling`, the App calling convention as code. `render_call` and
 # `app_paths` were the App pod agent's, in the proprietary runtime repo; they
 # are here because `tamtree app run` has to reproduce a hosted App call exactly
@@ -735,7 +735,25 @@ from typing import Final
 # credential exchange that changes nothing outside Tamtree). A node that
 # honours `ctx.dry_run()` never meets it. `^2.0` pins load unchanged.
 #
-# 2.12.0 (knowledge-plugins A1; ADR D1): additive — a new family,
+# 2.12.0 (crew-essentials CE4/CE5): additive — `ToolSpec.untrusted_source`
+# (default `False`) marks a tool whose output is outside content; after a
+# segment reads it, later side-effecting calls need approval even on a trusted
+# channel. The first-party built-in tools (`web_fetch`, `web_search`,
+# `http_request`) set it; no existing tool changes. Also (CE6) a new group,
+# `tamtree.search_providers`: the `SearchProvider` Protocol (`search.py`, with
+# `SearchResult`/`SearchProviderError`), `SearchProviderContract`, and
+# `registry.search_providers()`. `^2.0` pins load unchanged.
+#
+# 2.13.0 (crew step mode S3, O14): additive — `ToolSpec.retry`
+# (`"idempotent" | "side_effect"`, default `"side_effect"`) says whether a
+# failed call may be made again. Step mode runs each tool call as its own
+# activity, retried only when the tool is `idempotent`. The first-party
+# read-only built-ins (`web_fetch`, `web_search`, `current_datetime`) set it;
+# every other tool keeps one attempt. `^2.0` pins load unchanged.
+#
+# 2.14.0 (knowledge-plugins A1; ADR D1; written as 2.12.0 on its branch,
+# renumbered when it merged after crew-essentials took 2.12.0 and step mode
+# 2.13.0): additive — a new family,
 # `tamtree.knowledge_providers` (kind `knowledge_provider`, code only): a knowledge
 # base whose storage and retrieval a provider owns. `knowledge_provider` holds the
 # `KnowledgeProvider` Protocol (`name`, `capabilities`, `search(RetrievalRequest)`),
@@ -763,7 +781,7 @@ from typing import Final
 # without Tamtree's copy, and now there is none. Every new field defaults to
 # today's value and no existing Protocol gained a member, so `^2.0` pins load
 # unchanged.
-# Also in 2.12.0 (knowledge-plugins C1, ADR D2): four more families for the
+# Also in 2.14.0 (knowledge-plugins C1, ADR D2): four more families for the
 # ingest and query stages — `tamtree.document_parsers` (`DocumentParser`),
 # `tamtree.chunkers` (`Chunker`), `tamtree.chunk_enrichers` (`ChunkEnricher`) and
 # `tamtree.query_transforms` (`QueryTransform`), code only, with `pipeline`'s
@@ -771,18 +789,18 @@ from typing import Final
 # `ConversationTurn` and the `PipelineContext` a stage reaches the platform
 # through. `testing` gains their four contract kits and `FakePipelineContext`.
 # New groups and names only.
-# Also in 2.12.0 (C4): `ExtensionManifest` gains three optional fields for
+# Also in 2.14.0 (C4): `ExtensionManifest` gains three optional fields for
 # Studio's catalogue — `use_cases`, `requires_service` (`RequiredService`:
 # `docker_profile`, `cloud_docs_url`) and `cost_hint`. Defaulted, so every
 # manifest written before them validates unchanged.
-# Also in 2.12.0 (D1-D2): federated search. `Retriever.search` and
+# Also in 2.14.0 (D1-D2): federated search. `Retriever.search` and
 # `ExecutionContext.knowledge_search` take an optional `kb_ids`, which searches
 # several knowledge bases as one ranked list; `RetrievedChunk` gains `kb_id` and
 # `RetrievalUsed` gains `kb_ids`. Keyword-only and defaulted, so a single-base
 # call is unchanged. A `Retriever` implementation must accept the keyword; the
 # server's `EngineRetriever` is the only one outside tests. D5 adds
 # `Retriever.search(max_rounds=)` the same way: above 1, a deep search.
-# Also in 2.12.0 (E3): `extensions.TextRecallable`, an optional Protocol for a
+# Also in 2.14.0 (E3): `extensions.TextRecallable`, an optional Protocol for a
 # `MemoryStore` that owns extraction and embedding (`recall_text`,
 # `write_text`). Asked for with `isinstance`; `MemoryStore` is unchanged.
-CONTRACTS_VERSION: Final = "2.12.0"
+CONTRACTS_VERSION: Final = "2.14.0"

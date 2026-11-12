@@ -266,3 +266,29 @@ describe('RunBody’s Steps | Timing toggle', () => {
     expect(screen.getByText('start · pass 2')).toBeTruthy();
   });
 });
+
+describe('RunBody on a conversation run (C4)', () => {
+  it('tells a crew run’s story in parts, not as an empty tree', () => {
+    mount({
+      tree: controller({ root: null, rows: [], focused: null }),
+      conversation: true,
+      traceEvents: [
+        {
+          seq: 1,
+          member: null,
+          iteration: 1,
+          step_id: 'crew',
+          created_at: '2026-11-04T01:44:00Z',
+          event: 'think',
+          payload: { summary: 'Split the market work.' },
+        },
+      ],
+      failure: <p>This run failed due to an internal platform error</p>,
+    });
+    expect(screen.getByTestId('crew-run-body')).toBeTruthy();
+    expect(screen.queryByText(/No steps have been recorded/)).toBeNull();
+    // The run's verdict stays above it.
+    expect(screen.getByText('This run failed due to an internal platform error')).toBeTruthy();
+    expect(screen.getByText('Split the market work.')).toBeTruthy();
+  });
+});

@@ -43,6 +43,9 @@ TABLE_GRANTS = (
     ("promotion_gates", "INSERT"),
     ("promotion_gates", "UPDATE"),
     ("promotion_gates", "DELETE"),
+    # Chat run grouping B1: routing records every message it is sent.
+    ("conversation_messages", "SELECT"),
+    ("conversation_messages", "INSERT"),
 )
 
 # (table, column) the request path assigns on UPDATE. Column-scoped on purpose:
@@ -52,6 +55,13 @@ COLUMN_UPDATE_GRANTS = (
     ("conversations", "last_active_at"),
     ("conversations", "updated_at"),
     ("conversations", "end_user_id"),
+    # Chat run grouping B1: a message's `seq`, taken under the row lock, and
+    # its outcome, set when routing queues or cancels it.
+    ("conversations", "next_message_seq"),
+    ("conversation_messages", "disposition"),
+    ("conversation_messages", "run_id"),
+    ("conversation_messages", "status"),
+    ("conversation_messages", "status_reason"),
     # Engine API B1: the end-user merge re-points it, as for conversations.
     ("runs", "end_user_id"),
     ("flows", "name"),
@@ -78,6 +88,10 @@ DENIED_COLUMN_UPDATES = (
     ("flow_versions", "status"),
     ("conversations", "workspace_id"),
     ("flows", "workspace_id"),
+    # What the person sent, and where it sits in the conversation, are fixed.
+    ("conversation_messages", "payload"),
+    ("conversation_messages", "seq"),
+    ("conversation_messages", "workspace_id"),
 )
 
 

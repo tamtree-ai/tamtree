@@ -113,7 +113,7 @@ test('an If step shows its condition and, after a run, where the items went', as
 
   // -- run it ---------------------------------------------------------------
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- after: the real numbers, including the branch nobody took ------------
   await tile(page, 'gate').click();

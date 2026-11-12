@@ -32,6 +32,7 @@ __all__ = [
     "ComposerTurnFail",
     "ComposerTurnInput",
     "ComposerTurnResult",
+    "CrewMemberInput",
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
@@ -76,6 +77,7 @@ __all__ = [
     "LoopCollected",
     "LoopFailure",
     "LoopStage",
+    "MemberStep",
     "NodeRole",
     "NodeStepInput",
     "OnError",
@@ -105,10 +107,12 @@ __all__ = [
     "ResumeTokenSweepInput",
     "ResumeTokenSweepResult",
     "ResumeValue",
+    "RunCodeToolInput",
     "RunInput",
     "RunOptions",
     "RunOutput",
     "RunStatus",
+    "RunToolInput",
     "ScheduleFireInput",
     "SegmentKind",
     "SegmentResult",
@@ -136,7 +140,15 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
-SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
+SegmentKind = Literal[
+    "final_answer",
+    "awaiting_human",
+    "turn_budget",
+    "pipeline_call",
+    "code_run",
+    "cost_cap",
+    "tool_calls",
+]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
 # Each nested child appends one dot-terminated segment to `step_prefix`, so
@@ -457,10 +469,29 @@ class CrewRunInput(RunInput):
     end_user_id: str | None = None
     start_turns: int = 0
     resume_value: ResumeValue = None
+    # Chat midturn message B2: the `conversation_messages` row `resume_value`
+    # came from, so the turn that consumes it can mark it delivered. None for
+    # a run no message started (and for workflows started before the column).
+    input_message_id: str | None = None
+    # Answer delivery R1: "Retry from where it failed". This run re-runs the
+    # failed turn that answered this message: `resume_value` carries the
+    # message, and the segment adds it only if that turn never did, then
+    # resumes the turn's last checkpoint. Unlike `input_message_id`, nothing
+    # claims it: the message was delivered to the failed run.
+    retry_message_id: str | None = None
     # P14 F1: binary refs (never bytes, §6.2) a tool emitted in earlier
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.
     carried_binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE13: a Crew step's own cost cap, which wins over the crew's. None = use
+    # the crew's (`CrewSpec.max_cost_usd`). Carried across Continue-As-New by
+    # `model_copy`; what the run has spent is read from its ledger, never carried.
+    max_cost_usd: float | None = None
+    # CE14: a Crew step's own `output_schema`, which wins over the crew's Agent
+    # root. Carried across Continue-As-New like the cap.
+    output_schema: dict[str, Any] | None = None
+    # (`step_mode` was removed 2026-11-09, O16: every crew run steps. An open
+    # run's stored input may still carry it; the model ignores extra fields.)
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -490,6 +521,15 @@ class AttachmentRef(BaseModel):
     content_type: str
     size: int
     key: str
+
+
+# Chat midturn message (design `02-message-queue-design.md` §3-§4): routing
+# offers a message to a live `CrewWorkflow` as this Update, with the message
+# id as the update id. The validator accepts only while the crew is parked on
+# a person; a crew that is busy or closing rejects with `CONVERSATION_BUSY`,
+# and routing queues the message as the next turn instead.
+SEND_HUMAN_INPUT_UPDATE = "send_human_input"
+CONVERSATION_BUSY = "ConversationBusy"
 
 
 class HumanMessage(BaseModel):
@@ -537,14 +577,80 @@ class CrewSpec(BaseModel):
     branches on. Everything the harness needs (instructions, members, tools,
     model profile) stays activity-side — refs-not-payloads (§6.2)."""
 
-    max_iterations: int = 40
-    segment_max_turns: int = 10  # §6.4 default
-    human_input_timeout_s: float = 86_400.0  # 24 h park before timeout_default
+    # Bounded: 0 turns would end a crew before it starts (and report success),
+    # a 0-turn segment would loop without ever advancing, and a 0 s wait times
+    # out on arrival. Each is refused at load as the author's error.
+    max_iterations: int = Field(default=40, ge=1)
+    segment_max_turns: int = Field(default=10, ge=1)  # §6.4 default
+    human_input_timeout_s: float = Field(default=86_400.0, gt=0)  # 24 h park
     timeout_default: str = "No human reply arrived in time; continue with your best judgment."
+    # What a run that used every turn without answering does: fail
+    # (`workflow.turn_limit`), or succeed with what the lead last said.
+    on_max_iterations: Literal["fail", "return_last"] = "fail"
+    # What an unanswered *question* does once the wait runs out: hand the lead
+    # `timeout_default`, or fail (`workflow.human_timeout`). An approval that
+    # times out is rejected either way — never approved (§6.8).
+    on_human_timeout: Literal["continue", "fail"] = "continue"
     # P9.2 error workflows: the crew flow's on-failure handler
     # (`FlowDefinition.settings.error_flow_id`), carried so a failed
     # top-level crew run can dispatch it like a pipeline does.
     error_flow_id: str | None = None
+    # CE13: the most one run of this crew may spend, lead plus members plus any
+    # pipeline it runs as a tool. None = no cap (the workspace budget, P9.7,
+    # still applies). Not positive is an authoring error, not "no limit".
+    max_cost_usd: float | None = Field(default=None, gt=0)
+    # Crew step mode S4b (ADR L3): how many member children one step runs at
+    # once. The rest wait in the workflow, not on the queue. Set by
+    # `load_crew` from the workspace's MS4 heavy cap.
+    max_parallel_members: int = Field(default=4, ge=1)
+    # Crew economy C3 (O2): how many steps one delegation may take. None is
+    # "the crew's `max_iterations`", which is what a history recorded before
+    # C3 holds (no such field), so it replays to the old limit. Set by
+    # `load_crew` for every run it loads.
+    member_max_turns: int | None = Field(default=None, ge=1)
+
+
+class UsageTotals(BaseModel):
+    """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
+    `record_usage`): the SUM over the run's `run_steps` usage columns."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: Decimal = Decimal(0)
+
+
+class MemberStep(BaseModel):
+    """Crew step mode S4b: the segment is one step of a member, run by its
+    `CrewMemberWorkflow`. The harness's `_MemberStep`, as the engine sends it."""
+
+    name: str
+    call_id: str  # the lead's `task` call: the delegation's id
+    brief: str
+    # The lead's turn that delegated: the member's events carry it, and with
+    # `call_id` it names the delegation (a call id alone can repeat).
+    lead_turn: int = 0
+    # CE2: the delegation's event cap so far (shown, then held back).
+    events_shown: int = 0
+    events_hidden: int = 0
+    # Crew economy C3: this is the delegation's last allowed step, so the
+    # member is asked to answer now from what it has. An argument only: set
+    # by `CrewMemberWorkflow` per step, never compared on replay.
+    last_step: bool = False
+
+
+class CrewMemberInput(BaseModel):
+    """Crew step mode S4b: a `CrewMemberWorkflow` start payload, one per
+    delegation. `run` is the lead's run, with no message to claim."""
+
+    run: CrewRunInput
+    member: MemberStep
+    thread_id: str
+    max_turns: int = Field(ge=1)
+    max_cost_usd: float | None = None
+    # S4b-3: a member that waited on a person goes on in a new child, from its
+    # step count, with the person's reply to resume its thread with.
+    start_turns: int = 0
+    resume_value: Any = None
 
 
 class CrewSegmentInput(BaseModel):
@@ -565,6 +671,32 @@ class CrewSegmentInput(BaseModel):
     # read in a workflow body), so a mid-run toggle cannot leave one run half
     # captured. Off by default — capture is opt-in per workspace (OB-D2).
     capture_prompts: bool = False
+    # CE13: the run's cost cap, set by the workflow from `CrewSpec`; the
+    # activity reads what the run has spent and hands the harness the rest as
+    # `cost_budget_usd`, so a long segment stops at its next superstep.
+    max_cost_usd: float | None = None
+    cost_budget_usd: float | None = None
+    # Answer delivery C1: what the run's earlier segments and attempts have
+    # already recorded, read by the activity. The live `usage` event adds it,
+    # so the chat footer shows the run's total, not this attempt's alone.
+    usage_base: UsageTotals | None = None
+    # Crew economy C1: what one model call of this agent may write, for its
+    # cost reservation: 1.25x the most it has written in a step of this run,
+    # never below the harness's floor. Set by the activity (never the
+    # workflow), and only when the step reserves.
+    output_allowance: int | None = None
+    # Crew step mode S4b: set when the segment is a member's step.
+    member: MemberStep | None = None
+
+
+class RecordSegmentUsageInput(BaseModel):
+    """Crew segment resilience A3: a segment's final attempt died (heartbeat
+    timeout) with nobody left to ledger its spend, so the workflow hands its
+    last heartbeat details — the usage rows that attempt had reached — to
+    `record_segment_usage`."""
+
+    segment: CrewSegmentInput
+    details: list[Any]
 
 
 class SegmentResult(BaseModel):
@@ -583,15 +715,42 @@ class SegmentResult(BaseModel):
     # ({"flow_id", "input"}) when kind == "pipeline_call" — the workflow runs
     # the child `PipelineWorkflow` and resumes the segment with its result.
     pipeline_call: dict[str, Any] | None = None
+    # CE15: the `code_run` interrupt payload ({"code", "data", "files"}) when
+    # kind == "code_run". The workflow runs it on engine-workers, never in the
+    # ai-worker that ran this segment, and resumes with the result.
+    code_run: dict[str, Any] | None = None
+    # Phase H S1: when kind == "tool_calls", the lead paused on several calls
+    # in one turn. Each is {"id": interrupt id, "kind": "pipeline_call" |
+    # "code_run", plus that kind's payload under the same key as above}. The
+    # workflow runs them all and resumes with {interrupt id: result}.
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
+    # CE13: the run has spent its cost cap — set by `run_crew_segment` after
+    # the segment's usage is ledgered. The workflow fails the run, non-retryably.
+    cost_capped: bool = False
+    # Chat midturn message B3: the message this turn was started to answer
+    # was cancelled, expired, or answered by another turn before it ran — set
+    # by the first `run_crew_segment` before the model is called. The workflow
+    # cancels the run as `superseded`.
+    superseded: bool = False
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
     # knowledge-plugins E2: on `final_answer`, the passages its `[n]` markers
     # cite (already published to the run's stream as a `citations` event).
     citations: list[dict[str, Any]] = Field(default_factory=list)
+    # CE14: the object a `final_answer` carried when the crew has an
+    # `output_schema`; `answer` then holds the chat's text for it.
+    structured: dict[str, Any] | None = None
+    # Crew step mode S4b, a member's step only: the CE2 event cap's counts
+    # ({"shown", "hidden"}) for its next step; on a final answer, whether it
+    # read outside content (CE5), and `answer_ref` in place of `answer` when
+    # the reply is too big for history (`{"reply": str}` at that key).
+    member_events: dict[str, int] | None = None
+    read_untrusted: bool = False
+    answer_ref: str | None = None
 
 
 class SuspensionInfo(BaseModel):
@@ -658,6 +817,9 @@ class RunOutput(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced — persisted
     # onto the crew node's output item alongside `answer`.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: a nested crew's structured answer, which becomes the crew node's
+    # output item in place of `{"answer": …}`.
+    structured: dict[str, Any] | None = None
 
 
 class NodeStepInput(BaseModel):
@@ -824,6 +986,8 @@ class PersistCrewNodeOutputInput(BaseModel):
     # written onto the node's "main" output item so a downstream Save Asset
     # persists them.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: the crew's structured answer; when set it *is* the item's json.
+    structured: dict[str, Any] | None = None
 
 
 class StageCrewInput(BaseModel):
@@ -1002,6 +1166,22 @@ class FinalizeLoopOutputInput(BaseModel):
     passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
+class ClaimedReply(BaseModel):
+    """Chat midturn message B3: a message that was waiting in the
+    conversation's queue when its crew parked on a question, taken as the
+    reply — what a mid-turn message did before there was a queue."""
+
+    message_id: str
+    message: HumanMessage
+
+
+class TakeTurnInputInput(BaseModel):
+    """O9 (design §4.1): a turn started by Update-with-Start whose Update
+    never landed reads its message from Postgres, the source of truth."""
+
+    run: CrewRunInput
+
+
 class ParkCrewForHumanInput(BaseModel):
     """P4.10b: make a crew's `request_human_input` wait legible and
     answerable when that crew is running as a pipeline node.
@@ -1031,6 +1211,10 @@ class ResumeCrewFromHumanInput(BaseModel):
 
     run: CrewRunInput
     timed_out: bool = False
+    # Chat midturn message B3: the `conversation_messages` row the reply came
+    # from (the `send_human_input` update id), marked delivered to this run.
+    # None for a signalled reply or a timeout.
+    message_id: str | None = None
 
 
 class ParkForApprovalInput(BaseModel):
@@ -1122,7 +1306,9 @@ class PreparePipelineCallInput(BaseModel):
     increasing, so it keys the child's step prefix and workflow id."""
 
     run: CrewRunInput
-    ordinal: int
+    # An int for a lone call; "<turns>-<n>" for the n-th call of a
+    # `tool_calls` segment (S1), which share one turn count.
+    ordinal: int | str
     flow_id: str
     input: dict[str, Any] | str | None = None
 
@@ -1154,6 +1340,38 @@ class PipelineCallResult(BaseModel):
 
     output_ref: str | None = None
     output: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RunCodeToolInput(BaseModel):
+    """CE15: one `code_run` call, run by `CrewActivities.run_code_tool` on
+    `tq-default`. `ordinal` is the workflow's own count of calls, so it keys
+    the call's step row deterministically. `data` is capped by the harness
+    (it rides workflow history); scratch files are read from the object
+    store by the activity, never passed through here."""
+
+    run: CrewRunInput
+    ordinal: str
+    code: str
+    data: Any = None
+    files: list[str] = Field(default_factory=list)
+    # Crew economy B1: a member's call stages from and writes to its own
+    # scratch doc (`crew_member_fs_key`); unset, the lead's.
+    member_lead_turn: int | None = None
+    member_call_id: str | None = None
+
+
+class RunToolInput(BaseModel):
+    """Crew step mode S3: one parked tool call, run by `CrewActivities.run_tool`
+    on `tq-tool`. Everything comes from the harness's `tool` interrupt: the
+    spec and limits as JSON, and the §17.6 idempotency key minted at the call's
+    own turn, so every attempt of the activity sends the same key."""
+
+    run: CrewRunInput
+    call_id: str
+    spec: dict[str, Any]
+    input: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str
+    limits: dict[str, Any] = Field(default_factory=dict)
 
 
 class PublishedFlow(BaseModel):
@@ -1204,6 +1422,13 @@ class FinalizeRunInput(BaseModel):
     failed_node_id: str | None = None
     error: RunError | None = None
     cancel_reason: str | None = None
+    # Chat run grouping A7: a crew turn's final answer (or its CE14 structured
+    # object), persisted as the run's own output so the turn can be read back
+    # once its stream has expired. Only a top-level crew sets them — a nested
+    # crew's answer is its parent node's output instead. Append-only: absent
+    # on older histories, which then finalize exactly as they always did.
+    answer: str | None = None
+    structured: dict[str, Any] | None = None
 
     @property
     def message(self) -> str | None:
@@ -1410,15 +1635,6 @@ class ResumeTokenSweepResult(BaseModel):
     bodies_deleted: int = 0
 
 
-class UsageTotals(BaseModel):
-    """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
-    `record_usage`): the SUM over the run's `run_steps` usage columns."""
-
-    tokens_in: int = 0
-    tokens_out: int = 0
-    total_cost_usd: Decimal = Decimal(0)
-
-
 class PlanNode(BaseModel):
     """One node as the workflow sees it (§6.3): role + error policy only.
     Params, manifests, and items stay on the activity side."""
@@ -1447,6 +1663,12 @@ class PlanNode(BaseModel):
     crew_flow_id: str | None = None
     crew_flow_version: int | None = None
     crew_task_queue: str | None = None
+    # CE13: the Crew step's own cost cap (its `max_cost_usd` param), handed to
+    # the child as `CrewRunInput.max_cost_usd`.
+    crew_max_cost_usd: float | None = None
+    # CE14: the Crew step's own `output_schema` (validated at plan time),
+    # handed to the child as `CrewRunInput.output_schema`.
+    crew_output_schema: dict[str, Any] | None = None
     # P9.2 Execute Sub-workflow: the referenced pipeline flow, pinned the
     # same way — the workflow stages the input contract and starts the child
     # `PipelineWorkflow` from these.
@@ -1640,6 +1862,47 @@ class KbSyncScan(BaseModel):
     `manual` — the expected result on most installations."""
 
     kbs: list[KbSyncDueKb] = Field(default_factory=list)
+
+
+class ConversationQueueSweepInput(BaseModel):
+    """`ConversationQueueSweepWorkflow` argument (tamtree-system, chat midturn
+    message B4, design §5).
+
+    A waiting message older than `stranded_after_s` whose conversation has no
+    running turn missed its advance — the workflow was terminated, the advance
+    ran out of retries, or the worker died between start and commit — and is
+    started here. One older than `ttl_s` (confirmed 2026-11-05: one hour) is
+    expired instead: a queued turn shouldn't wake up a day later. `limit`
+    bounds each tick; the rest stay for the next."""
+
+    stranded_after_s: int = Field(default=30, gt=0)
+    ttl_s: int = Field(default=3600, gt=0)
+    limit: int = Field(default=100, gt=0)
+
+
+class ConversationQueueSweepResult(BaseModel):
+    expired: int = 0
+    recovered: int = 0
+    # Waiting behind a turn that is still running: nothing to do yet.
+    still_running: int = 0
+
+
+class ExpiredMessage(BaseModel):
+    """A queued message the sweep expired, and the run that was holding its
+    place — where its `message_status` goes."""
+
+    workspace_id: str
+    run_id: str
+    message_id: str
+
+
+class StrandedConversation(BaseModel):
+    """A conversation with a message waiting longer than it should, and the
+    pointer as the sweep read it (the advance's compare-and-swap)."""
+
+    workspace_id: str
+    conversation_id: str
+    pointer: str | None = None
 
 
 class KbSyncSweepInput(BaseModel):

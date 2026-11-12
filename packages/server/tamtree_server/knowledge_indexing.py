@@ -44,7 +44,7 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeBaseUnboundError,
 )
-from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.vector_store_resolution import resolve_kb_adapter
 
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import ChunkPiece

@@ -41,6 +41,7 @@ class StudioTestRunOut:
             trace_id (str):
             trigger_type (str):
             trust_status (str):
+            conversation_id (Union[None, Unset, str]):
             end_user_id (Union[None, Unset, str]):
             error_details (Union['ErrorDetailsOut', None, Unset]):
             metadata (Union['StudioTestRunOutMetadataType0', None, Unset]):
@@ -51,6 +52,7 @@ class StudioTestRunOut:
             replay_of_run_id (Union[None, Unset, str]):
             replay_scope (Union[None, Unset, str]):
             replay_step (Union[None, Unset, str]):
+            turn (Union[None, Unset, int]):
             unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
@@ -70,6 +72,7 @@ class StudioTestRunOut:
     trace_id: str
     trigger_type: str
     trust_status: str
+    conversation_id: Union[None, Unset, str] = UNSET
     end_user_id: Union[None, Unset, str] = UNSET
     error_details: Union["ErrorDetailsOut", None, Unset] = UNSET
     metadata: Union["StudioTestRunOutMetadataType0", None, Unset] = UNSET
@@ -80,6 +83,7 @@ class StudioTestRunOut:
     replay_of_run_id: Union[None, Unset, str] = UNSET
     replay_scope: Union[None, Unset, str] = UNSET
     replay_step: Union[None, Unset, str] = UNSET
+    turn: Union[None, Unset, int] = UNSET
     unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -131,6 +135,12 @@ class StudioTestRunOut:
         trigger_type = self.trigger_type
 
         trust_status = self.trust_status
+
+        conversation_id: Union[None, Unset, str]
+        if isinstance(self.conversation_id, Unset):
+            conversation_id = UNSET
+        else:
+            conversation_id = self.conversation_id
 
         end_user_id: Union[None, Unset, str]
         if isinstance(self.end_user_id, Unset):
@@ -189,6 +199,12 @@ class StudioTestRunOut:
         else:
             replay_step = self.replay_step
 
+        turn: Union[None, Unset, int]
+        if isinstance(self.turn, Unset):
+            turn = UNSET
+        else:
+            turn = self.turn
+
         unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
@@ -213,6 +229,8 @@ class StudioTestRunOut:
                 "trust_status": trust_status,
             }
         )
+        if conversation_id is not UNSET:
+            field_dict["conversation_id"] = conversation_id
         if end_user_id is not UNSET:
             field_dict["end_user_id"] = end_user_id
         if error_details is not UNSET:
@@ -233,6 +251,8 @@ class StudioTestRunOut:
             field_dict["replay_scope"] = replay_scope
         if replay_step is not UNSET:
             field_dict["replay_step"] = replay_step
+        if turn is not UNSET:
+            field_dict["turn"] = turn
         if unpriced_steps is not UNSET:
             field_dict["unpriced_steps"] = unpriced_steps
 
@@ -317,6 +337,15 @@ class StudioTestRunOut:
         trigger_type = d.pop("trigger_type")
 
         trust_status = d.pop("trust_status")
+
+        def _parse_conversation_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        conversation_id = _parse_conversation_id(d.pop("conversation_id", UNSET))
 
         def _parse_end_user_id(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -408,6 +437,15 @@ class StudioTestRunOut:
 
         replay_step = _parse_replay_step(d.pop("replay_step", UNSET))
 
+        def _parse_turn(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        turn = _parse_turn(d.pop("turn", UNSET))
+
         unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_test_run_out = cls(
@@ -427,6 +465,7 @@ class StudioTestRunOut:
             trace_id=trace_id,
             trigger_type=trigger_type,
             trust_status=trust_status,
+            conversation_id=conversation_id,
             end_user_id=end_user_id,
             error_details=error_details,
             metadata=metadata,
@@ -437,6 +476,7 @@ class StudioTestRunOut:
             replay_of_run_id=replay_of_run_id,
             replay_scope=replay_scope,
             replay_step=replay_step,
+            turn=turn,
             unpriced_steps=unpriced_steps,
         )
 

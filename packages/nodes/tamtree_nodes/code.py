@@ -13,6 +13,7 @@ principle and for the same reason.
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from tamtree_exec.code_execution import (
@@ -25,12 +26,15 @@ from tamtree_exec.code_execution import (
     run_code,
     unsupported_language,
 )
+from tamtree_exec.code_run_policy import ALLOWED_IMPORTS
 from tamtree_exec.sandbox import (
     DEFAULT_FSIZE_BYTES,
     SandboxResult,
+    netns_isolation_available,
     safe_workdir_path,
 )
 from tamtree_kernel.workspace_runtime import (
+    CODE_ISOLATION_UNAVAILABLE,
     NO_APP_RUNTIME_CONFIGURED,
     is_runtime_configuration_refusal,
 )
@@ -56,13 +60,11 @@ from tamtree_nodes.packages import (
     build_packages,
     set_hash,
 )
-from tamtree_nodes.runtime_base import CtxBinaryStore, is_hosted_profile
+from tamtree_nodes.runtime_base import CtxBinaryStore
 from tamtree_nodes.utility import _manifest
 
-# Shared with the curated-CLI runtime (T7b), kept under their historical private
-# names here so existing call sites and `from tamtree_nodes.code import
-# MissingRuntime` stay valid.
-_is_hosted_profile = is_hosted_profile
+# Shared with the curated-CLI runtime (T7b), kept under its historical private
+# name here so existing call sites stay valid.
 _CtxBinaryStore = CtxBinaryStore
 
 __all__ = [
@@ -158,22 +160,10 @@ def _clamp_timeout(raw: Any) -> int:
     return max(1, min(int(raw or 30), MAX_CODE_TIMEOUT_S))
 
 
-#: SEC-D3 / TI-4. The hosted gate itself is `is_hosted_profile` in
-#: `runtime_base` (shared with the curated runtime); this is the code-node's own
-#: refusal copy.
-_HOSTED_REFUSAL = (
-    "Code steps are turned off on this deployment. Running customer code in the "
-    "shared subprocess sandbox is only supported on self-hosted installations "
-    "(SEC-D3); hosted multi-tenant requires the per-tool pod runtime."
-)
-
-
 #: P14 T7. The per-invocation `RLIMIT_FSIZE` carve-out for a code step that opted
 #: into `materialize_binaries` — well above the 64 MB SEC-D1 default so a
 #: realistic short-form video render fits, config-overridable. Bounded by the
-#: workspace storage quota once T9.3 lands; a fixed ceiling until then. Only ever
-#: reached on the self-hosted subprocess path — SEC-D3 refuses all code on hosted
-#: (`_is_hosted_profile`) before materialization runs, so no extra gate is needed.
+#: workspace storage quota once T9.3 lands; a fixed ceiling until then.
 _MATERIALIZE_FSIZE_ENV = "TAMTREE_CODE_MATERIALIZE_FSIZE"
 _DEFAULT_MATERIALIZE_FSIZE = 512 * 1024 * 1024
 
@@ -319,6 +309,39 @@ def _collect_declared_outputs(workdir: str, result: SandboxResult, fsize: int) -
     return files
 
 
+#: CE15 `code_run`: what the code may write to `./out/` and get back.
+CODE_RUN_OUT_DIR = "out"
+CODE_RUN_MAX_OUT_FILES = 10
+CODE_RUN_MAX_OUT_BYTES = 10 * 1024 * 1024
+_OUT_MARKER = f"{CODE_RUN_OUT_DIR}/.keep"
+
+
+def _collect_code_run_out(workdir: str, _result: SandboxResult) -> dict[str, bytes]:
+    """Runs inside `run_sandboxed` before teardown: read back the regular files
+    `code_run` wrote under `./out/`, keyed by their path below it. Over the
+    file or byte cap is an error the model reads, never a silent cut."""
+    root = safe_workdir_path(workdir, CODE_RUN_OUT_DIR)
+    files: dict[str, bytes] = {}
+    total = 0
+    for folder, _dirs, names in os.walk(root, followlinks=False):
+        for name in sorted(names):
+            target = os.path.join(folder, name)
+            relative = os.path.relpath(target, root)
+            if relative == ".keep" or os.path.islink(target) or not os.path.isfile(target):
+                continue
+            safe_workdir_path(workdir, os.path.join(CODE_RUN_OUT_DIR, relative))
+            if len(files) == CODE_RUN_MAX_OUT_FILES:
+                raise _OutputManifestError(
+                    f"code_run may write at most {CODE_RUN_MAX_OUT_FILES} files to ./out/"
+                )
+            total += os.path.getsize(target)
+            if total > CODE_RUN_MAX_OUT_BYTES:
+                raise _OutputManifestError("the files written to ./out/ are over 10 MB in total")
+            with open(target, "rb") as handle:
+                files[relative] = handle.read()
+    return files
+
+
 async def _attach_outputs(
     out_items: list[Any],
     manifest: list[Any],
@@ -363,6 +386,27 @@ class SubprocessToolRuntime:
     def __init__(self, packages: PackageProvider | None = None) -> None:
         self._ledger: dict[str, ToolResult] = {}
         self._packages = packages
+        self._isolation_required = False
+        self._executor: ToolRuntime | None = None
+
+    def set_code_executor(self, executor: ToolRuntime | None) -> None:
+        """E3 (code-execution-independent): hand every `kind="code"` call to
+        the built-in code executor. Set by the wiring when
+        `TAMTREE_CODE_EXECUTOR_URL` is, on the registry's singleton, which is
+        what the Code node, `code_run`, crew code tools, Studio "Run code" and
+        knowledge-ingest prep scripts all reach. There is no fallback: an
+        unreachable executor fails the step, it never runs here instead."""
+        self._executor = executor
+
+    def set_isolation_required(self, required: bool) -> None:
+        """E4 (code-execution-independent): one isolation rule for every code
+        path. When set, a step that runs with the network off fails if this
+        host cannot put it in an empty network namespace, rather than running
+        behind the in-process guards alone. Set by the wiring from
+        `TAMTREE_ENV` (strict everywhere but dev) on the registry's singleton,
+        so the Code node, `code_run` and Studio "Run code" share it. Off for a
+        bare construction, which is a test or a dev tool."""
+        self._isolation_required = required
 
     def set_package_provider(self, packages: PackageProvider | None) -> None:
         """Attach the package cache (T3.2). Set by `build_tool_runtime` on the
@@ -384,6 +428,15 @@ class SubprocessToolRuntime:
         # `materialize_binaries` path, which needs a bidirectional `BinaryStore`
         # (get + put). The Code node always hands one; any other caller's
         # put-only handle simply never triggers materialization.
+        if self._executor is not None and tool.kind == "code":
+            return await self._executor.execute(
+                tool,
+                input,
+                workspace_id=workspace_id,
+                idempotency_key=idempotency_key,
+                limits=limits,
+                binary_store=binary_store,
+            )
         if tool.side_effecting and idempotency_key is None:
             raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
         if idempotency_key is not None and idempotency_key in self._ledger:
@@ -451,19 +504,19 @@ class SubprocessToolRuntime:
             return fail(NO_APP_RUNTIME_CONFIGURED)
         if tool.kind != "code":
             return fail(f"SubprocessToolRuntime only executes code tools, got {tool.kind!r}")
-        # TI-4: refusal, not a warning, and before anything language-specific —
-        # this is the line between "shared worker" and "shared worker running
-        # attacker code", so adding a language must never add a second gate.
-        # Materialization is a subset of "code runs", so this also gates it off
-        # on hosted (SEC-D3) before any binary is fetched — no extra gate (T7).
-        if _is_hosted_profile():
-            return fail(_HOSTED_REFUSAL)
         language = input.get("language", "python")
         if language not in LANGUAGES:
             return fail(unsupported_language(language))
         code = input.get("code")
         if not isinstance(code, str) or not code.strip():
             return fail(EMPTY_CODE_MESSAGE)
+
+        code_run = input.get("code_run")
+        if code_run is not None:
+            return await self._run_code_run(code, input, code_run, limits, fail)
+
+        if self._isolation_required and limits.network == "off" and not netns_isolation_available():
+            return fail(CODE_ISOLATION_UNAVAILABLE)
 
         # CN6: a declared package set must be `ready` *and* built before the
         # sandbox starts. Failing here keeps run time free of registry access.
@@ -535,6 +588,60 @@ class SubprocessToolRuntime:
             output={"items": out_items, "logs": execution.logs},
             error=None,
             duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    async def _run_code_run(
+        self,
+        code: str,
+        input: dict[str, Any],
+        code_run: dict[str, Any],
+        limits: ToolLimits,
+        fail: Callable[..., ToolResult],
+    ) -> ToolResult:
+        """CE15 `code_run`: agent-written Python under the D6 import allowlist,
+        with no packages and no network whatever `limits` says. The scratch
+        files it names are staged as text; what it writes to `./out/` comes
+        back as text in `files_written`."""
+        if input.get("package_set_hash") or input.get("materialize_binaries"):
+            return fail("code_run can't use packages or binaries")
+        if (
+            self._isolation_required or input.get("require_netns")
+        ) and not netns_isolation_available():
+            # Stricter than a Code step, which only warns: without the network
+            # namespace the in-process guard is all that stops a connection.
+            return fail("code_run needs network isolation, which this worker doesn't have")
+        staged = {
+            str(name): str(text).encode("utf-8")
+            for name, text in (code_run.get("files") or {}).items()
+        }
+        try:
+            execution = await run_code(
+                code=code,
+                language="python",
+                items=[],
+                inputs={"data": input.get("data")},
+                limits=ExecLimits(timeout_s=limits.timeout_s, memory_mb=limits.memory_mb),
+                binary_files={**staged, _OUT_MARKER: b""},
+                collect=_collect_code_run_out,
+                import_allowlist=ALLOWED_IMPORTS,
+                return_result=True,
+            )
+        except _OutputManifestError as error:
+            return fail(str(error))
+        if not execution.ok:
+            return fail(execution.error or "the code failed", execution.logs, execution.error_line)
+        return ToolResult(
+            ok=True,
+            output={
+                "logs": execution.logs,
+                "result": execution.raw.get("result"),
+                "files_written": {
+                    name: data.decode("utf-8", errors="replace")
+                    for name, data in execution.output_files.items()
+                },
+            },
+            error=None,
+            duration_ms=execution.duration_ms,
         )
 
 
@@ -667,21 +774,16 @@ class CodeNode:
     def set_runtime(self, runtime: ToolRuntime) -> None:
         """Which driver this node's steps execute on (D16, §17.6).
 
-        The node is registered as an *instance*, built at import with the only
-        runtime a plugin can build for itself. That made the driver decision
-        `build_code_runtime()` takes unreachable from here: a worker configured
-        with an App Runtime still ran every pipeline Code step in its own
-        subprocess sandbox, and the step's declared packages were unavailable
-        because the cache is attached to the registry's tool singleton and not
-        to this second, private instance.
+        Code execution is built in: the boot binds the registry's own sandbox
+        here (`bind_node_runtimes()`), never the App Runtime. Without it the
+        node would keep a second, private sandbox instance, and the step's
+        declared packages would be unavailable, because the package cache is
+        attached to the registry's tool singleton. One instance means a step
+        cannot behave differently depending on where it was run from.
 
-        So the boot binds the chosen driver here, exactly as it already binds
-        the package cache with `set_package_provider` — same seam, same reason:
-        one decision point, and a step that cannot behave differently depending
-        on where it was run from. Left unbound (the in-memory dev engine, tests
-        that construct the node directly) the node keeps the subprocess runtime
-        it was built with, which is the behaviour every one of those callers
-        already expects.
+        Left unbound (the in-memory dev engine, tests that construct the node
+        directly) the node keeps the subprocess runtime it was built with,
+        which is the behaviour every one of those callers already expects.
         """
         self._runtime = runtime
 

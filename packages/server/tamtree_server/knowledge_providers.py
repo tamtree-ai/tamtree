@@ -53,7 +53,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
-from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.vector_store_resolution import resolve_kb_adapter
 from tamtree_server.vectorstores import quarantine_hint
 
 __all__ = [

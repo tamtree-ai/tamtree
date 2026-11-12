@@ -8,11 +8,11 @@ this module is where they are answered, once, for every surface that asks:
 * **the dispatch path** — `PostgresEndpointResolver` turns a workspace id into
   the endpoint the driver dials, or `None`, which the driver treats as a refusal
   and never as a reason to run the code somewhere weaker;
-* **admission** — `evaluate_lift()` answers SEC-D3's lift condition for a
-  workspace: entitlement (a), a healthy runtime speaking a contract major we
-  know (b), and the isolation floor (c). Publish, the studio's Run Code, and the
-  admin surface all read the same answer, so the three cannot drift into
-  disagreeing about whether a workspace may run code.
+* **the admin surface** — `evaluate_lift()` answers whether a workspace's App
+  Runtime can take work: entitlement (a), a healthy runtime speaking a contract
+  major we know (b), and the isolation floor (c). It concerns App steps only:
+  Code steps and `code_run` are built-in code execution, run in the app's own
+  sandbox, and never wait on this answer.
 
 **Nothing is cached.** SEC-D3 says the lift is re-evaluated at admission and
 never held per deployment, and the reason is the failure it prevents: a
@@ -55,6 +55,7 @@ __all__ = [
     "PostgresEndpointResolver",
     "RuntimeWake",
     "WorkspaceRuntime",
+    "any_workspace_runtime",
     "build_channel_credentials",
     "evaluate_lift",
     "isolation_shortfall",
@@ -227,6 +228,32 @@ def posture_mismatch(
     if not isolation.get("read_only_root_fs"):
         return "its runtime reports a writable root filesystem"
     return None
+
+
+async def any_workspace_runtime(engine: AsyncEngine) -> bool:
+    """Whether any workspace has a runtime row, in any status (MO13a, D10).
+
+    The api's boot asks this to decide whether the reconcile Schedule is needed
+    where settings alone do not say so. FORCE RLS leaves no cross-tenant read,
+    so it walks `workspaces` (no RLS) and looks per workspace in one
+    transaction, the way the reconciler's own `scan` does. It stops at the first
+    row. A `deprovisioning` row counts: the reconciler is what finishes it.
+    """
+    async with engine.begin() as conn:
+        workspaces = (await conn.execute(text("SELECT id FROM workspaces"))).scalars().all()
+        for workspace_id in workspaces:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(workspace_id)}
+            )
+            found = (
+                await conn.execute(
+                    text("SELECT 1 FROM workspace_runtimes WHERE workspace_id = :ws"),
+                    {"ws": str(workspace_id)},
+                )
+            ).first()
+            if found is not None:
+                return True
+    return False
 
 
 async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRuntime | None:

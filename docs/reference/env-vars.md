@@ -17,7 +17,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_APP_BUILD_BUILDKIT_ADDR` | `str` | — | Where the BuildKit daemon is. The build runs there, not in this worker — the worker holds the decision and waits. |
 | `TAMTREE_APP_BUILD_EXTERNAL_REGISTRY` | `str` | — | The same registry, named as it is reachable from outside the cluster. One registry, two vantages: BuildKit pushes using the name above, and *everything else* reads with this one — the supply-chain scanners, the image GC, and the **kubelet**, which is the one that is easy to get wrong. A kubelet is not a pod: its resolver is the node's, so an in-cluster Service name that BuildKit pushes to perfectly well is a name the node cannot look up, and every App pod would be `ErrImagePull` forever. Left empty where one name works from both sides, which is every registry with real DNS and no laptop. |
 | `TAMTREE_APP_BUILD_INSECURE_REGISTRY` | `bool` | `False` | A laptop cluster's registry speaks plain HTTP. Explicit rather than inferred: a production push that silently downgraded to HTTP because a hostname looked local would be exactly the wrong default. |
-| `TAMTREE_APP_BUILD_INTERVAL_S` | `int` | `30` | How often the build sweep runs. Publish-to-running is what a developer feels here, so it is short — and unlike the runtime reconcile's interval, nothing about it is a security parameter. |
+| `TAMTREE_APP_BUILD_INTERVAL_S` | `int` | `120` | How often the build sweep runs as a backstop. A publish starts a sweep itself (MO13b), so this catches what that missed: a version whose packages were still resolving when its sweep ran, or a kick that never landed. 120 s bounds that wait; it was 30 s when the tick was the only way a build started. Nothing about it is a security parameter. |
 | `TAMTREE_APP_BUILD_MAX_PENDING` | `int` | `20` | D16-M2: how many of one workspace's App versions may wait for a build at once. A publish past it is refused (429) until the queue drains; an unchanged republish is never refused. |
 | `TAMTREE_APP_BUILD_MAX_TIMEOUTS` | `int` | `3` | D16-M3: how many times one version may run out of `app_build_timeout_s` before it is failed with a reason, rather than requeued as our fault. Only timeouts count — a builder that cannot start at all is an outage, retried. |
 | `TAMTREE_APP_BUILD_REAPER_BIN` | `str` | — | The GC's half of the seam: `deploy/build/registry_gc.py`, same repo, same subprocess-and-JSON shape. Absent means images are never collected, which is a real (if untidy) deployment and better than a half-configured sweep deleting what it could not verify. |
@@ -48,8 +48,10 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_AWS_PRINCIPAL_ARN` | `str` | — | §17.13 Cloud Functions on AWS. The principal a customer's role trusts — this Tamtree's own AWS identity. Blank asks STS who we are (GetCallerIdentity), which is right for an IAM user or a role without a path. Pin it for a role with an IAM path (STS's answer drops the path) and on hosted Tamtree, so the published value never drifts. |
 | `TAMTREE_AWS_TEMPLATE_URL` | `str` | — | Where the Lambda functions role template (`tamtree-lambda-role.yaml`) is published for CloudFormation quick-create, which only accepts an S3 URL. The Bedrock and the combined templates are read from the same folder, under their own names. Blank: the setup screen hands out the template body and a CLI command instead of a one-click link. |
 | `TAMTREE_BINARY_GC_TTL_DAYS` | `int` | `30` | P14 T9.2: age (days) an orphan `ws/{ws}/binary/{id}` scratch object must exceed before the daily GC sweep reclaims it. Must stay well above the max run/conversation lifetime so a still-live BinaryRef is never reclaimed. |
+| `TAMTREE_CODE_EXECUTOR_URL` | `str \| None` | — | code-execution-independent E3: where the built-in code executor answers (`tamtree code-executor`, the `code-exec` service). When set, every code step goes there and nowhere else; unreachable means the step fails. Unset, code runs in this process's own sandbox, which outside dev must itself have network isolation (E4) or code steps fail. |
 | `TAMTREE_CODE_GEN_RATE_PER_MIN` | `int` | `10` | Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because each call spends provider money rather than local CPU. |
 | `TAMTREE_CODE_RUN_RATE_PER_MIN` | `int` | `20` | Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute for the in-editor test-code endpoint. Env-overridable (P9.7 pattern). |
+| `TAMTREE_CREW_PROVIDER_RPM` | `int \| None` | — | Crew step mode H-5b (ADR O15): space a crew's model calls on one provider key to this many a minute, across every worker. Unset: no spacing, only the shared cooldown a provider's 429 starts. |
 | `TAMTREE_DATABASE_URL` (also `DATABASE_URL`) | `str` | `postgresql+asyncpg://tamtree:tamtree@localhost:5432/tamtree` | SEC-C1 / multi-tenancy foundation (§10.1): `database_url` is the **admin/owner** connection — it owns the schema and can create roles, so it is used ONLY by migrations, first-boot bootstrap, and the cross- workspace `tamtree keys\|seed\|template` CLIs. Every request/activity path connects through a `NOBYPASSRLS` runtime role instead (below), so RLS actually enforces in production rather than being bypassed by a superuser. |
 | `TAMTREE_DATABASE_URL_RUNTIME` | `str` | — | The api + webhook request role (`tamtree_app`, NOBYPASSRLS). Defaults to the admin URL so a single-superuser dev box still boots; deployments point it at a non-owner login (see deploy/*). The prod boot guard (`require_non_superuser`) refuses to start if this resolves to a superuser/BYPASSRLS role — the guard that stops the RLS-inert regression. |
 | `TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS` | `str` | — | P9.7 concurrent-run quota: the instance-wide default cap applied when `workspaces.max_concurrent_runs` is NULL. Kept as a raw string so a malformed value degrades to unlimited (fail-open) instead of failing every `Settings()` construction — parse via the `_effective` helper. |
@@ -121,6 +123,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_API_KEY` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
 | `TAMTREE_AWS_PRINCIPAL_ARN` | `nodes/tamtree_nodes/functions/aws_identity.py` |
 | `TAMTREE_BINARY_SOURCE_KEY` | `plugin-sdk/tamtree_plugin_sdk/items.py` |
+| `TAMTREE_CODE_EXECUTOR_ADDRESS` | `server/tamtree_server/cli.py` |
 | `TAMTREE_CODE_INSTALL_TIMEOUT_S` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CODE_MATERIALIZE_FSIZE` | `nodes/tamtree_nodes/code.py` |
 | `TAMTREE_CODE_PKG_SET_MAX_MB` | `server/tamtree_server/code_package_store.py` |
@@ -130,7 +133,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/functions/aws_identity.py`, `nodes/tamtree_nodes/runtime_base.py` |
 | `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `nodes/tamtree_nodes/skills.py` |
-| `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
+| `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py`, `server/tamtree_server/code_executor.py` |
 | `TAMTREE_EXTERNAL_BINARY_MAX_BYTES` | `engine/tamtree_engine/external_binaries.py`, `nodes/tamtree_nodes/connectors/launch.py` |
 | `TAMTREE_FFMPEG_BIN` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_FSIZE` | `nodes/tamtree_nodes/ffmpeg.py` |
@@ -144,5 +147,6 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_SANDBOX_GID` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_UID` | `exec/tamtree_exec/sandbox.py` |
+| `TAMTREE_SANDBOX_UID_POOL` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SKILL_GENERATOR_FLOW_ID` | `server/tamtree_server/skillgen_gateway.py` |
 | `TAMTREE_SKIP_SCHEMA_CHECK` | `server/tamtree_server/db/preflight.py` |

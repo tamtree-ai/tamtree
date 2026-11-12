@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+    from ..models.builtin_tool_entry import BuiltinToolEntry
 
 
 T = TypeVar("T", bound="AgentCreate")
@@ -20,6 +21,7 @@ class AgentCreate:
     Attributes:
         name (str):
         allow_general_subagents (Union[Unset, bool]):  Default: False.
+        builtin_tools (Union[Unset, list['BuiltinToolEntry']]):
         description (Union[None, Unset, str]):
         instructions (Union[Unset, str]):  Default: 'You are the lead agent of this crew.'.
         knowledge_base_ids (Union[Unset, list[str]]):
@@ -35,6 +37,7 @@ class AgentCreate:
 
     name: str
     allow_general_subagents: Union[Unset, bool] = False
+    builtin_tools: Union[Unset, list["BuiltinToolEntry"]] = UNSET
     description: Union[None, Unset, str] = UNSET
     instructions: Union[Unset, str] = "You are the lead agent of this crew."
     knowledge_base_ids: Union[Unset, list[str]] = UNSET
@@ -54,6 +57,13 @@ class AgentCreate:
         name = self.name
 
         allow_general_subagents = self.allow_general_subagents
+
+        builtin_tools: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.builtin_tools, Unset):
+            builtin_tools = []
+            for builtin_tools_item_data in self.builtin_tools:
+                builtin_tools_item = builtin_tools_item_data.to_dict()
+                builtin_tools.append(builtin_tools_item)
 
         description: Union[None, Unset, str]
         if isinstance(self.description, Unset):
@@ -118,6 +128,8 @@ class AgentCreate:
         )
         if allow_general_subagents is not UNSET:
             field_dict["allow_general_subagents"] = allow_general_subagents
+        if builtin_tools is not UNSET:
+            field_dict["builtin_tools"] = builtin_tools
         if description is not UNSET:
             field_dict["description"] = description
         if instructions is not UNSET:
@@ -146,11 +158,19 @@ class AgentCreate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+        from ..models.builtin_tool_entry import BuiltinToolEntry
 
         d = dict(src_dict)
         name = d.pop("name")
 
         allow_general_subagents = d.pop("allow_general_subagents", UNSET)
+
+        builtin_tools = []
+        _builtin_tools = d.pop("builtin_tools", UNSET)
+        for builtin_tools_item_data in _builtin_tools or []:
+            builtin_tools_item = BuiltinToolEntry.from_dict(builtin_tools_item_data)
+
+            builtin_tools.append(builtin_tools_item)
 
         def _parse_description(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -225,6 +245,7 @@ class AgentCreate:
         agent_create = cls(
             name=name,
             allow_general_subagents=allow_general_subagents,
+            builtin_tools=builtin_tools,
             description=description,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,

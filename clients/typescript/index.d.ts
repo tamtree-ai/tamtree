@@ -87,6 +87,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Assets V1 */
+        get: operations["list_assets_v1_v1_assets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assets/{asset_id}/content": {
         parameters: {
             query?: never;
@@ -103,6 +120,27 @@ export interface paths {
          */
         get: operations["download_run_asset_v1_assets__asset_id__content_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Budget V1
+         * @description Set the workspace's monthly spend cap. Runs are refused (402) once it
+         *     is spent.
+         */
+        put: operations["put_budget_v1_v1_budgets_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -159,12 +197,134 @@ export interface paths {
         put?: never;
         /**
          * Post Conversation Message
-         * @description §6.9 conversation routing, implemented exactly: the row lock
-         *     serializes racing messages; a live workflow gets the `human_input`
-         *     signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-         *     the same thread.
+         * @description §6.9 conversation routing: the row lock serializes racing messages.
+         *     A crew waiting on a person takes the message; a crew still working
+         *     queues it as the next turn, under its own run; with no live workflow it
+         *     starts a fresh turn bound to the same thread. `429
+         *     conversation_queue_full` once five messages are already waiting.
          */
         post: operations["post_conversation_message_v1_conversations__conversation_id__message_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversation_id}/turns/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Conversation Turn Retry
+         * @description Retry a conversation's failed latest turn from where it failed (answer
+         *     delivery R1). A new run resumes the turn's last checkpoint on the same
+         *     thread: what it finished is kept, and only the unfinished work runs
+         *     again. `409 conflict` unless the turn is the latest, failed, and failed on
+         *     a retryable or platform error, with no turn in progress.
+         */
+        post: operations["post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credential-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Credential Types V1
+         * @description Every credential type this instance knows, with its fields (names and
+         *     which are secret — never values) and its setup steps.
+         */
+        get: operations["list_credential_types_v1_v1_credential_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Credentials V1
+         * @description Every credential's metadata: name, type, whether a secret is stored and
+         *     whether its setup is finished. No field value of any kind is returned.
+         */
+        get: operations["list_credentials_v1_v1_credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin Credential Setup */
+        post: operations["begin_credential_setup_v1_credentials_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Credential V1
+         * @description Delete a credential. Refused 409 while an MCP server or a skill depends
+         *     on it — there is no `force` here; that stays a studio decision.
+         */
+        delete: operations["delete_credential_v1_v1_credentials__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/{credential_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Credential V1 */
+        post: operations["test_credential_v1_v1_credentials__credential_id__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -271,8 +431,34 @@ export interface paths {
          *     keep the historic behavior — create returns a runnable published flow;
          *     with gates the first version lands `pending_gate` and activates only when
          *     the gate passes.
+         *
+         *     Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+         *     nothing goes live — all `draft:flows` may do. Publishing on create still
+         *     needs `write:flows` (which implies `draft:flows`, so existing keys pass).
          */
         post: operations["create_flow_v1_flows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Flow V1
+         * @description Check a definition exactly as a save would — schema, graph, params,
+         *     workspace references — without writing anything. A 200 either way; the
+         *     answer is in `valid`.
+         */
+        post: operations["validate_flow_v1_v1_flows_validate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -349,6 +535,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flows/{flow_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Flow Draft */
+        get: operations["get_flow_draft_v1_flows__flow_id__draft_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Flow Drafts
+         * @description The draft's checkpoints, newest first (ADR 0016 Draft history).
+         */
+        get: operations["list_flow_drafts_v1_flows__flow_id__drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/drafts/{revision_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Flow Draft
+         * @description Put a revision's whole draft back. The restore is itself a revision, so
+         *     it can be undone; it never publishes.
+         */
+        post: operations["restore_flow_draft_v1_flows__flow_id__drafts__revision_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Flow Node
+         * @description Change one node of the draft without re-sending the rest of the flow —
+         *     the safe edit for a large definition, where re-emitting every node risks
+         *     corrupting the ones the caller never meant to touch. The whole resulting
+         *     definition is validated, the edit lands in Draft history (restorable), and
+         *     nothing goes live until someone publishes.
+         */
+        patch: operations["patch_flow_node_v1_flows__flow_id__nodes__node_id__patch"];
+        trace?: never;
+    };
     "/v1/flows/{flow_id}/publish": {
         parameters: {
             query?: never;
@@ -396,6 +664,113 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flows/{flow_id}/test-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Run Flow
+         * @description Run the **draft** — not the published version — behind the same budget
+         *     and concurrency gates as any run. Returns at once with the run id and the
+         *     plan (which steps run, which are pinned or recorded, which are dry); poll
+         *     `GET /v1/runs/{id}` and `…/steps` for the result.
+         */
+        post: operations["test_run_flow_v1_flows__flow_id__test_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Keys V1
+         * @description This workspace's API keys — name, prefix, scopes, owner, expiry, last
+         *     use. Never a token or a hash. Keys are minted only in the studio.
+         */
+        get: operations["list_keys_v1_v1_keys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Key V1
+         * @description Revoke a key. It stops verifying on its next request. Revoking the key
+         *     making this call is allowed — it is the panic button.
+         */
+        delete: operations["revoke_key_v1_v1_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models V1
+         * @description The workspace's model profiles (provider, model, default flag). A
+         *     profile's key is reported only as `has_credential`.
+         */
+        get: operations["list_models_v1_v1_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Default Model V1
+         * @description Make a chat profile the workspace default (what a step with no model
+         *     named falls back to).
+         */
+        put: operations["set_default_model_v1_v1_models_default_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/node-types": {
         parameters: {
             query?: never;
@@ -416,6 +791,10 @@ export interface paths {
          *     node is a row in the workspace's own `declarative_extensions`, and a flow
          *     validated against a target has to see it or every pin on one reads as "not
          *     installed on the target". Another tenant's nodes are invisible here.
+         *
+         *     Tamtree MCP M2.1: `?q=` keeps the types whose name, display name, category
+         *     or description contains every word of it (case-insensitive), and each item
+         *     carries a one-line summary — the catalog search an agent starts from.
          */
         get: operations["list_node_types_v1_node_types_get"];
         put?: never;
@@ -424,6 +803,40 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/node-types/{node_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Node Type */
+        get: operations["get_node_type_v1_node_types__node_type__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plugins/{plugin_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Plugin Enabled V1 */
+        patch: operations["set_plugin_enabled_v1_v1_plugins__plugin_name__patch"];
         trace?: never;
     };
     "/v1/runs": {
@@ -710,6 +1123,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings V1 */
+        get: operations["get_settings_v1_v1_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Skills V1 */
+        get: operations["list_skills_v1_v1_skills_get"];
+        put?: never;
+        /**
+         * Create Skill V1
+         * @description Create a skill from its markdown. It is scanned and quarantined exactly
+         *     as a studio-made one is; an agent can attach it once the scan passes.
+         */
+        post: operations["create_skill_v1_v1_skills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/skills/import-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Skills V1
+         * @description Import skills from a source (v1: a git repository). Every document goes
+         *     through the same scan and quarantine as a hand-made skill.
+         */
+        post: operations["import_skills_v1_v1_skills_import_source_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/skills/{skill_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Skill V1 */
+        get: operations["get_skill_v1_v1_skills__skill_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Skill V1
+         * @description A new version of the skill (the old one stays in its history).
+         */
+        patch: operations["update_skill_v1_v1_skills__skill_id__patch"];
+        trace?: never;
+    };
     "/v1/sync/export": {
         parameters: {
             query?: never;
@@ -745,6 +1239,52 @@ export interface paths {
          *     state). One transaction: a bad ref or a quarantining skill rolls it back.
          */
         post: operations["sync_import_v1_sync_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Templates V1
+         * @description The template catalog (bundled gallery, this workspace's published
+         *     templates, and the registry tiers the workspace turned on), filtered by
+         *     `?q=` over name, title, summary and tags.
+         */
+        get: operations["list_templates_v1_v1_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Template V1
+         * @description Install (or, `mode: promote`, re-deploy) a template. Flows land as
+         *     drafts; nothing is published. Each binding's credential must exist here and
+         *     be of the slot's type; a slot with no binding (and none from an earlier
+         *     install) stops the install and comes back with a setup link. A used model
+         *     slot must be bound in `models` to a profile id (`GET /v1/models`).
+         */
+        post: operations["install_template_v1_v1_templates_install_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -970,6 +1510,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /** Description */
             description?: string | null;
             /**
@@ -1020,6 +1562,31 @@ export interface components {
             persona_conflict: boolean;
             /** Verdict */
             verdict: string;
+        };
+        /** AgentDriftListOut */
+        AgentDriftListOut: {
+            /** Items */
+            items: components["schemas"]["AgentDriftOut"][];
+        };
+        /**
+         * AgentDriftOut
+         * @description CE20: one agent the live version pinned that has moved on since.
+         */
+        AgentDriftOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Current Version */
+            current_version: number;
+            /** Member Index */
+            member_index: number | null;
+            /** Node Id */
+            node_id: string;
+            /** Pinned Version */
+            pinned_version: number;
+            /** Place */
+            place: string;
         };
         /** AgentInsights */
         AgentInsights: {
@@ -1078,6 +1645,8 @@ export interface components {
         AgentOut: {
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1217,6 +1786,8 @@ export interface components {
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][] | null;
             /** Description */
             description?: string | null;
             /** Instructions */
@@ -1285,6 +1856,8 @@ export interface components {
             agent_id: string;
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1435,12 +2008,10 @@ export interface components {
          * AppRuntimeOut
          * @description What this workspace's compute looks like, in the order an admin asks it.
          *
-         *     `tier` is the answer to the SEC-D3 question and takes three values, not two:
-         *     `app_runtime` (the pod runs this workspace's code), `subprocess` (the
-         *     self-host sandbox does), and `unavailable` — a hosted workspace with no
-         *     usable runtime, where the honest answer is that nothing may run code here.
-         *     Reporting that third state as `subprocess` would be the exact lie the
-         *     no-fallback rule exists to prevent.
+         *     `tier` is where this workspace's App steps run: `app_runtime` (its pod
+         *     can take them) or `unavailable` (no usable runtime, so App steps cannot
+         *     run). It says nothing about Code steps, which always run in the app's own
+         *     sandbox.
          */
         AppRuntimeOut: {
             /** Agent Version */
@@ -1663,6 +2234,39 @@ export interface components {
             run_ids: string[];
             /** Size Bytes */
             size_bytes: number;
+        };
+        /**
+         * AssetMetaOut
+         * @description An asset's metadata — never its bytes (fetch those with
+         *     `GET /v1/assets/{id}/content` where a run reaches it).
+         */
+        AssetMetaOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Run Id */
+            created_by_run_id: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Mime Type */
+            mime_type: string;
+            /** Name */
+            name: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** AssetMetaPage */
+        AssetMetaPage: {
+            /** Items */
+            items: components["schemas"]["AssetMetaOut"][];
         };
         /** AssetOut */
         AssetOut: {
@@ -1893,6 +2497,18 @@ export interface components {
         BudgetEnvelope: {
             budget: components["schemas"]["BudgetOut"] | null;
         };
+        /** BudgetIn */
+        BudgetIn: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Monthly Limit Usd */
+            monthly_limit_usd: number;
+            /** Warn Threshold Pct */
+            warn_threshold_pct?: number | null;
+        };
         /** BudgetOut */
         BudgetOut: {
             /**
@@ -1927,6 +2543,38 @@ export interface components {
             unpriced_block_count?: number | null;
             /** Warn Threshold Pct */
             warn_threshold_pct?: number | null;
+        };
+        /**
+         * BuiltinToolEntry
+         * @description One switched-on built-in, as stored. `allow_autonomous` is the same
+         *     per-attachment opt-out of the approval gate a catalog tool carries.
+         */
+        BuiltinToolEntry: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
+            /** Approval */
+            approval?: ("always" | "after_untrusted_content" | "never") | null;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "web_fetch" | "http_request" | "web_search" | "current_datetime" | "code_run";
+        };
+        /**
+         * BuiltinToolStatus
+         * @description CE6/CE7: whether a built-in can be switched on in this workspace. What
+         *     each tool is (its label and description) is the editor's copy.
+         */
+        BuiltinToolStatus: {
+            /** Available */
+            available: boolean;
+            /** Hint */
+            hint?: string | null;
+            /** Id */
+            id: string;
         };
         /** CallbackIn */
         CallbackIn: {
@@ -2401,6 +3049,23 @@ export interface components {
             /** Set Hash */
             set_hash: string | null;
         };
+        /**
+         * ComposerAgentsIn
+         * @description A turn's proposed definition, about to be applied (LA7).
+         */
+        ComposerAgentsIn: {
+            definition: components["schemas"]["FlowDefinition"];
+        };
+        /**
+         * ComposerAgentsOut
+         * @description The same definition with every `new_agent` record replaced by the
+         *     `agent_id` of the agent created for it.
+         */
+        ComposerAgentsOut: {
+            /** Agent Ids */
+            agent_ids: string[];
+            definition: components["schemas"]["FlowDefinition"];
+        };
         /** ComposerChatTurn */
         ComposerChatTurn: {
             /** Content */
@@ -2675,6 +3340,22 @@ export interface components {
              */
             simulate_untrusted: boolean;
         };
+        /**
+         * ConversationMessageAccepted
+         * @description `run_id` is the run that answers the message — for a `queued` message,
+         *     its own run, which starts when the turn in front of it ends.
+         */
+        ConversationMessageAccepted: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string;
+        };
         /** ConversationOut */
         ConversationOut: {
             /**
@@ -2741,6 +3422,38 @@ export interface components {
              */
             secret: boolean;
         };
+        /** CredentialMetaOut */
+        CredentialMetaOut: {
+            /** Auth Kind */
+            auth_kind?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Has Secret */
+            has_secret: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Oauth Status */
+            oauth_status?: string | null;
+            /** Setup Pending */
+            setup_pending?: string | null;
+            /** Type */
+            type: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CredentialMetaPage */
+        CredentialMetaPage: {
+            /** Items */
+            items: components["schemas"]["CredentialMetaOut"][];
+        };
         /** CredentialOut */
         CredentialOut: {
             /** Auth Kind */
@@ -2780,6 +3493,27 @@ export interface components {
              * @default true
              */
             required: boolean;
+            /** Type */
+            type: string;
+        };
+        /** CredentialSetupIn */
+        CredentialSetupIn: {
+            /** Name */
+            name?: string | null;
+            /** Type */
+            type: string;
+        };
+        /**
+         * CredentialSetupOut
+         * @description Where a person finishes the credential. The secret is typed (or the
+         *     OAuth consent given) in the studio, never through this API — open the link,
+         *     then poll `GET /v1/credentials` for the new one.
+         */
+        CredentialSetupOut: {
+            /** Message */
+            message: string;
+            /** Setup Url */
+            setup_url: string;
             /** Type */
             type: string;
         };
@@ -2824,6 +3558,15 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** CredentialTestOut */
+        CredentialTestOut: {
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
+        };
         /** CredentialTypePage */
         CredentialTypePage: {
             /** Items */
@@ -2859,6 +3602,13 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** CredentialTypesOut */
+        CredentialTypesOut: {
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
+        };
         /** CredentialUpdate */
         CredentialUpdate: {
             /** Data */
@@ -2880,6 +3630,11 @@ export interface components {
             failed: number;
             /** Runs */
             runs: number;
+        };
+        /** DefaultModelIn */
+        DefaultModelIn: {
+            /** Profile Id */
+            profile_id: string;
         };
         /** DescribeIn */
         DescribeIn: {
@@ -3881,6 +4636,11 @@ export interface components {
             definition: components["schemas"]["FlowDefinition"];
             /** Name */
             name: string;
+            /**
+             * Publish
+             * @default true
+             */
+            publish: boolean;
         };
         /** FlowDefinition */
         FlowDefinition: {
@@ -3908,6 +4668,22 @@ export interface components {
             settings?: components["schemas"]["FlowSettings"];
             /** Variables */
             variables?: components["schemas"]["VariableSpec"][];
+        };
+        /**
+         * FlowDraftOut
+         * @description A flow's draft as an editor sees it: the definition, the draft revision
+         *     it is at (send it back as `base_revision_id`), and the live version.
+         */
+        FlowDraftOut: {
+            /** Active Version */
+            active_version: number | null;
+            /** Definition */
+            definition: {
+                [key: string]: unknown;
+            } | null;
+            flow: components["schemas"]["FlowOut"];
+            /** Revision Id */
+            revision_id: string | null;
         };
         /**
          * FlowOrganizationPut
@@ -4076,6 +4852,20 @@ export interface components {
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Name */
             name?: string | null;
+        };
+        /** FlowValidateIn */
+        FlowValidateIn: {
+            /** Definition */
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        /** FlowValidateOut */
+        FlowValidateOut: {
+            /** Issues */
+            issues: components["schemas"]["ValidationIssueOut"][];
+            /** Valid */
+            valid: boolean;
         };
         /**
          * FlowVersionDetailOut
@@ -5497,8 +6287,15 @@ export interface components {
         KeyCreate: {
             /** Daily Quota */
             daily_quota?: number | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
             /** Max Concurrency */
             max_concurrency?: number | null;
+            /**
+             * Mcp Flow Tools
+             * @default true
+             */
+            mcp_flow_tools: boolean;
             /** Name */
             name: string;
             /** Rate Limit Rpm */
@@ -5513,8 +6310,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Created By */
+            created_by?: string | null;
             /** Daily Quota */
             daily_quota?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Id */
             id: string;
             /** Key */
@@ -5523,6 +6324,11 @@ export interface components {
             last_used_at: string | null;
             /** Max Concurrency */
             max_concurrency?: number | null;
+            /**
+             * Mcp Flow Tools
+             * @default true
+             */
+            mcp_flow_tools: boolean;
             /** Name */
             name: string;
             /** Prefix */
@@ -5546,14 +6352,23 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Created By */
+            created_by?: string | null;
             /** Daily Quota */
             daily_quota?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Id */
             id: string;
             /** Last Used At */
             last_used_at: string | null;
             /** Max Concurrency */
             max_concurrency?: number | null;
+            /**
+             * Mcp Flow Tools
+             * @default true
+             */
+            mcp_flow_tools: boolean;
             /** Name */
             name: string;
             /** Prefix */
@@ -5892,6 +6707,11 @@ export interface components {
          */
         MessageIn: {
             /**
+             * Client Message Id
+             * @description Your idempotency key for this message, unique within the conversation. A retry with the same key returns the first outcome instead of a second turn.
+             */
+            client_message_id?: string | null;
+            /**
              * Content
              * @default
              */
@@ -6025,6 +6845,13 @@ export interface components {
             name: string;
             /** Type */
             type: string;
+        };
+        /** ModelPageOut */
+        ModelPageOut: {
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * ModelPricingCreate
@@ -6185,6 +7012,17 @@ export interface components {
             /** Provider */
             provider?: string | null;
         };
+        /** ModelRefOut */
+        ModelRefOut: {
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Provider */
+            provider: string;
+        };
         /** ModelSlotOut */
         ModelSlotOut: {
             /** Capability */
@@ -6240,6 +7078,43 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * NodePatchIn
+         * @description One node's change, merged into the **draft** (RFC 7386 merge patch: an
+         *     object merges key by key, anything else replaces, `null` removes). The
+         *     node's `type` cannot change — delete and add it in the full definition.
+         */
+        NodePatchIn: {
+            /**
+             * Base Revision Id
+             * @description The draft revision this edit started from (`GET …/draft`). Required: a stale base is refused 409 `stale_draft` rather than overwriting a newer draft.
+             */
+            base_revision_id: string | null;
+            /** Credentials */
+            credentials?: {
+                [key: string]: string | null;
+            } | null;
+            /** Note */
+            note?: string | null;
+            /** Params Patch */
+            params_patch?: {
+                [key: string]: unknown;
+            };
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** NodePatchOut */
+        NodePatchOut: {
+            flow: components["schemas"]["FlowOut"];
+            /** Node */
+            node: {
+                [key: string]: unknown;
+            };
+            /** Revision Id */
+            revision_id: string | null;
+        };
         /** NodeSettings */
         NodeSettings: {
             /**
@@ -6262,11 +7137,40 @@ export interface components {
             timeout_s?: number | null;
         };
         /**
+         * NodeTypeDetailOut
+         * @description One node type's full manifest: params schema, ports, the credential it
+         *     takes, and whether it touches the outside world (`side_effecting`).
+         */
+        NodeTypeDetailOut: {
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Kind */
+            kind: string;
+            /** Type */
+            type: string;
+            /** Version */
+            version: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * NodeTypeOut
          * @description One installed node type and the manifest `version` currently registered
          *     on this instance — the pin target `tamtree validate --against` checks against.
          */
         NodeTypeOut: {
+            /** Category */
+            category?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Summary */
+            summary?: string | null;
             /** Type */
             type: string;
             /** Version */
@@ -6594,6 +7498,22 @@ export interface components {
             path: string;
         };
         /**
+         * PlanGateOut
+         * @description continue-gating D1: a start the run panel can't run from, and why.
+         *     `step` is the step the reason names; starting there instead is the fix.
+         */
+        PlanGateOut: {
+            /** Node Id */
+            node_id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_saved_output" | "sent_nothing" | "no_data";
+            /** Step */
+            step: string;
+        };
+        /**
          * PlanOptionOut
          * @description One source a row could pick, and why not when it can't (D7: an absent
          *     option is named with its reason, so the menu explains itself).
@@ -6678,6 +7598,11 @@ export interface components {
             side_effecting: boolean;
             /** Target */
             target?: string | null;
+        };
+        /** PluginEnabledIn */
+        PluginEnabledIn: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** PluginOut */
         PluginOut: {
@@ -6766,6 +7691,15 @@ export interface components {
             revision: number;
             /** Set Hash */
             set_hash: string;
+        };
+        /** PluginStateOut */
+        PluginStateOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Name */
+            name: string;
+            /** Node Count */
+            node_count: number;
         };
         /** PolicyCreate */
         PolicyCreate: {
@@ -7614,6 +8548,11 @@ export interface components {
             metadata?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Wait
+             * @default true
+             */
+            wait: boolean;
         };
         /** RunOut */
         RunOut: {
@@ -8031,6 +8970,21 @@ export interface components {
             visitor_id: string;
         };
         /**
+         * SettingsOut
+         * @description The settings an agent may read: the budget, the default chat model and
+         *     which plugins are on. Members, roles, policies, guardrails and export
+         *     targets are not exposed here (or anywhere on `/v1`).
+         */
+        SettingsOut: {
+            /** Budget */
+            budget: {
+                [key: string]: unknown;
+            } | null;
+            default_model: components["schemas"]["ModelRefOut"] | null;
+            /** Plugins */
+            plugins: components["schemas"]["PluginStateOut"][];
+        };
+        /**
          * SetupChoice
          * @description A question a step asks before its guidance can be computed — an AWS role's
          *     purpose. The chosen value goes to the provider.
@@ -8128,54 +9082,22 @@ export interface components {
             /** Source */
             source: string;
         };
-        /** SkillImportOut */
-        SkillImportOut: {
-            /** Created */
-            created: string[];
-            /** Items */
-            items: components["schemas"]["SkillOut"][];
-            /** Updated */
-            updated: string[];
-        };
-        /** SkillOut */
-        SkillOut: {
+        /** SkillImportIn */
+        SkillImportIn: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /**
-             * Attached Agents
-             * @default 0
+             * Credential Id
+             * @default
              */
-            attached_agents: number;
-            /** Content Md */
-            content_md: string;
+            credential_id: string;
             /**
-             * Created At
-             * Format: date-time
+             * Source
+             * @default git
              */
-            created_at: string;
-            /** Description */
-            description: string;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Scan Findings */
-            scan_findings: components["schemas"]["ScanFindingOut"][];
-            /** Scan Status */
-            scan_status: string;
-            /** Skill Version Id */
-            skill_version_id: string;
-            source?: components["schemas"]["SkillSourceOut"] | null;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Version */
-            version: number;
-        };
-        /** SkillPage */
-        SkillPage: {
-            /** Items */
-            items: components["schemas"]["SkillOut"][];
+            source: string;
         };
         /** SkillRefineIn */
         SkillRefineIn: {
@@ -8271,6 +9193,20 @@ export interface components {
         SkillVersionPage: {
             /** Items */
             items: components["schemas"]["SkillVersionOut"][];
+        };
+        /** SkillWriteIn */
+        SkillWriteIn: {
+            /** Content Md */
+            content_md: string;
+        };
+        /** SlotNeedOut */
+        SlotNeedOut: {
+            /** Setup Url */
+            setup_url: string;
+            /** Slot */
+            slot: string;
+            /** Type */
+            type: string;
         };
         /**
          * SourceOut
@@ -8573,6 +9509,102 @@ export interface components {
             /** Kind */
             kind: string;
         };
+        /**
+         * StudioConversationGroupOut
+         * @description A conversation's turns folded into one row of the grouped list (chat
+         *     run grouping A2). `matching_turns` is how many turns the list's filters
+         *     matched — the conversation is listed when any one does (O1) — and equals
+         *     `turns` when nothing is filtered. `latest` is the latest turn *overall*,
+         *     not the latest match, so its status says how the chat stands now.
+         */
+        StudioConversationGroupOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Failed Turns */
+            failed_turns: number;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            latest: components["schemas"]["StudioRunOut"];
+            /** Matching Turns */
+            matching_turns: number;
+            /** Title */
+            title?: string | null;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Turns */
+            turns: number;
+        };
+        /**
+         * StudioConversationOut
+         * @description `GET /api/conversations/{id}` (A7): a whole chat to read as one.
+         *
+         *     `turns` and `transcript` are one page — the newest `CONVERSATION_PAGE`
+         *     turns before `before_turn`, oldest first — and `next_before_turn` asks
+         *     for the page before it. The totals are over **every** turn. A turn in
+         *     `trimmed_run_ids` has no transcript events left (trace retention, or an
+         *     erasure): its answer may survive in its output, but its messages are gone.
+         */
+        StudioConversationOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** End User Id */
+            end_user_id: string | null;
+            /** End User Name */
+            end_user_name: string | null;
+            /** Failed Turns */
+            failed_turns: number;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            /** Next Before Turn */
+            next_before_turn: number | null;
+            /**
+             * Preview Untrusted
+             * @default false
+             */
+            preview_untrusted: boolean;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Transcript */
+            transcript: components["schemas"]["StudioTranscriptEntry"][];
+            /** Trimmed Run Ids */
+            trimmed_run_ids: string[];
+            /** Turn Count */
+            turn_count: number;
+            /** Turns */
+            turns: components["schemas"]["StudioRunOut"][];
+        };
         /** StudioFlowCreate */
         StudioFlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -8679,6 +9711,28 @@ export interface components {
             override_managed: boolean;
         };
         /**
+         * StudioRunGroupItem
+         * @description One row of `GET /api/runs/grouped`: a run that belongs to no
+         *     conversation (`kind = "run"`, `run` set) or a whole conversation
+         *     (`kind = "conversation"`, `conversation` set).
+         */
+        StudioRunGroupItem: {
+            conversation?: components["schemas"]["StudioConversationGroupOut"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "run" | "conversation";
+            run?: components["schemas"]["StudioRunOut"] | null;
+        };
+        /** StudioRunGroupPage */
+        StudioRunGroupPage: {
+            /** Items */
+            items: components["schemas"]["StudioRunGroupItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * StudioRunOut
          * @description A run as the executions list sees it: `RunOut` plus the flow's name,
          *     how the run started, and how many steps have been recorded so far.
@@ -8692,6 +9746,8 @@ export interface components {
         StudioRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -8752,6 +9808,8 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0
@@ -8767,8 +9825,11 @@ export interface components {
         };
         /** StudioRunPlanOut */
         StudioRunPlanOut: {
+            blocked?: components["schemas"]["PlanGateOut"] | null;
             /** Plan */
             plan: components["schemas"]["PlanStepOut"][];
+            /** Starts */
+            starts?: components["schemas"]["PlanGateOut"][];
         };
         /**
          * StudioStepOut
@@ -8931,6 +9992,8 @@ export interface components {
         StudioTestRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -8993,11 +10056,44 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0
              */
             unpriced_steps: number;
+        };
+        /**
+         * StudioTranscriptEntry
+         * @description One line of a conversation's transcript (A7), tagged with the turn it
+         *     belongs to. `user` is a person's message (`human_message`, so an approval
+         *     verdict sets `decision`); `question` is the crew asking, mid-turn
+         *     (`awaiting_human`, `question_kind` input or approval); `answer` is the
+         *     turn's output; `error` is how a failed turn broke; `notice` is any other
+         *     ending (a cancel). `seq` orders entries within a turn and is null on the
+         *     ending, which always comes last.
+         */
+        StudioTranscriptEntry: {
+            /** Created At */
+            created_at?: string | null;
+            /** Decision */
+            decision?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "user" | "question" | "answer" | "error" | "notice";
+            /** Question Kind */
+            question_kind?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Seq */
+            seq?: number | null;
+            /** Text */
+            text: string;
+            /** Turn */
+            turn: number;
         };
         /** SuiteImport */
         SuiteImport: {
@@ -9160,6 +10256,89 @@ export interface components {
             /** Vote Url */
             vote_url?: string | null;
         };
+        /** TemplateEntryOut */
+        TemplateEntryOut: {
+            /** Category */
+            category: string;
+            /** Id */
+            id: string;
+            /** Integrations */
+            integrations: string[];
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * TemplateInstallIn
+         * @description Exactly one source (`gallery`, `url`, `data_base64`, `workspace` or
+         *     `registry`). `bindings` maps each credential slot to a credential that
+         *     already exists here — no secret ever travels in this body.
+         */
+        TemplateInstallIn: {
+            /**
+             * Acknowledged Grants
+             * @default false
+             */
+            acknowledged_grants: boolean;
+            /** Bindings */
+            bindings?: {
+                [key: string]: string;
+            };
+            /** Data Base64 */
+            data_base64?: string | null;
+            /** Gallery */
+            gallery?: string | null;
+            /**
+             * Mode
+             * @default install
+             * @enum {string}
+             */
+            mode: "install" | "promote";
+            /** Models */
+            models?: {
+                [key: string]: string;
+            };
+            /** Registry */
+            registry?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Workspace */
+            workspace?: string | null;
+        };
+        /**
+         * TemplateInstallOut
+         * @description `installed: false` means nothing was written: some credential slot has
+         *     no credential here yet. Hand each `needs_credentials[].setup_url` to a
+         *     person, then call again with the new credentials in `bindings`.
+         */
+        TemplateInstallOut: {
+            /** Bound */
+            bound: {
+                [key: string]: string;
+            };
+            /** Flows */
+            flows?: {
+                [key: string]: string;
+            };
+            /** Install Id */
+            install_id?: string | null;
+            /** Installed */
+            installed: boolean;
+            /** Needs Credentials */
+            needs_credentials: components["schemas"]["SlotNeedOut"][];
+            /** Updated */
+            updated?: string[];
+        };
+        /** TemplatePageOut */
+        TemplatePageOut: {
+            /** Items */
+            items: components["schemas"]["TemplateEntryOut"][];
+        };
         /**
          * TestConnectorResult
          * @description `not_loaded` is not a failure: config reaches each process within a
@@ -9199,6 +10378,44 @@ export interface components {
             kind: "manual" | "previous_run" | "captured" | "last_delivery";
             /** Run Id */
             run_id?: string | null;
+        };
+        /**
+         * TestRunIn
+         * @description A test run of the draft (overview §5a). **Dry run by default**: every
+         *     side-effecting step — an upload, a post, an HTTP write, a cloud render —
+         *     builds its request and skips the call unless it is named in
+         *     `allow_side_effects`. So a test on production can never post publicly or
+         *     spend on a render by accident.
+         */
+        TestRunIn: {
+            /** Allow Side Effects */
+            allow_side_effects?: string[];
+            /** Case Id */
+            case_id?: string | null;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /** Stop After */
+            stop_after?: string | null;
+        };
+        /** TestRunOut */
+        TestRunOut: {
+            /** Plan */
+            plan: {
+                [key: string]: unknown;
+            }[];
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
         };
         /**
          * TestTraceResult
@@ -9322,10 +10539,21 @@ export interface components {
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**
+             * Retry
+             * @default side_effect
+             * @enum {string}
+             */
+            retry: "idempotent" | "side_effect";
+            /**
              * Side Effecting
              * @default false
              */
             side_effecting: boolean;
+            /**
+             * Untrusted Source
+             * @default false
+             */
+            untrusted_source: boolean;
         };
         /** ToolTestRequest */
         ToolTestRequest: {
@@ -9532,6 +10760,16 @@ export interface components {
             items: components["schemas"]["TriggerHealthOut"][];
         };
         /**
+         * TurnRetryAccepted
+         * @description `run_id` is the new run that resumes the failed turn.
+         */
+        TurnRetryAccepted: {
+            /** Replay Of Run Id */
+            replay_of_run_id: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /**
          * UnpricedModel
          * @description T15: a `(provider, model)` pair that spent tokens nothing could price.
          *
@@ -9564,7 +10802,7 @@ export interface components {
         };
         /** UpdateImportOut */
         UpdateImportOut: {
-            skill: components["schemas"]["SkillOut"];
+            skill: components["schemas"]["tamtree_server__skills_api__SkillOut"];
             /** Updated */
             updated: boolean;
         };
@@ -9684,6 +10922,25 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * ValidationIssueOut
+         * @description One defect, with the coordinates to fix it: the node and the JSON path
+         *     of the field, where the validator knows them.
+         */
+        ValidationIssueOut: {
+            /** Code */
+            code?: string | null;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            } | null;
+            /** Field */
+            field?: string | null;
+            /** Message */
+            message: string;
+            /** Node Id */
+            node_id?: string | null;
         };
         /**
          * ValueBlock
@@ -9890,6 +11147,8 @@ export interface components {
              * @default []
              */
             attachments: components["schemas"]["AttachmentRef"][];
+            /** Client Message Id */
+            client_message_id?: string | null;
             /**
              * Content
              * @default
@@ -9900,6 +11159,13 @@ export interface components {
         };
         /** WidgetMessageOut */
         WidgetMessageOut: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
             /** Run Id */
             run_id: string;
             /** Token */
@@ -9982,6 +11248,11 @@ export interface components {
         /** WorkspaceOut */
         WorkspaceOut: {
             /**
+             * Agents May Run Code
+             * @default true
+             */
+            agents_may_run_code: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -10002,6 +11273,8 @@ export interface components {
          *     instance default).
          */
         WorkspacePatch: {
+            /** Agents May Run Code */
+            agents_may_run_code?: boolean | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** Name */
@@ -10049,6 +11322,100 @@ export interface components {
             message: string;
             /** Ok */
             ok: boolean;
+        };
+        /** SkillImportOut */
+        tamtree_server__skills_api__SkillImportOut: {
+            /** Created */
+            created: string[];
+            /** Items */
+            items: components["schemas"]["tamtree_server__skills_api__SkillOut"][];
+            /** Updated */
+            updated: string[];
+        };
+        /** SkillOut */
+        tamtree_server__skills_api__SkillOut: {
+            /**
+             * Attached Agents
+             * @default 0
+             */
+            attached_agents: number;
+            /** Content Md */
+            content_md: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Scan Findings */
+            scan_findings: components["schemas"]["ScanFindingOut"][];
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            source?: components["schemas"]["SkillSourceOut"] | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillPage */
+        tamtree_server__skills_api__SkillPage: {
+            /** Items */
+            items: components["schemas"]["tamtree_server__skills_api__SkillOut"][];
+        };
+        /** SkillImportOut */
+        tamtree_server__v1_authoring__SkillImportOut: {
+            /** Created */
+            created: string[];
+            /** Items */
+            items: components["schemas"]["tamtree_server__v1_authoring__SkillOut"][];
+            /** Updated */
+            updated: string[];
+        };
+        /** SkillOut */
+        tamtree_server__v1_authoring__SkillOut: {
+            /** Content Md */
+            content_md: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Scan Findings */
+            scan_findings: {
+                [key: string]: unknown;
+            }[];
+            /** Scan Status */
+            scan_status: string;
+            /** Skill Version Id */
+            skill_version_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillPage */
+        tamtree_server__v1_authoring__SkillPage: {
+            /** Items */
+            items: components["schemas"]["tamtree_server__v1_authoring__SkillOut"][];
         };
     };
     responses: never;
@@ -10213,6 +11580,40 @@ export interface operations {
             };
         };
     };
+    list_assets_v1_v1_assets_get: {
+        parameters: {
+            query?: {
+                tag?: string[] | null;
+                kind?: string | null;
+                q?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetMetaPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_run_asset_v1_assets__asset_id__content_get: {
         parameters: {
             query?: never;
@@ -10230,6 +11631,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_budget_v1_v1_budgets_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
             };
             /** @description Validation Error */
             422: {
@@ -10327,7 +11763,172 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageAccepted"];
+                    "application/json": components["schemas"]["ConversationMessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnRetryAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_credential_types_v1_v1_credential_types_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialTypesOut"];
+                };
+            };
+        };
+    };
+    list_credentials_v1_v1_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialMetaPage"];
+                };
+            };
+        };
+    };
+    begin_credential_setup_v1_credentials_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialSetupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialSetupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_credential_v1_v1_credentials__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_credential_v1_v1_credentials__credential_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialTestOut"];
                 };
             };
             /** @description Validation Error */
@@ -10511,6 +12112,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FlowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    validate_flow_v1_v1_flows_validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowValidateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowValidateOut"];
                 };
             };
             /** @description Validation Error */
@@ -10745,6 +12379,139 @@ export interface operations {
             };
         };
     };
+    get_flow_draft_v1_flows__flow_id__draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowDraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_flow_drafts_v1_flows__flow_id__drafts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftRevisionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_flow_draft_v1_flows__flow_id__drafts__revision_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_flow_node_v1_flows__flow_id__nodes__node_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodePatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     publish_flow_v1_v1_flows__flow_id__publish_post: {
         parameters: {
             query?: never;
@@ -10815,7 +12582,42 @@ export interface operations {
             };
         };
     };
-    list_node_types_v1_node_types_get: {
+    test_run_flow_v1_flows__flow_id__test_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TestRunIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_keys_v1_v1_keys_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -10830,7 +12632,197 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["KeyList"];
+                };
+            };
+        };
+    };
+    revoke_key_v1_v1_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_v1_v1_models_get: {
+        parameters: {
+            query?: {
+                modality?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_default_model_v1_v1_models_default_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefaultModelIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRefOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_node_types_v1_node_types_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["NodeTypesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_type_v1_node_types__node_type__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_type: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTypeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_plugin_enabled_v1_v1_plugins__plugin_name__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginEnabledIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginStateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11201,6 +13193,178 @@ export interface operations {
             };
         };
     };
+    get_settings_v1_v1_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+        };
+    };
+    list_skills_v1_v1_skills_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__SkillPage"];
+                };
+            };
+        };
+    };
+    create_skill_v1_v1_skills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillWriteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__SkillOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_skills_v1_v1_skills_import_source_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillImportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__SkillImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_skill_v1_v1_skills__skill_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__SkillOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_skill_v1_v1_skills__skill_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillWriteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__SkillOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sync_export_v1_sync_export_get: {
         parameters: {
             query?: never;
@@ -11241,6 +13405,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_templates_v1_v1_templates_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_template_v1_v1_templates_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateInstallIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateInstallOut"];
                 };
             };
             /** @description Validation Error */

@@ -35,6 +35,9 @@ ai = "tamtree_ai.rerankers:RERANKERS"
 # call through the pipeline context, so the platform resolves and ledgers it.
 [project.entry-points."tamtree.query_transforms"]
 ai = "tamtree_ai.query_transforms:QUERY_TRANSFORMS"
+# CE6 (D1): Tavily, the first-party provider behind the built-in `web_search`.
+[project.entry-points."tamtree.search_providers"]
+ai = "tamtree_ai.search_providers:SEARCH_PROVIDERS"
 
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }

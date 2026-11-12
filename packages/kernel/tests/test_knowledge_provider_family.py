@@ -106,11 +106,9 @@ def test_a_non_conforming_provider_is_refused() -> None:
 # -- the retrieval payload grew additively --------------------------------------------
 
 
-def test_payload_types_construct_exactly_as_they_did_before_2_12() -> None:
-    """A plugin written against 2.11 builds these without the new fields."""
-    chunk = RetrievedChunk(
-        id="c", document_id="d", document_title="t", ord=0, text="x", score=1.0
-    )
+def test_payload_types_construct_exactly_as_they_did_before_2_14() -> None:
+    """A plugin written against 2.13 builds these without the new fields."""
+    chunk = RetrievedChunk(id="c", document_id="d", document_title="t", ord=0, text="x", score=1.0)
     used = RetrievalUsed(
         mode="hybrid", k=5, alpha=None, distance_metric="cosine", embed_profile="", vector_store="q"
     )

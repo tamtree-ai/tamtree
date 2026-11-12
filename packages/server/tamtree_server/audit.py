@@ -9,6 +9,7 @@ survives the aborted request. Append-only means no update/delete surface
 here — just the INSERT.
 """
 
+import contextvars
 import json
 import uuid
 from typing import Any
@@ -17,7 +18,24 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.hooks import WorkspaceContext
 
-__all__ = ["record_audit"]
+__all__ = ["KEY_AUDIT_EXTRAS", "current_surface", "record_audit"]
+
+#: Tamtree MCP M2.8: who stands behind an API-key request, for its audit rows.
+#: Set per request by the `/v1` key gate (`surface: "v1"`) and the `/v1/mcp`
+#: mount (`surface: "mcp"`), with the key's `created_by`. `record_audit` adds
+#: both to every row an `api_key:` principal writes — including rows written by
+#: studio code the `/v1` twins delegate to — so a mutation an agent made over
+#: MCP reads as exactly that, and names the person whose key it was.
+KEY_AUDIT_EXTRAS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "key_audit_extras", default=None
+)
+
+
+def current_surface() -> str:
+    """`mcp` inside a `/v1/mcp` tool call, `v1` everywhere else."""
+    extras = KEY_AUDIT_EXTRAS.get()
+    return str(extras.get("surface", "v1")) if extras else "v1"
+
 
 _INSERT = text(
     "INSERT INTO audit_log"
@@ -62,6 +80,10 @@ async def record_audit(
         # Non-user actors (api keys, webhooks, system) have no users row —
         # keep the principal itself so the row stays attributable (SEC-H1).
         payload.setdefault("principal", ctx.principal)
+    extras = KEY_AUDIT_EXTRAS.get()
+    if extras and ctx.principal.startswith("api_key:"):
+        for key, value in extras.items():
+            payload.setdefault(key, value)
     await conn.execute(
         _INSERT,
         {

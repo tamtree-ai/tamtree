@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,11 +19,13 @@ class WidgetMessageIn:
     Attributes:
         conversation_id (str):
         attachments (Union[Unset, list['AttachmentRef']]):
+        client_message_id (Union[None, Unset, str]):
         content (Union[Unset, str]):  Default: ''.
     """
 
     conversation_id: str
     attachments: Union[Unset, list["AttachmentRef"]] = UNSET
+    client_message_id: Union[None, Unset, str] = UNSET
     content: Union[Unset, str] = ""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -37,6 +39,12 @@ class WidgetMessageIn:
                 attachments_item = attachments_item_data.to_dict()
                 attachments.append(attachments_item)
 
+        client_message_id: Union[None, Unset, str]
+        if isinstance(self.client_message_id, Unset):
+            client_message_id = UNSET
+        else:
+            client_message_id = self.client_message_id
+
         content = self.content
 
         field_dict: dict[str, Any] = {}
@@ -48,6 +56,8 @@ class WidgetMessageIn:
         )
         if attachments is not UNSET:
             field_dict["attachments"] = attachments
+        if client_message_id is not UNSET:
+            field_dict["client_message_id"] = client_message_id
         if content is not UNSET:
             field_dict["content"] = content
 
@@ -67,11 +77,21 @@ class WidgetMessageIn:
 
             attachments.append(attachments_item)
 
+        def _parse_client_message_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        client_message_id = _parse_client_message_id(d.pop("client_message_id", UNSET))
+
         content = d.pop("content", UNSET)
 
         widget_message_in = cls(
             conversation_id=conversation_id,
             attachments=attachments,
+            client_message_id=client_message_id,
             content=content,
         )
 

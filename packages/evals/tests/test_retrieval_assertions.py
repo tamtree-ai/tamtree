@@ -45,7 +45,9 @@ def _run(*ids: str, docs: dict[str, str] | None = None, answer: str = "") -> Run
     )
 
 
-async def _one(assertion: dict[str, Any], result: RunResult, ctx: EvalContext | None = None):
+async def _one(
+    assertion: dict[str, Any], result: RunResult, ctx: EvalContext | None = None
+) -> AssertionResult:
     (parsed,) = parse_assertions([assertion])
     case = await evaluate_case([parsed], result, ctx or EvalContext(), case_input="question?")
     (outcome,) = case.results

@@ -184,6 +184,46 @@ describe('Widget chat (P8.2)', () => {
   });
 });
 
+describe('Widget chat midturn message (B6)', () => {
+  it('queues a message sent while the assistant is answering, and follows its turn next', async () => {
+    mockApi();
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const base = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    let sent = 0;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/message')) {
+        sent += 1;
+        return sent === 1
+          ? json({ run_id: 'run-1', message_id: 'msg-1', disposition: 'started', token: null })
+          : json({ run_id: 'run-2', message_id: 'msg-2', disposition: 'queued', token: null });
+      }
+      return base(url, init);
+    });
+    const target = await mountAndOpen();
+
+    await typeAndSend(target, 'Where is my order?');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const first = MockEventSource.instances[0];
+    first.emit('token', { event: 'token', delta: 'Checking' });
+
+    await typeAndSend(target, 'It is ORD-42');
+    await vi.waitFor(() => expect(target.querySelector('.tt-queued')?.textContent).toBe('Queued'));
+    // Still on the turn that is answering: the reply keeps streaming.
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(first.closed).toBe(false);
+
+    first.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    expect(MockEventSource.instances[1].url).toContain('run_id=run-2');
+    await vi.waitFor(() => expect(target.querySelector('.tt-queued')).toBeNull());
+    const users = [...target.querySelectorAll('.tt-msg-user')].map((el) => el.textContent);
+    expect(users).toEqual(['Where is my order?', 'It is ORD-42']);
+  });
+});
+
 describe('Widget file upload (P8.7)', () => {
   it('attaches a file, shows a chip, and sends the ref with the next message', async () => {
     mockApi();
@@ -212,6 +252,9 @@ describe('Widget file upload (P8.7)', () => {
       ),
     );
     expect(target.querySelector('.tt-attachments')).toBeNull();
+    // The send also follows its run: let that stream open while EventSource is
+    // still stubbed, or it opens after teardown and rejects unhandled.
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
   });
 
   it('surfaces the server reject reason when an upload fails', async () => {

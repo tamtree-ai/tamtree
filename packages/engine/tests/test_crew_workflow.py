@@ -6,11 +6,13 @@ activity. The harness itself is faked behind the `SegmentRunner` seam;
 its real implementation is exercised in `packages/ai`."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, ClassVar
 
 import pytest
 from tamtree_engine import (
+    CONVERSATION_BUSY,
+    SEND_HUMAN_INPUT_UPDATE,
     TQ_DEFAULT,
     CrewActivities,
     CrewRunInput,
@@ -32,7 +34,16 @@ from tamtree_engine.workflows import PrivacyEraseWorkflow
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
+from temporalio.api.enums.v1 import EventType
+from temporalio.client import (
+    Client,
+    WithStartWorkflowOperation,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowUpdateFailedError,
+    WorkflowUpdateStage,
+)
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -84,7 +95,11 @@ class ScriptedRunner:
         self.erased: list[tuple[str, list[str]]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[[], None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)
@@ -104,6 +119,7 @@ class SpyRunStore(PollStoreStubs):
         self.steps: list[StepRecord] = []
         self.transitions: list[tuple[str, RunLifecycleStatus]] = []
         self.cleared: list[tuple[str, str]] = []  # (conversation_id, workflow_id)
+        self.output_refs: dict[str, str | None] = {}
 
     async def transition_run(
         self,
@@ -112,8 +128,10 @@ class SpyRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         self.transitions.append((run_id, status))
+        self.output_refs[run_id] = output_ref
 
     async def record_step(self, record: StepRecord) -> None:
         self.steps.append(record)
@@ -124,10 +142,41 @@ class SpyRunStore(PollStoreStubs):
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         return UsageTotals()
 
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        return float(
+            sum(
+                step.cost_usd or 0
+                for step in self.steps
+                if step.run_id == run_id and step.node_id.startswith(step_prefix)
+            )
+        )
+
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         self.cleared.append((conversation_id, workflow_id))
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: object
+    ) -> str | None:
+        # Nothing ever waits in this fake's queue: an advance clears the pointer.
+        await self.clear_conversation(workspace_id, conversation_id, workflow_id=workflow_id)
+        return None
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        return True
 
     async def create_triggered_run(
         self,
@@ -208,6 +257,38 @@ async def test_final_answer_finishes_the_run(client: Client) -> None:
     assert seg["turn_budget"] == 10  # segment_max_turns default (§6.4)
     assert seg["resume_value"] is None
     assert ("run-crew-1", "succeeded") in runs.transitions
+
+
+async def test_a_turns_answer_is_kept_as_the_runs_output(client: Client) -> None:
+    """Chat run grouping A7: no crew step writes the answer, so without this
+    a chat turn ended with no output at all and nothing but its expired stream
+    had ever held what the crew said."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "Hi, Ada."}])
+    ctx, runs = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-ans"})
+    await _execute(client, ctx, run)
+
+    ref = runs.output_refs["run-crew-ans"]
+    assert ref == "ws/ws-1/runs/run-crew-ans/steps/crew/output.json"
+    assert ctx.object_store is not None
+    assert await ctx.object_store.get_json(ref) == {"main": [{"json": {"answer": "Hi, Ada."}}]}
+
+
+async def test_a_failed_turn_keeps_no_answer(client: Client) -> None:
+    class ExplodingRunner:
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            raise ApplicationError("harness blew up", non_retryable=True)
+
+    ctx, runs = _runtime(ExplodingRunner(), crew_flow())  # type: ignore[arg-type]
+    run = RUN.model_copy(update={"run_id": "run-crew-noans"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                CrewWorkflow.run, run, id="wf-run-crew-noans", task_queue=TQ_DEFAULT
+            )
+    assert runs.output_refs["run-crew-noans"] is None
 
 
 async def test_turn_budget_rolls_into_a_fresh_segment(client: Client) -> None:
@@ -486,6 +567,229 @@ async def test_failed_run_also_clears_the_conversation_pointer(client: Client) -
     assert ("run-crew-ff", "failed") in runs.transitions
 
 
+async def test_a_busy_crew_refuses_the_update_as_busy(client: Client) -> None:
+    """Chat midturn message B3: mid-segment the crew has nowhere to put a
+    message, so `send_human_input` is rejected as `CONVERSATION_BUSY` — the
+    one answer on which routing queues the message as the next turn."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class HoldingRunner(ScriptedRunner):
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            entered.set()
+            while not release.is_set():
+                heartbeat()
+                await asyncio.sleep(0.02)
+            return await super().run_segment(segment, heartbeat=heartbeat)
+
+    runner = HoldingRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-busy"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-busy", task_queue=TQ_DEFAULT
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        with pytest.raises(WorkflowUpdateFailedError) as refused:
+            await handle.execute_update(
+                SEND_HUMAN_INPUT_UPDATE, HumanMessage(content="hi again"), id="msg-busy"
+            )
+        release.set()
+        output = await handle.result()
+    assert isinstance(refused.value.cause, ApplicationError)
+    assert refused.value.cause.type == CONVERSATION_BUSY
+    assert output.status == "succeeded"
+
+
+async def _await_parked(handle: Any) -> None:
+    """Until the crew is in its wait: the park activity completed *and* the
+    workflow task that applied it finished. "No activity in flight" alone is
+    also true between the segment and the park, when the crew is busy."""
+    for _ in range(1500):
+        events = [event async for event in handle.fetch_history_events()]
+        kinds = [EventType.Name(event.event_type) for event in events]
+        scheduled = [
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            for event in events
+            if kinds[events.index(event)] == "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED"
+        ]
+        last = {kind: at for at, kind in enumerate(kinds)}
+        if (
+            "park_crew_for_human" in scheduled
+            and kinds.count("EVENT_TYPE_ACTIVITY_TASK_COMPLETED") == len(scheduled)
+            # The task that applied the park's result has finished; what it
+            # recorded after (the wait's timer) comes later in the history.
+            and last.get("EVENT_TYPE_WORKFLOW_TASK_COMPLETED", -1)
+            > last["EVENT_TYPE_ACTIVITY_TASK_COMPLETED"]
+        ):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the crew never parked")
+
+
+async def test_a_stop_during_a_segment_ends_cancelled_not_failed(client: Client) -> None:
+    """A Stop that lands while an activity is in flight reaches the workflow
+    as `ActivityError(cause=CancelledError)`. It was finalized `failed`, as an
+    internal error; it is a cancel."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class HoldingRunner(ScriptedRunner):
+        async def run_segment(
+            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        ) -> dict[str, Any]:
+            entered.set()
+            while not release.is_set():
+                heartbeat()
+                await asyncio.sleep(0.02)
+            return await super().run_segment(segment, heartbeat=heartbeat)
+
+    runner = HoldingRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-stop"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="conv-conv-1-run-crew-stop", task_queue=TQ_DEFAULT
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+        release.set()
+    assert ("run-crew-stop", "cancelled") in runs.transitions
+    assert ("run-crew-stop", "failed") not in runs.transitions
+
+
+async def test_a_parked_crew_accepts_the_update_and_delivers_it(client: Client) -> None:
+    """B3: parked on a question, the crew takes `send_human_input`; the reply
+    resumes it, and its update id is the message marked delivered."""
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow())
+    delivered: list[tuple[str, str]] = []
+
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        delivered.append((message_id, run_id))
+        return True
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    run = RUN.model_copy(update={"run_id": "run-crew-upd"})
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        handle = await client.start_workflow(
+            CrewWorkflow.run, run, id="wf-run-crew-upd", task_queue=TQ_DEFAULT
+        )
+        await _await_parked(handle)
+        await handle.execute_update(
+            SEND_HUMAN_INPUT_UPDATE, HumanMessage(content="eu-west"), id="msg-7"
+        )
+        output = await handle.result()
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == "eu-west"
+    assert delivered == [("msg-7", "run-crew-upd")]
+
+
+async def test_a_turn_whose_message_is_gone_cancels_without_the_model(client: Client) -> None:
+    """B3: a queued turn starts, but its message was cancelled, expired or
+    answered by another turn meanwhile. It ends `cancelled` before a single
+    model call, and the conversation moves on."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        return False
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    # Started the pre-O9 way, with the message as its input: the first
+    # segment's delivered mark is the check.
+    run = RUN.model_copy(
+        update={"run_id": "run-crew-sup", "input_message_id": "msg-gone", "resume_value": "hi"}
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        output = await client.execute_workflow(
+            CrewWorkflow.run, run, id="conv-conv-1-run-crew-sup", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "cancelled"
+    assert runner.calls == []
+    assert runs.cleared == [("conv-1", "conv-conv-1-run-crew-sup")]
+
+
+async def test_a_turn_started_with_its_message_as_the_update_runs_on_it(client: Client) -> None:
+    """O9 (design §4.1): routing starts a turn with one Update-with-Start. The
+    turn's first message enters through `send_human_input`, like every
+    other, and the first segment answers it."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+    delivered: list[str] = []
+
+    async def deliver_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        delivered.append(message_id)
+        return True
+
+    runs.deliver_message = deliver_message  # type: ignore[method-assign]
+    run = RUN.model_copy(update={"run_id": "run-crew-uws", "input_message_id": "msg-1"})
+    start = WithStartWorkflowOperation(
+        CrewWorkflow.run,
+        run,
+        id="conv-conv-1-run-crew-uws",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        task_queue=TQ_DEFAULT,
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        await client.start_update_with_start_workflow(
+            SEND_HUMAN_INPUT_UPDATE,
+            HumanMessage(content="hello"),
+            id="msg-1",
+            start_workflow_operation=start,
+            wait_for_stage=WorkflowUpdateStage.ACCEPTED,
+        )
+        output = await (await start.workflow_handle()).result()
+    assert output.status == "succeeded"
+    assert runner.calls[0]["resume_value"] == "hello"
+    assert delivered == ["msg-1"]
+
+
+async def test_a_turn_whose_update_never_lands_reads_its_message_from_postgres(
+    client: Client,
+) -> None:
+    """O9: Postgres is the source of truth. A turn started for a message
+    whose Update was lost reads it after the first-input wait."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, runs = _runtime(runner, crew_flow())
+
+    async def take_message(
+        workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> HumanMessage:
+        assert (conversation_id, message_id, run_id) == ("conv-1", "msg-lost", "run-crew-lost")
+        return HumanMessage(content="from postgres")
+
+    runs.take_message = take_message  # type: ignore[method-assign, assignment]
+    run = RUN.model_copy(update={"run_id": "run-crew-lost", "input_message_id": "msg-lost"})
+    output = await _execute(client, ctx, run)
+    assert output.status == "succeeded"
+    assert runner.calls[0]["resume_value"] == "from postgres"
+
+
+async def test_a_turn_whose_lost_message_is_gone_cancels(client: Client) -> None:
+    """O9: the same fallback, but the message was cancelled meanwhile — the
+    fake store's `take_message` answers None — so there is nothing to answer."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "done"}])
+    ctx, _ = _runtime(runner, crew_flow())
+    run = RUN.model_copy(update={"run_id": "run-crew-gone", "input_message_id": "msg-gone"})
+    output = await _execute(client, ctx, run)
+    assert output.status == "cancelled"
+    assert runner.calls == []
+
+
 async def test_extraction_fires_for_end_user_run(client: Client) -> None:
     """P6.4: a successful chat run with an end user triggers the
     post-conversation memory-extraction activity, carrying the identity."""
@@ -564,3 +868,233 @@ def test_heavy_limiter_fails_fast_over_cap() -> None:
     limiter.acquire("ws-b")  # other workspaces unaffected (MS4)
     limiter.release("ws-a")
     limiter.acquire("ws-a")  # slot freed
+
+
+# -- CE13: the per-run cost cap -------------------------------------------------
+
+
+def _usage_step(run_id: str, node_id: str, cost: str) -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "workspace_id": "ws-1",
+        "node_id": node_id,
+        "node_type": "crew.usage",
+        "step_index": 0,
+        "status": "succeeded",
+        "cost_usd": cost,
+    }
+
+
+async def test_cost_cap_stops_the_run_between_segments(client: Client) -> None:
+    """The first segment spends past the cap; the second never starts, and the
+    run fails with the author's limit named — classified, not retried."""
+    run = RUN.model_copy(update={"run_id": "run-cap-1"})
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "turn_budget",
+                "turns_used": 10,
+                "steps": [_usage_step("run-cap-1", "crew-usage:0", "0.60")],
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "unreachable"},
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+    assert output.error == "Stopped at the $0.50 cost limit for one run."
+    assert len(runner.calls) == 1
+    assert runner.calls[0]["cost_budget_usd"] == 0.5  # nothing spent yet
+    assert ("run-cap-1", "failed") in runs.transitions
+    assert [step.node_id for step in runs.steps] == ["crew-usage:0"]  # spend kept
+
+
+async def test_cost_cap_mid_segment_fails_the_run(client: Client) -> None:
+    """The harness stopped the segment at a superstep (`cost_cap`)."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "cost_cap",
+                "turns_used": 1,
+                "answer": "partial",
+                "steps": [_usage_step("run-cap-2", "crew-usage:0", "0.51")],
+            }
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-cap-2"}))
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+
+
+async def test_cost_cap_counts_what_a_pipeline_tool_already_spent(client: Client) -> None:
+    """A pipeline-as-tool child writes its rows under the crew's prefix on the
+    same run; spend already over the cap stops the next segment from starting."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "x"}])
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    await runs.record_step(
+        StepRecord.model_validate(_usage_step("run-cap-3", "pipe2.enrich", "0.70"))
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-cap-3"}))
+    assert output.status == "failed"
+    assert runner.calls == []
+
+
+async def test_cost_cap_is_reported_upward_by_a_nested_crew(client: Client) -> None:
+    """A Crew step's own cap wins over the crew's, counts only that step's
+    rows, and comes back as a failed outcome for the parent's on_error."""
+    run = RUN.model_copy(update={"run_id": "run-cap-4", "step_prefix": "ask.", "max_cost_usd": 0.2})
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "turn_budget",
+                "turns_used": 10,
+                "steps": [_usage_step("run-cap-4", "crew-usage:0", "0.25")],
+            }
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=5))
+    # The parent pipeline's own spend is not the crew step's.
+    await runs.record_step(StepRecord.model_validate(_usage_step("run-cap-4", "summarise", "9")))
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+    assert output.error == "Stopped at the $0.20 cost limit for one run."
+    assert runner.calls[0]["cost_budget_usd"] == 0.2
+    assert ("run-cap-4", "failed") not in runs.transitions  # the parent owns the row
+
+
+async def test_load_crew_lets_a_crew_step_cap_win() -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(max_cost_usd=5))
+    assert (await CrewActivities(ctx).load_crew(RUN)).max_cost_usd == 5
+    stepped = RUN.model_copy(update={"max_cost_usd": 0.25})
+    assert (await CrewActivities(ctx).load_crew(stepped)).max_cost_usd == 0.25
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow())
+    assert (await CrewActivities(ctx).load_crew(RUN)).max_cost_usd is None
+
+
+async def test_load_crew_refuses_a_cap_that_is_not_positive() -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(max_cost_usd=0))
+    with pytest.raises(ApplicationError):
+        await CrewActivities(ctx).load_crew(RUN)
+
+
+async def test_running_out_of_turns_fails_by_default(client: Client) -> None:
+    """Crew lead panel: every turn used and no answer is a failure the author
+    can read, not a success with nothing in it."""
+    runner = ScriptedRunner([{"kind": "turn_budget", "turns_used": 10, "answer": "still going"}])
+    ctx, runs = _runtime(runner, crew_flow(max_iterations=10))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-turns-1"}))
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.turn_limit"
+    assert output.error == "Stopped at the 10-turn limit for one run before the crew answered."
+    assert ("run-turns-1", "failed") in runs.transitions
+
+
+async def test_running_out_of_turns_can_return_what_the_lead_last_said(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 5, "answer": "first draft"},
+            {"kind": "turn_budget", "turns_used": 5, "answer": "second draft"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_iterations=10, on_max_iterations="return_last"))
+    run = RUN.model_copy(update={"run_id": "run-turns-2", "step_prefix": "crew1."})
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "succeeded"
+    assert output.answer == "second draft"
+
+
+async def test_a_spent_run_is_not_rolled_over(client: Client) -> None:
+    """At the default 40 turns the old loop continued-as-new into a run with
+    no turns left, which then ended at once without the lead's last words."""
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10, "answer": "last words"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(on_max_iterations="return_last"))
+    run = RUN.model_copy(update={"run_id": "run-turns-3", "step_prefix": "crew1."})
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "succeeded"
+    assert output.answer == "last words"
+    assert [seg["run"]["start_turns"] for seg in runner.calls] == [0, 0, 0, 0]
+
+
+async def test_an_unanswered_question_can_fail_the_run(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "unreachable"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(human_input_timeout_s=60.0, on_human_timeout="fail"))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-wait-1"}))
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.human_timeout"
+    assert len(runner.calls) == 1
+
+
+async def test_an_unanswered_approval_is_still_rejected_when_questions_fail(
+    client: Client,
+) -> None:
+    """§6.8: an approval that times out is rejected, whatever the policy for
+    questions — the lead hears why and carries on."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "awaiting_human",
+                "turns_used": 1,
+                "prompt": "Approve?",
+                "human_kind": "approval",
+                "pending_tool": {"name": "deploy", "args": {}},
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(
+        runner,
+        crew_flow(
+            human_input_timeout_s=60.0, timeout_default="not approved", on_human_timeout="fail"
+        ),
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-wait-2"}))
+
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == {"decision": "reject", "message": "not approved"}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"max_iterations": 0},
+        {"segment_max_turns": 0},
+        {"human_input_timeout_s": 0},
+        {"on_max_iterations": "shrug"},
+    ],
+)
+async def test_load_crew_refuses_limits_that_cannot_work(params: dict[str, Any]) -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(**params))
+    with pytest.raises(ApplicationError):
+        await CrewActivities(ctx).load_crew(RUN)
+
+
+def test_a_crew_step_cost_limit_must_be_a_positive_amount() -> None:
+    from tamtree_engine.activities.pipeline import _optional_usd
+    from tamtree_kernel.errors import TamtreeRunError
+
+    assert _optional_usd(None) is None and _optional_usd("") is None
+    assert _optional_usd("2.5") == 2.5
+    for bad in (0, -1, "lots"):
+        with pytest.raises(TamtreeRunError):
+            _optional_usd(bad)

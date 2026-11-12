@@ -15,7 +15,7 @@ from typing import Any
 
 from tamtree_kernel import PluginRegistry
 
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.model_types import FAKE_PROVIDER, ModelProfile, build_router, translating
 
 __all__ = [
     "EMBED_MAX_BATCH_TEXTS",
@@ -211,7 +211,8 @@ async def embed_texts(
             limits["timeout"] = timeout
         if num_retries is not None:
             limits["num_retries"] = num_retries
-        response = await router.aembedding(model=profile.name, input=window, **limits)
+        with translating(profile.name, profile.provider):
+            response = await router.aembedding(model=profile.name, input=window, **limits)
         # Ordered by the provider's own `index` where it gives one. The single
         # call this replaced could take `data` order on trust; a dozen calls
         # zipped back against the original pieces cannot, and a silent

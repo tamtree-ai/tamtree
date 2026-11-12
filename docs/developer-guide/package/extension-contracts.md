@@ -56,6 +56,7 @@ runtime and works on Cloud.
 | `tamtree.chunkers` | `Chunker` | `chunk`, `name` | code only | `name` (a Protocol member) | `ChunkerContract` |
 | `tamtree.chunk_enrichers` | `ChunkEnricher` | `enrich`, `name` | code only | `name` (a Protocol member) | `ChunkEnricherContract` |
 | `tamtree.query_transforms` | `QueryTransform` | `name`, `transform` | code only | `name` (a Protocol member) | `QueryTransformContract` |
+| `tamtree.search_providers` | `SearchProvider` | `credential_type`, `display_name`, `name`, `search` | code only | `name` (a Protocol member) | `SearchProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
 | `tamtree.credential_setup` | `CredentialSetupProvider` | `credential_types`, `name`, `render` | code only | `name` (a Protocol member) | `CredentialSetupProviderContract` |
@@ -220,6 +221,13 @@ async def enrich(self, doc: DocumentInfo, chunks: list[ChunkDraft], ctx: Pipelin
 name: ClassVar[str]
 async def transform(self, query: str, history: list[ConversationTurn], ctx: PipelineContext,
                     params: dict[str, Any]) -> list[QueryVariant]: ...
+# tamtree.search_providers — SearchProvider (behind the built-in web_search tool)
+name: ClassVar[str]             # the provider's id
+display_name: ClassVar[str]     # shown in "Set up web search: add a … API key"
+credential_type: ClassVar[str]  # a workspace holding one of these has web search set up
+async def search(
+    self, query: str, k: int, *, credential: Mapping[str, str], http: SafeHttpClient,
+) -> list[SearchResult]: ...  # at most k, absolute URLs; SearchProviderError on failure
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])
@@ -234,7 +242,7 @@ async def render(
 ```
 
 An OAuth2 type whose vendor names the client id something other than
-`client_id` sets `client_id_param` (2.4.0) — TikTok's `client_key`, for one. The
+`client_id` sets `client_id_param` (2.4.0). TikTok's `client_key` is one. The
 stored field is still `client_id`; only the name sent in the authorize query and
 the token-endpoint form changes. A field with a `default` should be
 `required=False`: the server fills blanks with the default on create, and the

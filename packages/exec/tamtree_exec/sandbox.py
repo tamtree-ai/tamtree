@@ -11,6 +11,14 @@ talk to itself and to nothing else (the shim's `bring_up_loopback`). The two nee
 different capabilities: `unshare` needs `CAP_SYS_ADMIN`, bringing `lo` up needs
 `CAP_NET_ADMIN`, and each is probed and warned about on its own.
 
+Two controls keep concurrent runs apart from each other, not just from the
+worker (code-execution-independent, E1). With `TAMTREE_SANDBOX_UID_POOL` set,
+each run gets its **own** uid, leased for its lifetime, so one run cannot read
+another's workdir or signal its processes. Where the host allows it, each run
+is also **PID 1 of its own PID namespace** with a private `/proc`, so it sees no
+other process. The namespace is what makes reusing a uid safe: when PID 1 exits,
+the kernel kills everything else in it, so nothing outlives the lease.
+
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
 through the *same* wrapper, so neither language can drift onto a weaker sandbox.
@@ -43,11 +51,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Sequence
 
 from tamtree_exec._sandbox_shim import (
     PROBE_LOOPBACK,
     PROBE_NETNS,
+    PROBE_PIDNS,
     STATUS_DENIED,
     STATUS_NOT_FOUND,
 )
@@ -61,6 +71,7 @@ __all__ = [
     "UnsafeWorkdirPath",
     "loopback_in_netns_available",
     "netns_isolation_available",
+    "pidns_isolation_available",
     "run_sandboxed",
     "safe_workdir_path",
     "sandbox_env",
@@ -209,6 +220,15 @@ def loopback_in_netns_available() -> bool:
     return netns_isolation_available() and _shim_probe(PROBE_LOOPBACK)
 
 
+@functools.cache
+def pidns_isolation_available() -> bool:
+    """Whether each run can be PID 1 of its own PID namespace, with a `/proc`
+    that shows only that namespace. Probed through the shim like the others:
+    it needs `CAP_SYS_ADMIN` and a mount policy that lets a `proc` mount
+    through, and only trying it says whether this host has both."""
+    return _shim_probe(PROBE_PIDNS)
+
+
 def _shim_probe(flag: str) -> bool:
     """Run the shim in probe mode once; True when it exits 0. Linux only."""
     if sys.platform != "linux":
@@ -233,9 +253,12 @@ def _shim_probe(flag: str) -> bool:
 
 @functools.cache
 def _sandbox_uid() -> tuple[int, int] | None:
-    """The dedicated non-root UID/GID to drop to, if the deployment set one and
-    this process can actually do it. Warns (once) rather than failing when it
-    cannot, so macOS dev and non-root containers keep working."""
+    """The legacy single uid (`TAMTREE_SANDBOX_UID`), shared by every run.
+
+    Kept for deployments that set it; `TAMTREE_SANDBOX_UID_POOL` supersedes it,
+    because one uid for all runs means any run can read another's files while
+    both are alive. Warns (once) rather than failing when it cannot apply, so
+    macOS dev and non-root containers keep working."""
     raw_uid = os.environ.get("TAMTREE_SANDBOX_UID")
     if not raw_uid:
         return None
@@ -257,6 +280,94 @@ def _sandbox_uid() -> tuple[int, int] | None:
     return uid, gid
 
 
+class _UidPool:
+    """Uids leased one per run, so concurrent runs never share one (E1).
+
+    The gid is the uid. A lease is held until `run_sandboxed` has torn the run
+    down; with a PID namespace that means every process of the run is dead.
+    Thread-safe rather than loop-bound, because a worker may run more than one
+    event loop.
+    """
+
+    def __init__(self, first: int, last: int) -> None:
+        self.first = first
+        self.last = last
+        self._free = list(range(last, first - 1, -1))
+        self._lock = threading.Lock()
+
+    @property
+    def size(self) -> int:
+        return self.last - self.first + 1
+
+    def lease(self) -> int:
+        with self._lock:
+            if not self._free:
+                raise SandboxSetupError(
+                    f"all {self.size} sandbox user ids are in use; "
+                    "too many code runs at once on this host"
+                )
+            return self._free.pop()
+
+    def release(self, uid: int) -> None:
+        with self._lock:
+            self._free.append(uid)
+
+
+@functools.cache
+def _uid_pool() -> _UidPool | None:
+    """`TAMTREE_SANDBOX_UID_POOL=FIRST-LAST`: the uid range runs lease from.
+
+    Unlike the legacy single uid, a pool that is set but cannot be used is
+    fatal: a deployment that asked for per-run users and silently got none has
+    lost the boundary it configured. It is only meaningful where this process
+    is root, which is the code executor, never the app."""
+    raw = os.environ.get("TAMTREE_SANDBOX_UID_POOL")
+    if not raw:
+        return None
+    first_s, sep, last_s = raw.partition("-")
+    try:
+        if not sep:
+            raise ValueError
+        first, last = int(first_s), int(last_s)
+    except ValueError:
+        raise SandboxSetupError(
+            f"TAMTREE_SANDBOX_UID_POOL must be FIRST-LAST, e.g. 20000-20255 (got {raw!r})"
+        ) from None
+    if first <= 0 or last < first:
+        raise SandboxSetupError(
+            f"TAMTREE_SANDBOX_UID_POOL must be a non-root, non-empty range (got {raw!r})"
+        )
+    if os.geteuid() != 0:
+        raise SandboxSetupError(
+            "TAMTREE_SANDBOX_UID_POOL is set but this process is not root, "
+            "so it cannot run code as another user"
+        )
+    if not pidns_isolation_available():
+        # Reuse is only safe because PID 1 dying kills the rest of the run.
+        # Without the namespace a daemonized process outlives its lease and
+        # can read the files of whichever run leases its uid next.
+        raise SandboxSetupError(
+            "TAMTREE_SANDBOX_UID_POOL needs a PID namespace per run, which this host "
+            "cannot create (it needs CAP_SYS_ADMIN and a policy that allows mounting /proc)"
+        )
+    return _UidPool(first, last)
+
+
+def sandbox_uid_pool_size() -> int:
+    """How many runs this process can hold at once under per-run uids; 0 when
+    no pool is configured. The code executor sizes its concurrency by it."""
+    pool = _uid_pool()
+    return pool.size if pool is not None else 0
+
+
+def _chown_tree(root: str, uid: int, gid: int) -> None:
+    """Hand the workdir and what was staged in it to the run's leased uid."""
+    os.chown(root, uid, gid)
+    for folder, dirs, names in os.walk(root):
+        for name in (*dirs, *names):
+            os.chown(os.path.join(folder, name), uid, gid, follow_symlinks=False)
+
+
 def _warn_missing_controls(*, network_off: bool) -> None:
     if network_off and not netns_isolation_available():
         logger.warning(
@@ -273,7 +384,8 @@ def _warn_missing_controls(*, network_off: bool) -> None:
             "to 127.0.0.1 — a browser renderer, a local language server — will fail "
             "with ENETUNREACH. Grant CAP_NET_ADMIN alongside CAP_SYS_ADMIN."
         )
-    _sandbox_uid()
+    if _uid_pool() is None:
+        _sandbox_uid()
 
 
 def _shim_launcher() -> list[str]:
@@ -298,6 +410,7 @@ def _shim_spec(
     network_off: bool,
     fsize_bytes: int,
     status_fd: int,
+    credentials: tuple[int, int] | None,
 ) -> str:
     """The SEC-D1 controls, decided here and encoded for the shim.
 
@@ -322,8 +435,9 @@ def _shim_spec(
         {
             "status_fd": status_fd,
             "netns": network_off and netns_isolation_available(),
+            "pidns": pidns_isolation_available(),
             "rlimits": rlimits,
-            "credentials": _sandbox_uid(),
+            "credentials": credentials,
         }
     )
 
@@ -456,8 +570,16 @@ async def run_sandboxed(
     # Resolved, not as returned: on macOS `mkdtemp` hands back a path under the
     # `/var` symlink, and a runtime that checks permissions against the real
     # path (Deno) would refuse to touch its own scratch directory.
-    workdir = os.path.realpath(tempfile.mkdtemp(prefix="tamtree-code-"))
-    os.chmod(workdir, 0o700)
+    pool = _uid_pool()
+    leased = pool.lease() if pool is not None else None
+    credentials = (leased, leased) if leased is not None else _sandbox_uid()
+    try:
+        workdir = os.path.realpath(tempfile.mkdtemp(prefix="tamtree-code-"))
+        os.chmod(workdir, 0o700)
+    except BaseException:
+        if leased is not None and pool is not None:
+            pool.release(leased)
+        raise
     process: asyncio.subprocess.Process | None = None
     # The shim's channel for "the controls could not be applied": read
     # non-blocking, closed in the child by `exec` itself, and never inherited by
@@ -476,6 +598,10 @@ async def run_sandboxed(
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as bhandle:
                 bhandle.write(blob)
+        if leased is not None:
+            # 0700 and owned by the run: readable by this run and by root (the
+            # executor, for `collect` and teardown), and by no other run.
+            _chown_tree(workdir, leased, leased)
         command = argv(workdir) if callable(argv) else argv
         launcher = _shim_launcher()
         spec = _shim_spec(
@@ -484,6 +610,7 @@ async def run_sandboxed(
             network_off=network_off,
             fsize_bytes=fsize_limit_bytes,
             status_fd=status_write,
+            credentials=credentials,
         )
         try:
             # No `preexec_fn`: that is what lets CPython `vfork()` here, so no
@@ -532,6 +659,8 @@ async def run_sandboxed(
             os.close(child_end)
         os.close(status_read)
         shutil.rmtree(workdir, ignore_errors=True)
+        if leased is not None and pool is not None:
+            pool.release(leased)
 
 
 def _close_pipes(process: asyncio.subprocess.Process | None) -> None:

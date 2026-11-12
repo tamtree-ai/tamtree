@@ -7,7 +7,7 @@ Send a workflow's video to a creator's TikTok inbox through a TikTok app of your
 
 ## What it is
 
-The *TikTok — Upload to inbox* step uploads the video to the creator's TikTok **inbox**. TikTok then sends them a notification. They open it in the TikTok app, add the caption and post the video. Nothing is posted until they do.
+The *TikTok — Upload to inbox* step uploads the video to the creator's TikTok **inbox**. TikTok then sends them a notification. They open it in the TikTok app, add the caption and post the video. Nothing is posted until they do. <!-- docs-lint: quote -->
 
 Your app runs in TikTok's **Sandbox**, which works for up to 10 of your own accounts with no review from TikTok.
 
@@ -43,7 +43,7 @@ Official docs: [Content Posting API: Get started (Upload)](https://developers.ti
 
 ## 3. Add the step to a workflow
 
-Put **TikTok — Upload to inbox** after the step that makes the video, and pick your credential. Its one field, *Video attachment*, can stay empty to use the item's only video.
+Put **TikTok — Upload to inbox** after the step that makes the video, and pick your credential. Its one field, *Video attachment*, can stay empty to use the item's only video. <!-- docs-lint: quote -->
 
 The step uploads the video, then waits until TikTok has delivered it to the inbox. The caption is written in the TikTok app, not in Tamtree.
 

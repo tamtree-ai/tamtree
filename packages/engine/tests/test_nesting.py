@@ -79,6 +79,7 @@ class BudgetedRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         if validate_transition(self.status, status):
             self.status = status
@@ -97,6 +98,28 @@ class BudgetedRunStore(PollStoreStubs):
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         self.cleared.append((conversation_id, workflow_id))
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: object
+    ) -> str | None:
+        # Nothing ever waits in this fake's queue: an advance clears the pointer.
+        await self.clear_conversation(workspace_id, conversation_id, workflow_id=workflow_id)
+        return None
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        return True
 
     async def create_triggered_run(
         self,
@@ -292,13 +315,13 @@ def client(env: WorkflowEnvironment) -> Client:
 # -- P4.10b crew-as-node ----------------------------------------------------
 
 
-def _pipeline_with_crew(*, probe: bool = False) -> FlowDefinition:
+def _pipeline_with_crew(*, probe: bool = False, **params: Any) -> FlowDefinition:
     nodes: list[dict[str, Any]] = [
         {
             "id": "c",
             "type": "tamtree.crew",
             "position": (0.0, 0.0),
-            "params": {"crew_flow_id": "flow-crew"},
+            "params": {"crew_flow_id": "flow-crew", **params},
         }
     ]
     connections: list[dict[str, Any]] = []
@@ -362,6 +385,73 @@ async def test_crew_as_node_rolls_up_cost_and_feeds_downstream(client: Client) -
     assert seg["run"]["run_id"] == "run-cn"
     assert seg["run"]["step_prefix"] == "c."
     assert seg["thread_id"] == "run-cn:c."
+
+
+_ORDER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
+
+
+async def test_crew_as_node_structured_answer_is_the_item(client: Client) -> None:
+    """CE14: the Crew step's `output_schema` reaches the child segment, and the
+    object the crew answered with is the step's item, so `$json["status"]`
+    downstream has a field to read."""
+    ProbeNode.received.clear()
+    store = InMemoryObjectStore()
+    runner = ScriptedCrewRunner(
+        [
+            {
+                "kind": "final_answer",
+                "turns_used": 1,
+                "answer": "Order 4021 has shipped.",
+                "structured": {"order": 4021, "status": "shipped"},
+                "steps": [],
+            }
+        ]
+    )
+    ctx = _ctx(
+        {
+            ("flow-pipe", 1): _pipeline_with_crew(probe=True, output_schema=_ORDER_SCHEMA),
+            ("flow-crew", 1): _crew_flow(),
+        },
+        BudgetedRunStore(),
+        runner,
+        store,
+    )
+    run = RunInput(run_id="run-so", flow_id="flow-pipe", flow_version=1, workspace_id="ws-1")
+    async with _both_workers(client, ctx):
+        output = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-so", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "succeeded"
+    assert runner.calls[0]["run"]["output_schema"] == _ORDER_SCHEMA
+    doc = await store.get_json(step_output_key("ws-1", "run-so", "c"))
+    assert doc == {"main": [{"json": {"order": 4021, "status": "shipped"}, "binary": None}]}
+    assert [item.json_["status"] for item in ProbeNode.received["p"]] == ["shipped"]
+
+
+async def test_crew_as_node_refuses_a_schema_outside_the_dialect(client: Client) -> None:
+    runner = ScriptedCrewRunner([])
+    ctx = _ctx(
+        {
+            ("flow-pipe", 1): _pipeline_with_crew(output_schema={"oneOf": []}),
+            ("flow-crew", 1): _crew_flow(),
+        },
+        BudgetedRunStore(),
+        runner,
+        InMemoryObjectStore(),
+    )
+    run = RunInput(run_id="run-sx", flow_id="flow-pipe", flow_version=1, workspace_id="ws-1")
+    async with _both_workers(client, ctx):
+        output = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-sx", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "failed"
+    assert output.run_error is not None
+    assert output.run_error.code == "workflow.invalid_definition"
+    assert runner.calls == []
 
 
 async def test_crew_as_node_budget_cancel_stops_the_pipeline(client: Client) -> None:

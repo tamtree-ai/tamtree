@@ -154,6 +154,9 @@ class WorkspaceOut(BaseModel):
     # P9.7 concurrent-run quota cap; None = the instance default
     # (`TAMTREE_DEFAULT_MAX_CONCURRENT_RUNS`), 0 = explicitly unlimited.
     max_concurrent_runs: int | None = None
+    # CE15: the admin's "Agents may run code" switch for the `code_run` built-in.
+    # On by default (D2, migration 1793700000); an admin may switch it off.
+    agents_may_run_code: bool = True
     created_at: datetime
 
 
@@ -164,6 +167,7 @@ class WorkspacePatch(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     max_concurrent_runs: int | None = Field(default=None, ge=0)
+    agents_may_run_code: bool | None = None
 
 
 class MemberOut(BaseModel):
@@ -238,6 +242,7 @@ def _workspace_out(row: Any) -> WorkspaceOut:
         name=row.name,
         slug=row.slug,
         max_concurrent_runs=row.max_concurrent_runs,
+        agents_may_run_code=row.agents_may_run_code,
         created_at=row.created_at,
     )
 
@@ -248,7 +253,7 @@ async def get_workspace(deps: DepsDep, ctx: WorkspaceDep) -> WorkspaceOut:
         row = (
             await conn.execute(
                 text(
-                    "SELECT id, name, slug, max_concurrent_runs, created_at"
+                    "SELECT id, name, slug, max_concurrent_runs, agents_may_run_code, created_at"
                     " FROM workspaces WHERE id = :id"
                 ),
                 {"id": ctx.workspace_id},
@@ -272,12 +277,19 @@ async def update_workspace(body: WorkspacePatch, deps: DepsDep, ctx: WorkspaceDe
         sets.append("max_concurrent_runs = :max_concurrent_runs")
         params["max_concurrent_runs"] = body.max_concurrent_runs
         changed["max_concurrent_runs"] = body.max_concurrent_runs
+    if body.agents_may_run_code is not None:
+        # CE15: lets agents switch on `code_run`. Admin-only like the rest of
+        # this PATCH, and audited below, so the log shows who allowed it.
+        sets.append("agents_may_run_code = :agents_may_run_code")
+        params["agents_may_run_code"] = body.agents_may_run_code
+        changed["agents_may_run_code"] = body.agents_may_run_code
     async with _tx(deps, ctx.workspace_id) as conn:
         row = (
             await conn.execute(
                 text(
                     f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :id"
-                    " RETURNING id, name, slug, max_concurrent_runs, created_at"
+                    " RETURNING id, name, slug, max_concurrent_runs, agents_may_run_code,"
+                    " created_at"
                 ),
                 params,
             )

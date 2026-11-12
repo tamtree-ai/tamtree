@@ -12,12 +12,14 @@
  * taxonomy code renders correctly the day the worker starts emitting it.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
 import { Button, LogBlock, buttonClass } from '../ui';
 import { noticeBox } from '../ui';
 import { cn } from '../../lib/utils';
 import type { RunErrorDetails } from '../../lib/flows';
+import { listModelProfiles } from '../../lib/models';
 import { failureCopy, type RunFailure } from '../../lib/run-errors';
 import { humaniseNodeId } from './runtree/run-tree';
 
@@ -126,6 +128,7 @@ export function RunFailureBanner({
               {failure.message}
             </p>
           )}
+          {failure.modelProfile && <ModelProfileLink name={failure.modelProfile} dense={dense} />}
           <BatchLoss inputItems={inputItems} dense={dense} />
           {/* `.ident` — one mono line at 13px, naming the fault, the step it
               happened at and the handle to quote. The step's *name*: the code
@@ -174,6 +177,30 @@ export function RunFailureBanner({
       </div>
       {details && <TechnicalDetails details={details} dense={dense} />}
     </div>
+  );
+}
+
+/**
+ * The next move after a provider refused a model profile: the profile itself,
+ * whose Test connection reproduces the refusal and confirms the fix — after
+ * the few minutes AWS asks for, say, which a re-run would burn a whole run on.
+ *
+ * The failure names the profile (the Router routes by name), and the page is
+ * keyed by id, so the name is looked up in the same `model-profiles` query the
+ * Models page fills. A profile renamed or deleted since the run still gets a
+ * link — to the list, where the reader can find what replaced it.
+ */
+function ModelProfileLink({ name, dense }: { name: string; dense?: boolean }) {
+  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const id = profiles.data?.items.find((profile) => profile.name === name)?.id;
+  return (
+    <Link
+      to={id ? `/models/${encodeURIComponent(id)}` : '/models'}
+      className={cn(buttonClass({ variant: 'secondary', size: 'sm' }), dense ? 'mt-1' : 'mt-2')}
+      data-testid="run-failure-model-profile"
+    >
+      Open model profile “{name}”
+    </Link>
   );
 }
 

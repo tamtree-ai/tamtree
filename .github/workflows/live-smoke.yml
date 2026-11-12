@@ -1,0 +1,37 @@
+name: live-smoke
+
+# P4.11: the one real round-trip, against an API model and local Ollama. Every
+# job in ci.yml runs on FakeModel; this catches drift against actual providers.
+# Started by hand only (Actions -> live-smoke -> Run workflow): it costs API
+# tokens and Actions minutes, so it has no schedule and never runs on push/PR.
+# Its own workflow so a manual run here never triggers ci.yml's deploy.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  live-smoke:
+    name: live smoke (one API model + Ollama, P4.11)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --all-extras
+      - name: Start Ollama and pull the smoke model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve &
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:11434/api/tags >/dev/null 2>&1 && break || sleep 2
+          done
+          ollama pull "${LIVE_OLLAMA_MODEL:-llama3.2}"
+        env:
+          LIVE_OLLAMA_MODEL: ${{ vars.LIVE_OLLAMA_MODEL }}
+      - name: Live round-trip against the API model + Ollama
+        env:
+          TAMTREE_LIVE_SMOKE: "1"
+          TAMTREE_LIVE_API_KEY: ${{ secrets.LIVE_API_KEY }}
+          TAMTREE_LIVE_API_PROVIDER: ${{ vars.LIVE_API_PROVIDER }}
+          TAMTREE_LIVE_API_MODEL: ${{ vars.LIVE_API_MODEL }}
+          TAMTREE_LIVE_OLLAMA_MODEL: ${{ vars.LIVE_OLLAMA_MODEL }}
+        run: uv run pytest packages/ai/tests/test_live_smoke.py -m live_smoke -v

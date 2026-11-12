@@ -1,0 +1,206 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import type { RunEventOut } from '../../lib/flows';
+import { crewParts, isConversationRun } from './AgentTracePanel';
+import { CrewRunBody, crewPartStatus, workSummary } from './CrewRunBody';
+
+const RUN_ID = '01980000-0000-7000-8000-00000000000a';
+
+const event = (overrides: Partial<RunEventOut> & { event: string }): RunEventOut => ({
+  seq: 1,
+  member: null,
+  iteration: 1,
+  step_id: 'crew',
+  created_at: '2026-11-04T01:44:00Z',
+  payload: {},
+  ...overrides,
+});
+
+/* The incident's shape: the lead asks two members; the researcher comes back,
+   the fact checker is mid-fetch when the run fails. */
+const EVENTS: RunEventOut[] = [
+  event({ event: 'think', seq: 1, payload: { summary: 'Split the market work.' } }),
+  event({
+    event: 'act',
+    seq: 2,
+    payload: { act_type: 'delegate', target: 'researcher', call_id: 'call-1' },
+  }),
+  event({
+    event: 'act',
+    seq: 3,
+    member: 'researcher',
+    payload: { act_type: 'tool', target: 'web_fetch', delegation_id: 'call-1' },
+  }),
+  event({
+    event: 'observe',
+    seq: 4,
+    member: 'researcher',
+    payload: { summary: 'TAM is 4.2B.', call_id: 'call-1' },
+  }),
+  event({
+    event: 'act',
+    seq: 5,
+    payload: { act_type: 'delegate', target: 'fact_checker', call_id: 'call-2' },
+  }),
+  event({
+    event: 'act',
+    seq: 6,
+    member: 'fact_checker',
+    payload: { act_type: 'tool', target: 'web_fetch', delegation_id: 'call-2' },
+  }),
+];
+
+function mount(runStatus: string, events: RunEventOut[] = EVENTS) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CrewRunBody runId={RUN_ID} events={events} loading={false} runStatus={runStatus} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('isConversationRun', () => {
+  it('is a run with a trace and no steps, or with crew events whatever its rows', () => {
+    expect(isConversationRun(0, EVENTS)).toBe(true);
+    expect(isConversationRun(3, EVENTS)).toBe(true);
+    expect(isConversationRun(3, [event({ event: 'think', step_id: 'agent_1' })])).toBe(false);
+    expect(isConversationRun(0, [])).toBe(false);
+  });
+});
+
+describe('crewParts', () => {
+  it('is the whole conversation, then one part per delegation with its member’s story', () => {
+    const parts = crewParts(EVENTS);
+    expect(parts.map((part) => part.member)).toEqual([null, 'researcher', 'fact_checker']);
+    const [, researcher, checker] = parts;
+    // Its own step; what came back is the part's result, not one more row.
+    expect(researcher.items).toHaveLength(1);
+    expect(researcher.result?.payload.summary).toBe('TAM is 4.2B.');
+    expect(researcher.open).toBe(false);
+    expect(researcher.stepCount).toBe(1);
+    // Never came back.
+    expect(checker.items).toHaveLength(1);
+    expect(checker.result).toBeNull();
+    expect(checker.open).toBe(true);
+  });
+
+  it('reads a part’s status off the run’s', () => {
+    const [whole, researcher, checker] = crewParts(EVENTS);
+    expect(crewPartStatus(whole, 'failed')).toBe('failed');
+    expect(crewPartStatus(researcher, 'failed')).toBe('succeeded');
+    expect(crewPartStatus(checker, 'failed')).toBe('failed');
+    expect(crewPartStatus(checker, 'running')).toBe('running');
+    expect(crewPartStatus(checker, 'cancelled')).toBe('cancelled');
+  });
+});
+
+describe('CrewRunBody', () => {
+  it('says the run worked as a conversation, never that no steps were recorded', () => {
+    mount('succeeded');
+    expect(screen.getByText('This run worked as one conversation, not as steps.')).toBeTruthy();
+    expect(screen.queryByText(/No steps have been recorded/)).toBeNull();
+    expect(screen.getByRole('option', { name: /The whole conversation/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(within(screen.getByTestId('crew-run-part')).getByText('Split the market work.')).toBeTruthy();
+  });
+
+  it('opens a failed run on the delegation that never came back', () => {
+    mount('failed');
+    const checker = screen.getByRole('option', { name: /Asked fact_checker/ });
+    expect(checker).toHaveAttribute('aria-selected', 'true');
+    expect(within(checker).getByText('Didn’t finish')).toBeTruthy();
+    const part = screen.getByTestId('crew-run-part');
+    expect(within(part).getByText('What fact_checker did')).toBeTruthy();
+    expect(within(part).getByText('web_fetch')).toBeTruthy();
+  });
+
+  it('shows one member’s story when its delegation is picked, and moves with the arrows', () => {
+    mount('succeeded');
+    fireEvent.click(screen.getByRole('option', { name: /Asked researcher/ }));
+    const part = screen.getByTestId('crew-run-part');
+    expect(within(part).getByText('What researcher did')).toBeTruthy();
+    expect(within(part).getByText(/TAM is 4.2B./)).toBeTruthy();
+    expect(within(part).queryByText('Split the market work.')).toBeNull();
+
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: /Asked fact_checker/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+});
+
+describe('a member’s part (crew-trace-readable)', () => {
+  const delegate = event({
+    event: 'act',
+    seq: 1,
+    payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'task-1' },
+  });
+  const call = (seq: number, id: string, status: number) => [
+    event({
+      event: 'act',
+      seq,
+      member: 'Fact Checker',
+      payload: { act_type: 'tool', target: 'web_fetch', call_id: id, delegation_id: 'task-1' },
+    }),
+    event({
+      event: 'observe',
+      seq: seq + 1,
+      member: 'Fact Checker',
+      payload: {
+        summary: `{"output": {"url": "https://example.com/${id}", "status": ${status}}}`,
+        call_id: id,
+        delegation_id: 'task-1',
+      },
+    }),
+  ];
+  const check = event({
+    event: 'guardrail',
+    seq: 9,
+    member: 'Fact Checker',
+    payload: { rule: 'pii', action: 'redact', detail: 'redacted 1 span(s): secret', delegation_id: 'task-1' },
+  });
+  const returned = event({
+    event: 'observe',
+    seq: 10,
+    member: 'Fact Checker',
+    payload: { summary: 'Four of five claims hold.', call_id: 'task-1' },
+  });
+
+  it('counts its tool calls and the ones that went wrong', () => {
+    const [, part] = crewParts([delegate, ...call(2, 'a', 200), ...call(4, 'b', 403), check, returned]);
+    expect(part.toolCalls).toBe(2);
+    expect(part.troubledCalls).toBe(1);
+    expect(part.checks).toHaveLength(1);
+    expect(workSummary(part)).toBe('2 tool calls · 1 failed or blocked');
+  });
+
+  it('says a member that used no tools answered without them', () => {
+    const [, part] = crewParts([delegate, returned]);
+    expect(workSummary(part)).toBe('Answered without tools');
+  });
+
+  it('reads as checks, then the work, then what it returned', () => {
+    mount('succeeded', [delegate, ...call(2, 'a', 200), check, returned]);
+    fireEvent.click(screen.getByRole('option', { name: /Asked Fact Checker/ }));
+    const pane = screen.getByTestId('crew-run-part');
+    expect(within(pane).getByText('1 tool call')).toBeInTheDocument();
+    expect(within(pane).getByText('1 check acted')).toBeInTheDocument();
+    expect(within(pane).getByText('example.com/a')).toBeInTheDocument();
+    expect(within(pane).getByText('Fact Checker returned')).toBeInTheDocument();
+    expect(within(pane).getByText('Four of five claims hold.')).toBeInTheDocument();
+  });
+
+  it('says plainly when a member never handed anything back', () => {
+    mount('failed', [delegate, ...call(2, 'a', 200)]);
+    const pane = screen.getByTestId('crew-run-part');
+    expect(within(pane).getByText('Fact Checker didn’t hand anything back to the lead.')).toBeInTheDocument();
+  });
+});

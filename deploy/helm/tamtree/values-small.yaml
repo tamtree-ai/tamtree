@@ -45,7 +45,7 @@ workers:
       targetQueueSize: 5
       scaleQueues: ["tq-default", "tq-io"]
   crew:
-    queues: "tq-crew,tq-heavy"
+    queues: "tq-crew,tq-heavy,tq-tool"
     namespace: ""
     replicas: 1
     resources:
@@ -58,9 +58,9 @@ workers:
       minReplicas: 1
       maxReplicas: 2
       targetQueueSize: 3
-      scaleQueues: ["tq-crew", "tq-heavy"]
+      scaleQueues: ["tq-crew", "tq-heavy", "tq-tool"]
   system:
-    queues: "tq-default,tq-crew,tq-heavy,tq-io"
+    queues: "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"
     namespace: "tamtree-system"
     replicas: 1
     resources:
@@ -72,7 +72,7 @@ workers:
       minReplicas: 0
       maxReplicas: 2
       targetQueueSize: 5
-      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io", "tq-tool"]
 
 # One replica per role means a voluntary eviction is an outage, so the budgets
 # below deliberately do NOT protect a single-replica Deployment — a PDB that can

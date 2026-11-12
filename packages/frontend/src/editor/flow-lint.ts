@@ -15,7 +15,7 @@ import {
   memberSkillIds,
   memberToolIds,
 } from './member-capabilities';
-import type { MemberRecord } from './members-projection';
+import { memberNodeId, type MemberRecord } from './members-projection';
 import { inputArgs } from './steppanel/code-input-rows';
 import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
@@ -447,6 +447,56 @@ export const MEMBER_LINT_COPY = {
   lead: 'this crew is led by an agent that is no longer published',
 } as const;
 
+/** LA2 copy, held byte-for-byte to `graph.py`'s `check_crew_agents`, which
+ *  says the same thing when Publish refuses the crew. */
+export const CREW_AGENT_LINT_COPY = {
+  lead: 'pick the agent that leads this crew — or create one with ＋ New agent',
+  member: (member: string) => `${member} needs an agent — pick one or create one`,
+} as const;
+
+/**
+ * LA2: every agent in a crew is a workspace agent, so a lead with no
+ * `agent_id` and a member with no `agent_id` are both errors — Publish refuses
+ * them (`check_crew_agents`). Save and test-run do not, which is why this is a
+ * rule of its own and not part of `crewLint`: that one mirrors `_check_crew`,
+ * which gates every save.
+ *
+ * A member's issue anchors to its own tile (`memberNodeId`), not to the lead
+ * the way `memberCapabilityLint`'s do: the fix is on that member, and the
+ * canvas passes the message to the member tile itself.
+ */
+export function crewAgentLint(
+  flowType: FlowDefinition['flow_type'],
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  if (flowType !== 'crew') return [];
+  const blank = (value: unknown) => typeof value !== 'string' || value.trim() === '';
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!leadTypes.has(node.type)) continue;
+    if (blank(node.params?.agent_id)) {
+      issues.push({ nodeId: node.id, message: CREW_AGENT_LINT_COPY.lead });
+    }
+    const members = node.params?.members;
+    if (!Array.isArray(members)) continue;
+    members.forEach((member: unknown, index) => {
+      if (member === null || typeof member !== 'object') return;
+      const record = member as MemberRecord;
+      if (!blank(record.agent_id)) return;
+      const label =
+        typeof record.name === 'string' && record.name.trim()
+          ? record.name.trim()
+          : `Member ${index + 1}`;
+      issues.push({
+        nodeId: memberNodeId(node.id, index),
+        message: CREW_AGENT_LINT_COPY.member(label),
+      });
+    });
+  }
+  return issues;
+}
+
 /** The workspace catalogs the member lint checks against. `null` means "not
  *  loaded yet" — and that distinction is the whole point: an empty catalog and
  *  an unfetched one look identical from an id list, so linting during the first
@@ -562,11 +612,156 @@ export function crewLeadAgentLint(
   for (const node of nodes) {
     if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
     const agentId = node.params?.agent_id;
-    // Unset is legal on a lead, unlike on the Agent step: a crew may configure
-    // its lead inline instead of referencing a reusable agent.
+    // Unset is `crewAgentLint`'s (LA2); this rule is about a dangling one.
     if (typeof agentId !== 'string' || !agentId.trim()) continue;
     if (!published.has(agentId.toLowerCase())) {
       issues.push({ nodeId: node.id, message: MEMBER_LINT_COPY.lead });
+    }
+  }
+  return issues;
+}
+
+/** What a crew lead's limits must hold — the same bounds `CrewSpec` refuses
+ *  at load (`ge=1` turns, `gt=0` wait, a positive cost cap), said here so the
+ *  author sees them at the field instead of in a failed run. */
+export const CREW_LEAD_LIMIT_COPY = {
+  max_iterations: "Use a whole number of turns, at least 1 — with fewer the crew can't answer.",
+  max_cost_usd: 'Enter an amount above $0, or clear it for no limit.',
+  human_input_timeout_s: 'Wait longer than 0, or the crew gives up the moment it asks.',
+} as const;
+
+export type CrewLeadLimitField = keyof typeof CREW_LEAD_LIMIT_COPY;
+
+/** The lead's limits that cannot work, by param. Empty is the usual answer;
+ *  an empty box is never a problem (each falls back to its default, or — for
+ *  the cost cap — to no limit). */
+export function crewLeadLimitProblems(
+  params: Record<string, unknown> | undefined,
+): Partial<Record<CrewLeadLimitField, string>> {
+  const problems: Partial<Record<CrewLeadLimitField, string>> = {};
+  const read = (name: CrewLeadLimitField): number | null => {
+    const raw = params?.[name];
+    if (raw === null || raw === undefined || raw === '') return null;
+    return typeof raw === 'number' ? raw : Number(raw);
+  };
+  const turns = read('max_iterations');
+  if (turns !== null && !(Number.isInteger(turns) && turns >= 1)) {
+    problems.max_iterations = CREW_LEAD_LIMIT_COPY.max_iterations;
+  }
+  const cost = read('max_cost_usd');
+  if (cost !== null && !(cost > 0)) problems.max_cost_usd = CREW_LEAD_LIMIT_COPY.max_cost_usd;
+  const wait = read('human_input_timeout_s');
+  if (wait !== null && !(wait > 0)) {
+    problems.human_input_timeout_s = CREW_LEAD_LIMIT_COPY.human_input_timeout_s;
+  }
+  return problems;
+}
+
+/** One blocking issue per bad limit on a crew lead, for the tile chip and
+ *  Publish — the engine would refuse the run anyway. */
+export function crewLeadLimitLint(
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
+    for (const message of Object.values(crewLeadLimitProblems(node.params))) {
+      issues.push({ nodeId: node.id, message });
+    }
+  }
+  return issues;
+}
+
+export const SCHEDULE_TRIGGER_TYPE = 'tamtree.schedule_trigger';
+
+/** What a schedule trigger's cron and time zone must hold — the shapes
+ *  Temporal refuses at activation, said at the field instead of on Publish. */
+export const SCHEDULE_TRIGGER_COPY = {
+  cronFields: (count: number) =>
+    `A cron has five fields — minute hour day-of-month month day-of-week — this one has ${count}. ` +
+    'For example, 0 9 * * 1-5 is 9:00 on weekdays.',
+  cronCharacters: (token: string) =>
+    `“${token}” can’t go in a cron field — use numbers, * , - / or names like MON and JAN.`,
+  cronRange: (label: string, token: string, min: number, max: number) =>
+    `The ${label} field takes ${min}–${max}, so “${token}” never matches.`,
+  timezone: (zone: string) => `“${zone}” isn’t a time zone — use an IANA name, e.g. Europe/Berlin.`,
+} as const;
+
+export type ScheduleTriggerField = 'cron' | 'timezone';
+
+/** The five standard cron fields, in order, with their bounds. */
+const CRON_FIELDS = [
+  { label: 'minute', min: 0, max: 59 },
+  { label: 'hour', min: 0, max: 23 },
+  { label: 'day-of-month', min: 1, max: 31 },
+  { label: 'month', min: 1, max: 12 },
+  { label: 'day-of-week', min: 0, max: 7 },
+] as const;
+
+/** Deliberately conservative: a problem here blocks Publish, so it only names
+ *  what Temporal is certain to refuse — the field count, characters no field
+ *  can hold, and plain numbers outside a five-field cron's bounds. Anything
+ *  subtler is Temporal's to judge, and Next runs shows its answer. */
+function cronProblem(raw: string): string | null {
+  // `CRON_TZ=Europe/Berlin 0 9 * * *` — the zone prefix is not a field.
+  const tokens = raw.trim().split(/\s+/).filter((token) => !/^(CRON_)?TZ=/.test(token));
+  // `@daily`, `@every 1h` — Temporal's macros; it validates them itself.
+  if (tokens[0]?.startsWith('@')) return null;
+  if (tokens.length < 5 || tokens.length > 7) {
+    return SCHEDULE_TRIGGER_COPY.cronFields(tokens.length);
+  }
+  const bad = tokens.find((token) => !/^[0-9A-Za-z*?/,#-]+$/.test(token));
+  if (bad) return SCHEDULE_TRIGGER_COPY.cronCharacters(bad);
+  // A six- or seven-field cron shifts the columns; only bounds-check five.
+  if (tokens.length !== 5) return null;
+  for (const [index, token] of tokens.entries()) {
+    const { label, min, max } = CRON_FIELDS[index];
+    for (const part of token.split(',')) {
+      for (const piece of part.split('/')[0].split('-')) {
+        if (!/^\d+$/.test(piece)) continue;
+        const n = Number(piece);
+        if (n < min || n > max) return SCHEDULE_TRIGGER_COPY.cronRange(label, token, min, max);
+      }
+    }
+  }
+  return null;
+}
+
+function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A schedule trigger's cron and time zone that cannot work, by param. A blank
+ *  cron is not one of them — `requiredParamLint` already warns about that, and
+ *  a just-dropped trigger should not open in red. A blank zone means UTC. */
+export function scheduleTriggerProblems(
+  params: Record<string, unknown> | undefined,
+): Partial<Record<ScheduleTriggerField, string>> {
+  const problems: Partial<Record<ScheduleTriggerField, string>> = {};
+  const cron = typeof params?.cron === 'string' ? params.cron : '';
+  if (cron.trim()) {
+    const problem = cronProblem(cron);
+    if (problem) problems.cron = problem;
+  }
+  const zone = typeof params?.timezone === 'string' ? params.timezone.trim() : '';
+  if (zone && !isTimeZone(zone)) problems.timezone = SCHEDULE_TRIGGER_COPY.timezone(zone);
+  return problems;
+}
+
+/** One blocking issue per bad schedule param, for the tile chip and Publish —
+ *  activation would refuse the schedule anyway. */
+export function scheduleTriggerLint(nodes: LintNode[]): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.type !== SCHEDULE_TRIGGER_TYPE) continue;
+    for (const message of Object.values(scheduleTriggerProblems(node.params))) {
+      issues.push({ nodeId: node.id, message });
     }
   }
   return issues;

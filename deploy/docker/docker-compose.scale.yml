@@ -39,6 +39,9 @@ x-app-env: &app-env
   TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
   TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+  # Every role that can run code reaches the base file's `code-exec` service.
+  TAMTREE_CODE_EXECUTOR_URL: ${TAMTREE_CODE_EXECUTOR_URL-code-exec:50061}
+  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/var/lib/tamtree/packages}
 
 x-app-build: &app-build
   build:
@@ -73,8 +76,10 @@ services:
     depends_on: *app-deps
     ports:
       - "8000:8000"
+    networks: [default, code-exec]
     volumes:
       - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
     healthcheck:
       test:
         ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
@@ -90,27 +95,34 @@ services:
     depends_on: *app-deps
     ports:
       - "8001:8001"
+    networks: [default, code-exec]
     volumes:
       - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
 
   # orchestrator + engine-workers + ai-workers (runs namespace, all queues).
   worker-runs:
     <<: *app-build
     environment: *app-env
-    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io"]
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"]
     depends_on: *app-deps
+    networks: [default, code-exec]
     volumes:
       - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
 
   # batch-workers (tamtree-system namespace: KB ingest, eval fan-out, scans,
   # online-eval schedule, retention purge).
   worker-system:
     <<: *app-build
     environment: *app-env
-    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io", "--namespace", "tamtree-system"]
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io,tq-tool", "--namespace", "tamtree-system"]
     depends_on: *app-deps
+    networks: [default, code-exec]
     volumes:
       - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
 
 volumes:
   objects:
+  pkgcache:

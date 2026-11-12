@@ -53,6 +53,7 @@ from tamtree_plugin_sdk.functions import (
     PollHandle,
     WaitMode,
 )
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.knowledge_provider import (
     Deletable,
@@ -89,6 +90,7 @@ from tamtree_plugin_sdk.records import (
     RecordSource,
 )
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider, SearchResult
 from tamtree_plugin_sdk.suspension import (
     STATE_MAX_BYTES,
     PollOutcome,
@@ -490,7 +492,7 @@ class VectorStoreAdapterContract:
         assert all(isinstance(r, ScoredChunk) for r in results)
 
     async def test_search_returns_the_text_and_metadata_it_was_given(self) -> None:
-        """2.12.0 (ADR D1): the store is the only place a chunk's text lives.
+        """2.14.0 (ADR D1): the store is the only place a chunk's text lives.
         Tamtree keeps no copy, so a store that held only vectors and ids would
         answer every search with nothing to read."""
         adapter = self.make_adapter()
@@ -515,7 +517,7 @@ class VectorStoreAdapterContract:
         assert results and results[0].chunk.id == "c1"
 
     async def test_iter_chunks_reads_back_every_chunk_in_order(self) -> None:
-        """2.12.0 optional `ChunkIterable`: skipped for a store without it."""
+        """2.14.0 optional `ChunkIterable`: skipped for a store without it."""
         adapter = self.make_adapter()
         if not isinstance(adapter, ChunkIterable):
             pytest.skip("adapter does not implement ChunkIterable")
@@ -744,6 +746,50 @@ class RerankerContract:
     async def test_empty_candidates_returns_empty(self) -> None:
         reranker = self.make_reranker()
         assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
+
+
+class SearchProviderContract:
+    """Conformance for `tamtree.search_providers` (crew-essentials CE6).
+
+    Override `make_provider`. A provider that calls out over HTTP also
+    overrides `make_http` to return a `SafeHttpClient` whose wire is a recorded
+    transport answering `query()`, so the suite never reaches the network."""
+
+    def make_provider(self) -> SearchProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_credential(self) -> dict[str, str]:
+        return {"api_key": "contract-test-key"}
+
+    def make_http(self) -> SafeHttpClient:
+        return SafeHttpClient()
+
+    def query(self) -> str:
+        return "how do I brew green tea"
+
+    async def _search(self, k: int) -> list[SearchResult]:
+        provider = self.make_provider()
+        async with self.make_http() as http:
+            return await provider.search(
+                self.query(), k, credential=self.make_credential(), http=http
+            )
+
+    async def test_declares_name_and_credential_type(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, SearchProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.display_name, str) and provider.display_name
+        assert isinstance(provider.credential_type, str) and provider.credential_type
+
+    async def test_results_are_capped_at_k(self) -> None:
+        """`k` is what the model asked for and what its context is sized on."""
+        assert len(await self._search(2)) <= 2
+
+    async def test_results_are_absolute_web_urls(self) -> None:
+        for result in await self._search(3):
+            assert isinstance(result, SearchResult)
+            assert result.url.startswith(("http://", "https://")), result.url
+            assert result.title
 
 
 #: What `FunctionProviderContract.make_connection` must be able to stage. Each is
@@ -1147,7 +1193,7 @@ class RecordSourceContract:
             await source.update(ctx, missing, {"Status": "DONE"})
 
 
-# -- knowledge providers (2.12.0) ------------------------------------------------
+# -- knowledge providers (2.14.0) ------------------------------------------------
 
 
 class KnowledgeProviderContract:
@@ -1265,7 +1311,7 @@ class KnowledgeProviderContract:
         assert isinstance(await provider.health(), ProviderHealth)
 
 
-# -- ingest and query stages (2.12.0, ADR D2) ---------------------------------------
+# -- ingest and query stages (2.14.0, ADR D2) ---------------------------------------
 
 
 class DocumentParserContract:

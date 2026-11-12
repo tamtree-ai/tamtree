@@ -22,6 +22,7 @@ from tamtree_plugin_sdk import Item
 from .payloads import (
     ALLOC_BOMB,
     CONNECT_AT_NETWORK_OFF,
+    DEAD_PORT,
     FORK_BOMB,
     GIANT_OUTPUT,
     HOSTILE_LOGS,
@@ -175,13 +176,14 @@ async def test_st_8_non_serializable_items_are_a_node_error() -> None:
         await CodeNode().execute(_ctx("items = [object()]"))
 
 
-# --- ST-11: hosted-profile refusal ----------------------------------------
+# --- ST-11: code execution is built in on every profile -------------------
 
 
-async def test_st_11_hosted_profile_refuses_to_execute(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_st_11_hosted_profile_runs_in_the_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reversed 2026-11-11: the hosted profile no longer refuses Code steps.
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
-    with pytest.raises(RuntimeError, match="Code steps are turned off on this deployment"):
-        await CodeNode().execute(_ctx("items = []"))
+    outputs = await CodeNode().execute(_ctx("items = [{'json': {'ok': True}}]"))
+    assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
 
 
 async def test_st_11_self_host_profile_is_unaffected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,11 +234,21 @@ async def test_st_14_unlisted_host_is_denied_javascript_runtime_enforced() -> No
 @needs_deno
 async def test_st_14_listed_host_is_reachable_javascript() -> None:
     # The allowlist has to *allow*, or "deny everything" would pass ST-14.
+    # 127.0.0.2, not 127.0.0.1: H2 denies 127.0.0.1 even when listed (a deny
+    # wins over an allow), so listing it could never show the allowlist work.
+    # Nothing listens there, so the fetch still fails — just not on permission
+    # (refused on Linux; macOS has no 127.0.0.2, hence the short timeout).
+    listed = OFF_ALLOWLIST_HOST._replace(
+        javascript=(
+            f"await fetch('http://127.0.0.2:{DEAD_PORT}/',"
+            " { signal: AbortSignal.timeout(1000) });"
+        ),
+    )
     error = await _run(
-        OFF_ALLOWLIST_HOST,
+        listed,
         language="javascript",
         network="allowlist",
-        network_hosts=["127.0.0.1"],
+        network_hosts=["127.0.0.2"],
     )
     assert "network access is disabled" not in error
 

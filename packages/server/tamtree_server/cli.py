@@ -151,7 +151,7 @@ def _run_api(host: str, port: int, reload: bool) -> None:
 
 
 def _run_webhook(host: str, port: int, reload: bool) -> None:
-    _serve("tamtree_server.app:webhook_app", host, port, reload)
+    _serve("tamtree_server.webhook_app:webhook_app", host, port, reload)
 
 
 def _serve(app: str, host: str, port: int, reload: bool) -> None:
@@ -273,10 +273,12 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.app_deployments import build_app_deployment_reconciler
     from tamtree_server.app_runtime import build_channel_credentials
     from tamtree_server.app_runtime_reconciler import build_workspace_runtime_reconciler
+    from tamtree_server.conversation_queue import PgConversationQueueSweeper
     from tamtree_server.kb_sync import PgKbSyncScanner
     from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
+    from tamtree_server.provider_limits import PgProviderLimiter
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -326,6 +328,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         agents=agent_source,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
+        # H-5b (ADR O15): one rate limit per provider key, shared by every
+        # worker, for step-mode crew calls.
+        provider_limiter=PgProviderLimiter(db_engine),
+        provider_rpm=settings.crew_provider_rpm,
     )
     # §20.3: the composer keeps no state, so it needs no thread pool — just the
     # catalog it composes against, the profile source (credentials decrypt
@@ -359,7 +365,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         ledger=_ledger_composer,
     )
-    from tamtree_server.callbacks import HttpOutputDeliverer
+    from tamtree_server.callback_delivery import HttpOutputDeliverer
     from tamtree_server.digests import PostgresDigestStore
     from tamtree_server.resume_tokens import DbResumeTokenStore
 
@@ -392,6 +398,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             error_report_retention_days=settings.error_report_retention_days,
             max_suspend_s=settings.max_suspend_s,
             public_url=settings.public_url,
+            code_run_available=settings.code_run_available(),
         ),
         object_store=object_store,
         flows=flows,
@@ -428,6 +435,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # as the engine because re-syncability is asked of each document's
         # registered source rather than matched against a list of kinds.
         kb_sync=PgKbSyncScanner(db_engine, registry),
+        # Chat midturn message B4: the conversation-queue recovery sweep.
+        conversation_queue=PgConversationQueueSweeper(db_engine),
         # D16 batch 3: the App Runtime's actuator. It shares this process's
         # edge-⑦ client material with the dispatch path deliberately — a
         # reconciler that could certify a runtime the driver cannot speak to
@@ -508,6 +517,17 @@ def _start_debugpy(env: str, host: str = "127.0.0.1", port: int = 5678) -> None:
         raise SystemExit("--debug needs debugpy — install it in the dev env") from exc
     debugpy.listen((host, port))
     print(f"[tamtree worker] debugpy listening on {host}:{port} — attach your debugger")
+
+
+def _run_code_executor(address: str | None) -> None:
+    """`tamtree code-executor` (code-execution-independent, E2). Deliberately
+    boots nothing of the app's: no settings that need a database, no registry,
+    no telemetry with credentials. Its container is given none of them."""
+    import os
+
+    from tamtree_server.code_executor import DEFAULT_ADDRESS, serve
+
+    serve(address or os.environ.get("TAMTREE_CODE_EXECUTOR_ADDRESS") or DEFAULT_ADDRESS)
 
 
 def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -> None:
@@ -3428,13 +3448,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="supervisor: run api + webhook + runs/system workers as child processes (§18.2)",
     )
 
+    code_executor = subparsers.add_parser(
+        "code-executor",
+        help="run the built-in code executor: the isolated service every code step runs in",
+    )
+    code_executor.add_argument(
+        "--address",
+        default=None,
+        help="host:port to serve on (default: TAMTREE_CODE_EXECUTOR_ADDRESS or 0.0.0.0:50061)",
+    )
+
     worker = subparsers.add_parser("worker", help="run a Temporal worker (P1.3)")
     worker.add_argument(
         "--queues",
         # Mirrors tamtree_engine.runtime.ALL_TASK_QUEUES — tq-crew must be
         # included or `CrewWorkflow` runs (chat, crew-as-node) never get a
-        # poller and sit `queued` forever (P4.11 browser-verify finding).
-        default="tq-default,tq-crew,tq-heavy,tq-io",
+        # poller and sit `queued` forever (P4.11 browser-verify finding). The
+        # same goes for tq-tool, where a step-mode crew's tools run (S3).
+        default="tq-default,tq-crew,tq-heavy,tq-io,tq-tool",
         help="comma-separated task queues to serve",
     )
     worker.add_argument("--namespace", default=None, help="Temporal namespace override")
@@ -3882,6 +3913,8 @@ def main(argv: list[str] | None = None) -> int:
         _provision_roles()
     elif args.command == "all":
         return _run_all()
+    elif args.command == "code-executor":
+        _run_code_executor(args.address)
     elif args.command == "worker":
         _run_worker(
             [q.strip() for q in args.queues.split(",") if q.strip()],

@@ -2,7 +2,7 @@
  * Resume plan (`changes/2026-10-28-resume-plan`), browser-verified on
  * StickStage's shape: Settings → Script → Render (fails) → Upload (sends).
  *
- * Run draft… opens the run panel (pressed, and closes it again); the panel
+ * Plan run opens the run panel (pressed, and closes it again); the panel
  * runs, shows progress and the result, offers Resume from here on the failed
  * row and Save as test case. Settings is then changed (quality final → draft)
  * and the run resumed from Render with Settings reused anyway: the panel's
@@ -95,8 +95,8 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   const flowId = (await created.json()).id as string;
   await page.goto(`/flows/${flowId}/edit`);
 
-  // R9: Run draft… is a toggle for the panel; the panel's button is the one that runs.
-  const toolbarRun = page.getByRole('button', { name: 'Run draft…' });
+  // R9: Plan run is a toggle for the panel; the panel's button is the one that runs.
+  const toolbarRun = page.getByTestId('toolbar-run');
   await toolbarRun.click();
   const panel = page.getByTestId('run-plan-panel');
   await expect(panel).toBeVisible();
@@ -107,6 +107,22 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   await expect(panel).toBeVisible();
   await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Preview only');
   await shot(page, 'resume-1-plan');
+
+  // run-presets: Send all sends every step that can; Safe defaults takes it back.
+  const runButton = page.getByTestId('run-plan-run');
+  const presets = page.getByTestId('run-plan-presets');
+  await expect(presets).toContainText('Safe defaults');
+  await presets.click();
+  await page.getByTestId('run-plan-send-all').click();
+  await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Send');
+  await expect(runButton).toHaveText(/^Run draft · [1-9]\d* send$/);
+  await expect(runButton).toHaveClass(/bg-danger/);
+  await expect(presets).toContainText('Send all');
+  await presets.click();
+  await page.getByTestId('run-plan-safe-defaults').click();
+  await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Preview only');
+  await expect(runButton).toHaveText('Run draft');
+  await expect(presets).toContainText('Safe defaults');
 
   // R8: progress, then the result; the failed row offers Resume from here.
   await page.getByTestId('run-plan-run').click();
@@ -153,9 +169,12 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   await expect(page.getByTestId('step-workbench')).toBeHidden();
 
   // Resume from Render: Settings has changed, but before the start every step
-  // reuses, with nothing to pick (D16).
+  // reuses, with nothing to pick (D16). Those rows fold into one line until
+  // opened (continue-gating D10).
   await page.getByTestId('canvas-mode-resume').click();
   await expect(panel).toBeVisible();
+  await expect(page.getByTestId('run-plan-before-summary')).toContainText('reused');
+  await page.getByTestId('run-plan-before-summary').click();
   await expect(row(page, 'settings').getByTestId('run-plan-changed')).toBeVisible();
   for (const name of ['settings', 'script']) {
     const source = row(page, name).getByTestId('run-plan-source');

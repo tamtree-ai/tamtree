@@ -190,7 +190,7 @@ class ChunkFetchable(Protocol):
 
 @runtime_checkable
 class ChunkIterable(Protocol):
-    """Optional capability: read back every chunk of a KB, or of one document (2.12.0).
+    """Optional capability: read back every chunk of a KB, or of one document (2.14.0).
 
     knowledge-plugins A4 (ADR D1): chunk text lives only in the store, so the
     features that need *all* of a KB's text — `full_context` (CAG) mode, which

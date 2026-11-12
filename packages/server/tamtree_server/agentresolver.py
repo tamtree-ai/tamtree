@@ -15,22 +15,34 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS
 
 __all__ = ["PostgresAgentResolver"]
 
-_HEAD_SQL = text(
+_HEAD_COLUMNS = (
     "SELECT v.id AS version_id, v.instructions, v.allow_general_subagents,"
     " v.memory_mode,"
-    " v.model_tier,"
+    " v.model_tier, v.builtin_tools,"
     " mp.name AS model_profile_name,"
     " pv.content_md AS persona_content,"
     " v.policy_ids"
     " FROM agents a"
-    " JOIN agent_versions v ON v.id = a.active_version_id"
+)
+_HEAD_JOINS = (
     " LEFT JOIN model_profiles mp ON mp.id = v.model_profile_id"
     " LEFT JOIN personas p ON p.id = v.persona_id"
     " LEFT JOIN persona_versions pv ON pv.id = p.active_version_id"
     " WHERE a.id = :agent_id"
+)
+_HEAD_SQL = text(
+    _HEAD_COLUMNS + " JOIN agent_versions v ON v.id = a.active_version_id" + _HEAD_JOINS
+)
+# CE19: a published flow's pinned version. `v.agent_id = a.id` keeps a pin from
+# naming another agent's version.
+_PINNED_HEAD_SQL = text(
+    _HEAD_COLUMNS
+    + " JOIN agent_versions v ON v.id = CAST(:version_id AS uuid) AND v.agent_id = a.id"
+    + _HEAD_JOINS
 )
 
 _SKILLS_SQL = text(
@@ -366,12 +378,25 @@ class PostgresAgentResolver:
             ]
         return {"personas": persona_map, "policies": policy_map, "mandatory": mandatory}
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The agent's config at `version_id` (a published flow's pin, CE19),
+        or at its active version. A pin that is not this agent's version —
+        an expression-picked agent on a pinned step — falls back to active."""
         async with self._db.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
-            head = (await conn.execute(_HEAD_SQL, {"agent_id": agent_id})).first()
+            head = None
+            if version_id and _canonical_ids([version_id]):
+                head = (
+                    await conn.execute(
+                        _PINNED_HEAD_SQL, {"agent_id": agent_id, "version_id": version_id}
+                    )
+                ).first()
+            if head is None:
+                head = (await conn.execute(_HEAD_SQL, {"agent_id": agent_id})).first()
             if head is None:  # agent gone, or no published active version
                 return None
             version_id = str(head.version_id)
@@ -420,4 +445,13 @@ class PostgresAgentResolver:
             "memory_mode": head.memory_mode,  # P6.5 recall/extraction gate
             "skills": skills,
             "tools": tools,
+            # CE4: `{id, allow_autonomous}` entries; the harness binds them as
+            # native specs (`tamtree_ai.builtin_tools`), for the lead and for a
+            # member that references this agent alike. An id the registry no
+            # longer knows is dropped rather than failing the graph build.
+            "builtin_tools": [
+                entry
+                for entry in (head.builtin_tools or [])
+                if isinstance(entry, dict) and entry.get("id") in BUILTIN_TOOL_IDS
+            ],
         }

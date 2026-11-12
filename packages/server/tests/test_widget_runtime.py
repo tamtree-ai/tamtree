@@ -40,6 +40,8 @@ from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
+from .test_api_v1 import seed_lead_agent
+
 JWT_SECRET = "widget-test-secret-0123456789abcdef"
 ORIGIN = "https://shop.example.com"
 
@@ -56,7 +58,7 @@ class AgentRootNode:
             "kind": "ai_root",
             "inputs": [],
             "outputs": [{"name": "main"}],
-            "params": [],
+            "params": [{"name": "agent_id", "label": "Agent", "type": "string"}],
         }
     )
 
@@ -64,12 +66,20 @@ class AgentRootNode:
         raise NotImplementedError
 
 
-CREW_DEFINITION: dict[str, Any] = {
-    "flow_type": "crew",
-    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
-    "connections": [],
-    "nodes_in_order": ["lead"],
-}
+def crew_definition(agent_id: str) -> dict[str, Any]:
+    return {
+        "flow_type": "crew",
+        "nodes": [
+            {
+                "id": "lead",
+                "type": "tamtree.agent",
+                "position": [0.0, 0.0],
+                "params": {"agent_id": agent_id},
+            }
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
 
 
 class AnswerImmediatelyRunner:
@@ -143,7 +153,13 @@ async def workspace_id(admin_engine: AsyncEngine) -> str:
             text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
             {"id": ws_id, "slug": f"widget-{ws_id[:8]}"},
         )
+    # Publish wants the lead's agent (LA2); the engine role can't write one.
+    await seed_lead_agent(admin_engine, ws_id, agent_id=_lead_agent_id(ws_id))
     return ws_id
+
+
+def _lead_agent_id(workspace_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"widget-lead/{workspace_id}"))
 
 
 @pytest.fixture
@@ -229,8 +245,9 @@ async def parked_stack(
         yield client, engine_role_engine, workspace_id, app
 
 
-async def _crew_flow(api: httpx.AsyncClient) -> str:
-    flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
+async def _crew_flow(api: httpx.AsyncClient, workspace_id: str) -> str:
+    definition = crew_definition(_lead_agent_id(workspace_id))
+    flow = await api.post("/v1/flows", json={"name": "crew", "definition": definition})
     assert flow.status_code == 201, flow.text
     return str(flow.json()["id"])
 
@@ -304,7 +321,7 @@ def _parse_sse(payload: str) -> list[dict[str, str]]:
 
 async def test_config_is_public_and_hides_inactive(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     config = await api.get(f"/v1/widgets/{widget_id}/config")
     assert config.status_code == 200, config.text
@@ -324,7 +341,7 @@ async def test_config_is_public_and_hides_inactive(stack: Any) -> None:
 
 async def test_session_rejects_disallowed_origin(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
 
     denied = await api.post(
@@ -341,7 +358,7 @@ async def test_session_rejects_disallowed_origin(stack: Any) -> None:
 
 async def test_session_mints_token_for_allowed_origin(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
 
     session = await api.post(
@@ -358,7 +375,7 @@ async def test_session_mints_token_for_allowed_origin(stack: Any) -> None:
 
 async def test_wildcard_origin_accepts_any(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=["*"])
     session = await api.post(
         f"/v1/widgets/{widget_id}/session",
@@ -374,7 +391,7 @@ async def test_wildcard_origin_accepts_any(stack: Any) -> None:
 
 async def test_forged_and_foreign_tokens_are_rejected(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     headers = {"Origin": ORIGIN}
 
@@ -406,7 +423,7 @@ async def test_forged_and_foreign_tokens_are_rejected(stack: Any) -> None:
 
 async def test_origin_must_match_token_claim(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(
         engine, ws, flow_id, origins=[ORIGIN, "https://other.example.com"]
     )
@@ -435,7 +452,7 @@ async def _session(api: httpx.AsyncClient, widget_id: str) -> str:
 
 async def test_converse_and_stream_to_completion(stack: Any) -> None:
     api, engine, ws, runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -465,7 +482,8 @@ async def test_converse_and_stream_to_completion(stack: Any) -> None:
     assert names[-1] == "run_complete"
 
     # The visitor was bound as an untrusted-channel end user (§6.8).
-    assert runner.calls and runner.calls[0]["run"]["untrusted_channel"] is True
+    ours = [c for c in runner.calls if c["run"]["run_id"] == run_id]
+    assert ours and ours[0]["run"]["untrusted_channel"] is True
     async with engine.begin() as conn:
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
         identity = (
@@ -485,7 +503,7 @@ async def test_conversation_new_flag_bypasses_reuse(stack: Any) -> None:
     visitor's latest thread (back-compat); `{"new": true}` always opens a
     fresh one, and a later bare POST then reuses *that* one."""
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -512,7 +530,7 @@ async def test_conversation_new_flag_bypasses_reuse(stack: Any) -> None:
 
 async def test_stream_rejects_run_from_another_visitor(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     # A run id this visitor never started is not streamable by them.
@@ -528,7 +546,7 @@ async def test_stream_allows_missing_origin_when_claim_matches_allowlist(stack: 
     """Same-origin EventSource often omits Origin; the signed claim must still
     satisfy the allowlist (SEC-E4) without comparing to an empty string."""
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -559,7 +577,7 @@ async def test_the_stream_opens_with_a_one_use_ticket(stack: Any, redis_client: 
     api, engine, ws, _runner, app = stack
     app.state.rate_limiter = KeyRateLimiter(redis_client)
     try:
-        flow_id = await _crew_flow(api)
+        flow_id = await _crew_flow(api, ws)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
         token = await _session(api, widget_id)
         auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -607,7 +625,7 @@ async def test_the_stream_opens_with_a_one_use_ticket(stack: Any, redis_client: 
 
 async def test_a_ticket_is_bound_to_its_run(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -644,7 +662,7 @@ async def test_message_rate_limited_per_widget(stack: Any, redis_client: Redis) 
     api, engine, ws, _runner, app = stack
     app.state.rate_limiter = KeyRateLimiter(redis_client)
     try:
-        flow_id = await _crew_flow(api)
+        flow_id = await _crew_flow(api, ws)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN], rate_limit_rpm=1)
         token = await _session(api, widget_id)
         auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -677,7 +695,7 @@ async def test_session_mint_is_limited_per_ip(stack: Any, redis_client: Redis) -
     api, engine, ws, _runner, app = stack
     app.state.rate_limiter = KeyRateLimiter(redis_client)
     try:
-        flow_id = await _crew_flow(api)
+        flow_id = await _crew_flow(api, ws)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
         statuses = [
             (
@@ -703,7 +721,7 @@ async def test_a_widget_has_a_ceiling_across_visitors(
     saved_settings = getattr(app.state, "settings", None)
     app.state.settings = None  # read the ceiling from the environment
     try:
-        flow_id = await _crew_flow(api)
+        flow_id = await _crew_flow(api, ws)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN], rate_limit_rpm=5)
         results = []
         for visitor in ("first-visitor", "second-visitor"):
@@ -736,7 +754,7 @@ async def test_no_secret_or_internal_strings_in_widget_payloads(stack: Any) -> N
     public config must not leak internal identifiers or the origin allowlist
     (which would enable enumeration / partner disclosure)."""
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     # A second allowlisted origin the visitor must never learn about.
     secret_origin = "https://internal-partner.example.net"
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN, secret_origin])
@@ -816,7 +834,7 @@ async def _upload(
 
 async def test_upload_stores_and_returns_ref(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
 
@@ -835,7 +853,7 @@ async def test_upload_stores_and_returns_ref(stack: Any) -> None:
 
 async def test_upload_rejects_disallowed_type(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     resp = await _upload(
@@ -849,7 +867,7 @@ async def test_upload_rejects_over_size_cap(stack: Any) -> None:
     api, engine, ws, _runner, app = stack
     app.state.settings = type("S", (), {"widget_max_upload_bytes": 16, "widget_max_rpm": 600})()
     try:
-        flow_id = await _crew_flow(api)
+        flow_id = await _crew_flow(api, ws)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
         token = await _session(api, widget_id)
         resp = await _upload(api, widget_id, token, content_type="text/plain", data=b"x" * 64)
@@ -861,7 +879,7 @@ async def test_upload_rejects_over_size_cap(stack: Any) -> None:
 
 async def test_upload_rejects_secret_in_text(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     secret = b"aws_secret_access_key = AKIAIOSFODNN7EXAMPLEwJalrXUtnFEMIK7MDENGbPxRfiCY\n"
@@ -872,7 +890,7 @@ async def test_upload_rejects_secret_in_text(stack: Any) -> None:
 
 async def test_message_rejects_foreign_attachment(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -897,7 +915,7 @@ async def test_message_rejects_foreign_attachment(stack: Any) -> None:
 
 async def test_message_carries_own_attachment_to_crew(stack: Any) -> None:
     api, engine, ws, runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -926,7 +944,9 @@ async def test_message_carries_own_attachment_to_crew(stack: Any) -> None:
         _parse_sse((await response.aread()).decode())
 
     # The resume payload the crew segment received carries the attachment ref.
-    resume = runner.calls[0]["resume_value"]
+    # This run's own call: the task queue is shared across the module, so a
+    # run an earlier test left going can reach this test's runner first.
+    resume = next(c for c in runner.calls if c["run"]["run_id"] == run_id)["resume_value"]
     assert isinstance(resume, dict)
     assert resume["message"] == "look at this"
     assert resume["attachments"][0]["key"] == ref["key"]
@@ -950,7 +970,7 @@ async def test_cancel_accepts_owning_visitor_and_stops_a_parked_run(
     held open with `auto_time_skipping_disabled` and confirmed non-terminal
     via `runs.status` (`running`, not `awaiting_human`) instead."""
     api, engine, ws, _app = parked_stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -981,7 +1001,7 @@ async def test_cancel_rejects_run_from_a_different_visitor(stack: Any) -> None:
     """The important one: a run belonging to another visitor's conversation
     404s — not 403, which would confirm the run exists at all."""
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
 
     owner_session = await api.post(
@@ -1027,7 +1047,7 @@ async def test_cancel_rejects_run_from_a_different_visitor(stack: Any) -> None:
 
 async def test_cancel_rejects_disallowed_origin(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
@@ -1052,7 +1072,7 @@ async def test_cancel_rejects_disallowed_origin(stack: Any) -> None:
 
 async def test_cancel_rejects_missing_or_invalid_token(stack: Any) -> None:
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     body = {"run_id": str(uuid.uuid4())}
 
@@ -1075,7 +1095,7 @@ async def test_cancel_of_already_finished_run_is_noop_success(stack: Any) -> Non
     nothing useful to tell an anonymous visitor about a race they cannot
     see."""
     api, engine, ws, _runner, _app = stack
-    flow_id = await _crew_flow(api)
+    flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
     token = await _session(api, widget_id)
     auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}

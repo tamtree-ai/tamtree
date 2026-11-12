@@ -348,7 +348,8 @@ def render_requirements_file(declared: DeclaredPluginSet) -> str:
     There is no timestamp for exactly that reason — a build input that changes
     when nothing changed makes every diff unreviewable and every cache miss.
 
-    The prose G10's hand-written file carried moves to `docs/developer-guide/package/extension-contracts.md`; what
+    The prose G10's hand-written file carried moves to
+    `docs/developer-guide/package/extension-contracts.md`; what
     stays here is the part a reader needs *while looking at this file*: where it
     came from, what its hash is, and the allowlist rule that makes being
     installed insufficient.

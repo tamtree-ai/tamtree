@@ -19,10 +19,11 @@ falls back to the injected `V1Deps.workspace_id` exactly as before.
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -36,6 +37,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.routing import Route
 from tamtree_engine import (
+    CONVERSATION_BUSY,
+    SEND_HUMAN_INPUT_UPDATE,
     TERMINAL_STATUSES,
     TQ_CREW,
     CrewRunInput,
@@ -43,7 +46,6 @@ from tamtree_engine import (
     FlowValidationError,
     HumanDecision,
     HumanMessage,
-    ObjectStore,
     PipelineWorkflow,
     RunInput,
     ValidationIssue,
@@ -56,28 +58,45 @@ from tamtree_engine import (
 )
 from tamtree_kernel import RESOURCE_API_VERSION, FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import unresolvable_agent
-from tamtree_kernel.events import HumanMessageEvent
+from tamtree_kernel.events import HumanMessageEvent, MessageStatusEvent
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.manifest import NodeManifest
-from temporalio.client import Client as TemporalClient
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.client import WorkflowUpdateFailedError, WorkflowUpdateRPCTimeoutOrCancelledError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from tamtree_server.app_runtime import APP_RUNTIME_FEATURE, LiftDecision, evaluate_lift
+from tamtree_server.admission import budget_exceeded_conn, check_budget, check_concurrency
+from tamtree_server.api_errors import ApiError
+from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
 from tamtree_server.apps import STATUS_FAILED as APP_VERSION_FAILED
-from tamtree_server.audit import record_audit
-from tamtree_server.budget_gate import budget_block
+from tamtree_server.audit import KEY_AUDIT_EXTRAS, current_surface, record_audit
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
-from tamtree_server.concurrency import (
-    CONCURRENCY_LIMIT_CODE,
-    CONCURRENCY_LIMIT_MESSAGE,
-    concurrency_exceeded,
+from tamtree_server.conversation_queue import (
+    QUEUE_MAX,
+    UPDATE_TIMEOUT,
+    RoutedMessage,
+    advance_conversation,
+    count_queued,
+    crew_workflow_id,
+    find_routed,
+    insert_message,
+    settle,
+    start_crew_turn,
 )
-from tamtree_server.crypto import EnvelopeCrypto
-from tamtree_server.events import TERMINAL_EVENTS, RunEventStream, run_sse_frames
+from tamtree_server.deps import V1Deps, base_deps
+from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
 from tamtree_server.run_plan import RunPlanError, resolve_run_options
+from tamtree_server.run_views import (
+    _RUN_SELECT,
+    APPROVAL_SELECT,
+    ApprovalOut,
+    RunOut,
+    _approval_out,
+    _park_detail,
+    _run_out,
+)
 
 _McpEndpoint = Callable[..., Awaitable[None]]
 _mcp_http_endpoint: _McpEndpoint | None = None
@@ -88,10 +107,23 @@ try:
 except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK installed
     pass
 
+# Kept for the modules that import the old private name (D7, MO7).
+_base_deps = base_deps
+
+
+logger = logging.getLogger("tamtree.v1")
+
 __all__ = [
+    "APPROVAL_SELECT",
     "ApiError",
+    "ApprovalOut",
     "FlowValidationApiError",
+    "RunOut",
     "V1Deps",
+    "_run_out",
+    "budget_exceeded_conn",
+    "check_budget",
+    "check_concurrency",
     "route_conversation_message",
     "router",
     "validate_definition_for_workspace",
@@ -111,23 +143,6 @@ if _mcp_http_endpoint is not None:
 
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200
-
-
-class ApiError(Exception):
-    """§11.1 error envelope: {"error": {code, message, detail}}."""
-
-    def __init__(self, status: int, code: str, message: str, detail: Any = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.detail = detail
-
-    def response(self) -> JSONResponse:
-        return JSONResponse(
-            {"error": {"code": self.code, "message": self.message, "detail": self.detail}},
-            status_code=self.status,
-        )
 
 
 class FlowValidationApiError(ApiError):
@@ -173,37 +188,6 @@ class FlowValidationApiError(ApiError):
         )
 
 
-@dataclass
-class V1Deps:
-    """Composed at boot (lifespan) or injected by tests. `db` must connect
-    as a role holding the §10.1 grants these routes need (flows/runs)."""
-
-    db: AsyncEngine
-    registry: PluginRegistry
-    workspace_id: str
-    temporal: TemporalClient | None = None
-    # The §6.10 shape, not the Redis class: OB-T1's `PersistentRunEventSink`
-    # wraps the transport to also persist, and drops in here unchanged.
-    events: RunEventStream | None = None
-    object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
-    crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
-    temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
-    # D-E8 (T3.2b): the owner connection, and *only* when the deployment set
-    # `TAMTREE_SHOW_ERROR_DETAILS` — the one path by which a request can reach
-    # an `error_reports` traceback. `db` never can (no runtime role holds SELECT
-    # on that table), so with the flag off this stays `None` and "the API
-    # cannot serve a traceback" is a property of the wiring rather than of
-    # every route remembering not to.
-    error_details_db: AsyncEngine | None = None
-
-
-def _base_deps(request: Request) -> V1Deps:
-    deps = getattr(request.app.state, "v1", None)
-    if not isinstance(deps, V1Deps):
-        raise ApiError(500, "internal", "v1 API dependencies are not initialized")
-    return deps
-
-
 # The SEC-A5 scope catalog (§11): `admin` is a superset of every other scope.
 # `read:usage` (engine API A5) and `read:assets` (D1) are opt-in — never in a
 # fresh key's defaults.
@@ -216,6 +200,15 @@ def _base_deps(request: Request) -> V1Deps:
 # governance moment (the `/api` matrix gates it at admin for the same reason), so
 # the `/v1` create route asks for `admin` and a publish key cannot widen its own
 # blast radius by inventing a second App to publish into.
+#
+# Tamtree MCP M1.3 adds the authoring split. `read:workspace` reads the catalog,
+# flows and configuration; `draft:flows` creates and edits drafts, validates and
+# restores draft history — it can never publish, delete or activate, which stay
+# `write:flows`. `write:skills`, `write:credentials` (metadata and setup links,
+# never secrets), `write:settings` (the budget/model/plugin allow-list) and
+# `manage:keys` (list and revoke, never mint) are each opt-in. Additive only:
+# `write:flows` implies `draft:flows` + `read:workspace` (`key_scopes.py`), so
+# every key minted before the split keeps every route it had.
 V1_SCOPES = (
     "run:flow",
     "read:runs",
@@ -224,6 +217,12 @@ V1_SCOPES = (
     "read:assets",
     "read:apps",
     "publish:app",
+    "read:workspace",
+    "draft:flows",
+    "write:skills",
+    "write:credentials",
+    "write:settings",
+    "manage:keys",
     "admin",
 )
 
@@ -268,7 +267,7 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise ApiError(401, "unauthorized", "missing Authorization: Bearer API key")
-    auth = await api_key_context(_base_deps(request).db, token.strip())
+    auth = await api_key_context(base_deps(request).db, token.strip())
     if auth is None:
         raise ApiError(401, "unauthorized", "unknown or revoked API key")
     limiter: KeyRateLimiter | None = getattr(request.app.state, "rate_limiter", None)
@@ -284,6 +283,10 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
             raise ApiError(429, error.code, error.message, detail=detail) from error
         holds_permit = admission.permit
         request.state.rate_window = admission.window
+    # M2.8: audit attribution for this request. Set, not reset: the request
+    # runs in its own context copy, and a yield dependency's teardown may run
+    # in another one, where resetting a token raises.
+    KEY_AUDIT_EXTRAS.set({"surface": "v1", "created_by": auth.created_by})
     try:
         yield auth.context
     finally:
@@ -328,7 +331,7 @@ def scope(required: str) -> Any:
 
 
 def _deps(request: Request, context: V1AuthDep) -> V1Deps:
-    deps = _base_deps(request)
+    deps = base_deps(request)
     if context is None:
         return deps
     return replace(deps, workspace_id=context.workspace_id)
@@ -366,6 +369,10 @@ async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
 class FlowCreate(BaseModel):
     name: str
     definition: FlowDefinition
+    #: Tamtree MCP M2.2: `false` creates the flow as a draft only — the
+    #: `draft:flows` path. The default publishes version 1 as it always has,
+    #: which needs `write:flows`.
+    publish: bool = True
 
 
 class FlowUpdate(BaseModel):
@@ -413,6 +420,12 @@ class NodeTypeOut(BaseModel):
 
     type: str
     version: int
+    #: Tamtree MCP M2.1: what the node is, one line, so a catalog search reads
+    #: without a manifest fetch per hit. Absent only on a manifest with none.
+    display_name: str | None = None
+    summary: str | None = None
+    category: str | None = None
+    kind: str | None = None
 
 
 class NodeTypesOut(BaseModel):
@@ -423,46 +436,6 @@ class NodeTypesOut(BaseModel):
 
     api_version: str
     items: list[NodeTypeOut]
-
-
-class RunOut(BaseModel):
-    id: str
-    flow_id: str
-    flow_version: int
-    status: str
-    error: dict[str, Any] | None
-    created_at: datetime
-    started_at: datetime | None
-    completed_at: datetime | None
-    # Engine API A1 (ADR "/v1 is append-only"): the run's usage rollup and
-    # output pointer. Additive and defaulted, so a client written against the
-    # pre-A1 shape parses unchanged. The rollup is written by
-    # `record_run_status` on the terminal transition and reads **zero until the
-    # run ends** — a partial number presented as a total is worse than a zero;
-    # a live total is the sum of `GET …/steps`.
-    tokens_in: int = 0
-    tokens_out: int = 0
-    total_cost_usd: float = 0.0
-    #: How the run started — the `trigger_kind` enum (api, webhook, schedule,
-    #: chat, manual, error, eval, …). Always set on a served run.
-    trigger_type: str | None = None
-    #: The run's assembled output (`GET …/output` reads it); null until a
-    #: terminal transition wrote one, and on a run that produced none.
-    output_ref: str | None = None
-    #: Why `total_cost_usd` is what it is (metered-spend contract; on `/v1`
-    #: since engine API batch B). A zero with `pinned_steps` replayed work paid
-    #: for elsewhere; a zero with no `metered_steps` ran nothing that reports
-    #: usage; `unpriced_steps` made calls nobody could price, so the total is a
-    #: floor, not the bill. Unlike the rollup these count live.
-    pinned_steps: int = 0
-    metered_steps: int = 0
-    unpriced_steps: int = 0
-    #: Engine API B2: the caller's own correlation keys, exactly as given at
-    #: `POST /v1/flows/{id}/run` (null on a run started any other way).
-    metadata: dict[str, str] | None = None
-    #: Engine API B2: the `end_users` row the run was started for — from an
-    #: API caller's `end_user_ref`, or a chat run's conversation.
-    end_user_id: str | None = None
 
 
 class RunPage(BaseModel):
@@ -616,52 +589,11 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
     return pinned
 
 
-async def budget_exceeded_conn(conn: AsyncConnection, workspace_id: str) -> bool:
-    """P4.9 kill-switch predicate shared by every admission surface: True once
-    the workspace's enabled budget refuses the run — month-to-date spend has
-    reached the cap, or decision 1's unpriced allowance is used up. Runs in the
-    caller's workspace-scoped transaction (unlike the
-    `PostgresRunStore.budget_exceeded` method, which opens its own) so an
-    admission can gate inside the same transaction as its `runs` INSERT.
-
-    Callers that report *why* should use `budget_gate.budget_block` directly —
-    the two refusals send the operator to different places."""
-    return await budget_block(conn, workspace_id) is not None
-
-
-async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
-    """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
-    reaches the workspace's enabled budget, new runs are rejected with 402
-    `budget_exceeded` — or with 402 `unpriced_spend_blocked` when the month's
-    unpriced calls have used up the workspace's allowance (decision 1: spend
-    that cannot be measured cannot be capped). Runs inside the caller's
-    workspace-scoped transaction. In-flight runs are cancelled by the
-    workflow-side kill-switch instead."""
-    block = await budget_block(conn, workspace_id)
-    if block is not None:
-        raise ApiError(402, block.code, block.message)
-
-
-async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
-    """P9.7 concurrent-run quota (§11.1): admission counts the workspace's
-    live (`queued`/`running`) runs under a per-workspace advisory lock and
-    rejects new runs at the cap with 429 `too_many_concurrent_runs`. Must run
-    inside the same transaction as the `runs` INSERT (the advisory lock is
-    transaction-scoped — that is what makes two admits at cap-1 serialize).
-    In-flight runs are untouched; a run reaching a terminal status frees its
-    slot (the terminal transition IS the decrement)."""
-    if await concurrency_exceeded(conn, workspace_id):
-        raise ApiError(429, CONCURRENCY_LIMIT_CODE, CONCURRENCY_LIMIT_MESSAGE)
-
-
-# CodeNode.manifest.name — the one node that executes on `SubprocessToolRuntime`,
-# the compute-isolation surface SEC-D3 gates. Stable per §20.3 (append-only).
+# CodeNode.manifest.name: built-in code execution, run in the app's own sandbox.
 _CODE_NODE_TYPE = "tamtree.code"
 
-# AppNode.manifest.name (D16, D-RT8). The Code node's sibling at the surface and
-# its twin underneath — but not at admission, which is the one place the two
-# genuinely differ: a Code step *can* run in the worker's sandbox and is gated
-# on whether it may, while an App step has nowhere else to run at all.
+# AppNode.manifest.name (D16, D-RT8): a hosted application, run in the App
+# Runtime. A separate product from the Code node, gated on its own feature.
 _APP_NODE_TYPE = "tamtree.app"
 
 
@@ -672,25 +604,16 @@ async def check_compute_entitlements(
     registry: PluginRegistry,
     definition: FlowDefinition,
 ) -> None:
-    """SEC-D3 (§7.1.D) trust-boundary gate: the subprocess sandbox is
-    defence-in-depth *within* a workspace, not hostile-tenant isolation, so a
-    hosted multi-tenant deployment must not run Code nodes — or their network
-    egress — on the shared `SubprocessToolRuntime`. Consult the `EntitlementGate`
-    before a Code-node-bearing flow is published or test-run; the OSS default
-    (`AllowAllEntitlementGate`) allows everything, so single-tenant is
-    unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
-    audit row so the SaaS control plane sees the attempt. The control plane
-    swaps in its own gate via the hook registry (§17.7).
+    """Plan gate for compute steps, consulted before a flow that has them is
+    published or test-run. Code steps need `code_node` (and `network_egress`
+    when they ask for the network); App steps need `app_runtime`. The OSS
+    default (`AllowAllEntitlementGate`) allows everything; a SaaS control plane
+    swaps in its own gate via the hook registry (§17.7). A denial fails
+    **closed** with 403 + an `entitlement.denied` audit row.
 
-    **The lift (D16, §7.1.D).** The prohibition binds the *driver*, not the
-    tier, so a workspace the gate refuses is admitted anyway when its App
-    Runtime can take the work — entitlement on, runtime `ready` at a contract
-    major this build speaks, isolation floor met (`app_runtime.evaluate_lift`).
-    The code then executes in that workspace's own pod and never on this
-    worker's subprocess sandbox, which is what the gate was protecting.
-    Evaluated here, at admission, and never cached: a workspace whose runtime
-    went unhealthy loses `code_node` on its next publish, not on the next
-    redeploy."""
+    Code steps are built-in code execution and run in the app's own sandbox on
+    every deployment profile. Their admission never depends on the App
+    Runtime: there is no "lift" onto a workspace pod."""
     code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
     app_nodes = [node for node in definition.nodes if node.type == _APP_NODE_TYPE]
     if not code_nodes and not app_nodes:
@@ -718,24 +641,14 @@ async def check_compute_entitlements(
     features = ["code_node"]
     if any(bool(node.params.get("allow_network")) for node in code_nodes):
         features.append("network_egress")
-    lift: LiftDecision | None = None
     for feature in features:
         if await gate.check(ctx.workspace_id, feature):
             continue
-        # Both features lift on the same runtime and for the same reason: the
-        # pod's default-deny NetworkPolicy and its egress sidecar are where raw
-        # sockets are actually mediated (SEC-C3), which is the assurance the
-        # subprocess sandbox cannot give. Evaluated at most once per admission.
-        if lift is None:
-            lift = await evaluate_lift(engine, gate, ctx.workspace_id)
-        if lift.lifted:
-            continue
-        await _audit_entitlement_denied(engine, ctx, feature=feature, lift=lift)
+        await _audit_entitlement_denied(engine, ctx, feature=feature)
         raise ApiError(
             403,
             "entitlement_denied",
-            f"this workspace's plan does not permit {feature.replace('_', ' ')}"
-            " on the shared runtime (SEC-D3)",
+            f"this workspace's plan does not permit {feature.replace('_', ' ')}",
         )
 
 
@@ -744,17 +657,12 @@ async def _audit_entitlement_denied(
     ctx: WorkspaceContext,
     *,
     feature: str,
-    lift: "LiftDecision | None" = None,
 ) -> None:
     """Record one `entitlement.denied` row for a refused admission.
 
     In its own short transaction so the row commits even though the caller's
     publish/run transaction rolls back on the 403 (mirrors
-    `policies_api._audit_denied`). Where a lift was evaluated, the runtime's
-    state rides along: "their plan is wrong" and "their pod is unhealthy" are
-    the same 403 to the caller and completely different tickets to whoever
-    answers it. The App node evaluates no lift, so it carries no such columns —
-    the absence is the fact, not a gap.
+    `policies_api._audit_denied`).
     """
     async with engine.begin() as conn:
         await conn.execute(
@@ -767,11 +675,7 @@ async def _audit_entitlement_denied(
             action="entitlement.denied",
             target_type="flow",
             outcome="denied",
-            metadata={
-                "feature": feature,
-                "app_runtime_status": lift.status if lift else None,
-                "app_runtime_refusal": lift.reason if lift else None,
-            },
+            metadata={"feature": feature},
         )
 
 
@@ -1036,53 +940,10 @@ def _flow_out(row: Any) -> FlowOut:
     )
 
 
-def _run_out(row: Any) -> RunOut:
-    return RunOut(
-        id=str(row.id),
-        flow_id=str(row.flow_id),
-        flow_version=row.flow_version,
-        status=row.status,
-        error=row.error,
-        created_at=row.created_at,
-        started_at=row.started_at,
-        completed_at=row.completed_at,
-        tokens_in=int(row.tokens_in or 0),
-        tokens_out=int(row.tokens_out or 0),
-        total_cost_usd=float(row.total_cost_usd or 0),
-        trigger_type=row.trigger_type,
-        output_ref=str(row.output_ref) if row.output_ref else None,
-        pinned_steps=row.pinned_steps,
-        metered_steps=row.metered_steps,
-        unpriced_steps=row.unpriced_steps,
-        metadata=row.metadata,
-        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
-    )
-
-
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.task_queue, f.created_at, f.updated_at,"
     " COALESCE(v.version, 0) AS version"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
-)
-
-_RUN_SELECT = (
-    "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at,"
-    " tokens_in, tokens_out, total_cost_usd, trigger_type, output_ref,"
-    " sc.pinned_steps, sc.metered_steps, sc.unpriced_steps,"
-    " runs.metadata,"
-    # A chat run's end user still hangs off its conversation; an API run
-    # carries its own (engine API B1).
-    " COALESCE(runs.end_user_id,"
-    " (SELECT c.end_user_id FROM conversations c WHERE c.id = runs.conversation_id))"
-    " AS end_user_id"
-    " FROM runs"
-    # The studio's one-pass step counts (`_STUDIO_RUN_SELECT`), minus its
-    # chrome: why a zero cost is zero.
-    " CROSS JOIN LATERAL (SELECT"
-    " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
-    " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
-    " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
-    " FROM run_steps s WHERE s.run_id = runs.id) sc"
 )
 
 
@@ -1118,15 +979,30 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
 # -- flows ------------------------------------------------------------------
 
 
-@router.post("/flows", status_code=201, dependencies=[scope("write:flows")])
-async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
+def require_scope(context: WorkspaceContext | None, required: str) -> None:
+    """An in-handler scope check, for a route whose declared scope covers its
+    common case and one option needs more (`POST /flows` with `publish`)."""
+    if context is None or required in context.scopes or "admin" in context.scopes:
+        return
+    raise ApiError(403, "forbidden", f"API key lacks the '{required}' scope")
+
+
+@router.post("/flows", status_code=201, dependencies=[scope("draft:flows")])
+async def create_flow(body: FlowCreate, deps: DepsDep, context: V1AuthDep) -> FlowOut:
     """Create a flow and publish version 1 through the promotion gate (P9.1
     §WS1 semantics via the shared `publishing.py` core). Ungated workspaces
     keep the historic behavior — create returns a runnable published flow;
     with gates the first version lands `pending_gate` and activates only when
-    the gate passes."""
+    the gate passes.
+
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass)."""
+    from tamtree_server.draft_history import record_draft_revision
     from tamtree_server.publishing import dispatch_promotion, stage_publish
 
+    if body.publish:
+        require_scope(context, "write:flows")
     await validate_definition_for_workspace(
         body.definition, deps.registry, engine=deps.db, workspace_id=deps.workspace_id
     )
@@ -1159,10 +1035,29 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
                 "conflict",
                 f"a workflow named {body.name!r} already exists in this workspace",
             ) from error
+        if not body.publish:
+            await _check_skill_attachments(conn, body.definition, deps.registry)
+            await record_draft_revision(
+                conn,
+                workspace_id=deps.workspace_id,
+                flow_id=flow_id,
+                definition=body.definition.model_dump(mode="json", by_alias=True),
+                source="api",
+            )
+            await record_audit(
+                conn,
+                _audit_ctx(deps, context),
+                action="flow.create",
+                target_type="flow",
+                target_id=flow_id,
+                metadata={"name": body.name, "published": False},
+            )
+            row = await _fetch_flow(conn, flow_id)
+            return _flow_out(row)
         # Validates + attach-checks the draft (skill scans, agent refs) too.
         staged = await stage_publish(
             conn,
-            ctx=_audit_ctx(deps, None),
+            ctx=_audit_ctx(deps, context),
             db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
@@ -1174,7 +1069,7 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     return _flow_out(row)
 
 
-@router.get("/flows", dependencies=[scope("write:flows")])
+@router.get("/flows", dependencies=[scope("read:workspace")])
 async def list_flows(
     deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
 ) -> FlowPage:
@@ -1193,8 +1088,8 @@ async def list_flows(
     )
 
 
-@router.get("/node-types", dependencies=[scope("write:flows")])
-async def list_node_types(deps: DepsDep) -> NodeTypesOut:
+@router.get("/node-types", dependencies=[scope("read:workspace")])
+async def list_node_types(deps: DepsDep, q: str | None = None) -> NodeTypesOut:
     """The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
     this workspace has disabled (a pin on a disabled node would fail at run, so
@@ -1205,7 +1100,11 @@ async def list_node_types(deps: DepsDep) -> NodeTypesOut:
     Workspace-scoped since H6, because half the catalog now is: a declarative
     node is a row in the workspace's own `declarative_extensions`, and a flow
     validated against a target has to see it or every pin on one reads as "not
-    installed on the target". Another tenant's nodes are invisible here."""
+    installed on the target". Another tenant's nodes are invisible here.
+
+    Tamtree MCP M2.1: `?q=` keeps the types whose name, display name, category
+    or description contains every word of it (case-insensitive), and each item
+    carries a one-line summary — the catalog search an agent starts from."""
     from tamtree_server.declarative_extensions import resolve_node_manifests
     from tamtree_server.plugins_api import disabled_plugins
 
@@ -1214,23 +1113,43 @@ async def list_node_types(deps: DepsDep) -> NodeTypesOut:
         deps.registry, workspace_id=deps.workspace_id, engine=deps.db
     )
     node_plugins = deps.registry.node_plugins()
+    words = (q or "").lower().split()
     items = [
-        NodeTypeOut(type=name, version=manifest.version)
+        NodeTypeOut(
+            type=name,
+            version=manifest.version,
+            display_name=manifest.display_name,
+            summary=_first_line(manifest.description),
+            category=manifest.category,
+            kind=manifest.kind,
+        )
         for name, manifest in sorted(manifests.items())
         if node_plugins.get(name) not in disabled
+        and all(word in _node_haystack(name, manifest) for word in words)
     ]
     return NodeTypesOut(api_version=RESOURCE_API_VERSION, items=items)
 
 
-@router.get("/flows/{flow_id}", dependencies=[scope("write:flows")])
+def _first_line(text_: str) -> str | None:
+    line = text_.strip().split("\n", 1)[0].strip()
+    return line or None
+
+
+def _node_haystack(name: str, manifest: NodeManifest) -> str:
+    return " ".join((name, manifest.display_name, manifest.category, manifest.description)).lower()
+
+
+@router.get("/flows/{flow_id}", dependencies=[scope("read:workspace")])
 async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
     async with _tx(deps) as conn:
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
 
 
-@router.put("/flows/{flow_id}", dependencies=[scope("write:flows")])
-async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
+@router.put("/flows/{flow_id}", dependencies=[scope("draft:flows")])
+async def update_flow(
+    flow_id: str, body: FlowUpdate, deps: DepsDep, context: V1AuthDep = None
+) -> FlowOut:
     """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
     a definition change no longer publishes — runs keep executing the active
     published version until `POST /flows/{id}/publish` promotes the draft
@@ -1281,6 +1200,18 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
                     "id": flow_id,
                 },
             )
+        # M2.8: a draft save over a key is audited, like every key mutation.
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="flow.draft_save",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "renamed": body.name is not None,
+                "definition": body.definition is not None,
+            },
+        )
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
 
@@ -1321,7 +1252,7 @@ async def publish_flow_v1(
             metadata={
                 "version": staged.version,
                 "gated": staged.status == "pending_gate",
-                "surface": "v1",
+                "surface": current_surface(),
             },
         )
     await dispatch_promotion(deps.temporal_system, staged)
@@ -1329,14 +1260,21 @@ async def publish_flow_v1(
 
 
 @router.delete("/flows/{flow_id}", status_code=204, dependencies=[scope("write:flows")])
-async def delete_flow(flow_id: str, deps: DepsDep) -> Response:
+async def delete_flow(flow_id: str, deps: DepsDep, context: V1AuthDep = None) -> Response:
     async with _tx(deps) as conn:
         await conn.execute(
             text("UPDATE flows SET active_version_id = NULL WHERE id = :id"), {"id": flow_id}
         )
         result = await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
-    if result.rowcount == 0:
-        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        if result.rowcount == 0:
+            raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="flow.delete",
+            target_type="flow",
+            target_id=flow_id,
+        )
     return Response(status_code=204)
 
 
@@ -1412,6 +1350,11 @@ class RunFlowIn(BaseModel):
     #: (decision D4): an app that needs a person to confirm a side effect puts
     #: an Approval step in the flow.
     end_user_ref: str | None = Field(default=None, min_length=1, max_length=RUN_END_USER_REF_MAX)
+    #: Tamtree MCP M3.4: `false` returns the accepted run (202) at once instead
+    #: of waiting up to the flow's `sync_timeout_ms`. A run that renders for
+    #: half an hour and then waits days on an approval has nothing to wait for;
+    #: the caller polls `GET /runs/{id}`.
+    wait: bool = True
 
     @field_validator("metadata")
     @classmethod
@@ -1548,7 +1491,7 @@ async def run_flow(
                 action="run.trigger",
                 target_type="flow",
                 target_id=flow_id,
-                metadata={"run_id": run_id, "trigger": "api", "surface": "v1"},
+                metadata={"run_id": run_id, "trigger": "api", "surface": current_surface()},
             )
     except IntegrityError as error:  # lost the (workspace, key) race: replay
         if idempotency_key is None:
@@ -1579,7 +1522,8 @@ async def run_flow(
             task_queue=flow.task_queue,
         )
 
-    finished = await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
+    wait = body.wait if body is not None else True
+    finished = wait and await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
     if not finished:
         response.status_code = 202
     return await _fetch_run_detail(deps, run_id)
@@ -2081,7 +2025,7 @@ async def replay_run(
             metadata={
                 "run_id": new_run_id,
                 "trigger": "api",
-                "surface": "v1",
+                "surface": current_surface(),
                 "replay_of": run_id,
                 "from_step": body.from_step,
             },
@@ -2132,10 +2076,36 @@ class MessageIn(BaseModel):
     content: str = ""
     decision: HumanDecision | None = None
     edited_args: dict[str, Any] | None = None
+    client_message_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description=(
+            "Your idempotency key for this message, unique within the conversation. A retry"
+            " with the same key returns the first outcome instead of a second turn."
+        ),
+    )
 
 
 class MessageAccepted(BaseModel):
     run_id: str
+
+
+#: How routing handled a message (chat midturn message B5). An open set: clients
+#: must tolerate values they don't know, because steering (design §8) adds one.
+MESSAGE_DISPOSITION_DESCRIPTION = (
+    "How the message was handled: `started` (it began a turn), `resumed` (it answered the"
+    " turn waiting on it) or `queued` (it waits behind the turn still running, as a turn"
+    " of its own, `run_id`). An open set — treat an unknown value like `queued`."
+)
+
+
+class ConversationMessageAccepted(MessageAccepted):
+    """`run_id` is the run that answers the message — for a `queued` message,
+    its own run, which starts when the turn in front of it ends."""
+
+    message_id: str
+    disposition: str = Field(description=MESSAGE_DISPOSITION_DESCRIPTION)
 
 
 def _conversation_out(row: Any) -> ConversationOut:
@@ -2203,7 +2173,9 @@ async def get_conversation(conversation_id: str, deps: DepsDep) -> ConversationO
     return _conversation_out(row)
 
 
-async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessage) -> None:
+async def _publish_human_message(
+    deps: V1Deps, run_id: str, message: HumanMessage, *, message_id: str | None = None
+) -> None:
     """§17.4 `human_message` on the lifecycle stream when a human replies."""
     if deps.events is None:
         return
@@ -2224,9 +2196,129 @@ async def _publish_human_message(deps: V1Deps, run_id: str, message: HumanMessag
             seq=0,
             ts=datetime.now(UTC),
             content=content,
+            message_id=message_id,
         ),
         workspace_id=deps.workspace_id,
     )
+
+
+async def _admit_chat_run(
+    conn: AsyncConnection,
+    deps: V1Deps,
+    row: Any,
+    conversation_id: str,
+    audit_ctx: "WorkspaceContext",
+    *,
+    surface: str,
+) -> tuple[str, int]:
+    """Gate and insert one chat turn's `queued` run row, and audit it as a
+    trigger. Shared by a turn that starts now and one queued behind the
+    running turn: both are new runs, so both pass the same gates. Returns the
+    run id and the version it is pinned to."""
+    # B4-5/R2-F-005: an unpublished crew has no `active_version_id` to pin a
+    # run to. Studio's Test chat gets the same escape hatch the pipeline
+    # editor's draft test-run already has (§6.2) — snapshot the draft into the
+    # object store and run it under the `flow_version = 0` sentinel
+    # `CrewActivities._definition` already knows how to read
+    # (packages/engine/tamtree_engine/activities/crew.py). Scoped to
+    # `surface == "studio"` only: a `/v1` API-key caller or a widget visitor
+    # must still target a published crew — untested draft behaviour must never
+    # run in response to traffic the builder isn't watching.
+    version = row.version
+    draft_snapshot = None
+    if version is None:
+        if surface != "studio":
+            raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+        if not row.draft_definition:
+            raise ApiError(409, "conflict", f"flow {row.flow_id} has no draft definition")
+        if deps.object_store is None:
+            raise ApiError(500, "internal", "object store is unavailable")
+        version = 0
+        draft_snapshot = row.draft_definition
+    # P4.9: a new run is gated; input to a live workflow rides on (the
+    # kill-switch cancels in-flight). O5: a queued turn is checked here, when
+    # it is queued, so the caller hears 402 now rather than a silent cancel.
+    await check_budget(conn, deps.workspace_id)
+    # P9.7: same rule for the concurrent-run quota — this transaction also
+    # carries the INSERT, so the advisory lock covers it. A queued run counts.
+    await check_concurrency(conn, deps.workspace_id)
+    run_id = str(uuid7())
+    if draft_snapshot is not None:
+        assert deps.object_store is not None
+        await deps.object_store.put_json(
+            draft_definition_key(deps.workspace_id, run_id), draft_snapshot
+        )
+    await conn.execute(
+        text(
+            "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+            " trigger_type, conversation_id)"
+            " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
+            " :conversation_id)"
+        ),
+        {
+            "id": run_id,
+            "workspace_id": deps.workspace_id,
+            "flow_id": str(row.flow_id),
+            "version": version,
+            "conversation_id": conversation_id,
+        },
+    )
+    # SEC-H1 run trigger — only a message that *starts or queues* a run is a
+    # trigger; input to a live workflow belongs to an already audited run.
+    await record_audit(
+        conn,
+        audit_ctx,
+        action="run.trigger",
+        target_type="conversation",
+        target_id=conversation_id,
+        metadata={"run_id": run_id, "trigger": "chat", "surface": surface},
+    )
+    return run_id, version
+
+
+async def _offer_to_live_crew(
+    deps: V1Deps, workflow_id: str, message: HumanMessage, message_id: str
+) -> Literal["resumed", "busy", "gone"]:
+    """Hand the message to the conversation's live workflow (design §3).
+
+    The Update's id is the message id, so Temporal deduplicates a retried
+    call. `resumed`: the parked crew took it. `busy`: the crew is mid-turn or
+    closing (its validator said `CONVERSATION_BUSY`), or didn't answer within
+    `UPDATE_TIMEOUT` — queue it. `gone`: the pointer was stale.
+
+    Any other Update failure means a workflow without the handler, started
+    before it shipped: it gets the `human_input` signal, as every workflow
+    did before. If such a timeout was in fact accepted, the parked crew
+    consumes the message on this run, and the advance retires the queued run
+    as superseded — one extra cancelled run, never a lost or doubled message.
+    """
+    assert deps.temporal is not None
+    handle = deps.temporal.get_workflow_handle(workflow_id)
+    try:
+        await handle.execute_update(
+            SEND_HUMAN_INPUT_UPDATE, message, id=message_id, rpc_timeout=UPDATE_TIMEOUT
+        )
+        return "resumed"
+    except WorkflowUpdateRPCTimeoutOrCancelledError:
+        return "busy"
+    except WorkflowUpdateFailedError as error:
+        if isinstance(error.cause, ApplicationError) and error.cause.type == CONVERSATION_BUSY:
+            return "busy"
+    except RPCError as error:
+        if error.status == RPCStatusCode.UNIMPLEMENTED:
+            # B5: a BYO Temporal too old for Updates. The signal works there.
+            logger.warning("Temporal has no workflow Updates; chat replies fall back to signals")
+        elif error.status != RPCStatusCode.NOT_FOUND:
+            raise
+        else:
+            return "gone"
+    try:
+        await handle.signal(CrewWorkflow.human_input, message)
+    except RPCError as error:
+        if error.status != RPCStatusCode.NOT_FOUND:
+            raise
+        return "gone"
+    return "resumed"
 
 
 async def route_conversation_message(
@@ -2237,13 +2329,16 @@ async def route_conversation_message(
     audit_ctx: "WorkspaceContext",
     *,
     surface: str,
-) -> str:
+    client_message_id: str | None = None,
+) -> RoutedMessage:
     """§6.9 conversation routing core — shared by the `/v1/conversations`
     endpoint and the WS6 widget runtime. The caller owns the transaction (and
-    its RLS context) and publishes the human message after commit; this
-    row-locks the thread, signals a live workflow or starts a fresh
-    `CrewWorkflow` bound to the same thread, audits a run that *starts*, and
-    returns the run id. `surface` labels the audit row (studio/v1/widget)."""
+    its RLS context) and publishes the human message after commit. `surface`
+    labels the audit row (studio/v1/widget).
+
+    Every message is recorded in `conversation_messages`, then it resumes a
+    parked crew, starts a fresh turn, or queues behind the running one
+    (design `02-message-queue-design.md` §3)."""
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
     # 1. Row lock — serializes racing messages (message-vs-message).
@@ -2262,120 +2357,88 @@ async def route_conversation_message(
     ).first()
     if row is None:
         raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+    # 2. A retry of a message already routed gets its first outcome back.
+    if client_message_id is not None:
+        seen = await find_routed(conn, conversation_id, client_message_id)
+        if seen is not None:
+            return seen
+    # 3. Backpressure: the one cap on what a conversation can hold.
+    queued = await count_queued(conn, conversation_id)
+    if queued >= QUEUE_MAX:
+        raise ApiError(
+            429,
+            "conversation_queue_full",
+            f"conversation {conversation_id} already has {queued} messages waiting",
+        )
+    message_id = await insert_message(
+        conn,
+        workspace_id=deps.workspace_id,
+        conversation_id=conversation_id,
+        message=message,
+        client_message_id=client_message_id,
+    )
+    touch = text(
+        "UPDATE conversations SET last_active_at = now(), updated_at = now() WHERE id = :id"
+    )
+    # 4. A live pointer: the parked crew takes it, or a busy one queues it.
     workflow_id: str | None = row.current_workflow_id
-    # 2. Live pointer -> signal; NotFound/AlreadyCompleted -> stale
-    #    pointer, fall through (message-vs-completion).
     if workflow_id is not None:
-        try:
-            await deps.temporal.get_workflow_handle(workflow_id).signal(
-                CrewWorkflow.human_input, message
+        offered = await _offer_to_live_crew(deps, workflow_id, message, message_id)
+        if offered == "resumed":
+            await conn.execute(touch, {"id": conversation_id})
+            return await settle(
+                conn,
+                message_id,
+                disposition="resumed",
+                run_id=workflow_id.removeprefix(f"conv-{conversation_id}-"),
             )
-        except RPCError as error:
-            if error.status != RPCStatusCode.NOT_FOUND:
-                raise
-            workflow_id = None
-    # 3. No (live) workflow -> create the run and start one.
-    if workflow_id is None:
-        # B4-5/R2-F-005: an unpublished crew has no `active_version_id` to
-        # pin a run to. Studio's Test chat gets the same escape hatch the
-        # pipeline editor's draft test-run already has (§6.2) — snapshot the
-        # draft into the object store and run it under the `flow_version = 0`
-        # sentinel `CrewActivities._definition` already knows how to read
-        # (packages/engine/tamtree_engine/activities/crew.py). Scoped to
-        # `surface == "studio"` only: a `/v1` API-key caller or a widget
-        # visitor must still target a published crew — untested draft
-        # behaviour must never run in response to traffic the builder isn't
-        # watching.
-        version = row.version
-        draft_snapshot = None
-        if version is None:
-            if surface != "studio":
-                raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
-            if not row.draft_definition:
-                raise ApiError(409, "conflict", f"flow {row.flow_id} has no draft definition")
-            if deps.object_store is None:
-                raise ApiError(500, "internal", "object store is unavailable")
-            version = 0
-            draft_snapshot = row.draft_definition
-        # P4.9: a fresh CrewWorkflow is a new run — gate it; a signal to
-        # a live workflow rides on (the kill-switch cancels in-flight).
-        await check_budget(conn, deps.workspace_id)
-        # P9.7: same rule for the concurrent-run quota — this transaction
-        # also carries the INSERT, so the advisory lock covers it.
-        await check_concurrency(conn, deps.workspace_id)
-        run_id = str(uuid7())
-        if draft_snapshot is not None:
-            assert deps.object_store is not None
-            await deps.object_store.put_json(
-                draft_definition_key(deps.workspace_id, run_id), draft_snapshot
+        if offered == "busy":
+            run_id, _ = await _admit_chat_run(
+                conn, deps, row, conversation_id, audit_ctx, surface=surface
             )
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, conversation_id)"
-                " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
-                " :conversation_id)"
-            ),
-            {
-                "id": run_id,
-                "workspace_id": deps.workspace_id,
-                "flow_id": str(row.flow_id),
-                "version": version,
-                "conversation_id": conversation_id,
-            },
+            await conn.execute(touch, {"id": conversation_id})
+            return await settle(conn, message_id, disposition="queued", run_id=run_id)
+    # 5. No live workflow. Messages still waiting means the turn holding them
+    #    died before its advance: queue this one behind them, and start the
+    #    oldest now.
+    if queued > 0:
+        run_id, _ = await _admit_chat_run(
+            conn, deps, row, conversation_id, audit_ctx, surface=surface
         )
-        # SEC-H1 run trigger — only a message that *starts* a run is a
-        # trigger; a signal into a live workflow is input to an already
-        # audited run.
-        await record_audit(
-            conn,
-            audit_ctx,
-            action="run.trigger",
-            target_type="conversation",
-            target_id=conversation_id,
-            metadata={"run_id": run_id, "trigger": "chat", "surface": surface},
+        routed = await settle(conn, message_id, disposition="queued", run_id=run_id)
+        await advance_conversation(
+            conn, deps.temporal, conversation_id, expected_workflow_id=row.current_workflow_id
         )
-        workflow_id = f"conv-{conversation_id}-{run_id}"
-        with contextlib.suppress(WorkflowAlreadyStartedError):
-            await deps.temporal.start_workflow(
-                CrewWorkflow.run,
-                CrewRunInput(
-                    run_id=run_id,
-                    flow_id=str(row.flow_id),
-                    flow_version=version,
-                    workspace_id=deps.workspace_id,
-                    conversation_id=conversation_id,
-                    # SEC-F3: an end-user identity (a real customer channel)
-                    # or the editor-preview marker makes the run
-                    # untrusted-channel; API-key traffic is trusted.
-                    untrusted_channel=row.end_user_id is not None or row.preview_untrusted,
-                    # P6.4: carry the end user so the crew recalls their
-                    # memory (block ⑤) and extraction runs at finalize.
-                    end_user_id=(str(row.end_user_id) if row.end_user_id is not None else None),
-                    # §6.12 scenario 3: if the thread holds a pending
-                    # interrupt from a torn-down workflow, the fresh
-                    # workflow resumes it with this payload.
-                    resume_value=message.resume_payload(),
-                ),
-                id=workflow_id,
-                task_queue=str(row.task_queue),
-            )
-        await conn.execute(
-            text(
-                "UPDATE conversations SET current_workflow_id = :workflow_id,"
-                " last_active_at = now(), updated_at = now() WHERE id = :id"
-            ),
-            {"workflow_id": workflow_id, "id": conversation_id},
-        )
-    else:
-        run_id = workflow_id.removeprefix(f"conv-{conversation_id}-")
-        await conn.execute(
-            text(
-                "UPDATE conversations SET last_active_at = now(), updated_at = now() WHERE id = :id"
-            ),
-            {"id": conversation_id},
-        )
-    return run_id
+        return routed
+    # 6. Otherwise start a fresh turn bound to the same thread.
+    run_id, version = await _admit_chat_run(
+        conn, deps, row, conversation_id, audit_ctx, surface=surface
+    )
+    # The pointer first: a start that never reaches Temporal then leaves a
+    # pending message behind a pointer to no open workflow, which the sweeper
+    # finishes (O9, design §4.1).
+    await conn.execute(
+        text(
+            "UPDATE conversations SET current_workflow_id = :workflow_id,"
+            " last_active_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"workflow_id": crew_workflow_id(conversation_id, run_id), "id": conversation_id},
+    )
+    routed = await settle(conn, message_id, disposition="started", run_id=run_id)
+    await start_crew_turn(
+        deps.temporal,
+        run_id=run_id,
+        flow_id=str(row.flow_id),
+        flow_version=version,
+        workspace_id=deps.workspace_id,
+        conversation_id=conversation_id,
+        end_user_id=row.end_user_id,
+        preview_untrusted=row.preview_untrusted,
+        task_queue=str(row.task_queue),
+        message=message,
+        message_id=message_id,
+    )
+    return routed
 
 
 @router.post(
@@ -2385,11 +2448,12 @@ async def route_conversation_message(
 )
 async def post_conversation_message(
     conversation_id: str, body: MessageIn, deps: DepsDep, context: V1AuthDep
-) -> MessageAccepted:
-    """§6.9 conversation routing, implemented exactly: the row lock
-    serializes racing messages; a live workflow gets the `human_input`
-    signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-    the same thread."""
+) -> ConversationMessageAccepted:
+    """§6.9 conversation routing: the row lock serializes racing messages.
+    A crew waiting on a person takes the message; a crew still working
+    queues it as the next turn, under its own run; with no live workflow it
+    starts a fresh turn bound to the same thread. `429
+    conversation_queue_full` once five messages are already waiting."""
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
     message = HumanMessage(
@@ -2398,11 +2462,207 @@ async def post_conversation_message(
     audit_ctx = _audit_ctx(deps, context)
     surface = "studio" if audit_ctx.principal.startswith("user:") else "v1"
     async with _tx(deps) as conn:
-        run_id = await route_conversation_message(
-            conn, deps, conversation_id, message, audit_ctx, surface=surface
+        routed = await route_conversation_message(
+            conn,
+            deps,
+            conversation_id,
+            message,
+            audit_ctx,
+            surface=surface,
+            client_message_id=body.client_message_id,
         )
-    await _publish_human_message(deps, run_id, message)
-    return MessageAccepted(run_id=run_id)
+    await _publish_human_message(deps, routed.run_id, message, message_id=routed.message_id)
+    return ConversationMessageAccepted(
+        run_id=routed.run_id, message_id=routed.message_id, disposition=routed.disposition
+    )
+
+
+async def retry_conversation_turn(
+    conn: AsyncConnection,
+    deps: V1Deps,
+    conversation_id: str,
+    run_id: str,
+    audit_ctx: "WorkspaceContext",
+    *,
+    surface: str,
+) -> tuple[str, CrewRunInput, str]:
+    """Answer delivery R1: "Retry from where it failed". Admit a new run on
+    the same conversation and thread that resumes the failed turn's last
+    checkpoint, with no new message: work that turn finished is reused, and
+    only what it left unfinished runs again.
+
+    Refused (409) unless `run_id` is the conversation's latest turn, it
+    failed, and its error is retryable or `platform.*`. A `workflow.*` or
+    `resource.*` fault (the tenant's config) would fail the same way again, so
+    the person fixes it first.
+    Also refused while a turn is running or messages are waiting.
+
+    The retry is pinned to the failed run's own version (a draft chat's
+    snapshot is copied), because it resumes that run's checkpoint. Returns
+    the new run id, its workflow input and the task queue; the caller starts
+    the workflow after commit."""
+    conversation = (
+        await conn.execute(
+            text(
+                "SELECT c.id, c.current_workflow_id, c.end_user_id, c.preview_untrusted,"
+                " f.task_queue FROM conversations c JOIN flows f ON f.id = c.flow_id"
+                " WHERE c.id = :id FOR UPDATE OF c"
+            ),
+            {"id": conversation_id},
+        )
+    ).first()
+    if conversation is None:
+        raise ApiError(404, "not_found", f"conversation {conversation_id} not found")
+    failed = (
+        await conn.execute(
+            text(
+                "SELECT id, flow_id, flow_version, status, error FROM runs"
+                " WHERE id = :id AND conversation_id = :c"
+            ),
+            {"id": run_id, "c": conversation_id},
+        )
+    ).first()
+    if failed is None:
+        raise ApiError(404, "not_found", f"run {run_id} is not a turn of {conversation_id}")
+    latest = (
+        await conn.execute(
+            text(
+                "SELECT id FROM runs WHERE conversation_id = :c"
+                " ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
+            {"c": conversation_id},
+        )
+    ).scalar()
+    if str(latest) != run_id:
+        raise ApiError(409, "conflict", "only the conversation's latest turn can be retried")
+    if failed.status != "failed":
+        raise ApiError(409, "conflict", f"run {run_id} is {failed.status}, not failed")
+    error = failed.error if isinstance(failed.error, dict) else {}
+    code = str(error.get("code") or "")
+    if not (error.get("retryable") or code.startswith("platform.")):
+        raise ApiError(
+            409,
+            "conflict",
+            f"this turn failed on {code or 'an error'} that a retry would hit again;"
+            " fix the cause, then send a new message",
+        )
+    if conversation.current_workflow_id is not None or await count_queued(conn, conversation_id):
+        raise ApiError(409, "conflict", f"conversation {conversation_id} has a turn in progress")
+    message = (
+        await conn.execute(
+            text(
+                "SELECT id, payload FROM conversation_messages"
+                " WHERE conversation_id = :c AND run_id = :r ORDER BY seq LIMIT 1"
+            ),
+            {"c": conversation_id, "r": run_id},
+        )
+    ).first()
+
+    await check_budget(conn, deps.workspace_id)  # P4.9: a retry spends real tokens
+    await check_concurrency(conn, deps.workspace_id)  # P9.7
+    new_run_id = str(uuid7())
+    version = int(failed.flow_version)
+    if version == 0:
+        if deps.object_store is None:
+            raise ApiError(500, "internal", "object store is unavailable")
+        snapshot = await deps.object_store.get_json(draft_definition_key(deps.workspace_id, run_id))
+        if snapshot is None:
+            raise ApiError(409, "conflict", f"run {run_id}'s draft snapshot is gone")
+        await deps.object_store.put_json(
+            draft_definition_key(deps.workspace_id, new_run_id), snapshot
+        )
+    await conn.execute(
+        text(
+            "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type,"
+            " conversation_id, replay_of_run_id, replay_scope, replay_step)"
+            " VALUES (:id, :ws, :flow_id, :version, 'queued', 'chat', :c,"
+            " :replay_of, 'from', :replay_step)"
+        ),
+        {
+            "id": new_run_id,
+            "ws": deps.workspace_id,
+            "flow_id": str(failed.flow_id),
+            "version": version,
+            "c": conversation_id,
+            "replay_of": run_id,
+            "replay_step": error.get("node_id"),
+        },
+    )
+    await record_audit(
+        conn,
+        audit_ctx,
+        action="run.trigger",
+        target_type="conversation",
+        target_id=conversation_id,
+        metadata={
+            "run_id": new_run_id,
+            "trigger": "chat",
+            "surface": surface,
+            "replay_of": run_id,
+        },
+    )
+    # The pointer first, as for a fresh turn: a start that never reaches
+    # Temporal leaves a pointer the sweeper can see (design §4.1).
+    workflow_id = crew_workflow_id(conversation_id, new_run_id)
+    await conn.execute(
+        text(
+            "UPDATE conversations SET current_workflow_id = :workflow_id,"
+            " last_active_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"workflow_id": workflow_id, "id": conversation_id},
+    )
+    end_user_id = conversation.end_user_id
+    turn = CrewRunInput(
+        run_id=new_run_id,
+        flow_id=str(failed.flow_id),
+        flow_version=version,
+        workspace_id=deps.workspace_id,
+        conversation_id=conversation_id,
+        untrusted_channel=end_user_id is not None or bool(conversation.preview_untrusted),
+        end_user_id=str(end_user_id) if end_user_id is not None else None,
+        resume_value=(
+            HumanMessage.model_validate(message.payload).resume_payload()
+            if message is not None
+            else None
+        ),
+        retry_message_id=str(message.id) if message is not None else None,
+    )
+    return workflow_id, turn, str(conversation.task_queue)
+
+
+class TurnRetryAccepted(BaseModel):
+    """`run_id` is the new run that resumes the failed turn."""
+
+    run_id: str
+    replay_of_run_id: str
+
+
+@router.post(
+    "/conversations/{conversation_id}/turns/{run_id}/retry",
+    status_code=202,
+    dependencies=[scope("run:flow")],
+)
+async def post_conversation_turn_retry(
+    conversation_id: str, run_id: str, deps: DepsDep, context: V1AuthDep
+) -> TurnRetryAccepted:
+    """Retry a conversation's failed latest turn from where it failed (answer
+    delivery R1). A new run resumes the turn's last checkpoint on the same
+    thread: what it finished is kept, and only the unfinished work runs
+    again. `409 conflict` unless the turn is the latest, failed, and failed on
+    a retryable or platform error, with no turn in progress."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    audit_ctx = _audit_ctx(deps, context)
+    surface = "studio" if audit_ctx.principal.startswith("user:") else "v1"
+    async with _tx(deps) as conn:
+        workflow_id, turn, task_queue = await retry_conversation_turn(
+            conn, deps, conversation_id, run_id, audit_ctx, surface=surface
+        )
+    with contextlib.suppress(WorkflowAlreadyStartedError):
+        await deps.temporal.start_workflow(
+            CrewWorkflow.run, turn, id=workflow_id, task_queue=task_queue
+        )
+    return TurnRetryAccepted(run_id=turn.run_id, replay_of_run_id=run_id)
 
 
 class RunDecisionIn(BaseModel):
@@ -2422,15 +2682,6 @@ class RunDecisionIn(BaseModel):
     node_id: str = ""
     decision: Literal["approve", "reject"] | None = None
     message: str = ""
-
-
-def _park_detail(stored: dict[str, Any]) -> dict[str, Any]:
-    """The park's own detail from a persisted `awaiting_human` row. The row
-    holds the whole event (`kind`, `prompt`, `ts`, …), so what the park said —
-    `node_id`, `workflow_id`, `subject`, `pending_tool`, its deadline — is
-    under `payload`. A flat dict is accepted too, for rows seeded that way."""
-    detail = stored.get("payload")
-    return detail if isinstance(detail, dict) else stored
 
 
 def _approval_evidence(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2592,97 +2843,9 @@ async def post_run_decision(
     return MessageAccepted(run_id=run_id)
 
 
-class ApprovalOut(BaseModel):
-    """One run waiting on a person (engine API C1): what it asks, where it
-    asks it, and what silence will do. Read from the run's latest
-    `awaiting_human` park. There is no approvals table, so the queue cannot
-    drift from the runs it describes."""
-
-    run_id: str
-    flow_id: str
-    flow_name: str
-    #: The gate's node: what a decision names (`POST …/human` `node_id`).
-    node_id: str | None
-    #: `approval` (approve / reject) or `input` (a free-text reply).
-    human_kind: str | None
-    headline: str | None
-    context: str | None
-    #: V4.3: what is being approved, in the reviewer's own words (a digest,
-    #: an amount); the decision's audit row records it.
-    subject: str | None
-    #: The tool call awaiting sign-off, when an agent's gate parked the run.
-    pending_tool: dict[str, Any] | None
-    parked_at: datetime | None
-    #: When silence decides. Null with `on_timeout` set: the gate waits
-    #: forever. Both null: the park did not say (a crew gate, or one parked
-    #: before the engine recorded its deadline).
-    expires_at: datetime | None
-    #: What silence will do: `approve` or `reject`. An inbox that hides which
-    #: way silence falls is misleading, since a timeout is a decision.
-    on_timeout: str | None
-    metadata: dict[str, str] | None
-    end_user_id: str | None
-    #: Set on a chat run: its park is answered on the conversation
-    #: (`POST /v1/conversations/{id}/message`), not on `…/human`.
-    conversation_id: str | None
-
-
 class ApprovalPage(BaseModel):
     items: list[ApprovalOut]
     next_cursor: str | None
-
-
-def _park_str(detail: dict[str, Any], key: str) -> str | None:
-    value = detail.get(key)
-    return value if isinstance(value, str) and value else None
-
-
-def _approval_out(row: Any) -> ApprovalOut:
-    stored = row.park if isinstance(row.park, dict) else {}
-    detail = _park_detail(stored) if stored else {}
-    timeout_s = detail.get("timeout_s")
-    on_timeout = _park_str(detail, "on_timeout")
-    expires_at = (
-        row.parked_at + timedelta(seconds=float(timeout_s))
-        if isinstance(timeout_s, int | float) and timeout_s > 0 and row.parked_at is not None
-        else None
-    )
-    pending_tool = detail.get("pending_tool")
-    return ApprovalOut(
-        run_id=str(row.id),
-        flow_id=str(row.flow_id),
-        flow_name=row.flow_name,
-        node_id=_park_str(detail, "node_id"),
-        human_kind=_park_str(stored, "kind"),
-        headline=_park_str(stored, "prompt"),
-        context=_park_str(detail, "message"),
-        subject=_park_str(detail, "subject"),
-        pending_tool=pending_tool if isinstance(pending_tool, dict) else None,
-        parked_at=row.parked_at,
-        expires_at=expires_at,
-        on_timeout=on_timeout,
-        metadata=row.metadata,
-        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
-        conversation_id=str(row.conversation_id) if row.conversation_id is not None else None,
-    )
-
-
-# The run plus its latest park. Shared by the inbox and the E3 callback, so a
-# receiver gets exactly the item `GET /v1/approvals` lists.
-APPROVAL_SELECT = (
-    "SELECT runs.id, runs.flow_id, f.name AS flow_name, runs.metadata,"
-    " runs.conversation_id,"
-    " COALESCE(runs.end_user_id,"
-    " (SELECT c.end_user_id FROM conversations c"
-    "  WHERE c.id = runs.conversation_id)) AS end_user_id,"
-    " park.payload AS park, park.created_at AS parked_at"
-    " FROM runs JOIN flows f ON f.id = runs.flow_id"
-    # LEFT, so a parked run whose event is missing still shows: the queue must
-    # be the same set `?status=awaiting_human` lists, never a subset of it.
-    " LEFT JOIN LATERAL (SELECT e.payload, e.created_at FROM run_events e"
-    "  WHERE e.run_id = runs.id AND e.event = 'awaiting_human'"
-    "  ORDER BY e.seq DESC LIMIT 1) park ON true"
-)
 
 
 @router.get("/approvals", dependencies=[scope("read:runs")])
@@ -2774,16 +2937,38 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             if row.conversation_id is not None
             else f"run-{run_id}"
         )
+        queued_message = None
         try:
             await deps.temporal.get_workflow_handle(workflow_id).cancel()
         except RPCError as error:
             if error.status != RPCStatusCode.NOT_FOUND:
                 raise
-            # Same stale-pointer shape `/human` handles: the row says live but
-            # the execution is gone — tell the caller instead of a silent no-op.
-            raise ApiError(
-                409, "conflict", f"run {run_id}'s execution is no longer running"
-            ) from error
+            # Chat midturn message B3: a turn still waiting in its
+            # conversation's queue has no workflow yet. Cancelling it takes it
+            # and its message out of the queue (migration 1793300000).
+            withdrawn = row.conversation_id is not None and row.status == "queued"
+            if withdrawn:
+                queued_message = (
+                    await conn.execute(
+                        text("SELECT id FROM conversation_messages WHERE run_id = :id"),
+                        {"id": run_id},
+                    )
+                ).scalar_one_or_none()
+                withdrawn = bool(
+                    (
+                        await conn.execute(
+                            text("SELECT tamtree_cancel_queued_turn(CAST(:id AS uuid))"),
+                            {"id": run_id},
+                        )
+                    ).scalar_one()
+                )
+            if not withdrawn:
+                # Same stale-pointer shape `/human` handles: the row says live
+                # but the execution is gone — tell the caller instead of a
+                # silent no-op.
+                raise ApiError(
+                    409, "conflict", f"run {run_id}'s execution is no longer running"
+                ) from error
         await record_audit(
             conn,
             audit_ctx,
@@ -2791,6 +2976,18 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
             target_type="run",
             target_id=run_id,
             metadata={},
+        )
+    if queued_message is not None and deps.events is not None:
+        # B5: the queued bubble's `message_status`, on the run it sat under.
+        await deps.events.publish(
+            MessageStatusEvent(
+                run_id=run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                message_id=str(queued_message),
+                status="cancelled",
+            ),
+            workspace_id=deps.workspace_id,
         )
     return MessageAccepted(run_id=run_id)
 

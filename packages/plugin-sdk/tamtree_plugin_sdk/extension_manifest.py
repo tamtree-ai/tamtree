@@ -77,7 +77,7 @@ class ExtensionManifest(BaseModel):
     credentials: list[CredentialRequirement] = Field(default_factory=list)
     supports_probe: bool = False  # exposes POST /api/extensions/{family}/{name}/probe
     docs_url: str | None = None
-    # knowledge-plugins C4 (2.12.0): what Studio's catalogue needs to recommend
+    # knowledge-plugins C4 (2.14.0): what Studio's catalogue needs to recommend
     # an extension for a use case and say what it takes to run. All optional.
     #: Use-case card ids it fits (e.g. "customer_support", "contracts").
     use_cases: list[str] = Field(default_factory=list)

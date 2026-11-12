@@ -1136,6 +1136,52 @@ async def test_run_definition_serves_an_eval_case_runs_snapshot(
     assert [node["id"] for node in served.json()["definition"]["nodes"]] == ["start", "greet"]
 
 
+async def test_run_definition_serves_a_crew_chat_runs_snapshot(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A Studio chat that starts a draft crew stages the snapshot at
+    `draft_definition_key` but records no `input_ref`, and the route used to
+    gate on `input_ref` — so every crew chat run opened in the editor said
+    "This run can't be drawn" while the crew engine had read that very
+    snapshot to run it. Simulated by clearing `input_ref` on a test-run."""
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    run = started.json()
+    await _wait_terminal(api, run["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET input_ref = NULL WHERE id = :id"), {"id": run["id"]}
+        )
+    served = await api.get(f"/api/runs/{run['id']}/definition")
+    assert served.status_code == 200, served.text
+    assert served.json()["source"] == "snapshot"
+    assert [node["id"] for node in served.json()["definition"]["nodes"]] == ["start", "greet"]
+
+
+async def test_run_definition_on_a_draft_run_without_a_snapshot_is_404(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A draft run from before snapshots has nothing at the key: still a 404,
+    the honest answer, not the live draft."""
+    flow = await _create_flow(api)
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        ws = (
+            await conn.execute(
+                text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type) VALUES (:id, :ws, :flow, 0, 'succeeded', 'chat')"
+            ),
+            {"id": run_id, "ws": ws, "flow": flow["id"]},
+        )
+    response = await api.get(f"/api/runs/{run_id}/definition")
+    assert response.status_code == 404
+
+
 async def test_run_definition_on_unknown_run_is_404(api: httpx.AsyncClient) -> None:
     response = await api.get(f"/api/runs/{uuid.uuid4()}/definition")
     assert response.status_code == 404
@@ -1608,6 +1654,10 @@ async def test_rerun_and_stop_before_reach_the_plan_and_the_run(api: httpx.Async
         "greet": "run",
         "again": "stopped",
     }
+    # continue-gating: the author named the trigger to run again, and every
+    # other step before the start is recorded, so nothing blocks.
+    assert preflight.json()["blocked"] is None
+    assert preflight.json()["starts"] == []
     # Unchanged and recorded: the row would reuse by default; the request chose Run.
     assert plan["start"]["default"] == "reuse"
     assert plan["start"]["recorded_cost"] is not None

@@ -77,7 +77,7 @@ def test_secc1_runtime_urls_from_existing_secret_keys() -> None:
 def test_worker_pools_render_expected_queues() -> None:
     out = _template()
     assert '"worker","--queues","tq-default,tq-io"' in out.stdout
-    assert '"worker","--queues","tq-crew,tq-heavy"' in out.stdout
+    assert '"worker","--queues","tq-crew,tq-heavy,tq-tool"' in out.stdout
     assert '"--namespace","tamtree-system"' in out.stdout
 
 
@@ -210,7 +210,8 @@ def test_prometheus_rules_are_embedded_from_the_shared_file() -> None:
 _PRESETS = ("values-small.yaml", "values-medium.yaml", "values-large.yaml")
 
 #: Measured per-service idle RSS (MiB) from the six-container `scale` overlay.
-#: docs/self-hosting/size-and-cost/sizing.md carries the method; the presets must never request less.
+#: docs/self-hosting/size-and-cost/sizing.md carries the method; the presets must
+#: never request less.
 _MEASURED_IDLE_MIB = {"api": 264, "webhook": 263, "worker": 262}
 
 

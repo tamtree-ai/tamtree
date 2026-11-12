@@ -7,7 +7,7 @@ Upload a workflow's video to your YouTube channel through a Google Cloud app of 
 
 ## What it is
 
-The *YouTube — Upload video* step uploads a video to the channel of the Google account you connect. Google treats your app as *unverified*, because nobody has reviewed it. YouTube makes every video from an unverified app **private**, and you set it to Public in YouTube Studio. Lifting that limit needs Google's own audit of your app, which Tamtree does not do for you.
+The *YouTube — Upload video* step uploads a video to the channel of the Google account you connect. Google treats your app as *unverified*, because nobody has reviewed it. YouTube makes every video from an unverified app **private**, and you set it to Public in YouTube Studio. Lifting that limit needs Google's own audit of your app, which Tamtree does not do for you. <!-- docs-lint: quote -->
 
 Official docs: [YouTube Data API: Getting started](https://developers.google.com/youtube/v3/getting-started)
 
@@ -50,7 +50,7 @@ To upload to more than one channel, add one credential per channel, and sign in 
 
 ## 3. Add the step to a workflow
 
-Put **YouTube — Upload video** after the step that makes the video, such as *Media*, and pick your credential.
+Put **YouTube — Upload video** after the step that makes the video, such as *Media*, and pick your credential. <!-- docs-lint: quote -->
 
 | Field | What to put |
 |---|---|

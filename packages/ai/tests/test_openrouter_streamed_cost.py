@@ -203,7 +203,9 @@ async def test_litellm_still_drops_the_streamed_cost_itself(openrouter: Any) -> 
         stream=True,
         stream_options={"include_usage": True},
     )
-    frames = [chunk.usage async for chunk in response if getattr(chunk, "usage", None) is not None]
+    frames = [
+        usage async for chunk in response if (usage := getattr(chunk, "usage", None)) is not None
+    ]
     assert frames, "litellm stopped emitting a usage frame at all"
     assert all(getattr(usage, "cost", None) is None for usage in frames)
     assert (frames[-1].prompt_tokens, frames[-1].completion_tokens) == (11, 4)
@@ -232,7 +234,7 @@ async def test_a_cost_that_does_reach_the_frame_wins(monkeypatch: pytest.MonkeyP
             return gen()
 
     monkeypatch.setattr(ai_nodes, "build_router", lambda profiles: _Router())
-    profile = {
+    profile: dict[str, Any] = {
         "id": str(uuid.uuid5(uuid.NAMESPACE_OID, "direct")),
         "name": "direct",
         "provider": "fake",

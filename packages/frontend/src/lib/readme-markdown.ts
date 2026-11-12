@@ -36,11 +36,19 @@ export type InlineNode =
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
+export type TableAlign = 'left' | 'center' | 'right' | null;
+
 export type BlockNode =
   | { kind: 'heading'; level: HeadingLevel; children: InlineNode[] }
   | { kind: 'paragraph'; children: InlineNode[] }
-  | { kind: 'list'; ordered: boolean; items: InlineNode[][] }
-  | { kind: 'codeBlock'; language: string | null; value: string };
+  // `start` only on an ordered list that doesn't start at 1.
+  | { kind: 'list'; ordered: boolean; start?: number; items: InlineNode[][] }
+  | { kind: 'codeBlock'; language: string | null; value: string }
+  // Added for the crew chat, whose answers are model-written reports: GFM
+  // tables, quotes and rules. Still closed nodes — a cell is inline text.
+  | { kind: 'table'; align: TableAlign[]; header: InlineNode[][]; rows: InlineNode[][][] }
+  | { kind: 'blockquote'; children: BlockNode[] }
+  | { kind: 'rule' };
 
 /** `` `code` ``, including the multi-backtick form used to quote a backtick. */
 function matchCodeSpan(text: string, at: number): { node: InlineNode; length: number } | null {
@@ -214,10 +222,65 @@ export function parseInline(text: string): InlineNode[] {
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const FENCE = /^(```+|~~~+)\s*([^\s`]*)\s*$/;
 const BULLET = /^[ \t]{0,3}[-*+][ \t]+(.*)$/;
-const ORDERED = /^[ \t]{0,3}\d{1,9}[.)][ \t]+(.*)$/;
+const ORDERED = /^[ \t]{0,3}(\d{1,9})[.)][ \t]+(.*)$/;
+
+const RULE = /^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const QUOTE = /^[ \t]{0,3}>[ \t]?(.*)$/;
+const TABLE_DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/** A row's cells: split on pipes not escaped with `\`, outer pipes dropped. */
+function tableCells(line: string): string[] {
+  const cells: string[] = [];
+  let cell = '';
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at];
+    if (char === '\\' && line[at + 1] === '|') {
+      cell += '|';
+      at += 1;
+    } else if (char === '|') {
+      cells.push(cell);
+      cell = '';
+    } else {
+      cell += char;
+    }
+  }
+  cells.push(cell);
+  const trimmed = cells.map((value) => value.trim());
+  if (line.trim().startsWith('|')) trimmed.shift();
+  if (line.trim().endsWith('|') && !line.trim().endsWith('\\|')) trimmed.pop();
+  return trimmed;
+}
+
+/** A GFM table starts at `at`: a row with a pipe, then a delimiter row. */
+function startsTable(lines: string[], at: number): boolean {
+  const head = lines[at];
+  const delimiter = lines[at + 1];
+  return (
+    head !== undefined &&
+    delimiter !== undefined &&
+    head.includes('|') &&
+    delimiter.includes('-') &&
+    TABLE_DELIMITER.test(delimiter) &&
+    tableCells(delimiter).length === tableCells(head).length
+  );
+}
+
+function tableAlign(cell: string): TableAlign {
+  const left = cell.startsWith(':');
+  const right = cell.endsWith(':');
+  if (left && right) return 'center';
+  if (right) return 'right';
+  if (left) return 'left';
+  return null;
+}
 
 const startsBlock = (line: string) =>
-  HEADING.test(line) || FENCE.test(line) || BULLET.test(line) || ORDERED.test(line);
+  HEADING.test(line) ||
+  FENCE.test(line) ||
+  RULE.test(line) ||
+  QUOTE.test(line) ||
+  BULLET.test(line) ||
+  ORDERED.test(line);
 
 /** A README, as blocks. Never throws: unparseable input is prose. */
 export function parseReadme(source: string): BlockNode[] {
@@ -264,19 +327,63 @@ export function parseReadme(source: string): BlockNode[] {
       continue;
     }
 
+    // Before lists: `* * *` and `- - -` are rules, not bullets.
+    if (RULE.test(line)) {
+      blocks.push({ kind: 'rule' });
+      at += 1;
+      continue;
+    }
+
+    if (QUOTE.test(line)) {
+      const inner: string[] = [];
+      while (at < lines.length) {
+        const quoted = QUOTE.exec(lines[at]);
+        if (!quoted) break;
+        inner.push(quoted[1]);
+        at += 1;
+      }
+      blocks.push({ kind: 'blockquote', children: parseReadme(inner.join('\n')) });
+      continue;
+    }
+
+    if (startsTable(lines, at)) {
+      const header = tableCells(line);
+      const align = tableCells(lines[at + 1]).map(tableAlign);
+      const rows: InlineNode[][][] = [];
+      at += 2;
+      while (at < lines.length && lines[at].trim() !== '' && lines[at].includes('|')) {
+        const cells = tableCells(lines[at]);
+        // A short row is padded and a long one cut, as GFM does.
+        rows.push(header.map((_, index) => parseInline(cells[index] ?? '')));
+        at += 1;
+      }
+      blocks.push({ kind: 'table', align, header: header.map(parseInline), rows });
+      continue;
+    }
+
     const bullet = BULLET.exec(line);
     const ordered = ORDERED.exec(line);
     if (bullet || ordered) {
       const isOrdered = !bullet;
+      const start = ordered ? Number(ordered[1]) : 1;
       const items: string[] = [];
       while (at < lines.length) {
         const current = lines[at];
-        if (current.trim() === '') break;
+        if (current.trim() === '') {
+          // A loose list (a blank line between items, as models write them)
+          // is still one list, so its numbering runs on.
+          const next = lines[at + 1];
+          if (next !== undefined && (isOrdered ? ORDERED : BULLET).test(next)) {
+            at += 1;
+            continue;
+          }
+          break;
+        }
         const nextBullet = BULLET.exec(current);
         const nextOrdered = ORDERED.exec(current);
         const match = isOrdered ? nextOrdered : nextBullet;
         if (match) {
-          items.push(match[1]);
+          items.push(isOrdered ? match[2] : match[1]);
           at += 1;
           continue;
         }
@@ -285,14 +392,19 @@ export function parseReadme(source: string): BlockNode[] {
         items[items.length - 1] += ` ${current.trim()}`;
         at += 1;
       }
-      blocks.push({ kind: 'list', ordered: isOrdered, items: items.map(parseInline) });
+      blocks.push({
+        kind: 'list',
+        ordered: isOrdered,
+        ...(isOrdered && start !== 1 ? { start } : {}),
+        items: items.map(parseInline),
+      });
       continue;
     }
 
     const paragraph: string[] = [];
     while (at < lines.length) {
       const current = lines[at];
-      if (current.trim() === '' || startsBlock(current)) break;
+      if (current.trim() === '' || startsBlock(current) || startsTable(lines, at)) break;
       paragraph.push(current.trim());
       at += 1;
     }

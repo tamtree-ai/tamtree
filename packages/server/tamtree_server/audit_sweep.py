@@ -71,6 +71,9 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # messages that *start* a run (a signal into a live run is input,
         # not a trigger) — the sweep's per-2xx row would double-count.
         ("POST", "/api/conversations/{conversation_id}/message"),
+        # Answer delivery R1: the retry handler audits its own `run.trigger`,
+        # with the run it replays.
+        ("POST", "/api/conversations/{conversation_id}/turns/{run_id}/retry"),
         ("POST", "/api/flows/{flow_id}/publish"),
         # Phase 4 approval gate: the handler records *which* gate was answered
         # and how, in the same transaction as the signal. A generic

@@ -87,7 +87,7 @@ test('phase 0 — six code-step surfaces', async ({ page }) => {
 
   // -- Run the whole flow once so gen/transform have real output & contracts --
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // ================= Open transform's panel =================
   await tile(page, 'transform').click();

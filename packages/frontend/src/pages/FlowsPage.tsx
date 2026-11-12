@@ -239,6 +239,35 @@ export function starterDefinitionFor(
   return kind === 'crew' ? crewStarterDefinition(manifests) : pipelineStarterDefinition(manifests);
 }
 
+/** Create a workflow from its type's starter — the New workflow dialog's
+ *  call, shared with the Crew step's "+ New crew…" (CE9). Names are unique per
+ *  workspace, so the untouched default ("New pipeline") collides from the
+ *  second workflow on — and an error under a name nobody chose asks the author
+ *  to solve a problem they did not make. The default numbers itself instead; a
+ *  name the author typed still gets the error, since only they know what it
+ *  should be instead. */
+export async function createStarterFlow({
+  kind,
+  name,
+  isDefault,
+  manifests,
+}: {
+  kind: WorkflowKind;
+  name: string;
+  isDefault: boolean;
+  manifests: Map<string, NodeManifest>;
+}): Promise<StudioFlow> {
+  const definition = starterDefinitionFor(kind, manifests);
+  for (let n = 1; ; n += 1) {
+    try {
+      return await createFlow(n === 1 ? name : `${name} ${n}`, definition, kind);
+    } catch (error) {
+      const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
+      if (!isDefault || !taken || n >= 50) throw error;
+    }
+  }
+}
+
 /** Plain-language copy for an export refusal — 422 `secret_material_found`
  * means the flow's closure (prompts, skills, configs) carries secret-looking
  * text that must not leave the workspace in a package. */
@@ -1037,7 +1066,7 @@ export function FlowsPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
 
   const create = useMutation({
-    mutationFn: async ({
+    mutationFn: ({
       kind: workflowKind,
       name,
       isDefault,
@@ -1049,20 +1078,7 @@ export function FlowsPage() {
       const manifests = new Map(
         (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
       );
-      const definition = starterDefinitionFor(workflowKind, manifests);
-      /* Names are unique per workspace, so the untouched default ("New
-         pipeline") collides from the second workflow on — and an error under a
-         name nobody chose asks the author to solve a problem they did not make.
-         The default numbers itself instead; a name the author typed still
-         gets the error, since only they know what it should be instead. */
-      for (let n = 1; ; n += 1) {
-        try {
-          return await createFlow(n === 1 ? name : `${name} ${n}`, definition, workflowKind);
-        } catch (error) {
-          const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
-          if (!isDefault || !taken || n >= 50) throw error;
-        }
-      }
+      return createStarterFlow({ kind: workflowKind, name, isDefault, manifests });
     },
     onSuccess: (flow) => {
       setDialogOpen(false);

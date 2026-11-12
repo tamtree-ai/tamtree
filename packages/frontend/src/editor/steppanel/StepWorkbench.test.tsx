@@ -94,6 +94,12 @@ describe('StepWorkbench (3.3-4.4)', () => {
     sessionStorage.clear();
   });
 
+  it('shows no test control on a run’s data, only Test step (run edit mode)', () => {
+    renderBench({}, '/flows/f1?run=r1&mode=edit');
+    expect(screen.queryByTestId('test-with-trigger')).not.toBeInTheDocument();
+    expect(screen.getByTestId('test-step')).toBeInTheDocument();
+  });
+
   it('Test step runs on the Test with case, as a dry run, and keeps the attempt', async () => {
     testStep.mockResolvedValue(result());
     renderBench();

@@ -142,7 +142,7 @@ test('the run cluster arrives with the run, and points at what failed', async ({
   await expect(follow).toHaveAttribute('aria-pressed', 'false');
 
   // -- 4. the failure names itself (E5) --------------------------------------
-  await expect(page.getByText(/^Failed at "boom"$/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Failed at "boom"' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- 5. ⚑ appears, and lands on the step that threw ------------------------
   await expect(jump).toBeVisible();

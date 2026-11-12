@@ -116,7 +116,7 @@ test('undo/redo restores canvas edits and the draft stays runnable', async ({ pa
   // -- the reconstructed draft runs end to end --------------------------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- reload clears history without breaking the draft ------------------------
   await page.reload();

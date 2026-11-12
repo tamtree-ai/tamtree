@@ -125,6 +125,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -233,6 +234,7 @@ from tamtree_plugin_sdk.retrieval import (
     Retriever,
     StageTrace,
 )
+from tamtree_plugin_sdk.search import SearchProvider, SearchProviderError, SearchResult
 from tamtree_plugin_sdk.sent import SentLog, dry_run_json, http_sent, send_or_dry_run
 from tamtree_plugin_sdk.suspension import (
     STATE_MAX_BYTES,
@@ -299,6 +301,7 @@ __all__ = [
     "GROUP_QUERY_TRANSFORMS",
     "GROUP_RECORD_SOURCES",
     "GROUP_RERANKERS",
+    "GROUP_SEARCH_PROVIDERS",
     "GROUP_SKILL_SOURCES",
     "GROUP_TELEMETRY_EXPORTERS",
     "GROUP_TOOLS",
@@ -464,6 +467,9 @@ __all__ = [
     "S3Source",
     "SafeHttpClient",
     "ScoredChunk",
+    "SearchProvider",
+    "SearchProviderError",
+    "SearchResult",
     "SentLog",
     "SetupBlock",
     "SetupChoice",

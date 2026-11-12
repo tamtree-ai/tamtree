@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { SegmentedTabs } from '../../components/ui';
 import type { Connection, PinnedItem } from '../types';
 import type { RunEventOut } from '../../lib/flows';
+import { CrewRunBody } from '../../components/runs/CrewRunBody';
 import { RunBannerStrip } from '../../components/runs/runtree/RunBannerStrip';
 import { RunDetail } from '../../components/runs/runtree/RunDetail';
 import { RunTimeline } from '../../components/runs/RunTimeline';
@@ -89,6 +90,9 @@ export interface RunBodyProps {
    * place to keep the `expanded` rule.
    */
   manifestOf?: ManifestLookup;
+  /** C4: the run worked as one conversation (a crew), so its story is the
+   *  trace, in parts — not a tree of steps it never recorded. */
+  conversation?: boolean;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -106,6 +110,7 @@ export function RunBody({
   traceEvents,
   traceLoading,
   manifestOf,
+  conversation,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -178,6 +183,20 @@ export function RunBody({
     ) : (
       body
     );
+
+  /* C4: ahead of the tree's own states — "No steps have been recorded yet" is
+     exactly what a crew run would otherwise get. */
+  if (conversation && runId) {
+    return framed(
+      <CrewRunBody
+        runId={runId}
+        events={traceEvents}
+        loading={Boolean(traceLoading)}
+        runStatus={tree.context.runStatus}
+        expanded={expanded}
+      />,
+    );
+  }
 
   const { state, ready } = runTreeState(tree);
   if (state) return framed(<RunTreeState state={state} dense />);

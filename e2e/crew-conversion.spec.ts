@@ -49,7 +49,7 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
-  // A pipeline offers Run, not a crew's Test chat.
+  // A pipeline offers Run, not a crew's Try your crew.
   await expect(runDraftButton(page)).toBeVisible();
 
   // Two clicks: Settings → Change to AI crew.
@@ -62,7 +62,7 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await expect(page.getByText('AI crew').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible();
   await expect(runDraftButton(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Test chat/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /try your crew/i })).toBeVisible();
 
   // Now trivial the other way: switch back to a pipeline.
   await page.getByRole('button', { name: 'Settings' }).click();
@@ -88,10 +88,10 @@ test('a published pipeline composes into a crew, editor→editor, with a toast',
   await expect(page.locator('.react-flow__node', { hasText: 'Set Fields' })).toBeVisible();
 
   // Publish (no gates → immediate) so composition is allowed.
-  const publish = page.getByRole('button', { name: 'Publish' });
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
   await expect(publish).toBeEnabled();
   await publish.click();
-  await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
+  await page.getByTestId('publish-confirm').click(); // C1: the optional "What changed?"
   await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
 
   // Settings → Use this pipeline from a crew → Create crew.

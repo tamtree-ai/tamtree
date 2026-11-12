@@ -37,7 +37,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Citation:
-    """Where a chunk came from, precisely enough to open it (2.12.0).
+    """Where a chunk came from, precisely enough to open it (2.14.0).
 
     `RetrievedChunk.document_title` names a document; a citation names the
     *place*: the page, the region on the page, the provider's own id for the
@@ -62,7 +62,7 @@ class Citation:
 
 @dataclass(frozen=True)
 class StageTrace:
-    """One stage of a retrieval pipeline, as it actually ran (2.12.0).
+    """One stage of a retrieval pipeline, as it actually ran (2.14.0).
 
     A search is several stages now — rewrite, retrieve, fuse, rerank, expand —
     and "why did I get these results" is answered by which stage dropped or
@@ -101,10 +101,10 @@ class RetrievedChunk:
     #: ranked. A node consuming chunks as prompt text can ignore this; a UI
     #: showing a match strength must not.
     is_context: bool = False
-    #: 2.12.0: where the chunk came from, when the store knows more than the
+    #: 2.14.0: where the chunk came from, when the store knows more than the
     #: document's title. `None` from a store that records nothing beyond it.
     citation: Citation | None = None
-    #: 2.12.0: the knowledge base it came from. A federated search (`kb_ids`)
+    #: 2.14.0: the knowledge base it came from. A federated search (`kb_ids`)
     #: mixes several; `""` only from a retriever that predates the field.
     kb_id: str = ""
 
@@ -119,7 +119,7 @@ class RetrievalUsed:
     mode: str
     k: int
     alpha: float | None
-    #: Defaulted in 2.12.0, which is additive: these three describe a vector
+    #: Defaulted in 2.14.0, which is additive: these three describe a vector
     #: store, and a `KnowledgeProvider` that owns its own retrieval has no
     #: metric, embedding profile or store name to report.
     distance_metric: str = ""
@@ -131,14 +131,14 @@ class RetrievalUsed:
     #: "not asked for" and "asked for and could not run" alike — the question a
     #: pipeline's record answers is what happened, not what was intended.
     reranked: bool = False
-    #: 2.12.0: each pipeline stage that ran, in order (see `StageTrace`).
+    #: 2.14.0: each pipeline stage that ran, in order (see `StageTrace`).
     stages: list[StageTrace] = field(default_factory=list)
-    #: 2.12.0: what ran short of what was asked, one short tag each —
+    #: 2.14.0: what ran short of what was asked, one short tag each —
     #: `"dense-only"` for hybrid on a store with no lexical scoring,
     #: `"no-rerank"` when the re-ranker could not run. Empty means the search
     #: ran as configured. A list because a search can fall short twice.
     degraded: list[str] = field(default_factory=list)
-    #: 2.12.0: the knowledge bases searched, in the order asked.
+    #: 2.14.0: the knowledge bases searched, in the order asked.
     kb_ids: list[str] = field(default_factory=list)
 
 
@@ -162,11 +162,11 @@ class Retriever(Protocol):
     implementation scopes every query by `workspace_id`, so a stale or forged
     `kb_id` yields a "not found" error rather than another tenant's data (BC3).
 
-    2.12.0: `kb_ids` searches several knowledge bases as one and fuses the
+    2.14.0: `kb_ids` searches several knowledge bases as one and fuses the
     results; when given, `kb_id` is ignored and may be `""`. `kb_id` stays the
     way to search one, for this release at least.
 
-    2.12.0: `max_rounds` above 1 asks for a deep search — rounds of retrieval,
+    2.14.0: `max_rounds` above 1 asks for a deep search — rounds of retrieval,
     each judged for whether it answers the question, with follow-up searches
     for what is missing. Each round is a `round` entry in `used.stages`.
     """

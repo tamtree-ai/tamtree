@@ -128,12 +128,24 @@ class StepCompleteEvent(_Base):
     dry_run: bool | None = None
 
 
+# CE1 crew member events: a member's own think / act / observe stream with
+# `member` set and `delegation_id` naming the lead's `task` call they ran
+# inside, so two members working in parallel (CW4) nest under the right
+# delegation. `delegation_id` is what tells a member's *internal* event from
+# the lead's: the lead's events never carry one — not even the member's
+# returned result, which is the lead's `task` observe stamped with `member`
+# (CW5). `call_id` is the tool call an act or observe belongs to, the exact
+# pairing the positional `iteration` match could only guess at. All additive;
+# `None` from a pre-CE1 worker.
+
+
 class ThinkEvent(_Base):
     event: Literal["think"] = "think"
     iteration: int
     summary: str
     # CW5: attributed member (`None` = the lead). Additive.
     member: str | None = None
+    delegation_id: str | None = None
 
 
 class ActEvent(_Base):
@@ -141,6 +153,9 @@ class ActEvent(_Base):
     iteration: int
     act_type: Literal["tool", "delegate"]
     target: str
+    member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
 
 
 class ObserveEvent(_Base):
@@ -150,6 +165,8 @@ class ObserveEvent(_Base):
     # CW5: attributed member (`None` = the lead). A member's returned result
     # (the `task` tool result) carries the member's name. Additive.
     member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
 
 
 class AwaitingHumanEvent(_Base):
@@ -162,6 +179,23 @@ class AwaitingHumanEvent(_Base):
 class HumanMessageEvent(_Base):
     event: Literal["human_message"] = "human_message"
     content: str
+    # Additive (chat midturn message B5): the `conversation_messages` row this
+    # is, so a client can match it to the message it sent. `None` from an
+    # older server, and for a reply that isn't a chat message.
+    message_id: str | None = None
+
+
+class MessageStatusEvent(_Base):
+    """Chat midturn message B5: what became of a message queued behind a
+    running turn, on the run routing returned for it — so the editor and the
+    widget move a **Queued** bubble along without polling. `delivered` names
+    the run that answered it, which is not always this one: a waiting message
+    can answer the question the turn in front of it parks on."""
+
+    event: Literal["message_status"] = "message_status"
+    message_id: str
+    status: Literal["delivered", "cancelled", "expired"]
+    answered_by: str | None = None
 
 
 class GuardrailEvent(_Base):
@@ -173,6 +207,14 @@ class GuardrailEvent(_Base):
     # step whose already-streamed content must be retracted on the chat
     # surface. Additive; `None` for every other guardrail decision.
     retracted_step_id: str | None = None
+    # Additive (2026-11-04, `changes/2026-11-04-tool-call-arguments/`): which
+    # crew member's call the decision was on, the CE1 pairing the other member
+    # events carry, and which side of the call it checked: `in` is what the
+    # model was sent, `out` what it replied. `None` from an older worker, for
+    # the lead, and outside a crew.
+    member: str | None = None
+    delegation_id: str | None = None
+    direction: Literal["in", "out"] | None = None
 
 
 class UsageEvent(_Base):
@@ -331,7 +373,9 @@ RunEvent = Annotated[
     # Additive (cloud-functions F2): a suspended step's wait.
     | StepWaitingEvent
     # Additive (knowledge-plugins E2): the sources behind a final answer.
-    | CitationsEvent,
+    | CitationsEvent
+    # Additive (chat midturn message B5): a queued chat message's outcome.
+    | MessageStatusEvent,
     Field(discriminator="event"),
 ]
 

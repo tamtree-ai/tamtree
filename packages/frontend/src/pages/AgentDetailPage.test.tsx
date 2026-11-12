@@ -274,6 +274,23 @@ describe('AgentDetailPage', () => {
       expect(screen.getAllByRole('combobox', { name: 'Model' })).toHaveLength(1);
     });
 
+    /* The picker's value string carries a profile's name, and the agent form
+       stores its id: a pick that dropped the id saved as "none", so every
+       model chosen here snapped back to Workspace default. */
+    it('saves the picked model’s id, not the workspace default', async () => {
+      const fetchMock = stubApi(EMPTY_INSIGHTS, [], { ...AGENT, model_profile_id: null, model_profile_name: null });
+      mount();
+      const trigger = await screen.findByRole('combobox', { name: 'Model' });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name: /^Claude Sonnet/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      const sent = await patchBody(fetchMock);
+      expect(sent.model_profile_id).toBe('mp1');
+      expect(sent.model_tier).toBeNull();
+    });
+
     /* An agent runs on its own schedule — there is no step data to read a model
        name out of, so the expression escape must not be offered. */
     it('offers no ƒx escape', async () => {
@@ -852,7 +869,7 @@ describe('AgentDetailPage', () => {
       mount();
       await screen.findByRole('heading', { name: 'Support Lead' });
 
-      await openSelect('Persona');
+      await openSelect('Persona — how it sounds');
       fireEvent.click(await screen.findByRole('option', { name: '＋ New persona…' }));
 
       const drawer = within(await screen.findByRole('dialog', { name: 'New persona' }));
@@ -863,7 +880,7 @@ describe('AgentDetailPage', () => {
       // The drawer closes and the new persona is selected — no navigation,
       // no re-finding it in the dropdown (AD3).
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New persona' })).toBeNull());
-      expect(screen.getByLabelText('Persona')).toHaveTextContent('Warm & concise');
+      expect(screen.getByLabelText('Persona — how it sounds')).toHaveTextContent('Warm & concise');
     });
 
     it('creates a model profile from the Model section’s "＋ New model profile…" item, selects it, and fixes the query-key mismatch', async () => {

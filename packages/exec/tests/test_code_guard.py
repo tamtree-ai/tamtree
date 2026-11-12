@@ -12,8 +12,10 @@ import pytest
 from tamtree_exec.code_execution import (
     DENO_DENIED_NET,
     NO_PACKAGES,
+    SCRATCH_DENO_DIR,
     ExecLimits,
     NetworkLevel,
+    PackagePaths,
     run_code,
     spawn_plan,
 )
@@ -161,3 +163,17 @@ def test_javascript_with_network_off_needs_no_deny(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("TAMTREE_DENO_BIN", "/bin/true")
     argv = spawn_plan("javascript", ExecLimits(network="off"), NO_PACKAGES).argv("/tmp/step")
     assert not any(arg.startswith(("--allow-net", "--deny-net")) for arg in argv)
+
+
+def test_javascript_always_gets_a_deno_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pooled uid has no home, so Deno falls back to nothing and will not start.
+
+    With no package set the run gets a cache dir in its own workdir (relative:
+    Deno resolves it against the cwd); with one, the package cache.
+    """
+    monkeypatch.setenv("TAMTREE_DENO_BIN", "/bin/true")
+    limits = ExecLimits(network="off")
+    assert spawn_plan("javascript", limits, NO_PACKAGES).extra_env == {"DENO_DIR": SCRATCH_DENO_DIR}
+    assert not SCRATCH_DENO_DIR.startswith("/")
+    cached = PackagePaths(deno_dir="/cache/js", read_roots=("/cache/js",))
+    assert spawn_plan("javascript", limits, cached).extra_env == {"DENO_DIR": "/cache/js"}

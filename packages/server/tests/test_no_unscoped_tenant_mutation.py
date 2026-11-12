@@ -36,6 +36,12 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("assets_service.py", "assets"),
         ("change_proposals_api.py", "flows"),
         ("codepackage_gateway.py", "code_package_sets"),
+        # chat midturn message (B3 to B5): the queue helpers take the caller's
+        # connection, and every caller scopes it first: the /v1 message route,
+        # `PgRunStore._begin`, and the sweeper's `_scoped`. Both tables have
+        # FORCE RLS.
+        ("conversation_queue.py", "conversation_messages"),
+        ("conversation_queue.py", "conversations"),
         ("crypto.py", "credentials"),
         ("crypto.py", "workspace_keys"),
         ("endusers_api.py", "end_users"),

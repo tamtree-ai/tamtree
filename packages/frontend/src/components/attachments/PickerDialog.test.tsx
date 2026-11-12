@@ -9,6 +9,7 @@ import {
   type PickerOption,
   type PickerResult,
 } from './PickerDialog';
+import { catalogPickerAdapter } from './catalog-picker';
 
 const option = (id: string, name: string) => ({ id, name, detail: `${name} detail` });
 
@@ -585,5 +586,80 @@ describe('PickerDialog auto-stage / auto-expand (task 2.4)', () => {
     rerender(view(true));
     expect(await screen.findByText('m1 tool')).toBeTruthy();
     expect(calls.group).toEqual(['m1', 'm1']);
+  });
+});
+
+describe('PickerDialog row identity (CE12, UXJ-F-019)', () => {
+  // The G3 journey's "Add skills" dialog: seven workspace skills, one ticked,
+  // and the wrong one attached. Driven through the adapter the skills dialog
+  // actually uses, with the catalog in the server's order (by name).
+  const SKILLS = [
+    'Billing FAQ',
+    'Escalation playbook',
+    'G3 handle-refund-requests',
+    'Order lookup',
+    'Returns label',
+    'Shipping delays',
+    'Tone check',
+  ].map((name, index) => ({ id: `sv-${index + 1}`, name, detail: 'v1' }));
+
+  const rowNames = () =>
+    Array.from(document.querySelectorAll('[data-picker-option-name]')).map((node) => node.textContent);
+  const checkedNames = () =>
+    Array.from(document.querySelectorAll<HTMLInputElement>('[data-picker-option]'))
+      .filter((box) => box.checked)
+      .map((box) => box.closest('label')?.querySelector('[data-picker-option-name]')?.textContent);
+
+  function view(options: PickerOption[], onCommit = vi.fn()) {
+    return (
+      <PickerDialog
+        isOpen
+        onClose={() => {}}
+        adapter={catalogPickerAdapter({ noun: 'skill', keyPrefix: 'skills', options })}
+        attached={[]}
+        onCommit={onCommit}
+        debounceMs={0}
+      />
+    );
+  }
+
+  it('ticking a row selects that id only, keeps every row where it was, and names the pick', async () => {
+    const onCommit = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>{view(SKILLS, onCommit)}</QueryClientProvider>,
+    );
+    await screen.findByLabelText(/G3 handle-refund-requests/);
+    const before = rowNames();
+
+    fireEvent.click(screen.getByLabelText(/G3 handle-refund-requests/));
+    expect(rowNames()).toEqual(before);
+    expect(checkedNames()).toEqual(['G3 handle-refund-requests']);
+    expect(screen.getByText('Adding: G3 handle-refund-requests')).toBeTruthy();
+
+    // The parent re-renders with a refetched catalog — new objects, same ids
+    // (a window-focus refetch). The pick follows the id, not the position.
+    rerender(
+      <QueryClientProvider client={client}>
+        {view(
+          SKILLS.map((skill) => ({ ...skill })),
+          onCommit,
+        )}
+      </QueryClientProvider>,
+    );
+    expect(rowNames()).toEqual(before);
+    expect(checkedNames()).toEqual(['G3 handle-refund-requests']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 skill' }));
+    expect(onCommit).toHaveBeenCalledWith([expect.objectContaining({ id: 'sv-3' })]);
+  });
+
+  it('lays the selection line out before anything is ticked, so the first tick moves nothing', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}>{view(SKILLS)}</QueryClientProvider>);
+    await screen.findByLabelText(/Billing FAQ/);
+    const line = document.querySelector('[aria-live="polite"]');
+    expect(line).toBeTruthy();
+    expect(line?.textContent).toBe('');
   });
 });

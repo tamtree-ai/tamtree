@@ -26,10 +26,15 @@
  * names what the run button does, the pickers are outlined selects with a
  * hue dot under "This run will…" (filled chips are kept for live status, so a
  * plan never looks like a result), and the totals start with "Plan:".
+ *
+ * continue-gating: a start that would have to execute a step before it is
+ * blocked, never quietly widened. The header says why and offers to start at
+ * that step instead; Start at grays out every such step; nothing before the
+ * start is a choice, so that group folds into one line (D7, D9, D10).
  */
 
 import { ArrowLeft, ChevronDown, CircleAlert, FlaskConical, Loader2, Play, RotateCw, Square, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { RunStatusMark } from '../components/runs/run-status-mark';
 import {
@@ -45,7 +50,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui';
-import type { PlanSource, PlanStep } from '../lib/flows';
+import type { PlanGate, PlanSource, PlanStep } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { NodeIcon } from './node-icons';
 import type { RunProgress } from './run';
@@ -55,11 +60,19 @@ import {
   type PlanPhase,
   type PlanRow,
   type RowGroup,
+  type RowChoices,
   type RowOutcome,
   SOURCE_LABEL,
+  beforeSummary,
+  canSendAll,
+  gateHint,
+  gateMessage,
   outcomeSummary,
+  planPreset,
   planTotals,
   runButtonLabel,
+  safeDefaults,
+  sendAll,
 } from './run-plan-rows';
 import type { NodeManifest } from './types';
 import { shortRunId } from './use-editor-run';
@@ -134,7 +147,8 @@ export interface RunPlanPanelProps {
   /** Start at: the step the run starts on (none: the whole draft), the steps
    *  it can start on, and the way to move it. */
   startNodeId?: string;
-  startOptions?: Array<{ id: string; name: string }>;
+  /** Each step Start at offers; `blocked` grays it out, with why (continue-gating D2). */
+  startOptions?: Array<{ id: string; name: string; blocked?: PlanGate }>;
   onStartChange?: (nodeId: string | undefined) => void;
   /** Whether Start at offers the whole draft. Not with a past run as Data
    *  from: running it all again would only repeat that run. */
@@ -143,12 +157,18 @@ export interface RunPlanPanelProps {
   flowName?: string;
   /** Resume: why the step it resumes from failed in the run. */
   failure?: { step: string; error: string } | null;
+  /** continue-gating D9: why this start can't run without running a step
+   *  before it. The run button waits; the header offers that step instead. */
+  gate?: PlanGate | null;
   /** For each row's icon and type name. */
   manifests?: ReadonlyMap<string, NodeManifest>;
   selectedNodeId?: string | null;
   onSelectRow?: (nodeId: string) => void;
   onHoverRow?: (nodeId: string | null) => void;
   onChoose: (nodeId: string, source: PlanSource) => void;
+  /** run-presets: the header's Send all / Safe defaults, as an edit of
+   *  all the picks at once. Without it the heading offers neither. */
+  onChooseAll?: (update: (picks: RowChoices) => RowChoices) => void;
   onRun: () => void;
   running?: boolean;
   onClose: () => void;
@@ -197,6 +217,12 @@ const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${
 const dollars = (usd: number) => `$${usd.toFixed(3)}`;
 
 /* The header's compact selects, after the mock's `.p-head select`. */
+/* A header field: its label over its control, in one cell of the row. */
+const HEAD_PAIR = 'flex min-w-0 flex-col gap-1';
+
+/* A header value that can't change here, at a select's height. */
+const HEAD_STATIC = 'h-7 min-w-0 max-w-full';
+
 const HEAD_SELECT =
   'h-7 w-auto max-w-[11rem] gap-1.5 rounded-btn px-2 py-0 text-xs font-semibold [&>span]:truncate';
 
@@ -213,11 +239,13 @@ export function RunPlanPanel({
   wholeDraft = true,
   flowName,
   failure = null,
+  gate = null,
   manifests,
   selectedNodeId = null,
   onSelectRow,
   onHoverRow,
   onChoose,
+  onChooseAll,
   onRun,
   running = false,
   onClose,
@@ -239,12 +267,23 @@ export function RunPlanPanel({
   const start = startName ?? rows?.find((row) => row.group === 'start')?.step.node_id;
   const totals = rows ? planTotals(rows) : null;
   const label = runButtonLabel(entry, start, totals?.sends ?? 0);
-  const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
-  const noData = dataFrom === 'No data';
+  const cantRun = !rows || loading || running || Boolean(gate);
   const list = useRef<HTMLDivElement>(null);
   const rowById = new Map((rows ?? []).map((row) => [row.step.node_id, row]));
-  /* D15: the title names what the run button does, without its send count. */
-  const title = runButtonLabel(entry, start, 0);
+  /* D15: the title names what the run button does, without its send count;
+     continue-gating D11: and, from a step, which run's outputs it starts on. */
+  const title =
+    entry !== 'run' && start && dataFrom !== 'No data'
+      ? `${runButtonLabel(entry, start, 0)} with ${dataFrom}`
+      : runButtonLabel(entry, start, 0);
+  /* D10: nothing before the start is a choice, so it folds into one line. It
+     opens on a click, and on its own when a row there is selected or blocks. */
+  const [beforeOpen, setBeforeOpen] = useState(false);
+  const beforeRows = (rows ?? []).filter((row) => row.group === 'before');
+  const beforeRun = beforeRows.find((row) => row.step.from_run_id)?.step.from_run_id;
+  const showBefore =
+    beforeOpen ||
+    beforeRows.some((row) => row.step.node_id === selectedNodeId || row.step.node_id === gate?.step);
 
   /* Clicking a node selects its row: bring it into view (D10). */
   useEffect(() => {
@@ -253,11 +292,6 @@ export function RunPlanPanel({
       ?.querySelector(`[data-row="${CSS.escape(selectedNodeId)}"]`)
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedNodeId]);
-
-  const jumpToChoice = () => {
-    const first = rows?.find((row) => row.choice === null);
-    if (first) onSelectRow?.(first.step.node_id);
-  };
 
   return (
     <section
@@ -297,43 +331,101 @@ export function RunPlanPanel({
             </span>
           </p>
         )}
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
-          Start at
-          {startOptions && startOptions.length > 0 && onStartChange ? (
-            <Select
-              value={startNodeId ?? WHOLE_DRAFT}
-              onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
-              disabled={!planning}
-            >
-              <SelectTrigger className={HEAD_SELECT} aria-label="Start at" data-testid="run-plan-start">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="w-auto min-w-[12rem]">
-                {wholeDraft && <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>}
-                {startOptions.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {option.name}
+        {/* One row at any width: each label sits over its control, and a long
+            step name truncates rather than wrapping the row. */}
+        <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 text-xs text-ink-2">
+          <span className={HEAD_PAIR}>
+            Start at
+            {startOptions && startOptions.length > 0 && onStartChange ? (
+              <Select
+                value={startNodeId ?? WHOLE_DRAFT}
+                onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
+                disabled={!planning}
+              >
+                <SelectTrigger className={cn(HEAD_SELECT, 'w-full max-w-none')} aria-label="Start at" data-testid="run-plan-start">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-[12rem]">
+                  {wholeDraft && <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>}
+                  {startOptions.map((option) => (
+                    <SelectItem
+                      key={option.id}
+                      value={option.id}
+                      disabled={Boolean(option.blocked)}
+                      hint={option.blocked ? gateHint(option.blocked) : undefined}
+                      title={option.blocked ? gateMessage(option.blocked, dataFrom) : undefined}
+                    >
+                      {option.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <span className={cn(STATIC_SELECT, HEAD_STATIC)} data-testid="run-plan-start">
+                <span className="truncate">{start ?? 'The trigger'}</span>
+              </span>
+            )}
+          </span>
+          <span className={HEAD_PAIR}>
+            Data from
+            <span className={cn(STATIC_SELECT, HEAD_STATIC)} data-testid="run-plan-data-from">
+              <span className="truncate">{dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}</span>
+            </span>
+          </span>
+          {/* run-presets: one pick rewrites every row from the start on.
+              Neither stays on; the rows stay the only thing the run reads. */}
+          {planning && rows && onChooseAll && (
+            <span className={HEAD_PAIR}>
+              Steps
+              <Select
+                value={planPreset(rows)}
+                onValueChange={(value) =>
+                  onChooseAll((picks) => (value === 'send-all' ? sendAll(rows, picks) : safeDefaults(rows, picks)))
+                }
+                disabled={loading || running}
+              >
+                <SelectTrigger className={HEAD_SELECT} aria-label="Steps" data-testid="run-plan-presets">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-[14rem]">
+                  <SelectItem value="defaults" hint="each step’s default" data-testid="run-plan-safe-defaults">
+                    Safe defaults
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className={STATIC_SELECT} data-testid="run-plan-start">
-              {start ?? 'The trigger'}
+                  {canSendAll(rows) && (
+                    <SelectItem value="send-all" hint="for real" data-testid="run-plan-send-all">
+                      Send all
+                    </SelectItem>
+                  )}
+                  {planPreset(rows) === 'custom' && (
+                    <SelectItem value="custom" disabled>
+                      Your picks
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
             </span>
           )}
-          Data from
-          <span className={STATIC_SELECT} data-testid="run-plan-data-from">
-            {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
-          </span>
         </div>
-        {planning && noData && entry !== 'run' && start && (
-          <p
-            className="mt-2.5 rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink"
-            data-testid="run-plan-no-data"
+        {planning && gate && (
+          <div
+            className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink"
+            data-testid="run-plan-blocked"
           >
-            Steps before {start} will run: there is no run’s data to reuse.
-          </p>
+            <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+            <span>
+              Can’t run from {start} yet. {gateMessage(gate, dataFrom)}
+            </span>
+            {gate.reason !== 'no_data' && onStartChange && (
+              <button
+                type="button"
+                onClick={() => onStartChange(gate.step)}
+                className="font-semibold underline underline-offset-2"
+                data-testid="run-plan-start-instead"
+              >
+                Start at {gate.step} instead
+              </button>
+            )}
+          </div>
         )}
       </header>
 
@@ -361,7 +453,7 @@ export function RunPlanPanel({
                   >
                     <span
                       className={cn(
-                        'grid size-[18px] place-items-center rounded-full text-[10.5px] tracking-normal',
+                        'grid size-[18px] place-items-center rounded-full text-xs tracking-normal',
                         isStart ? 'bg-brand text-white' : 'bg-surface text-ink-2 ring-1 ring-line',
                       )}
                       aria-hidden
@@ -379,30 +471,47 @@ export function RunPlanPanel({
                       </span>
                     )}
                   </p>
-                  <ul
-                    className={cn(
-                      'overflow-hidden rounded-lg bg-surface',
-                      isStart ? 'border-[1.5px] border-brand' : 'border border-line',
-                    )}
-                  >
-                    {inGroup.map((row) => (
-                      <PlanRowItem
-                        key={row.step.node_id}
-                        row={row}
-                        stale={staleInput(row.step, rowById)}
-                        manifest={manifests?.get(row.step.node_type)}
-                        failedInRun={failure?.step === row.step.node_id}
-                        selected={row.step.node_id === selectedNodeId}
-                        onSelect={onSelectRow}
-                        onHover={onHoverRow}
-                        onChoose={onChoose}
-                        phase={phase}
-                        outcome={outcomes[row.step.node_id]}
-                        error={errors[row.step.node_id] ?? null}
-                        onResumeFrom={onResumeFrom}
+                  {group === 'before' && (
+                    <button
+                      type="button"
+                      onClick={() => setBeforeOpen((open) => !open)}
+                      aria-expanded={showBefore}
+                      className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-left text-xs text-ink-2 hover:bg-surface-2"
+                      data-testid="run-plan-before-summary"
+                    >
+                      <ChevronDown
+                        className={cn('size-3.5 shrink-0 transition-transform', !showBefore && '-rotate-90')}
+                        aria-hidden
                       />
-                    ))}
-                  </ul>
+                      {beforeSummary(inGroup, beforeRun ? `run #${shortRunId(beforeRun)}` : undefined)}
+                    </button>
+                  )}
+                  {(group !== 'before' || showBefore) && (
+                    <ul
+                      className={cn(
+                        'overflow-hidden rounded-lg bg-surface',
+                        isStart ? 'border-[1.5px] border-brand' : 'border border-line',
+                      )}
+                    >
+                      {inGroup.map((row) => (
+                        <PlanRowItem
+                          key={row.step.node_id}
+                          row={row}
+                          stale={staleInput(row.step, rowById)}
+                          manifest={manifests?.get(row.step.node_type)}
+                          failedInRun={failure?.step === row.step.node_id}
+                          selected={row.step.node_id === selectedNodeId}
+                          onSelect={onSelectRow}
+                          onHover={onHoverRow}
+                          onChoose={onChoose}
+                          phase={phase}
+                          outcome={outcomes[row.step.node_id]}
+                          error={errors[row.step.node_id] ?? null}
+                          onResumeFrom={onResumeFrom}
+                        />
+                      ))}
+                    </ul>
+                  )}
                 </div>
               );
             })}
@@ -426,20 +535,20 @@ export function RunPlanPanel({
           />
         ) : (
           <>
-            {rows && totals && <PlanTotalsLine rows={rows} onJumpToChoice={jumpToChoice} />}
-            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            {rows && totals && <PlanTotalsLine rows={rows} />}
+            <div className="mt-2 flex items-center justify-end gap-2">
               <Button variant="secondary" onClick={onClose} data-testid="run-plan-cancel">
                 Cancel
               </Button>
               <Button
                 onClick={onRun}
-                disabled={blocked}
+                disabled={cantRun}
                 data-testid="run-plan-run"
                 autoFocus
                 className={cn(totals && totals.sends > 0 && 'bg-danger hover:bg-danger-ink active:bg-danger-ink')}
               >
                 {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
-                {totals && totals.toChoose > 0 ? 'Choose for every changed step' : label}
+                {label}
               </Button>
             </div>
           </>
@@ -488,7 +597,7 @@ const STATIC_SELECT =
 
 /** The footer's totals: what executes, what is reused, what sends, and what
  *  reuse saves (the mock's `.tot`). */
-function PlanTotalsLine({ rows, onJumpToChoice }: { rows: PlanRow[]; onJumpToChoice: () => void }) {
+function PlanTotalsLine({ rows }: { rows: PlanRow[] }) {
   const totals = planTotals(rows);
   const count = (source: PlanSource) => rows.filter((row) => row.choice === source).length;
   const executes = count('run') + count('send');
@@ -513,24 +622,18 @@ function PlanTotalsLine({ rows, onJumpToChoice }: { rows: PlanRow[]; onJumpToCho
           stops before <b className="text-ink">{count('stop')}</b>
         </span>
       )}
-      <span className="font-semibold text-danger-ink">
-        {totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? ' sends' : 's send'} for real` : 'Nothing sends for real'}
-      </span>
+      {/* Only a plan with a step that could send says whether it does: on a
+          plan with none, "No live sends" reads as "nothing runs live". */}
+      {(totals.sends > 0 || canSendAll(rows)) && (
+        <span className={cn('font-semibold', totals.sends > 0 ? 'text-danger-ink' : 'text-ink-2')}>
+          {totals.sends > 0 ? `${totals.sends} live send${totals.sends === 1 ? '' : 's'}` : 'No live sends'}
+        </span>
+      )}
       {totals.savedMs > 0 && (
         <span className="font-semibold text-good-ink">
           saves ~{seconds(totals.savedMs)}
           {totals.savedUsd > 0 && ` · ${dollars(totals.savedUsd)}`}
         </span>
-      )}
-      {totals.toChoose > 0 && (
-        <button
-          type="button"
-          onClick={onJumpToChoice}
-          className="font-semibold text-warn-ink underline underline-offset-2"
-          data-testid="run-plan-to-choose"
-        >
-          {totals.toChoose} to choose ↓
-        </button>
       )}
     </p>
   );
@@ -628,18 +731,20 @@ function ResultFooter({
             Save as test case
           </button>
         )}
-        {onBackToPlan && (
-          <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
-            <ArrowLeft className="size-4" aria-hidden />
-            Back to plan
-          </Button>
-        )}
-        {onRunAgain && (
-          <Button onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
-            {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
-            Run again
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {onBackToPlan && (
+            <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
+              <ArrowLeft className="size-4" aria-hidden />
+              Back to plan
+            </Button>
+          )}
+          {onRunAgain && (
+            <Button onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
+              {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
+              Run again
+            </Button>
+          )}
+        </div>
       </div>
     </>
   );
@@ -723,9 +828,11 @@ function PlanRowItem({
       onMouseLeave={() => onHover?.(null)}
       className={cn(
         'grid cursor-pointer grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-l-[3px] border-t border-l-transparent border-t-line py-[9px] pl-[13px] pr-4 first:rounded-t-[calc(var(--radius-lg)-1px)] first:border-t-0 last:rounded-b-[calc(var(--radius-lg)-1px)]',
-        isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
-        /* The Start card's own outline already marks it. */
-        selected && !isStart && 'outline-solid outline-2 -outline-offset-2 outline-brand',
+        isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : selected ? 'bg-hover' : 'hover:bg-surface-2',
+        /* Selected: the row's own left stripe, never a box of its own. An
+           outline in the brand hue read as a second Start card, or as the
+           failed step's highlight. */
+        selected && 'border-l-brand',
         unreached && 'opacity-50',
       )}
     >
@@ -784,14 +891,12 @@ function PlanRowItem({
                 </span>
               </Note>
             )}
+            {/* continue-gating D3: only a step before the start is left with no
+                source, and it is what blocks the run. Nothing here to choose. */}
             {choice === null && (
               <Note>
-                <span>
-                  ⚠ <b>Choose one.</b>{' '}
-                  {cost && cost.duration_ms > 0
-                    ? `Running costs ~${seconds(cost.duration_ms)}${cost.cost_usd > 0 ? ` and ${dollars(cost.cost_usd)}` : ''}`
-                    : 'Nothing to reuse'}
-                  {step.from_run_id && `; reusing keeps its output from run #${shortRunId(step.from_run_id)}`}.
+                <span data-testid="run-plan-no-output">
+                  ⚠ Nothing stands in for this step, so the run can’t start after it. Start at it to run it.
                 </span>
               </Note>
             )}
@@ -909,13 +1014,20 @@ function SourcePicker({
   const options = step.options ?? [];
   const available = options.filter((option) => option.available);
   const missing = options.filter((option) => !option.available && option.reason);
-  const reuseLabel = step.from_run_id ? `Reuse run #${shortRunId(step.from_run_id)}` : SOURCE_LABEL.reuse;
+  /* continue-gating D10: an author's pin stands in as itself, not as a reuse. */
+  const reuseLabel =
+    step.how === 'pinned'
+      ? 'Pinned'
+      : step.from_run_id
+        ? `Reuse run #${shortRunId(step.from_run_id)}`
+        : SOURCE_LABEL.reuse;
   const labelOf = (source: PlanSource) => (source === 'reuse' ? reuseLabel : SOURCE_LABEL[source]);
   const isStart = group === 'start';
   /* Before the start the step keeps the server's default (D16): nothing to
-     pick, unless there is no default (nothing recorded, and it sends). */
-  const before = group === 'before' && step.default != null;
-  const fixed = (before || available.length < 2) && choice !== null;
+     pick (continue-gating D3). One with no default has nothing to stand in
+     for it, and the plan's gate says so. */
+  const before = group === 'before';
+  const fixed = before || (available.length < 2 && choice !== null);
   return (
     <Menu>
       <MenuTrigger asChild disabled={fixed}>
@@ -931,25 +1043,27 @@ function SourcePicker({
           )}
           data-testid="run-plan-source"
           data-source={choice ?? undefined}
-          aria-label={`${step.node_id}: ${choice ? labelOf(choice) : 'choose a source'}`}
+          aria-label={`${step.node_id}: ${choice ? labelOf(choice) : before ? 'no saved output' : 'choose a source'}`}
           title={
             !fixed
               ? undefined
               : isStart
                 ? 'The start point always runs'
                 : before
-                  ? choice === 'reuse' || choice === 'case'
-                    ? 'Steps before the start keep what was recorded'
-                    : 'Nothing recorded to reuse, so it runs'
+                  ? choice === null
+                    ? 'Nothing stands in for this step, so the run can’t start later than it'
+                    : choice === 'run'
+                      ? 'The trigger passes the run’s input through'
+                      : 'Steps before the start keep what was recorded'
                   : 'The only choice here'
           }
         >
           <span className="inline-flex items-center gap-[7px]">
             {choice && <span className={cn('size-2 shrink-0 rounded-full', SOURCE_DOT[choice])} aria-hidden />}
-            {choice ? labelOf(choice) : 'Choose…'}
+            {choice ? labelOf(choice) : before ? 'No saved output' : 'Choose…'}
           </span>
           {fixed ? (
-            <span className="text-[10.5px] font-semibold text-ink-3">{isStart ? 'start' : before ? 'before' : 'fixed'}</span>
+            <span className="text-xs font-semibold text-ink-3">{isStart ? 'start' : before ? 'before' : 'fixed'}</span>
           ) : (
             <ChevronDown className="size-3 opacity-60" aria-hidden />
           )}

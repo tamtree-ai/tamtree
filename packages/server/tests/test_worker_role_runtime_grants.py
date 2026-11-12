@@ -52,6 +52,20 @@ async def test_worker_role_dedups_a_side_effecting_tool_call(
 
 
 @pytest.mark.asyncio
+async def test_worker_role_caches_a_result_that_carries_nul(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Postgres `jsonb` refuses `\\u0000`. A fetched page carried one, and every
+    write of that result failed the tool call; the store now drops it."""
+    ws_id = await _seed_workspace(admin_engine)
+    store = PostgresIdempotencyStore(engine_role_engine, workspace_id=ws_id)
+    key = "wf-1:1:call-nul"
+
+    await store.put(key, {"ok": True, "output": {"text": "a\x00b", "k\x00": ["c\x00"]}}, 3600)
+    assert await store.get(key) == {"ok": True, "output": {"text": "ab", "k": ["c"]}}
+
+
+@pytest.mark.asyncio
 async def test_worker_role_boot_report_actually_lands(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:

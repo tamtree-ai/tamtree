@@ -108,7 +108,7 @@ class MemoryStore(Protocol):
 
 @runtime_checkable
 class TextRecallable(Protocol):
-    """Optional: a `MemoryStore` that owns extraction and embedding (2.12.0).
+    """Optional: a `MemoryStore` that owns extraction and embedding (2.14.0).
 
     A memory service (Mem0, Zep) decides for itself what is worth remembering
     and how to find it again. Such a store is handed the *text* — a finished

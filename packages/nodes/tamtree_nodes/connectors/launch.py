@@ -8,12 +8,9 @@ import datetime
 import os
 from collections.abc import Mapping
 from email.message import EmailMessage
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlparse
 
-import boto3  # type: ignore[import-untyped]
-import psycopg
-from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 from tamtree_plugin_sdk import (
     AwsCredentials,
     ExecutionContext,
@@ -30,6 +27,7 @@ from tamtree_plugin_sdk import (
     send_or_dry_run,
 )
 
+from tamtree_nodes.aws_regions import available_regions
 from tamtree_nodes.binary import require_binary
 from tamtree_nodes.connectors._helpers import (
     bearer_token,
@@ -40,6 +38,9 @@ from tamtree_nodes.connectors._helpers import (
 from tamtree_nodes.functions.aws_identity import aws_credentials_for
 from tamtree_nodes.google_sheets import GOOGLE_CONNECTIONS, sheets_token
 from tamtree_nodes.targets import s3_target
+
+if TYPE_CHECKING:
+    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 __all__ = [
     "GitHubCreateIssueNode",
@@ -381,7 +382,9 @@ _S3_CREDENTIALS = ("aws_s3", "aws_role")
 #: The regions botocore knows S3 in. Without a custom endpoint the region
 #: becomes the endpoint's hostname, and the `region` param is an expression,
 #: so an unchecked `attacker.example/` would send a signed request there.
-S3_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("s3"))
+#: Read without importing boto3 (MO6): boto3, botocore and psycopg load inside
+#: the functions that call them, so plugin discovery does not pay for them.
+S3_REGIONS: frozenset[str] = frozenset(available_regions("s3"))
 
 #: The largest object one S3 Get step downloads. The whole object is held in
 #: worker memory on its way into the store, so this is a memory bound as much
@@ -521,6 +524,8 @@ def _s3_client(keys: AwsCredentials, region: str, endpoint_url: str | None) -> A
     """Build a boto3 S3 client from keys, stored or assumed. Constructed inside
     the worker thread by every S3 node (boto3 is sync) so the three nodes share
     one credential-handling path (Gap D)."""
+    import boto3  # type: ignore[import-untyped]
+
     return boto3.client(
         "s3",
         aws_access_key_id=keys.access_key_id,
@@ -576,6 +581,8 @@ async def read_s3_source(
     keys = await _s3_keys(credential_type, fields, region=region, session_name=session_name)
 
     def _read() -> bytes:
+        from botocore.exceptions import ClientError
+
         client = _s3_client(keys, region, None)
         extra = {"VersionId": source.version_id} if source.version_id else {}
         try:
@@ -663,6 +670,7 @@ class S3PutObjectNode(ProgrammaticNode):
     def describe_target(cls, params: Mapping[str, Any]) -> str | None:
         """Send plan S3: the bucket a live run writes to."""
         return s3_target(params.get("bucket"))
+
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_put_object",
         outputs=[
@@ -753,6 +761,8 @@ class S3PutObjectNode(ProgrammaticNode):
                 signing: AwsCredentials = keys,
                 region_name: str = region,
             ) -> dict[str, Any]:
+                from botocore.exceptions import ClientError
+
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 extra = {"ContentType": ctype} if ctype else {}
                 try:
@@ -825,6 +835,8 @@ class S3GetObjectNode(ProgrammaticNode):
                 region_name: str = region,
                 limit: int = cap,
             ) -> tuple[bytes, str]:
+                from botocore.exceptions import ClientError
+
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 try:
                     response = client.get_object(Bucket=bucket_name, Key=object_key)
@@ -927,6 +939,8 @@ class S3ListObjectsNode(ProgrammaticNode):
                 signing: AwsCredentials = keys,
                 region_name: str = region,
             ) -> list[dict[str, Any]]:
+                from botocore.exceptions import ClientError
+
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 paginator = client.get_paginator("list_objects_v2")
                 found: list[dict[str, Any]] = []
@@ -1188,6 +1202,8 @@ class PostgresQueryNode(ProgrammaticNode):
                 raise ValueError("only read-only SELECT queries are allowed")
 
             def _run(sql: str = query) -> list[dict[str, Any]]:
+                import psycopg
+
                 conninfo = (
                     f"host={cred.get('host')} port={cred.get('port', '5432')} "
                     f"dbname={cred.get('database')} user={cred.get('username')} "

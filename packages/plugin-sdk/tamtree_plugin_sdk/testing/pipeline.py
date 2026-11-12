@@ -1,4 +1,4 @@
-"""`FakePipelineContext` — a `PipelineContext` with no platform behind it (2.12.0).
+"""`FakePipelineContext` — a `PipelineContext` with no platform behind it (2.14.0).
 
 For testing ingest and query stages: it records what a stage reported, warned
 and ledgered, and answers `complete()` from a script (or echoes the prompt), so

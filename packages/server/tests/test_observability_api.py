@@ -135,16 +135,18 @@ async def test_config_round_trips_and_lands_in_the_workspace_settings(
     assert read_back == {"capture_prompts": True, "retention_days": 90}
 
     # Stored as real jsonb types, not strings — the worker reads them with a
-    # `::boolean` / `::int` cast.
+    # `::boolean` / `::int` cast. This test's workspace only: the database is
+    # shared, so another test's workspace may hold the key too.
+    workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
     async with admin_engine.begin() as conn:
         row = (
             await conn.execute(
                 text(
                     f"SELECT jsonb_typeof(settings->'{CAPTURE_SETTING}') AS capture,"
                     f" jsonb_typeof(settings->'{RETENTION_SETTING}') AS retention"
-                    " FROM workspaces WHERE settings ? :key"
+                    " FROM workspaces WHERE id = CAST(:ws AS uuid)"
                 ),
-                {"key": CAPTURE_SETTING},
+                {"ws": workspace_id},
             )
         ).first()
     assert row is not None

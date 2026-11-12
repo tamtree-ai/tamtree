@@ -1,9 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioRun, TriggerAttention } from '../lib/flows';
+import type {
+  StudioConversationGroup,
+  StudioRun,
+  StudioRunGroupItem,
+  TriggerAttention,
+} from '../lib/flows';
 import { RunsPage } from './RunsPage';
 
 const run = (overrides: Partial<StudioRun>): StudioRun => ({
@@ -55,8 +60,34 @@ function pickFilter(chip: RegExp, option: string | RegExp) {
   fireEvent.click(screen.getByRole('menuitem', { name: option }));
 }
 
+const conversation = (overrides: Partial<StudioConversationGroup> = {}): StudioConversationGroup => ({
+  conversation_id: '01980000-0000-7000-8000-0000000000c1',
+  flow_id: 'crew-1',
+  flow_name: 'Support Crew',
+  turns: 3,
+  matching_turns: 3,
+  failed_turns: 1,
+  first_at: '2026-07-06T09:00:00',
+  last_active_at: '2026-07-06T11:00:00',
+  latest: run({ id: 'turn-3', flow_name: 'Support Crew', trigger_type: 'chat', turn: 3 }),
+  total_cost_usd: 0.42,
+  tokens_in: 10,
+  tokens_out: 5,
+  ...overrides,
+});
+
+/** `/api/runs/grouped` answers `groups` when given, else the plain `runs`
+ *  wrapped as `kind: "run"` items — so every flat-list case below also holds
+ *  for the grouped list a viewer gets by default. `turns` answers
+ *  `?conversation_id=` (newest first, as the API does). */
 function stubApi(
-  opts: { runs?: StudioRun[]; attention?: TriggerAttention[]; flows?: Array<{ id: string; name: string }> } = {},
+  opts: {
+    runs?: StudioRun[];
+    groups?: StudioRunGroupItem[];
+    turns?: StudioRun[];
+    attention?: TriggerAttention[];
+    flows?: Array<{ id: string; name: string }>;
+  } = {},
 ) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -64,7 +95,14 @@ function stubApi(
       ? { items: opts.attention ?? [] }
       : url.includes('/api/flows')
         ? { items: opts.flows ?? [] }
-        : { items: opts.runs ?? [], next_cursor: null };
+        : url.includes('/api/runs/grouped')
+          ? {
+              items: opts.groups ?? (opts.runs ?? []).map((item) => ({ kind: 'run', run: item })),
+              next_cursor: null,
+            }
+          : url.includes('conversation_id=')
+            ? { items: opts.turns ?? [], next_cursor: null }
+            : { items: opts.runs ?? [], next_cursor: null };
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -81,7 +119,11 @@ function mount(entry = '/runs') {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]}>
-        <RunsPage />
+        <Routes>
+          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/runs/:id" element={<p>run page</p>} />
+          <Route path="/conversations/:id" element={<p>conversation page</p>} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -95,7 +137,10 @@ function runsRequest(fetchMock: ReturnType<typeof stubApi>): URL {
   return new URL(String(call?.[0]), 'http://test');
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 describe('RunsPage', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
@@ -369,3 +414,75 @@ describe('runs explorer filters (OB-T7)', () => {
     expect(screen.getAllByText('Clear filters').length).toBeGreaterThan(0);
   });
 });
+
+describe('RunsPage — chats grouped by conversation (A3)', () => {
+  const chat = conversation();
+  const groups: StudioRunGroupItem[] = [
+    { kind: 'conversation', conversation: chat },
+    { kind: 'run', run: run({ id: 'hook-1', flow_name: 'Order feed', trigger_type: 'webhook' }) },
+  ];
+
+  it('groups chats by default, one row per conversation', async () => {
+    const fetchMock = stubApi({ groups });
+    mount();
+
+    expect(await screen.findByText('Chat · 3 turns')).toBeInTheDocument();
+    expect(screen.getByText('Order feed')).toBeInTheDocument();
+    expect(runsRequest(fetchMock).pathname).toBe('/api/runs/grouped');
+    expect(screen.getByRole('checkbox', { name: 'Group chats' })).toBeChecked();
+    // Unfiltered, every turn matched — saying so would be noise.
+    expect(screen.queryByText(/of 3 turns/)).not.toBeInTheDocument();
+  });
+
+  it('says how many turns matched while a status filter is on (O1)', async () => {
+    stubApi({ groups: [{ kind: 'conversation', conversation: conversation({ matching_turns: 1 }) }] });
+    mount('/runs?failures=1');
+
+    expect(await screen.findByText('1 of 3 turns failed')).toBeInTheDocument();
+  });
+
+  it('expands a chat into its turns, oldest first, each opening its own run', async () => {
+    const fetchMock = stubApi({
+      groups,
+      turns: [3, 2, 1].map((turn) =>
+        run({ id: `turn-${turn}`, flow_name: 'Support Crew', trigger_type: 'chat', turn }),
+      ),
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Show the 3 turns/ }));
+
+    const labels = await screen.findAllByText(/^Turn \d$/);
+    expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+    expect(runsRequest(fetchMock).searchParams.get('conversation_id')).toBe(chat.conversation_id);
+    // The chevron expands; it does not open the conversation.
+    expect(screen.queryByText('conversation page')).not.toBeInTheDocument();
+
+    fireEvent.click(labels[1]);
+    expect(await screen.findByText('run page')).toBeInTheDocument();
+  });
+
+  it('opens the conversation view from the chat row itself', async () => {
+    stubApi({ groups });
+    mount();
+    fireEvent.click(await screen.findByText('Chat · 3 turns'));
+
+    expect(await screen.findByText('conversation page')).toBeInTheDocument();
+  });
+
+  it('turned off, lists every run flat and remembers the choice', async () => {
+    const fetchMock = stubApi({ runs: [run({ trigger_type: 'chat', turn: 2 })] });
+    const view = mount();
+    await screen.findByText('Support Assistant');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Group chats' }));
+
+    await vi.waitFor(() => expect(runsRequest(fetchMock).pathname).toBe('/api/runs'));
+    // A chat turn in the flat list still says which turn it is.
+    expect(await screen.findByText(/· Turn 2/)).toBeInTheDocument();
+
+    view.unmount();
+    mount();
+    await screen.findByText('Support Assistant');
+    expect(screen.getByRole('checkbox', { name: 'Group chats' })).not.toBeChecked();
+  });
+});
+

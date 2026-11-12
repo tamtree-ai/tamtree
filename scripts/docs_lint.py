@@ -8,8 +8,8 @@ Fails on:
     self-hosting/) with no `!!! info "Before you start"` box near the top.
     Section landing pages (index.md) are exempt.
 
-Also fails on a code fence that is never closed, on a redirect whose old URL is now a real page's URL (the
-redirect file would overwrite the page), and on a page under docs/ that
+Also fails on a code fence that is never closed, on a redirect whose old URL is now a real page's
+URL (the redirect file would overwrite the page), and on a page under docs/ that
 mkdocs.yml's nav does not list: the
 strict build only logs that at INFO, so a new page could ship unreachable.
 
@@ -42,12 +42,17 @@ PENDING_FILE = REPO / "scripts" / "docs_lint_pending.txt"
 MKDOCS_YML = REPO / "mkdocs.yml"
 NAV_ENTRY = re.compile(r"^\s*-\s+(?:.*?:\s+)?\"?(\S+?\.md)\"?\s*$")
 
-OUT_OF_SCOPE = ("adr/", "reference/", "architecture.md", "contributing/ship-it/deployment-review.md")
+OUT_OF_SCOPE = (
+    "adr/",
+    "reference/",
+    "architecture.md",
+    "contributing/ship-it/deployment-review.md",
+)
 READER_TABS = ("get-started/", "user-guide/", "developer-guide/", "self-hosting/")
 BOX = re.compile(r'^!!! info "Before you start"')
 BOX_WITHIN_LINES = 15
 
-DASH = re.compile(r"[—–]| -- ")
+DASH = re.compile(r"[\u2014\u2013]| -- ")  # em dash, en dash
 CODES = [
     (re.compile(r"§\s?\d"), "section code (§N)"),
     (re.compile(r"\bWS\d\b"), "workstream code (WSn)"),
@@ -164,7 +169,11 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
             for pattern, name in CODES:
                 if pattern.search(line):
                     errors.append(f"{where}: internal {name} in a reader page")
-        for pattern, name in ((STOCK_WORDS, "stock word"), (CONTRAST, "not-X-but-Y shape"), (CHATBOT, "chatbot residue")):
+        for pattern, name in (
+            (STOCK_WORDS, "stock word"),
+            (CONTRAST, "not-X-but-Y shape"),
+            (CHATBOT, "chatbot residue"),
+        ):
             hit = pattern.search(line)
             if hit:
                 warnings.append(f"{where}: {name} '{hit.group(0)}'")
@@ -172,7 +181,9 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
     if rel.startswith(READER_TABS) and not rel.endswith("index.md"):
         head = text.splitlines()[:BOX_WITHIN_LINES]
         if not any(BOX.match(line) for line in head):
-            errors.append(f"docs/{rel}:1: no 'Before you start' box in the first {BOX_WITHIN_LINES} lines")
+            errors.append(
+                f"docs/{rel}:1: no 'Before you start' box in the first {BOX_WITHIN_LINES} lines"
+            )
     return errors, warnings
 
 
@@ -197,7 +208,10 @@ def main() -> int:
     urls = {page_url(p.relative_to(DOCS).as_posix()) for p in DOCS.rglob("*.md")}
     for source in redirect_sources():
         if page_url(source) in urls:
-            errors.append(f"mkdocs.yml: redirect from '{source}' is served at the same URL as a real page and would overwrite it; remove the redirect")
+            errors.append(
+                f"mkdocs.yml: redirect from '{source}' is served at the same URL as a real page"
+                " and would overwrite it; remove the redirect"
+            )
     for path in sorted(DOCS.rglob("*.md")):
         rel = path.relative_to(DOCS).as_posix()
         if rel not in in_nav:

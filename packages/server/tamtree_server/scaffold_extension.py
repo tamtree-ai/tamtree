@@ -59,6 +59,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -515,6 +516,41 @@ class __CLASS__:
     ) -> list[ScoredChunk]:
         ranked = sorted(candidates, key=lambda candidate: candidate.score, reverse=True)
         return ranked[:top_n]
+'''
+
+_SEARCH_PROVIDER_BODY = '''\
+class __CLASS__:
+    """A search provider: answers the built-in `web_search` tool.
+
+    Return at most `k` results, best first, each with an absolute http(s) URL,
+    and raise `SearchProviderError` when the search itself failed, so "no
+    results" and "search is broken" read differently to the model. Call out
+    only through `http`: it applies the workspace's egress policy. The
+    workspace's credential of `credential_type` arrives as `credential`.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+    display_name: ClassVar[str] = "__NAME__"
+    credential_type: ClassVar[str] = "api_key"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with which search service it calls.",
+    )
+
+    async def search(
+        self,
+        query: str,
+        k: int,
+        *,
+        credential: Mapping[str, str],
+        http: SafeHttpClient,
+    ) -> list[SearchResult]:
+        if not credential.get("api_key"):
+            raise SearchProviderError("The connection has no API key.")
+        results = [SearchResult(title=query, url="https://example.com/", snippet="")]
+        return results[:k]
 '''
 
 _FUNCTION_PROVIDER_BODY = '''\
@@ -1395,6 +1431,19 @@ _TABLE: dict[str, _Family] = {
             "matches",
         ),
     ),
+    GROUP_SEARCH_PROVIDERS: _Family(
+        protocol="SearchProvider",
+        contract="SearchProviderContract",
+        factory="make_provider",
+        body=_SEARCH_PROVIDER_BODY,
+        imports=(
+            "ExtensionManifest",
+            "SafeHttpClient",
+            "SearchProviderError",
+            "SearchResult",
+        ),
+        permissions=("network",),
+    ),
     GROUP_CREDENTIAL_SETUP: _Family(
         protocol="CredentialSetupProvider",
         contract="CredentialSetupProviderContract",
@@ -1852,7 +1901,8 @@ contract suite and mypy. Do not delete it.
 - `__PKG__/tamtree-plugin.toml` — the manifest, **inside** the package.
 - `tests/` — the contract suite.
 
-See `docs/developer-guide/package/extension-contracts.md` in the Tamtree repo for the full interface reference.
+See `docs/developer-guide/package/extension-contracts.md` in the Tamtree repo for the full interface
+reference.
 """
 
 

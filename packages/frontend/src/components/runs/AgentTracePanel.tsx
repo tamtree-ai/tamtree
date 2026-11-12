@@ -8,6 +8,25 @@
  * one cursor-paged list, and a step is a slice of it; refetching per step would
  * turn opening four steps into four round trips for the same rows.
  *
+ * A crew member's own steps (CE1) carry the `delegation_id` of the lead's
+ * `task` call they ran inside, and are grouped under that delegation's row —
+ * collapsed, because the lead's story is what most people came for. Parallel
+ * delegations each keep their own group.
+ *
+ * Guardrail decisions (one per model call a check acted on) arrive in bursts:
+ * a research crew reading search results can trip the same check twenty times
+ * in a minute. A run of them that a reader could not tell apart — same check,
+ * same outcome, same member — collapses into one row with a count, expandable
+ * to each decision, the way the Trust Centre's activity log does (C5). Each
+ * says what the check did in plain words, not the detector's slug.
+ *
+ * Readability (crew-trace-readable): a tool call and its result are **one row**
+ * (`pairToolCalls`) that says what was fetched and how it went, and opens to
+ * the result as text; long reasoning and results are clamped with Show more,
+ * never cut by the page; and checks are lifted out of the story into one
+ * summary at the top of the section (`ChecksSummary`). The shaping rules live
+ * in `trace-shape.ts`.
+ *
  * Two absences are normal and neither is an error:
  *  - a run from before this feature shipped has no events at all;
  *  - a workspace with prompt capture off has no `llm_call` rows, so the prompt
@@ -15,13 +34,37 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { AlertTriangle, Check, Loader2, ShieldCheck, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
+import { Disclosure } from '../ui/disclosure';
+import { ExpandableText } from '../ui/expandable-text';
+import { IconChip } from '../ui/icon-chip';
+import { LogBlock } from '../ui/log-block';
 import { getRunEventPayload, type RunEventOut } from '../../lib/flows';
+import {
+  actionOutcome,
+  actionTone,
+  detectorCopy,
+  directionLabel,
+  parseRedaction,
+  redactionSentence,
+  ruleHeadline,
+  totalRedaction,
+} from '../../lib/guardrails';
+import { detectorIcon } from '../../lib/icons';
 import { getObservabilityConfig } from '../../lib/observability';
-import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
+import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import {
+  groupChecks,
+  pairToolCalls,
+  readToolResult,
+  shortUrl,
+  splitChecks,
+  type ToolCall,
+} from './trace-shape';
 
 /**
  * Does a step of this **type** have agent internals worth a trace panel?
@@ -37,6 +80,20 @@ import { cn } from '../../lib/utils';
 export function hasAgentTrace(nodeType: string | undefined): boolean {
   if (!nodeType) return false;
   return nodeType.startsWith('crew.') || nodeType === 'tamtree.agent';
+}
+
+/**
+ * Did this run work as one conversation rather than as steps?
+ *
+ * A crew segment writes no `StepRecord`, so its story is the trace or nothing.
+ * It does now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), whose
+ * Agent view shows only their own model calls — so a run with crew events
+ * (`step_id: "crew"`) is a conversation whatever its rows. One rule, shared by
+ * `/runs/:id` and the editor's run panel, so the two cannot disagree about
+ * which runs get a transcript.
+ */
+export function isConversationRun(stepCount: number, events: readonly RunEventOut[]): boolean {
+  return events.length > 0 && (stepCount === 0 || events.some((event) => event.step_id === 'crew'));
 }
 
 /**
@@ -67,6 +124,326 @@ export function eventsForStep(
 function summaryOf(event: RunEventOut): string {
   const value = event.payload.summary;
   return typeof value === 'string' ? value : '';
+}
+
+function stringField(event: RunEventOut, key: string): string | null {
+  const value = event.payload[key];
+  return typeof value === 'string' && value ? value : null;
+}
+
+/** One row of the trace: a lead event, a delegation with its member's steps,
+ * or a run of guardrail decisions a reader could not tell apart. */
+export type TraceItem =
+  | { kind: 'event'; event: RunEventOut }
+  | {
+      kind: 'delegation';
+      act: RunEventOut;
+      steps: RunEventOut[];
+      /** The member's returned result has not come back yet. */
+      open: boolean;
+    }
+  | { kind: 'guardrails'; events: RunEventOut[] }
+  /** A tool call with the result that answered it. */
+  | { kind: 'tool'; call: ToolCall };
+
+/** Same check, same outcome, same member: one row, not several. */
+function guardrailKey(event: RunEventOut): string | null {
+  if (event.event !== 'guardrail') return null;
+  return [event.payload.rule, event.payload.action, event.member].map(String).join('\u0000');
+}
+
+/**
+ * Collapses each run of two or more adjacent, indistinguishable guardrail
+ * events into one item. Only adjacent ones: merging across other steps would
+ * misplace a decision in the story. Every event stays in exactly one item.
+ */
+export function collapseGuardrails(items: readonly TraceItem[]): TraceItem[] {
+  const out: TraceItem[] = [];
+  for (const item of items) {
+    const key = item.kind === 'event' ? guardrailKey(item.event) : null;
+    const last = out.at(-1);
+    const lastKey =
+      last?.kind === 'event'
+        ? guardrailKey(last.event)
+        : last?.kind === 'guardrails'
+          ? guardrailKey(last.events[0])
+          : null;
+    if (key === null || key !== lastKey || item.kind !== 'event') {
+      out.push(item);
+    } else if (last?.kind === 'guardrails') {
+      last.events.push(item.event);
+    } else if (last?.kind === 'event') {
+      out[out.length - 1] = { kind: 'guardrails', events: [last.event, item.event] };
+    }
+  }
+  return out;
+}
+
+/**
+ * The trace as rows: each member step moves under the delegation it ran
+ * inside. A step whose delegation is not in this slice (an older run's
+ * events, or a filtered page) stays where it is rather than vanishing.
+ */
+export function traceItems(events: readonly RunEventOut[]): TraceItem[] {
+  const delegations = new Map<string, Extract<TraceItem, { kind: 'delegation' }>>();
+  for (const event of events) {
+    const callId = stringField(event, 'call_id');
+    if (event.event === 'act' && event.payload.act_type === 'delegate' && callId) {
+      delegations.set(callId, { kind: 'delegation', act: event, steps: [], open: true });
+    }
+  }
+  const items: TraceItem[] = [];
+  for (const event of events) {
+    const callId = stringField(event, 'call_id');
+    const group = delegations.get(stringField(event, 'delegation_id') ?? '');
+    if (group) {
+      group.steps.push(event);
+      continue;
+    }
+    if (event.event === 'act' && callId && delegations.get(callId)?.act === event) {
+      items.push(delegations.get(callId)!);
+      continue;
+    }
+    if (event.event === 'observe' && callId && delegations.has(callId)) {
+      delegations.get(callId)!.open = false;
+    }
+    items.push({ kind: 'event', event });
+  }
+  return pairItems(collapseGuardrails(items));
+}
+
+/** `pairToolCalls` over trace items: a tool `act` and its `observe` become one
+ *  `tool` item. */
+export function pairItems(items: readonly TraceItem[]): TraceItem[] {
+  return pairToolCalls(
+    items,
+    (item) => (item.kind === 'event' ? item.event : null),
+    (call): TraceItem => ({ kind: 'tool', call }),
+  );
+}
+
+export function TraceItemRow({ runId, item }: { runId: string; item: TraceItem }) {
+  if (item.kind === 'delegation') return <DelegationRow runId={runId} item={item} />;
+  if (item.kind === 'guardrails') return <GuardrailGroupRow events={item.events} />;
+  if (item.kind === 'tool') return <ToolCallRow call={item.call} />;
+  return <TraceRow runId={runId} event={item.event} />;
+}
+
+export function itemKey(item: TraceItem): number {
+  if (item.kind === 'delegation') return item.act.seq;
+  if (item.kind === 'tool') return item.call.act.seq;
+  if (item.kind === 'guardrails') return item.events[0].seq;
+  return item.event.seq;
+}
+
+/**
+ * C4 — a crew run, in parts: the whole conversation, then one part per
+ * delegation, which is the crew's unit of work the way a step is a pipeline's.
+ *
+ * A delegation's part is its member's story whole: the lead asking, the
+ * member's own steps, and what came back. `open` is a delegation whose result
+ * never returned — still working, or, once the run is over, the one that did
+ * not finish. Events carry no failure of their own, so that is the only honest
+ * reading of "where did it stop".
+ */
+export interface CrewPart {
+  id: string;
+  /** The member asked, or `null` for the whole conversation. */
+  member: string | null;
+  /** The story, checks lifted out (see `checks`). */
+  items: TraceItem[];
+  /** This part's guardrail decisions, shown once as a summary. */
+  checks: RunEventOut[];
+  /** What the member handed back to the lead; `null` while out, or never. */
+  result: RunEventOut | null;
+  open: boolean;
+  /** The member's own steps — what the row counts. */
+  stepCount: number;
+  /** Its tool calls, and how many of them failed or were blocked. */
+  toolCalls: number;
+  troubledCalls: number;
+}
+
+export function crewParts(events: readonly RunEventOut[]): CrewPart[] {
+  const { checks, rest } = splitChecks(events);
+  const top = traceItems(rest);
+  const parts: CrewPart[] = [
+    {
+      id: 'whole',
+      member: null,
+      items: top,
+      checks,
+      result: null,
+      open: false,
+      stepCount: 0,
+      toolCalls: 0,
+      troubledCalls: 0,
+    },
+  ];
+  for (const item of top) {
+    if (item.kind !== 'delegation') continue;
+    const callId = stringField(item.act, 'call_id');
+    const result = top.find(
+      (other): other is Extract<TraceItem, { kind: 'event' }> =>
+        other.kind === 'event' &&
+        other.event.event === 'observe' &&
+        stringField(other.event, 'call_id') === callId,
+    );
+    const steps = pairItems(item.steps.map((event) => ({ kind: 'event' as const, event })));
+    const calls = steps.flatMap((step) => (step.kind === 'tool' ? [step.call] : []));
+    parts.push({
+      id: `delegation:${item.act.seq}`,
+      member: String(item.act.payload.target ?? ''),
+      items: steps,
+      checks: checks.filter(
+        (check) => stringField(check, 'delegation_id') === callId,
+      ),
+      result: result?.event ?? null,
+      open: item.open,
+      stepCount: item.steps.length,
+      toolCalls: calls.length,
+      troubledCalls: calls.filter(
+        (call) => call.result && readToolResult(summaryOf(call.result)).outcome !== 'ok',
+      ).length,
+    });
+  }
+  return parts;
+}
+
+function DelegationRow({
+  runId,
+  item,
+}: {
+  runId: string;
+  item: Extract<TraceItem, { kind: 'delegation' }>;
+}) {
+  const target = String(item.act.payload.target ?? '');
+  const count = item.steps.length;
+  const description = item.open
+    ? 'Working…'
+    : count === 0
+      ? 'No steps of its own'
+      : `${count} ${count === 1 ? 'step' : 'steps'}`;
+  if (count === 0 && !item.open) return <TraceRow runId={runId} event={item.act} />;
+  return (
+    <Disclosure
+      title={
+        <>
+          Asked <span className="font-mono text-xs text-ink">{target}</span>
+        </>
+      }
+      description={description}
+      className="text-sm"
+    >
+      {count === 0 ? (
+        <p className="text-sm text-ink-3">{target} is working…</p>
+      ) : (
+        <div className="space-y-2">
+          {pairItems(
+            collapseGuardrails(item.steps.map((event) => ({ kind: 'event', event }))),
+          ).map((step) => (
+            <TraceItemRow key={itemKey(step)} runId={runId} item={step} />
+          ))}
+        </div>
+      )}
+    </Disclosure>
+  );
+}
+
+/** What one decision did, in plain words: "Hid 1 value (key or token)". */
+function guardrailSentence(event: RunEventOut): string | null {
+  const detail = typeof event.payload.detail === 'string' ? event.payload.detail : null;
+  const redaction = parseRedaction(detail);
+  return redaction ? redactionSentence(redaction) : detail;
+}
+
+function OutcomeBadge({ action }: { action: string }) {
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+        actionTone({ action, detector_error: false }),
+      )}
+    >
+      {actionOutcome(action || 'flag')}
+    </span>
+  );
+}
+
+function MemberLabel({ member }: { member: string | null }) {
+  if (!member) return null;
+  return (
+    <span className="mr-1.5 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-2">
+      {member}
+    </span>
+  );
+}
+
+function GuardrailRow({ event }: { event: RunEventOut }) {
+  const rule = String(event.payload.rule ?? '');
+  const action = String(event.payload.action ?? '');
+  const line = [guardrailSentence(event), directionLabel(event.payload.direction)]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <div className="flex items-start gap-2.5 rounded border border-line-2 bg-surface px-3 py-2">
+      <IconChip icon={detectorIcon(rule)} tone="neutral" size={24} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-ink">
+          <MemberLabel member={event.member} />
+          {ruleHeadline(rule)}
+        </p>
+        {line && <p className="mt-0.5 break-words text-sm text-ink-3">{line}</p>}
+      </div>
+      <OutcomeBadge action={action} />
+    </div>
+  );
+}
+
+function GuardrailGroupRow({ events }: { events: RunEventOut[] }) {
+  const first = events[0];
+  const rule = String(first.payload.rule ?? '');
+  const action = String(first.payload.action ?? '');
+  const total = totalRedaction(events.map((event) => event.payload.detail as string | null));
+  const sides = [...new Set(events.map((event) => directionLabel(event.payload.direction)))]
+    .filter((side): side is string => side !== null);
+  const description = [
+    total ? redactionSentence(total) : `${events.length} times`,
+    sides.join(' and '),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <Disclosure
+      icon={detectorIcon(rule)}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <span>
+            <MemberLabel member={first.member} />
+            {ruleHeadline(rule)} <span className="text-ink-3">×{events.length}</span>
+          </span>
+          <OutcomeBadge action={action} />
+        </span>
+      }
+      description={description}
+      className="text-sm"
+    >
+      <p className="text-sm text-ink-3">{detectorCopy(rule).description}</p>
+      <ul className="mt-2 divide-y divide-line">
+        {events.map((event) => (
+          <li key={event.seq} className="flex flex-wrap items-baseline gap-x-2 py-1.5 text-sm">
+            <span className="text-ink-2">{guardrailSentence(event) ?? actionOutcome(action)}</span>
+            {directionLabel(event.payload.direction) && (
+              <span className="text-ink-3">{directionLabel(event.payload.direction)}</span>
+            )}
+            <span className="ml-auto text-xs tabular-nums text-ink-3">
+              {formatTimestamp(event.created_at)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  );
 }
 
 /**
@@ -188,10 +565,11 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
   if (event.event === 'think') {
     return (
-      <p className="rounded bg-surface-2 px-3 py-2 text-sm text-ink-2">
-        {label}
-        {summaryOf(event) || 'Thinking…'}
-      </p>
+      <ExpandableText
+        className="rounded bg-surface-2 px-3 py-2 text-sm text-ink-2"
+        prefix={label}
+        text={summaryOf(event) || 'Thinking…'}
+      />
     );
   }
 
@@ -207,30 +585,21 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   }
 
   if (event.event === 'observe') {
-    return (
-      <p className="border-l-2 border-line-2 pl-2 text-sm text-ink-3">
-        {label}
-        {summaryOf(event) || 'Got a result back.'}
-      </p>
+    // A member's returned work (it carries the member, not a delegation of
+    // its own) reads as what it is; anything else is a result without its call.
+    const returned = Boolean(member) && !stringField(event, 'delegation_id');
+    return returned ? (
+      <ReturnedBlock event={event} />
+    ) : (
+      <ResultText
+        className="border-l-2 border-line-2 pl-2 text-sm text-ink-3"
+        prefix={label}
+        summary={summaryOf(event) || 'Got a result back.'}
+      />
     );
   }
 
-  if (event.event === 'guardrail') {
-    const action = String(event.payload.action ?? '');
-    const blocked = action === 'block' || action === 'blocked';
-    return (
-      <p
-        className={cn(
-          'rounded px-2 py-1 text-sm font-semibold',
-          blocked ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink',
-        )}
-      >
-        {label}
-        Guardrail {action || 'fired'}
-        {event.payload.rule ? ` · ${String(event.payload.rule)}` : ''}
-      </p>
-    );
-  }
+  if (event.event === 'guardrail') return <GuardrailRow event={event} />;
 
   if (event.event === 'awaiting_human') {
     return (
@@ -250,6 +619,159 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   }
 
   return null;
+}
+
+/** Why a result ends where it does, when the worker cut it. */
+function CutNote() {
+  return (
+    <p className="mt-1 text-xs text-ink-3">
+      Cut at 500 characters when it was recorded — the rest wasn’t kept.
+    </p>
+  );
+}
+
+/** A result as text: escapes turned back into characters, JSON laid out. */
+export function ResultText({
+  summary,
+  prefix,
+  className,
+}: {
+  summary: string;
+  prefix?: ReactNode;
+  className?: string;
+}) {
+  const view = readToolResult(summary);
+  return (
+    <ExpandableText
+      className={className}
+      prefix={prefix}
+      text={view.body}
+      note={view.cut ? <CutNote /> : undefined}
+    />
+  );
+}
+
+const OUTCOME: Record<
+  ReturnType<typeof readToolResult>['outcome'] | 'pending',
+  { icon: typeof Check; tone: string; label: string | null }
+> = {
+  ok: { icon: Check, tone: 'text-good-ink', label: null },
+  failed: { icon: X, tone: 'text-danger-ink', label: 'Failed' },
+  blocked: { icon: AlertTriangle, tone: 'text-warn-ink', label: 'Blocked' },
+  pending: { icon: Loader2, tone: 'text-ink-3', label: 'No result' },
+};
+
+/**
+ * One tool call, one row: what it reached for (the address or title its
+ * result names), how it went, and — opened — the result as text. Closed by
+ * default: forty fetches are forty lines, not forty paragraphs.
+ */
+export function ToolCallRow({ call }: { call: ToolCall }) {
+  const tool = String(call.act.payload.target ?? '');
+  const view = call.result ? readToolResult(summaryOf(call.result)) : null;
+  const outcome = view ? view.outcome : 'pending';
+  const { icon: Icon, tone, label } = OUTCOME[outcome];
+  const subject = view?.url ? shortUrl(view.url) : (view?.title ?? null);
+  const status = view?.status ?? null;
+  return (
+    <Disclosure
+      dense
+      title={
+        <>
+          <Icon aria-hidden className={cn('size-3.5 shrink-0', tone)} />
+          {label && <span className="sr-only">{label}:</span>}
+          <MemberLabel member={call.act.member} />
+          <span className="shrink-0 font-mono text-xs text-ink">{tool}</span>
+          {subject && (
+            <span className="min-w-0 truncate text-ink-3" title={view?.url ?? undefined}>
+              {subject}
+            </span>
+          )}
+        </>
+      }
+      aside={
+        (status !== null || label) && (
+          <span className={cn('shrink-0 text-xs font-medium tabular-nums', tone)}>
+            {[status, label].filter((part) => part !== null).join(' · ')}
+          </span>
+        )
+      }
+    >
+      {view ? (
+        <>
+          {view.title && view.url && <p className="mb-1 text-sm font-medium text-ink">{view.title}</p>}
+          {view.url && (
+            <a
+              href={view.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mb-2 block truncate text-xs text-brand hover:underline"
+            >
+              {view.url}
+            </a>
+          )}
+          <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
+            {view.body}
+          </LogBlock>
+          {view.cut && <CutNote />}
+        </>
+      ) : (
+        <p className="text-sm text-ink-3">No result was recorded for this call.</p>
+      )}
+    </Disclosure>
+  );
+}
+
+/** What a member handed back to the lead — the point of the delegation, so it
+ *  reads as an answer, not as one more trace line. */
+export function ReturnedBlock({ event }: { event: RunEventOut }) {
+  return (
+    <section className="rounded border border-line bg-surface px-3 py-2.5">
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-3">
+        {event.member ? `${event.member} returned` : 'Returned'}
+      </p>
+      <ResultText className="text-sm text-ink-2" summary={summaryOf(event)} />
+    </section>
+  );
+}
+
+/**
+ * A section's guardrail decisions as one block at its top, not interleaved
+ * with the work: a privacy check fires on most model calls, and twenty cards
+ * between the steps were most of what a member's story showed. Each group
+ * still lists every decision, with its time.
+ */
+export function ChecksSummary({ checks }: { checks: readonly RunEventOut[] }) {
+  if (checks.length === 0) return null;
+  const groups = groupChecks(checks);
+  return (
+    <Disclosure
+      dense
+      title={
+        <>
+          <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+          <span>
+            {checks.length} {checks.length === 1 ? 'check' : 'checks'} acted
+          </span>
+          <span className="min-w-0 truncate text-ink-3">
+            {groups
+              .map((group) => `${ruleHeadline(String(group[0].payload.rule ?? ''))} ×${group.length}`)
+              .join(' · ')}
+          </span>
+        </>
+      }
+    >
+      <div className="space-y-2">
+        {groups.map((group) =>
+          group.length === 1 ? (
+            <GuardrailRow key={group[0].seq} event={group[0]} />
+          ) : (
+            <GuardrailGroupRow key={group[0].seq} events={group} />
+          ),
+        )}
+      </div>
+    </Disclosure>
+  );
 }
 
 interface Props {
@@ -296,8 +818,9 @@ export function AgentTracePanel({ runId, stepId, events, loading, standalone = f
         </p>
       ) : (
         <div className="mt-2 space-y-2">
-          {mine.map((event) => (
-            <TraceRow key={event.seq} runId={runId} event={event} />
+          <ChecksSummary checks={splitChecks(mine).checks} />
+          {traceItems(splitChecks(mine).rest).map((item) => (
+            <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
           ))}
           {noModelCalls && captureOff && <CaptureOffNote />}
         </div>

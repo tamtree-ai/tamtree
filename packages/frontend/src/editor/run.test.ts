@@ -2,6 +2,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 
 import {
   applyRunEvent,
+  continueRunProgress,
   newRunProgress,
   setRunClock,
   waitingLabel,
@@ -157,6 +158,62 @@ describe('applyRunEvent', () => {
     expect(progress.status).toBe('awaiting_human');
   });
 
+  it('carries the choices an input question offers, and only real ones', () => {
+    const asked = play([
+      {
+        event: 'awaiting_human',
+        kind: 'input',
+        prompt: 'Which best describes your business?',
+        payload: { choices: ['B2B consulting', '', 7, 'SaaS product'] },
+      },
+    ]);
+    expect(asked.awaitingHuman?.choices).toEqual(['B2B consulting', 'SaaS product']);
+
+    const open = play([
+      { event: 'awaiting_human', kind: 'input', prompt: 'Anything else?', payload: null },
+    ]);
+    expect(open.awaitingHuman).not.toHaveProperty('choices');
+  });
+
+  it('keeps each question in the transcript, answered by the reply that follows it', () => {
+    const ask = (prompt: string, choices: string[]) => ({
+      event: 'awaiting_human',
+      kind: 'input',
+      prompt,
+      payload: { choices },
+    });
+    const progress = play([
+      ask('What does the business do?', ['Consulting', 'SaaS']),
+      // A re-delivered event for the open question adds nothing.
+      ask('What does the business do?', ['Consulting', 'SaaS']),
+      { event: 'human_message', content: 'Consulting' },
+      ask('Who is the primary customer?', ['Enterprise', 'Mid-market']),
+      { event: 'human_message', content: 'Mostly mid-market SaaS' },
+      ask('Which region?', ['EU', 'US']),
+    ]);
+    const shape = progress.messages.map((item) =>
+      item.type === 'question'
+        ? { type: item.type, prompt: item.prompt, answer: item.answer }
+        : { type: item.type },
+    );
+    expect(shape).toEqual([
+      { type: 'question', prompt: 'What does the business do?', answer: 'Consulting' },
+      { type: 'user' },
+      { type: 'question', prompt: 'Who is the primary customer?', answer: 'Mostly mid-market SaaS' },
+      { type: 'user' },
+      { type: 'question', prompt: 'Which region?', answer: undefined },
+    ]);
+    expect(progress.awaitingHuman?.prompt).toBe('Which region?');
+  });
+
+  it('keeps no question for an approval gate', () => {
+    const progress = play([
+      { event: 'awaiting_human', kind: 'approval', prompt: 'Refund $29?', payload: null },
+      { event: 'human_message', content: '{"decision": "approve"}' },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['user']);
+  });
+
   it('keeps the pipeline gate’s node, and returns to running when answered', () => {
     const parked = play([
       {
@@ -240,6 +297,25 @@ describe('applyRunEvent', () => {
     expect(progress.usage).toEqual({ tokensIn: 120, tokensOut: 45, costUsd: 0.014 });
   });
 
+  it('adds a later turn\'s usage to the chat\'s, not over it', () => {
+    let turn1 = applyRunEvent(newRunProgress('run-1'), {
+      event: 'usage',
+      tokens_in: 100,
+      tokens_out: 50,
+      cost_usd: 0.01,
+    });
+    turn1 = applyRunEvent(turn1, { event: 'usage', tokens_in: 120, tokens_out: 45, cost_usd: 0.014 });
+    // The next turn starts from the chat's total, then each of its own
+    // (run-cumulative) readings is added to that, never put in its place.
+    let turn2 = continueRunProgress('run-2', turn1);
+    expect(turn2.usage).toEqual(turn1.usage);
+    turn2 = applyRunEvent(turn2, { event: 'usage', tokens_in: 10, tokens_out: 5, cost_usd: 0.001 });
+    turn2 = applyRunEvent(turn2, { event: 'usage', tokens_in: 30, tokens_out: 15, cost_usd: 0.003 });
+    expect(turn2.usage?.tokensIn).toBe(150);
+    expect(turn2.usage?.tokensOut).toBe(60);
+    expect(turn2.usage?.costUsd).toBeCloseTo(0.017);
+  });
+
   it('adds a guardrail badge', () => {
     const progress = play([
       {
@@ -303,6 +379,36 @@ describe('applyRunEvent — transcript order survives out-of-order delivery (iss
       { event: 'token', step_id: 'crew', delta: 'Hello' },
     ]);
     expect(progress.messages.map((item) => item.type)).toEqual(['user', 'think', 'assistant']);
+  });
+});
+
+describe('continueRunProgress — the next chat turn is its own run', () => {
+  it('sorts the next turn after the last one, though its wire seq restarts at 1', () => {
+    // One run per turn: turn 2's events carry seq 1, 2, 3 again. Sorted as-is
+    // they landed among turn 1's, and both questions gathered at the top.
+    const turn1 = play([
+      { event: 'human_message', content: 'Hello', seq: 1 },
+      { event: 'token', step_id: 'crew', delta: 'Hi there' },
+      { event: 'guardrail', rule: 'moderation', action: 'allow', detail: null, seq: 2 },
+      { event: 'run_complete', status: 'succeeded', seq: 3 },
+    ]);
+    const asked = {
+      ...turn1,
+      messages: [
+        ...turn1.messages,
+        { id: 'optimistic-2', seq: 5, type: 'user' as const, content: 'how things' },
+      ],
+    };
+    const turn2 = [
+      { event: 'human_message', content: 'how things', seq: 1 },
+      { event: 'token', step_id: 'crew', delta: 'Fine' },
+      { event: 'run_complete', status: 'succeeded', seq: 2 },
+    ].reduce<RunProgress>(applyRunEvent, continueRunProgress('run-2', asked));
+    expect(
+      turn2.messages.map((item) =>
+        item.type === 'user' || item.type === 'assistant' ? item.content : item.type,
+      ),
+    ).toEqual(['Hello', 'Hi there', 'guardrail', 'banner', 'how things', 'Fine', 'banner']);
   });
 });
 

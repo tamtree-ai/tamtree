@@ -19,6 +19,7 @@ class WorkspaceOut:
         id (str):
         name (str):
         slug (str):
+        agents_may_run_code (Union[Unset, bool]):  Default: True.
         max_concurrent_runs (Union[None, Unset, int]):
     """
 
@@ -26,6 +27,7 @@ class WorkspaceOut:
     id: str
     name: str
     slug: str
+    agents_may_run_code: Union[Unset, bool] = True
     max_concurrent_runs: Union[None, Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -37,6 +39,8 @@ class WorkspaceOut:
         name = self.name
 
         slug = self.slug
+
+        agents_may_run_code = self.agents_may_run_code
 
         max_concurrent_runs: Union[None, Unset, int]
         if isinstance(self.max_concurrent_runs, Unset):
@@ -54,6 +58,8 @@ class WorkspaceOut:
                 "slug": slug,
             }
         )
+        if agents_may_run_code is not UNSET:
+            field_dict["agents_may_run_code"] = agents_may_run_code
         if max_concurrent_runs is not UNSET:
             field_dict["max_concurrent_runs"] = max_concurrent_runs
 
@@ -70,6 +76,8 @@ class WorkspaceOut:
 
         slug = d.pop("slug")
 
+        agents_may_run_code = d.pop("agents_may_run_code", UNSET)
+
         def _parse_max_concurrent_runs(data: object) -> Union[None, Unset, int]:
             if data is None:
                 return data
@@ -84,6 +92,7 @@ class WorkspaceOut:
             id=id,
             name=name,
             slug=slug,
+            agents_may_run_code=agents_may_run_code,
             max_concurrent_runs=max_concurrent_runs,
         )
 

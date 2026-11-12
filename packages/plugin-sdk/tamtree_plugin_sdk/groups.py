@@ -72,6 +72,9 @@ GROUP_CREDENTIAL_TYPES: Final = "tamtree.credential_types"
 # data on `CredentialTypeSpec.setup`; this group is only the code that fills a
 # step in, and it is handed non-secret fields alone.
 GROUP_CREDENTIAL_SETUP: Final = "tamtree.credential_setup"
+# crew-essentials CE6: the web search behind the built-in `web_search` tool.
+# Tavily is core; a self-hoster adds Brave, SearXNG or an internal index here.
+GROUP_SEARCH_PROVIDERS: Final = "tamtree.search_providers"
 GROUP_MODEL_PROVIDERS: Final = "tamtree.model_providers"  # RESERVED — not implemented in v1 (D9)
 GROUP_PLUGINS: Final = "tamtree.plugins"  # ee/ hook implementations (§17.7)
 
@@ -99,6 +102,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_CHUNKERS,
         GROUP_CHUNK_ENRICHERS,
         GROUP_QUERY_TRANSFORMS,
+        GROUP_SEARCH_PROVIDERS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

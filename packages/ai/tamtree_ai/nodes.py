@@ -8,7 +8,9 @@ Single-call nodes: manifest kind `ai_root` routes them to `run_agent_step`
 (§6.5), with per-item param resolution (§6.6) and the profile coming from
 `ctx.model_profile()` (workspace default when the param is blank).
 
-Model access is the LiteLLM Router only (`models.py`). The langchain
+Model access is the LiteLLM Router only (`models.py`), loaded on a step's
+first call rather than at import: plugin discovery imports this module for its
+manifests and must not pull in litellm (MO9). The langchain
 adapter (`providers.py`) is the P4.3 crew harness's entry point — pulling
 it in here would drag langchain into every worker that only runs pipelines.
 """
@@ -17,10 +19,10 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import jsonschema
-from litellm.router import Router
+from tamtree_kernel.contract import output_schema
 from tamtree_kernel.events import ActEvent, ObserveEvent, TokenEvent
 from tamtree_kernel.run_context import RunContext, as_run_context
 from tamtree_plugin_sdk import (
@@ -34,16 +36,20 @@ from tamtree_plugin_sdk.tools import ToolSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
-from tamtree_ai.models import (
+from tamtree_ai.model_types import (
     FAKE_PROVIDER,
     ModelProfile,
     billed_cost,
     billed_cost_of_response,
     build_router,
+    translating,
 )
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
+
+if TYPE_CHECKING:
+    from litellm.router import Router
 
 __all__ = [
     "AI_NODES",
@@ -134,7 +140,7 @@ class _RouterCache:
     def __init__(self) -> None:
         self._routers: dict[str, Router] = {}
 
-    def get(self, profile: ModelProfile) -> Router:
+    def get(self, profile: ModelProfile) -> "Router":
         router = self._routers.get(profile.id)
         if router is None:
             router = build_router([profile])
@@ -184,7 +190,7 @@ def _structured_messages(instruction: str, text: str, schema: dict[str, Any]) ->
 
 
 async def _agent_completion(
-    router: Router,
+    router: "Router",
     *,
     profile: ModelProfile,
     messages: list[Any],
@@ -276,7 +282,9 @@ async def _stream_turn(
         cost_usd: Decimal | None = None
         emitted = False
         try:
-            with capture_streamed_cost() as billed:
+            # The call and the stream it returns both raise provider errors;
+            # a translated one still fails over below (it is an `Exception`).
+            with translating(profile.name, profile.provider), capture_streamed_cost() as billed:
                 response = await _agent_completion(
                     routers.get(profile), profile=profile, messages=messages, tools=tools or []
                 )
@@ -342,16 +350,31 @@ class AgentNode:
         name="tamtree.agent",
         display_name="Agent",
         description=(
-            "Lead agent for a crew — pick a reusable agent; configure members and loop limits here."
+            "The agent that leads this crew. Members are the tiles beside it on the canvas."
         ),
         params=[
             {
                 "name": "agent_id",
                 "label": "Agent",
                 "type": "agent_reference",
+                # LA2: Publish refuses a lead without one (`check_crew_agents`).
+                "required": True,
                 "description": (
                     "Reference a reusable agent; its instructions, model, persona,"
                     " policies, skills, tools, and knowledge define the lead."
+                ),
+            },
+            {
+                # CE19: stamped by Publish into the version snapshot — the
+                # agent version this published step runs. Never authored; a
+                # draft has none and follows the agent's active version.
+                "name": "agent_version_id",
+                "label": "Pinned agent version",
+                "type": "string",
+                "literal_only": True,
+                "description": (
+                    "Set when the workflow is published: the version of the agent that"
+                    " the published workflow runs. A draft follows the agent's latest version."
                 ),
             },
             {
@@ -365,15 +388,87 @@ class AgentNode:
                     " an untrusted channel, like the lead's). Pick a member's tools in the"
                     " panel — they are stored as ids and read from the tool catalog on every"
                     " run, so a tool that later starts needing approval gets it here too."
+                    " A member's `builtin_tools` switches on first-party tools that need no"
+                    " setup: web_fetch, web_search, current_datetime, http_request."
+                ),
+            },
+            {
+                # CE16: member-shaped, read by the member's rules
+                # (`_apply_lead_overrides`); the editor's agent cards write it.
+                "name": "overrides",
+                "label": "Changes in this crew",
+                "type": "json",
+                "description": (
+                    "What this crew changes about its lead agent, leaving the agent itself"
+                    " as it is: instructions, model_profile/model_tier, tool_ids (or"
+                    " tools: [] for none), builtin_tools, skills, persona_id, and"
+                    " policy_ids, which add to the agent's policies. A field left out"
+                    " follows the agent."
+                ),
+            },
+            {
+                # LA7: the Composer's "create this agent" record, used when no
+                # listed agent fits. Applying its change creates the agent and
+                # swaps this for `agent_id` (`materialize_new_agents`), so a
+                # saved draft never holds it. Never shown in the panel.
+                "name": "new_agent",
+                "label": "New agent",
+                "type": "json",
+                "description": (
+                    "Written by the Workflow Composer when no agent in the workspace fits:"
+                    " the description, instructions, builtin_tools and model_profile of an"
+                    ' agent to create. Applying the change creates it as "<crew> lead"'
+                    " and sets agent_id in its place."
                 ),
             },
             {
                 "name": "max_iterations",
-                "label": "Max iterations",
+                "label": "Max turns per run",
                 "type": "number",
                 "default": 40,
+                "description": (
+                    "One turn is the lead thinking once and acting, including handing work"
+                    " to a member."
+                ),
             },
             {
+                "name": "on_max_iterations",
+                "label": "When the limit is reached",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the run"},
+                    {"value": "return_last", "label": "Return the last answer"},
+                ],
+                "description": (
+                    "Fail, so a crew that loops never shows as succeeded — or succeed with"
+                    " what the lead last said."
+                ),
+            },
+            {
+                "name": "max_cost_usd",
+                "label": "Cost limit per run (USD)",
+                "type": "number",
+                "description": (
+                    "Counts every member and any pipeline the crew runs. A Crew step's own"
+                    " limit overrides this one. Leave empty for no limit."
+                ),
+            },
+            {
+                # CE14: the same param name as the Code step's, so the editor's
+                # schema rows and the downstream data picker read it as is.
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the crew answers with, instead of a paragraph. When this crew"
+                    " runs as a Crew step, these fields are the step's output. Leave empty"
+                    " for a text answer."
+                ),
+            },
+            {
+                # How many turns one engine activity runs before it checkpoints
+                # (§6.4) — an engine knob, so the editor does not show it.
                 "name": "segment_max_turns",
                 "label": "Segment max turns",
                 "type": "number",
@@ -381,15 +476,39 @@ class AgentNode:
             },
             {
                 "name": "human_input_timeout_s",
-                "label": "Human input timeout (seconds)",
+                "label": "Wait up to",
                 "type": "number",
                 "default": 86_400.0,
+                "description": (
+                    "How long the crew pauses for a reply or an approval. It uses no"
+                    " compute while it waits."
+                ),
             },
             {
+                "name": "on_human_timeout",
+                "label": "If nobody replies",
+                "type": "options",
+                "default": "continue",
+                "options": [
+                    {"value": "continue", "label": "Continue"},
+                    {"value": "fail", "label": "Fail the run"},
+                ],
+                "description": (
+                    "For a question: carry on with the message below, or stop the run."
+                    " An approval that times out is rejected either way."
+                ),
+            },
+            {
+                # Read as is by `load_crew` — never evaluated, so no ƒx toggle.
                 "name": "timeout_default",
-                "label": "Timeout default message",
+                "label": "Then tell the agent",
                 "type": "string",
+                "literal_only": True,
                 "default": "No human reply arrived in time; continue with your best judgment.",
+                "description": (
+                    "An approval that times out is never approved. It is rejected, with"
+                    " this message as the reason."
+                ),
             },
         ],
     )
@@ -588,7 +707,30 @@ class AgentStepNode:
                     " without that, use a Crew for approval-gated work."
                 ),
             },
+            {
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the agent answers with, instead of a paragraph; they become"
+                    " this step's output. It gets one try to fix an answer that does not"
+                    " fit, then the step fails. Leave empty for a text answer."
+                ),
+            },
             _TIER_PARAM,
+            {
+                # CE19: stamped by Publish into the version snapshot — the
+                # agent version this published step runs. Never authored; a
+                # draft has none and follows the agent's active version.
+                "name": "agent_version_id",
+                "label": "Pinned agent version",
+                "type": "string",
+                "literal_only": True,
+                "description": (
+                    "Set when the workflow is published: the version of the agent that"
+                    " the published workflow runs. A draft follows the agent's latest version."
+                ),
+            },
         ],
     )
 
@@ -607,7 +749,9 @@ class AgentStepNode:
                     "'agent_id' must resolve to an agent — pick one in the panel"
                 )
             if agent_id not in agents:
-                agents[agent_id] = await _load_agent(ctx, agent_id)
+                # CE19: Publish pins the version a published step runs.
+                pin = ctx.param("agent_version_id")
+                agents[agent_id] = await _load_agent(ctx, agent_id, str(pin) if pin else None)
             agent, system_prompt = agents[agent_id]
 
             prompt = ctx.param("prompt", item=item)
@@ -659,15 +803,21 @@ class AgentStepNode:
                 {"role": "user", "content": wrap_untrusted(user_text, source="pipeline")},
             ]
 
-            reply, tokens_in, tokens_out = await _run_tool_loop(
+            schema = output_schema(ctx.param("output_schema", item=item))
+            reply, tokens_in, tokens_out, structured = await _run_tool_loop(
                 as_run_context(ctx),
                 routers,
                 route,
                 messages,
                 tools=tools,
                 budget=_tool_budget(ctx, item),
+                schema=schema,
             )
             sent.add(_llm_sent(reply.profile, messages))
+            if structured is not None:
+                # CE14: the answer's fields are the item, for `$json["field"]`.
+                outputs.append(Item.model_validate({"json": structured}))
+                continue
             outputs.append(
                 Item.model_validate(
                     {
@@ -697,7 +847,8 @@ async def _run_tool_loop(
     *,
     tools: list[ToolSpec],
     budget: int,
-) -> tuple[_Reply, int, int]:
+    schema: dict[str, Any] | None = None,
+) -> tuple[_Reply, int, int, dict[str, Any] | None]:
     """The bounded function-calling loop (D2). Offer the agent's permitted
     tools, execute whatever the model asks for through `ctx.run_tool`, feed the
     results back, and repeat until it answers in prose.
@@ -711,15 +862,44 @@ async def _run_tool_loop(
 
     Usage accumulates across every turn: each is real spend, and the caller
     reports it to the ledger per turn while the returned totals go on the
-    step's output item."""
+    step's output item.
+
+    With a `schema` (CE14) the model answers by calling `final_answer`, which
+    stays on offer after the tool budget is spent. An answer that misses the
+    schema, or one given as prose, gets one corrective turn; a second fails
+    the step (`structured_answer`)."""
+    # Here, not at module scope: `structured_answer` carries langgraph, and
+    # discovery imports this module on roles that run no Agent step (MO11).
+    from tamtree_ai.structured_answer import (
+        ANSWER_TOOL,
+        answer_tool_description,
+        correction,
+        mismatch_error,
+    )
+
     by_id = {spec.id: spec for spec in tools}
     advertised = [_advertise(spec) for spec in tools]
+    answer_offer = (
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": ANSWER_TOOL,
+                    "description": answer_tool_description(),
+                    "parameters": schema,
+                },
+            }
+        ]
+        if schema is not None
+        else []
+    )
+    corrected = False
     spent = 0
     turn = 0
     tokens_in = tokens_out = 0
     while True:
         turn += 1
-        offer = advertised if spent < budget else []
+        offer = (advertised if spent < budget else []) + answer_offer
         reply = await _stream_turn(ctx, routers, route, messages, offer)
         ctx.report_usage(
             tokens_in=reply.tokens_in,
@@ -730,24 +910,42 @@ async def _run_tool_loop(
         )
         tokens_in += reply.tokens_in
         tokens_out += reply.tokens_out
+        answers = [call for call in reply.tool_calls if call["name"] == ANSWER_TOOL]
+        if schema is not None and len(answers) == len(reply.tool_calls):
+            # Only an answer, or prose where an answer was due.
+            errors = _answer_errors(schema, answers)
+            if not errors:
+                return reply, tokens_in, tokens_out, json.loads(answers[0]["args"] or "{}")
+            if corrected:
+                raise mismatch_error(errors)
+            corrected = True
+            if answers:
+                messages.append(_assistant_turn(reply))
+                messages.extend(
+                    {"role": "tool", "tool_call_id": call["id"], "content": correction(errors)}
+                    for call in answers
+                )
+            else:
+                messages.append({"role": "assistant", "content": reply.text})
+                messages.append({"role": "user", "content": correction(errors)})
+            continue
         if not reply.tool_calls:
-            return reply, tokens_in, tokens_out
+            return reply, tokens_in, tokens_out, None
 
-        messages.append(
-            {
-                "role": "assistant",
-                "content": reply.text or None,
-                "tool_calls": [
-                    {
-                        "id": call["id"],
-                        "type": "function",
-                        "function": {"name": call["name"], "arguments": call["args"]},
-                    }
-                    for call in reply.tool_calls
-                ],
-            }
-        )
+        messages.append(_assistant_turn(reply))
+        for call in answers:
+            # An answer alongside other calls: run those, then ask again.
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": f"Call {ANSWER_TOOL} on its own, once your other tool"
+                    " calls have returned.",
+                }
+            )
         for call in reply.tool_calls:
+            if call["name"] == ANSWER_TOOL:
+                continue
             messages.append(
                 {
                     "role": "tool",
@@ -756,6 +954,37 @@ async def _run_tool_loop(
                 }
             )
             spent += 1
+
+
+def _assistant_turn(reply: _Reply) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": reply.text or None,
+        "tool_calls": [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {"name": call["name"], "arguments": call["args"]},
+            }
+            for call in reply.tool_calls
+        ],
+    }
+
+
+def _answer_errors(schema: dict[str, Any], answers: list[dict[str, str]]) -> list[str]:
+    """Why these `final_answer` calls are not an answer; empty when exactly
+    one was made and it fits `schema`."""
+    from tamtree_ai.structured_answer import ANSWER_TOOL, check_answer
+
+    if not answers:
+        return [f"the answer was given as text, not as a {ANSWER_TOOL} call"]
+    if len(answers) > 1:
+        return [f"{ANSWER_TOOL} was called more than once"]
+    try:
+        value = json.loads(answers[0]["args"] or "{}")
+    except json.JSONDecodeError as error:
+        return [f"the answer is not valid JSON: {error.msg}"]
+    return check_answer(schema, value)
 
 
 async def _call_tool(
@@ -816,7 +1045,9 @@ async def _call_tool(
     return payload
 
 
-async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, Any], str]:
+async def _load_agent(
+    ctx: ExecutionContext, agent_id: str, version_id: str | None = None
+) -> tuple[dict[str, Any], str]:
     """The referenced agent's config and its assembled system prompt.
 
     A missing or unpublished agent stops the step: the author asked for
@@ -824,7 +1055,7 @@ async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, A
     the same call the crew harness makes. Non-retryable for the same reason
     `_plan_node` refuses a Crew step whose crew has no published version: the
     fix is to publish or re-point, never to try again."""
-    agent = await ctx.resolve_agent(agent_id)
+    agent = await ctx.resolve_agent(agent_id, version_id=version_id)
     if agent is None:
         raise NodeConfigurationError(
             f"agent {agent_id!r} not found or has no published version"
@@ -923,7 +1154,10 @@ class EmbedNode:
             if profile.provider == FAKE_PROVIDER:
                 embedding = fake_embedding(text)
             else:
-                response = await routers.get(profile).aembedding(model=profile.name, input=[text])
+                with translating(profile.name, profile.provider):
+                    response = await routers.get(profile).aembedding(
+                        model=profile.name, input=[text]
+                    )
                 embedding = [float(value) for value in response.data[0]["embedding"]]
                 usage = getattr(response, "usage", None)
                 if usage is not None:
@@ -962,7 +1196,7 @@ def _parse_json_reply(raw: str) -> Any:
 
 
 async def _structured_completion(
-    router: Router,
+    router: "Router",
     profile: ModelProfile,
     *,
     instruction: str,
@@ -975,7 +1209,8 @@ async def _structured_completion(
     messages = _structured_messages(instruction, text, schema)
     last_error: Exception | None = None
     for _ in range(_MAX_SCHEMA_ATTEMPTS):
-        response = await router.acompletion(model=profile.name, messages=messages)
+        with translating(profile.name, profile.provider):
+            response = await router.acompletion(model=profile.name, messages=messages)
         raw = response.choices[0].message.content or ""
         try:
             data = _parse_json_reply(raw)

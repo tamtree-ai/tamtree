@@ -667,3 +667,50 @@ async def test_a_key_sees_only_its_own_workspaces_apps(api: httpx.AsyncClient) -
     listed = await api.get("/v1/apps", headers=other)
     assert listed.status_code == 200, listed.text
     assert listed.json() == []
+
+
+# --- MO13b: a publish starts the build sweep -----------------------------------
+
+_BUILDER_ENV = {
+    "TAMTREE_APP_BUILD_BUILDER_BIN": "/opt/runtime/deploy/build/build_app.py",
+    "TAMTREE_APP_BUILD_BUILDKIT_ADDR": "tcp://buildkitd:1234",
+    "TAMTREE_APP_BUILD_REGISTRY": "registry.internal:5000",
+}
+
+
+def _sweeps(system_client: FakeSystemClient) -> list[str]:
+    return [s["id"] for s in system_client.started if s["id"].startswith("app-build-sweep")]
+
+
+async def test_a_publish_starts_a_build_sweep_where_a_builder_is_configured(
+    api: httpx.AsyncClient, system_client: FakeSystemClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in _BUILDER_ENV.items():
+        monkeypatch.setenv(name, value)
+    created = await _create_app(api)
+    published = await _publish(api, created["id"])
+    assert published.status_code == 201, published.text
+    assert _sweeps(system_client) == [f"app-build-sweep-publish-{published.json()['id']}"]
+
+
+async def test_republishing_the_same_tree_starts_nothing(
+    api: httpx.AsyncClient, system_client: FakeSystemClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in _BUILDER_ENV.items():
+        monkeypatch.setenv(name, value)
+    created = await _create_app(api)
+    assert (await _publish(api, created["id"])).status_code == 201
+    again = await _publish(api, created["id"])
+    assert again.status_code in (200, 201), again.text
+    assert again.json()["created"] is False
+    assert len(_sweeps(system_client)) == 1
+
+
+async def test_with_no_builder_a_publish_starts_no_sweep(
+    api: httpx.AsyncClient, system_client: FakeSystemClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in _BUILDER_ENV:
+        monkeypatch.delenv(name, raising=False)
+    created = await _create_app(api)
+    assert (await _publish(api, created["id"])).status_code == 201
+    assert _sweeps(system_client) == []

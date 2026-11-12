@@ -1,4 +1,4 @@
-"""`InMemoryKnowledgeProvider` — a `KnowledgeProvider` over a dict (2.12.0).
+"""`InMemoryKnowledgeProvider` — a `KnowledgeProvider` over a dict (2.14.0).
 
 For tests that need a provider-backed knowledge base without a service behind it,
 and as the reference `KnowledgeProviderContract` runs against. It implements every

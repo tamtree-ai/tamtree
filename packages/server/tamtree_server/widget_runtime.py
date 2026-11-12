@@ -44,6 +44,7 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import (
+    MESSAGE_DISPOSITION_DESCRIPTION,
     ApiError,
     MessageAccepted,
     V1Deps,
@@ -275,10 +276,16 @@ class WidgetMessageIn(BaseModel):
     # against the visitor's own key namespace before it reaches the crew, so a
     # forged/foreign key cannot smuggle in another visitor's file.
     attachments: list[AttachmentRef] = []
+    # Chat midturn message B5: the visitor's idempotency key, as on `/v1`.
+    client_message_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class WidgetMessageOut(BaseModel):
     run_id: str
+    # B5: as `/v1`'s `ConversationMessageAccepted` — a message sent while the
+    # crew is still answering comes back `queued`, under its own `run_id`.
+    message_id: str
+    disposition: str = Field(description=MESSAGE_DISPOSITION_DESCRIPTION)
     # A freshly rolled token when the presented one passed 50 % TTL (SEC-E4);
     # the client swaps it in for subsequent requests. Null otherwise.
     token: str | None = None
@@ -536,10 +543,17 @@ async def post_widget_message(
         ).first()
         if owns is None:
             raise ApiError(404, "not_found", "conversation not found")
-        run_id = await route_conversation_message(
-            conn, scoped, body.conversation_id, message, audit_ctx, surface="widget"
+        routed = await route_conversation_message(
+            conn,
+            scoped,
+            body.conversation_id,
+            message,
+            audit_ctx,
+            surface="widget",
+            client_message_id=body.client_message_id,
         )
-    await _publish_human_message(scoped, run_id, message)
+    run_id = routed.run_id
+    await _publish_human_message(scoped, run_id, message, message_id=routed.message_id)
     refreshed = None
     if visitor_token_needs_refresh(claims):
         refreshed = mint_visitor_token(
@@ -549,7 +563,12 @@ async def post_widget_message(
             workspace_id=widget.workspace_id,
             origin=origin or claims.origin,
         )
-    return WidgetMessageOut(run_id=run_id, token=refreshed)
+    return WidgetMessageOut(
+        run_id=run_id,
+        message_id=routed.message_id,
+        disposition=routed.disposition,
+        token=refreshed,
+    )
 
 
 @widget_runtime_router.post("/{widget_id}/cancel", status_code=202)

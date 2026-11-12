@@ -136,8 +136,8 @@ async def test_a_failed_run_carries_the_drivers_words() -> None:
 
 
 async def test_an_apps_prints_reach_the_step() -> None:
-    # D16 (F): `docs/developer-guide/add-capabilities/apps.md` used to carry a warning box saying an App
-    # author could not read their own `print()` back. This is the assertion that
+    # D16 (F): `docs/developer-guide/add-capabilities/apps.md` used to carry a warning box saying an
+    # App author could not read their own `print()` back. This is the assertion that
     # replaced it.
     runtime = RecordingRuntime(
         ToolResult(

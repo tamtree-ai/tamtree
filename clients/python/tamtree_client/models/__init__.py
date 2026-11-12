@@ -4,6 +4,8 @@ from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_delta_out import AgentDeltaOut
+from .agent_drift_list_out import AgentDriftListOut
+from .agent_drift_out import AgentDriftOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -44,6 +46,9 @@ from .asset_group_page import AssetGroupPage
 from .asset_ids import AssetIds
 from .asset_impact_out import AssetImpactOut
 from .asset_impact_out_load_by_name import AssetImpactOutLoadByName
+from .asset_meta_out import AssetMetaOut
+from .asset_meta_out_metadata import AssetMetaOutMetadata
+from .asset_meta_page import AssetMetaPage
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
@@ -64,8 +69,13 @@ from .bindings_out_credentials import BindingsOutCredentials
 from .bindings_out_models import BindingsOutModels
 from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
 from .budget_envelope import BudgetEnvelope
+from .budget_in import BudgetIn
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .builtin_tool_entry import BuiltinToolEntry
+from .builtin_tool_entry_approval_type_0 import BuiltinToolEntryApprovalType0
+from .builtin_tool_entry_id import BuiltinToolEntryId
+from .builtin_tool_status import BuiltinToolStatus
 from .callback_in import CallbackIn
 from .callback_out import CallbackOut
 from .case_issue import CaseIssue
@@ -96,6 +106,8 @@ from .code_test_out_variables import CodeTestOutVariables
 from .collision_out import CollisionOut
 from .command_block import CommandBlock
 from .component_state_out import ComponentStateOut
+from .composer_agents_in import ComposerAgentsIn
+from .composer_agents_out import ComposerAgentsOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
 from .composer_message_in import ComposerMessageIn
@@ -118,25 +130,34 @@ from .connector_patch import ConnectorPatch
 from .connector_patch_options_type_0 import ConnectorPatchOptionsType0
 from .contract_field import ContractField
 from .conversation_create import ConversationCreate
+from .conversation_message_accepted import ConversationMessageAccepted
 from .conversation_out import ConversationOut
 from .credential_create import CredentialCreate
 from .credential_create_data import CredentialCreateData
 from .credential_data_patch import CredentialDataPatch
 from .credential_data_patch_data import CredentialDataPatchData
 from .credential_field_spec import CredentialFieldSpec
+from .credential_meta_out import CredentialMetaOut
+from .credential_meta_page import CredentialMetaPage
 from .credential_out import CredentialOut
 from .credential_page import CredentialPage
 from .credential_requirement import CredentialRequirement
+from .credential_setup_in import CredentialSetupIn
+from .credential_setup_out import CredentialSetupOut
 from .credential_setup_step import CredentialSetupStep
 from .credential_setup_step_action_type_0 import CredentialSetupStepActionType0
 from .credential_setup_step_done_when_type_0 import CredentialSetupStepDoneWhenType0
 from .credential_setup_step_stage import CredentialSetupStepStage
 from .credential_slot_out import CredentialSlotOut
+from .credential_test_out import CredentialTestOut
 from .credential_type_page import CredentialTypePage
 from .credential_type_spec import CredentialTypeSpec
+from .credential_types_out import CredentialTypesOut
+from .credential_types_out_items_item import CredentialTypesOutItemsItem
 from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
+from .default_model_in import DefaultModelIn
 from .describe_in import DescribeIn
 from .digest_key_out import DigestKeyOut
 from .digest_option_out import DigestOptionOut
@@ -222,6 +243,8 @@ from .flow_create import FlowCreate
 from .flow_definition import FlowDefinition
 from .flow_definition_flow_type import FlowDefinitionFlowType
 from .flow_definition_pinned_data import FlowDefinitionPinnedData
+from .flow_draft_out import FlowDraftOut
+from .flow_draft_out_definition_type_0 import FlowDraftOutDefinitionType0
 from .flow_organization_put import FlowOrganizationPut
 from .flow_out import FlowOut
 from .flow_page import FlowPage
@@ -238,6 +261,9 @@ from .flow_suite_out import FlowSuiteOut
 from .flow_suites_out import FlowSuitesOut
 from .flow_tag_out import FlowTagOut
 from .flow_update import FlowUpdate
+from .flow_validate_in import FlowValidateIn
+from .flow_validate_in_definition import FlowValidateInDefinition
+from .flow_validate_out import FlowValidateOut
 from .flow_version_detail_out import FlowVersionDetailOut
 from .flow_version_detail_out_status import FlowVersionDetailOutStatus
 from .flow_version_out import FlowVersionOut
@@ -416,6 +442,8 @@ from .model_collection_out import ModelCollectionOut
 from .model_collection_page import ModelCollectionPage
 from .model_collection_update import ModelCollectionUpdate
 from .model_credential_ref import ModelCredentialRef
+from .model_page_out import ModelPageOut
+from .model_page_out_items_item import ModelPageOutItemsItem
 from .model_pricing_create import ModelPricingCreate
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
@@ -429,6 +457,7 @@ from .model_profile_page import ModelProfilePage
 from .model_profile_update import ModelProfileUpdate
 from .model_profile_update_aws_credential_type_0 import ModelProfileUpdateAwsCredentialType0
 from .model_profile_update_params_type_0 import ModelProfileUpdateParamsType0
+from .model_ref_out import ModelRefOut
 from .model_slot_out import ModelSlotOut
 from .node_instance import NodeInstance
 from .node_instance_credentials import NodeInstanceCredentials
@@ -437,8 +466,15 @@ from .node_output_out import NodeOutputOut
 from .node_output_out_ports import NodeOutputOutPorts
 from .node_output_out_ports_additional_property_item import NodeOutputOutPortsAdditionalPropertyItem
 from .node_output_out_sent_type_0 import NodeOutputOutSentType0
+from .node_patch_in import NodePatchIn
+from .node_patch_in_credentials_type_0 import NodePatchInCredentialsType0
+from .node_patch_in_params_patch import NodePatchInParamsPatch
+from .node_patch_in_settings_type_0 import NodePatchInSettingsType0
+from .node_patch_out import NodePatchOut
+from .node_patch_out_node import NodePatchOutNode
 from .node_settings import NodeSettings
 from .node_settings_on_error import NodeSettingsOnError
+from .node_type_detail_out import NodeTypeDetailOut
 from .node_type_out import NodeTypeOut
 from .node_types_out import NodeTypesOut
 from .notice_block import NoticeBlock
@@ -473,12 +509,15 @@ from .pins_to_default_pins_additional_property_item import PinsToDefaultPinsAddi
 from .pins_to_default_ports import PinsToDefaultPorts
 from .plan_cost_out import PlanCostOut
 from .plan_field_change_out import PlanFieldChangeOut
+from .plan_gate_out import PlanGateOut
+from .plan_gate_out_reason import PlanGateOutReason
 from .plan_option_out import PlanOptionOut
 from .plan_option_out_source import PlanOptionOutSource
 from .plan_step_out import PlanStepOut
 from .plan_step_out_default_type_0 import PlanStepOutDefaultType0
 from .plan_step_out_how import PlanStepOutHow
 from .plan_step_out_mode_type_0 import PlanStepOutModeType0
+from .plugin_enabled_in import PluginEnabledIn
 from .plugin_out import PluginOut
 from .plugin_out_status import PluginOutStatus
 from .plugin_page import PluginPage
@@ -488,6 +527,7 @@ from .plugin_requirement_out_contracts import PluginRequirementOutContracts
 from .plugin_set_in import PluginSetIn
 from .plugin_set_out import PluginSetOut
 from .plugin_set_revision_out import PluginSetRevisionOut
+from .plugin_state_out import PluginStateOut
 from .policy_create import PolicyCreate
 from .policy_create_enforcement import PolicyCreateEnforcement
 from .policy_out import PolicyOut
@@ -542,6 +582,9 @@ from .publish_status_out import PublishStatusOut
 from .publish_status_out_status import PublishStatusOutStatus
 from .published_entry_out import PublishedEntryOut
 from .purged_out import PurgedOut
+from .put_budget_v1v1_budgets_put_response_put_budget_v1v1_budgets_put import (
+    PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut,
+)
 from .quality_row import QualityRow
 from .record_column import RecordColumn
 from .record_column_type import RecordColumnType
@@ -609,6 +652,8 @@ from .seeded_eval_case_out_input import SeededEvalCaseOutInput
 from .seeded_eval_case_out_suggested_checks_item import SeededEvalCaseOutSuggestedChecksItem
 from .session_in import SessionIn
 from .session_out import SessionOut
+from .settings_out import SettingsOut
+from .settings_out_budget_type_0 import SettingsOutBudgetType0
 from .setup_choice import SetupChoice
 from .setup_choice_option import SetupChoiceOption
 from .shape_node_out import ShapeNodeOut
@@ -618,6 +663,8 @@ from .skill_generate_in import SkillGenerateIn
 from .skill_generate_out import SkillGenerateOut
 from .skill_import_body import SkillImportBody
 from .skill_import_body_config import SkillImportBodyConfig
+from .skill_import_in import SkillImportIn
+from .skill_import_in_config import SkillImportInConfig
 from .skill_import_out import SkillImportOut
 from .skill_out import SkillOut
 from .skill_page import SkillPage
@@ -628,6 +675,8 @@ from .skill_update import SkillUpdate
 from .skill_version_detail_out import SkillVersionDetailOut
 from .skill_version_out import SkillVersionOut
 from .skill_version_page import SkillVersionPage
+from .skill_write_in import SkillWriteIn
+from .slot_need_out import SlotNeedOut
 from .source_out import SourceOut
 from .stage_ref import StageRef
 from .stage_ref_params import StageRefParams
@@ -666,6 +715,8 @@ from .stored_field import StoredField
 from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
 from .stripped_out import StrippedOut
+from .studio_conversation_group_out import StudioConversationGroupOut
+from .studio_conversation_out import StudioConversationOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
 from .studio_flow_out import StudioFlowOut
@@ -673,6 +724,9 @@ from .studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
 from .studio_flow_out_publish_status import StudioFlowOutPublishStatus
 from .studio_flow_page import StudioFlowPage
 from .studio_flow_update import StudioFlowUpdate
+from .studio_run_group_item import StudioRunGroupItem
+from .studio_run_group_item_kind import StudioRunGroupItemKind
+from .studio_run_group_page import StudioRunGroupPage
 from .studio_run_out import StudioRunOut
 from .studio_run_out_error_type_0 import StudioRunOutErrorType0
 from .studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
@@ -690,6 +744,8 @@ from .studio_test_run_in_scope_type_0 import StudioTestRunInScopeType0
 from .studio_test_run_out import StudioTestRunOut
 from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
 from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
+from .studio_transcript_entry import StudioTranscriptEntry
+from .studio_transcript_entry_kind import StudioTranscriptEntryKind
 from .suite_import import SuiteImport
 from .suite_import_out import SuiteImportOut
 from .suite_import_out_issues import SuiteImportOutIssues
@@ -704,10 +760,23 @@ from .tag_in import TagIn
 from .tag_list import TagList
 from .tag_out import TagOut
 from .template_detail_out import TemplateDetailOut
+from .template_entry_out import TemplateEntryOut
+from .template_install_in import TemplateInstallIn
+from .template_install_in_bindings import TemplateInstallInBindings
+from .template_install_in_mode import TemplateInstallInMode
+from .template_install_in_models import TemplateInstallInModels
+from .template_install_out import TemplateInstallOut
+from .template_install_out_bound import TemplateInstallOutBound
+from .template_install_out_flows import TemplateInstallOutFlows
+from .template_page_out import TemplatePageOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
 from .test_data_source import TestDataSource
 from .test_data_source_kind import TestDataSourceKind
+from .test_run_in import TestRunIn
+from .test_run_in_input_type_0 import TestRunInInputType0
+from .test_run_out import TestRunOut
+from .test_run_out_plan_item import TestRunOutPlanItem
 from .test_trace_result import TestTraceResult
 from .text_block import TextBlock
 from .tool_attach_options import ToolAttachOptions
@@ -720,6 +789,7 @@ from .tool_spec import ToolSpec
 from .tool_spec_config import ToolSpecConfig
 from .tool_spec_input_schema import ToolSpecInputSchema
 from .tool_spec_kind import ToolSpecKind
+from .tool_spec_retry import ToolSpecRetry
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
 from .tool_test_result import ToolTestResult
@@ -734,6 +804,7 @@ from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
+from .turn_retry_accepted import TurnRetryAccepted
 from .unpriced_model import UnpricedModel
 from .unpriced_model_page import UnpricedModelPage
 from .update_import_out import UpdateImportOut
@@ -745,6 +816,8 @@ from .usage_summary_out import UsageSummaryOut
 from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
 from .validation_error_context import ValidationErrorContext
+from .validation_issue_out import ValidationIssueOut
+from .validation_issue_out_detail_type_0 import ValidationIssueOutDetailType0
 from .value_block import ValueBlock
 from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
@@ -779,6 +852,8 @@ __all__ = (
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
     "AgentDeltaOut",
+    "AgentDriftListOut",
+    "AgentDriftOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -819,6 +894,9 @@ __all__ = (
     "AssetIds",
     "AssetImpactOut",
     "AssetImpactOutLoadByName",
+    "AssetMetaOut",
+    "AssetMetaOutMetadata",
+    "AssetMetaPage",
     "AssetOut",
     "AssetOutMetadata",
     "AssetOutSource",
@@ -839,8 +917,13 @@ __all__ = (
     "BindingsOutModels",
     "BodyUploadAssetApiAssetsPost",
     "BudgetEnvelope",
+    "BudgetIn",
     "BudgetOut",
     "BudgetPut",
+    "BuiltinToolEntry",
+    "BuiltinToolEntryApprovalType0",
+    "BuiltinToolEntryId",
+    "BuiltinToolStatus",
     "CallbackIn",
     "CallbackOut",
     "CaseIssue",
@@ -871,6 +954,8 @@ __all__ = (
     "CollisionOut",
     "CommandBlock",
     "ComponentStateOut",
+    "ComposerAgentsIn",
+    "ComposerAgentsOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
     "ComposerMessageIn",
@@ -893,25 +978,34 @@ __all__ = (
     "ConnectorPatchOptionsType0",
     "ContractField",
     "ConversationCreate",
+    "ConversationMessageAccepted",
     "ConversationOut",
     "CredentialCreate",
     "CredentialCreateData",
     "CredentialDataPatch",
     "CredentialDataPatchData",
     "CredentialFieldSpec",
+    "CredentialMetaOut",
+    "CredentialMetaPage",
     "CredentialOut",
     "CredentialPage",
     "CredentialRequirement",
+    "CredentialSetupIn",
+    "CredentialSetupOut",
     "CredentialSetupStep",
     "CredentialSetupStepActionType0",
     "CredentialSetupStepDoneWhenType0",
     "CredentialSetupStepStage",
     "CredentialSlotOut",
+    "CredentialTestOut",
     "CredentialTypePage",
+    "CredentialTypesOut",
+    "CredentialTypesOutItemsItem",
     "CredentialTypeSpec",
     "CredentialUpdate",
     "CredentialUpdateDataType0",
     "DailyPoint",
+    "DefaultModelIn",
     "DescribeIn",
     "DigestKeyOut",
     "DigestOptionOut",
@@ -997,6 +1091,8 @@ __all__ = (
     "FlowDefinition",
     "FlowDefinitionFlowType",
     "FlowDefinitionPinnedData",
+    "FlowDraftOut",
+    "FlowDraftOutDefinitionType0",
     "FlowOrganizationPut",
     "FlowOut",
     "FlowPage",
@@ -1013,6 +1109,9 @@ __all__ = (
     "FlowSuitesOut",
     "FlowTagOut",
     "FlowUpdate",
+    "FlowValidateIn",
+    "FlowValidateInDefinition",
+    "FlowValidateOut",
     "FlowVersionDetailOut",
     "FlowVersionDetailOutStatus",
     "FlowVersionOut",
@@ -1191,6 +1290,8 @@ __all__ = (
     "ModelCollectionPage",
     "ModelCollectionUpdate",
     "ModelCredentialRef",
+    "ModelPageOut",
+    "ModelPageOutItemsItem",
     "ModelPricingCreate",
     "ModelPricingOut",
     "ModelPricingPage",
@@ -1204,6 +1305,7 @@ __all__ = (
     "ModelProfileUpdate",
     "ModelProfileUpdateAwsCredentialType0",
     "ModelProfileUpdateParamsType0",
+    "ModelRefOut",
     "ModelSlotOut",
     "NodeInstance",
     "NodeInstanceCredentials",
@@ -1212,8 +1314,15 @@ __all__ = (
     "NodeOutputOutPorts",
     "NodeOutputOutPortsAdditionalPropertyItem",
     "NodeOutputOutSentType0",
+    "NodePatchIn",
+    "NodePatchInCredentialsType0",
+    "NodePatchInParamsPatch",
+    "NodePatchInSettingsType0",
+    "NodePatchOut",
+    "NodePatchOutNode",
     "NodeSettings",
     "NodeSettingsOnError",
+    "NodeTypeDetailOut",
     "NodeTypeOut",
     "NodeTypesOut",
     "NoticeBlock",
@@ -1248,12 +1357,15 @@ __all__ = (
     "PinsToDefaultPorts",
     "PlanCostOut",
     "PlanFieldChangeOut",
+    "PlanGateOut",
+    "PlanGateOutReason",
     "PlanOptionOut",
     "PlanOptionOutSource",
     "PlanStepOut",
     "PlanStepOutDefaultType0",
     "PlanStepOutHow",
     "PlanStepOutModeType0",
+    "PluginEnabledIn",
     "PluginOut",
     "PluginOutStatus",
     "PluginPage",
@@ -1263,6 +1375,7 @@ __all__ = (
     "PluginSetIn",
     "PluginSetOut",
     "PluginSetRevisionOut",
+    "PluginStateOut",
     "PolicyCreate",
     "PolicyCreateEnforcement",
     "PolicyOut",
@@ -1317,6 +1430,7 @@ __all__ = (
     "PublishStatusOut",
     "PublishStatusOutStatus",
     "PurgedOut",
+    "PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut",
     "QualityRow",
     "RecordColumn",
     "RecordColumnType",
@@ -1384,6 +1498,8 @@ __all__ = (
     "SeedFromRunScopeType0",
     "SessionIn",
     "SessionOut",
+    "SettingsOut",
+    "SettingsOutBudgetType0",
     "SetupChoice",
     "SetupChoiceOption",
     "ShapeNodeOut",
@@ -1393,6 +1509,8 @@ __all__ = (
     "SkillGenerateOut",
     "SkillImportBody",
     "SkillImportBodyConfig",
+    "SkillImportIn",
+    "SkillImportInConfig",
     "SkillImportOut",
     "SkillOut",
     "SkillPage",
@@ -1403,6 +1521,8 @@ __all__ = (
     "SkillVersionDetailOut",
     "SkillVersionOut",
     "SkillVersionPage",
+    "SkillWriteIn",
+    "SlotNeedOut",
     "SourceOut",
     "StageRef",
     "StageRefParams",
@@ -1439,6 +1559,8 @@ __all__ = (
     "StreamTicketIn",
     "StreamTicketOut",
     "StrippedOut",
+    "StudioConversationGroupOut",
+    "StudioConversationOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
     "StudioFlowOut",
@@ -1446,6 +1568,9 @@ __all__ = (
     "StudioFlowOutPublishStatus",
     "StudioFlowPage",
     "StudioFlowUpdate",
+    "StudioRunGroupItem",
+    "StudioRunGroupItemKind",
+    "StudioRunGroupPage",
     "StudioRunOut",
     "StudioRunOutErrorType0",
     "StudioRunOutMetadataType0",
@@ -1463,6 +1588,8 @@ __all__ = (
     "StudioTestRunOut",
     "StudioTestRunOutErrorType0",
     "StudioTestRunOutMetadataType0",
+    "StudioTranscriptEntry",
+    "StudioTranscriptEntryKind",
     "SuiteImport",
     "SuiteImportOut",
     "SuiteImportOutIssues",
@@ -1477,10 +1604,23 @@ __all__ = (
     "TagList",
     "TagOut",
     "TemplateDetailOut",
+    "TemplateEntryOut",
+    "TemplateInstallIn",
+    "TemplateInstallInBindings",
+    "TemplateInstallInMode",
+    "TemplateInstallInModels",
+    "TemplateInstallOut",
+    "TemplateInstallOutBound",
+    "TemplateInstallOutFlows",
+    "TemplatePageOut",
     "TestConnectionResult",
     "TestConnectorResult",
     "TestDataSource",
     "TestDataSourceKind",
+    "TestRunIn",
+    "TestRunInInputType0",
+    "TestRunOut",
+    "TestRunOutPlanItem",
     "TestTraceResult",
     "TextBlock",
     "ToolAttachOptions",
@@ -1493,6 +1633,7 @@ __all__ = (
     "ToolSpecConfig",
     "ToolSpecInputSchema",
     "ToolSpecKind",
+    "ToolSpecRetry",
     "ToolTestRequest",
     "ToolTestRequestInput",
     "ToolTestResult",
@@ -1507,6 +1648,7 @@ __all__ = (
     "TriggerAttentionPage",
     "TriggerHealthOut",
     "TriggerHealthPage",
+    "TurnRetryAccepted",
     "UnpricedModel",
     "UnpricedModelPage",
     "UpdateImportOut",
@@ -1518,6 +1660,8 @@ __all__ = (
     "UsedConfigOut",
     "ValidationError",
     "ValidationErrorContext",
+    "ValidationIssueOut",
+    "ValidationIssueOutDetailType0",
     "ValueBlock",
     "VariableSpec",
     "VariableSpecType",

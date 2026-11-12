@@ -5,8 +5,11 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Button, Input } from '../../components/ui';
+import { Markdown } from '../../components/templates/ReadmeMarkdown';
+import { Badge, Button, Input } from '../../components/ui';
+import type { QueuedMessage } from '../../lib/conversations';
 import { cn } from '../../lib/utils';
+import { CodeEditor } from '../CodeEditor';
 import type {
   AnswerCitation,
   AwaitingHumanState,
@@ -23,6 +26,23 @@ export function UserBubble({ content }: { content: string }) {
   );
 }
 
+/** Chat midturn message B6: what the person sent while the crew was still
+ *  answering. Under the transcript, not in it — each waits for the turn in
+ *  front of it, and joins the transcript when its own turn takes it. */
+export function QueuedMessages({ items }: { items: QueuedMessage[] }) {
+  if (!items.length) return null;
+  return (
+    <div aria-label="Queued messages" className="mt-2.5 flex flex-col gap-1.5">
+      {items.map((item) => (
+        <div key={item.messageId} className="flex flex-col items-end gap-1 opacity-70">
+          <UserBubble content={item.content} />
+          <Badge>Queued</Badge>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AssistantBubble({
   content,
   streaming,
@@ -32,9 +52,18 @@ export function AssistantBubble({
   streaming?: boolean;
   citations?: AnswerCitation[];
 }) {
+  // A crew's answer is usually a markdown report (headings, tables, lists).
+  // `Markdown` builds elements from a closed AST, never an HTML string, so a
+  // model's output can't put markup on the page. knowledge-plugins E2: cited
+  // `[n]` markers in its text become superscripts naming their source.
   const bubble = (
-    <div className="max-w-[78%] self-start whitespace-pre-line rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
-      {citations?.length ? withCitationMarkers(content, citations) : content}
+    <div className="min-w-0 max-w-[78%] self-start rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
+      <Markdown
+        source={content}
+        renderText={
+          citations?.length ? (value) => withCitationMarkers(value, citations) : undefined
+        }
+      />
       {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
     </div>
   );
@@ -126,9 +155,28 @@ function TraceBubble({
   );
 }
 
-export function ThinkBubble({ iteration, summary }: { iteration: number; summary: string }) {
+/** CW5/CE1: the crew member a trace item is attributed to. */
+function MemberChip({ member }: { member?: string | null }) {
+  if (!member) return null;
+  return (
+    <span className="mr-1.5 rounded bg-neutral-soft px-1 text-xs font-semibold text-ink-2">
+      {member}
+    </span>
+  );
+}
+
+export function ThinkBubble({
+  iteration,
+  summary,
+  member,
+}: {
+  iteration: number;
+  summary: string;
+  member?: string | null;
+}) {
   return (
     <TraceBubble tag="THINKING" className="bg-neutral-soft text-ink-2">
+      <MemberChip member={member} />
       {summary} (step {iteration})
     </TraceBubble>
   );
@@ -137,13 +185,16 @@ export function ThinkBubble({ iteration, summary }: { iteration: number; summary
 export function ActBubble({
   actType,
   target,
+  member,
 }: {
   actType: 'tool' | 'delegate';
   target: string;
+  member?: string | null;
 }) {
   const tag = actType === 'delegate' ? 'HANDOFF' : 'TOOL';
   return (
     <TraceBubble tag={tag} className="bg-running-soft text-running-ink">
+      <MemberChip member={member} />
       {actType === 'delegate' ? (
         <>→ {target}</>
       ) : (
@@ -165,16 +216,45 @@ export function ObserveBubble({
       tag="SAW"
       className="border border-dashed border-line-2 bg-surface-2 text-ink-3"
     >
-      {member ? (
-        // CW5: a member's returned result is chipped with the member's name.
+      {/* CW5: a member's returned result is chipped with the member's name. */}
+      <MemberChip member={member} />
+      {summary}
+    </TraceBubble>
+  );
+}
+
+/**
+ * CE3: what each open delegation is doing right now — "alpha is calling
+ * `lookup`…" — so a delegation is not silence until the member returns. Open
+ * means its `act` has no returned result yet; a run that ended (a banner after
+ * it) closes every delegation, whether or not the result arrived.
+ */
+export function openDelegations(items: ChatItem[]): { member: string; tool: string | null }[] {
+  const open = new Map<string, { member: string; tool: string | null }>();
+  for (const item of items) {
+    if (item.type === 'banner') {
+      open.clear();
+    } else if (item.type === 'act' && item.actType === 'delegate' && item.callId) {
+      open.set(item.callId, { member: item.target, tool: null });
+    } else if (item.type === 'act' && item.delegationId && open.has(item.delegationId)) {
+      open.get(item.delegationId)!.tool = item.target;
+    } else if (item.type === 'observe' && !item.delegationId && item.callId) {
+      open.delete(item.callId);
+    }
+  }
+  return [...open.values()];
+}
+
+export function MemberActivityLine({ member, tool }: { member: string; tool: string | null }) {
+  return (
+    <TraceBubble tag="WORKING" className="animate-pulse bg-running-soft text-running-ink">
+      {member}{' '}
+      {tool ? (
         <>
-          <span className="mr-1.5 rounded bg-neutral-soft px-1 text-xs font-semibold text-ink-2">
-            {member}
-          </span>
-          {summary}
+          is calling <span className="font-mono text-xs">{tool}</span>…
         </>
       ) : (
-        summary
+        'is working…'
       )}
     </TraceBubble>
   );
@@ -193,15 +273,19 @@ export function GuardrailBadge({
   rule,
   action,
   detail,
+  count = 1,
 }: {
   rule: string;
   action: string;
   detail: string | null;
+  /** How many findings in a row this line stands for. */
+  count?: number;
 }) {
   return (
     <TraceBubble tag="CHECK" className="bg-warn-soft text-warn-ink">
       {rule} — {action}
       {detail ? ` (${detail})` : ''}
+      {count > 1 ? ` ×${count}` : ''}
     </TraceBubble>
   );
 }
@@ -233,30 +317,139 @@ export function FlowEditChip({ op, summary }: { op: string; summary: string }) {
   );
 }
 
-export function AwaitingBanner({ state }: { state: AwaitingHumanState }) {
+export function AwaitingBanner({
+  state,
+  disabled = false,
+  onChoose,
+  answered,
+}: {
+  state: AwaitingHumanState;
+  disabled?: boolean;
+  /** Reply with one of the offered answers. Without it (a transcript read
+   *  back later) the choices aren't shown: there is nothing left to answer. */
+  onChoose?: (choice: string) => void;
+  /** The question was answered: shown in place, quietly, so the person can
+   *  see what their reply answered. `answer` ticks the choice it matches. */
+  answered?: { answer?: string };
+}) {
+  if (answered) return <AnsweredQuestion state={state} answer={answered.answer} />;
   const title =
     state.kind === 'approval' && state.pendingTool
       ? `Waiting for approval: ${state.pendingTool.name}`
       : 'Waiting for you';
+  const choices = onChoose ? (state.choices ?? []) : [];
   return (
     <div className="rounded-md border-[1.5px] border-warn bg-warn-soft px-4 py-3 text-sm text-warn-ink">
       <b className="mb-0.5 block">✋ {title}</b>
-      {state.prompt}
+      {/* A model writes its question in markdown (bold, a numbered list of
+          things to answer). As plain text that ran into one unreadable block. */}
+      <Markdown source={state.prompt} />
+      {choices.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {choices.map((choice) => (
+            <Button
+              key={choice}
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onChoose?.(choice)}
+              /* A choice can be a whole sentence ("Enterprise - large orgs,
+                 regulated industries, long sales cycles"): let it wrap inside
+                 the bubble instead of running past it. */
+              className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left"
+            >
+              {choice}
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+function AnsweredQuestion({ state, answer }: { state: AwaitingHumanState; answer?: string }) {
+  const choices = state.choices ?? [];
+  /* The card is where the reply is read: the transcript drops the reply's own
+     bubble (see `answerBubbleIds`). A picked choice is ticked in the list; a
+     reply of the person's own words is quoted under it. */
+  const ownWords = answer !== undefined && answer !== '' && !choices.includes(answer);
+  return (
+    <div className="rounded-md border border-line bg-surface-2 px-4 py-3 text-sm text-ink-2">
+      <b className="mb-0.5 block text-ink">
+        {state.kind === 'approval' ? 'Approval' : 'Question'}{' '}
+        <span className="font-normal text-ink-3">· Answered</span>
+      </b>
+      <Markdown source={state.prompt} />
+      {choices.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1">
+          {choices.map((choice) => {
+            const picked = choice === answer;
+            return (
+              <li
+                key={choice}
+                className={cn(
+                  'flex items-baseline gap-2 rounded-btn px-2 py-1',
+                  picked ? 'bg-surface font-medium text-ink' : 'text-ink-3',
+                )}
+              >
+                <span aria-hidden className={cn('shrink-0', picked ? 'text-good-ink' : 'invisible')}>
+                  ✓
+                </span>
+                <span className="min-w-0">{choice}</span>
+                {picked && <span className="sr-only">(your answer)</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {ownWords && (
+        <p className="mt-2 rounded-btn bg-surface px-2 py-1 font-medium whitespace-pre-wrap text-ink">
+          <span className="mr-1.5 text-good-ink" aria-hidden>
+            ✓
+          </span>
+          <span className="sr-only">Your answer: </span>
+          {answer}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The user items that only repeat an answered question's reply. The question
+ * card already shows the reply — ticked among its choices, or quoted — so
+ * printing it again as a bubble right under the card said everything twice.
+ * A reply is the first user item after its question; only that one is
+ * dropped, and only when its text is the recorded answer.
+ */
+export function answerBubbleIds(items: readonly ChatItem[]): Set<string> {
+  const ids = new Set<string>();
+  items.forEach((item, index) => {
+    if (item.type !== 'question' || item.answer === undefined) return;
+    const reply = items.slice(index + 1).find((later) => later.type === 'user');
+    if (reply?.type === 'user' && reply.content === item.answer) ids.add(reply.id);
+  });
+  return ids;
 }
 
 export function RunBanner({
   status,
   message,
+  onRetry,
+  retrying = false,
 }: {
   status: 'succeeded' | 'failed' | 'cancelled';
   message?: string;
+  /** Answer delivery R1: offered on a chat's failed latest turn only. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
+  const retry = status === 'failed' && onRetry;
   return (
     <div
       className={cn(
         'rounded-md px-4 py-3 text-sm font-semibold',
+        retry && 'flex flex-wrap items-center justify-between gap-2',
         status === 'succeeded' && 'bg-good-soft text-good-ink',
         status === 'failed' && 'bg-danger-soft text-danger-ink',
         // Neutral, not danger: someone asked for this, it is not a fault.
@@ -268,6 +461,11 @@ export function RunBanner({
         : status === 'cancelled'
           ? 'Run stopped'
           : (message ?? 'Run failed')}
+      {retry && (
+        <Button variant="secondary" size="sm" disabled={retrying} onClick={onRetry}>
+          {retrying ? 'Retrying…' : 'Retry from where it failed'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -311,15 +509,31 @@ export function ApprovalCard({
 }: ApprovalCardProps) {
   const [argsText, setArgsText] = useState(formatToolArgs(pendingTool));
   const [rejectNote, setRejectNote] = useState('');
+  // CE15: `code_run` is approved by reading the program, not a JSON string of it.
+  const code =
+    pendingTool.name === 'code_run' && typeof pendingTool.args?.code === 'string'
+      ? pendingTool.args.code
+      : null;
 
   return (
     <div className="rounded-md border border-line bg-surface-2 p-3 text-sm">
       <p className="font-semibold text-ink">
         Approve <span className="font-mono text-sm">{pendingTool.name}</span>?
       </p>
-      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
-        {argsText}
-      </pre>
+      {code !== null ? (
+        <CodeEditor
+          className="mt-2 h-48"
+          language="python"
+          value={code}
+          onChange={() => {}}
+          readOnly
+          wrap
+        />
+      ) : (
+        <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
+          {argsText}
+        </pre>
+      )}
       <label className="mt-2 block text-sm font-medium text-ink-3">Edit arguments</label>
       <textarea
         className="mt-1 w-full rounded-btn border border-line-2 bg-surface px-2 py-1.5 font-mono text-xs text-ink"
@@ -418,18 +632,100 @@ export function OpenItemsList({
  *  raw internals. */
 const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
 
+/** A guardrail that let the message through found nothing to act on, and
+ *  every check on every turn printed one: it goes with the trace. Only a check
+ *  that blocked, redacted or retracted stays a finding. */
+function isTraceItem(item: ChatItem): boolean {
+  return (
+    TRACE_ITEM_TYPES.has(item.type) || (item.type === 'guardrail' && item.action === 'allow')
+  );
+}
+
+/** The error behind a fail-open allow — the check never ran — or null. */
+function detectorError(item: ChatItem): string | null {
+  if (item.type !== 'guardrail' || item.action !== 'allow') return null;
+  const match = item.detail?.match(/^detector error \([^)]*\): (.+)$/s);
+  return match ? match[1] : null;
+}
+
+/** One line for every check that could not run, in place of a row per check
+ *  per turn — the same missing judge model, repeated, said nothing new. */
+function SkippedChecksNotice({ items }: { items: ChatItem[] }) {
+  const rulesByError = new Map<string, Set<string>>();
+  for (const item of items) {
+    const error = detectorError(item);
+    if (error === null || item.type !== 'guardrail') continue;
+    rulesByError.set(error, (rulesByError.get(error) ?? new Set()).add(item.rule));
+  }
+  return (
+    <>
+      {[...rulesByError].map(([error, rules]) => (
+        <TraceBubble key={error} tag="CHECK" className="bg-warn-soft text-warn-ink">
+          Not running: {[...rules].join(', ')} — {error}
+        </TraceBubble>
+      ))}
+    </>
+  );
+}
+
+/** One rendered line: an item, and for a check, how many identical findings
+ *  in a row it stands for (with their shared detail, or none if they differ). */
+type ChatRow = { item: ChatItem; count: number; detail: string | null };
+
+/** A crew's members redact PII on nearly every call, and each redaction
+ *  printed its own CHECK line: dozens per reply. Findings of one rule and
+ *  action that sit next to each other become one line with a count, as the
+ *  trace panel groups them (`collapseGuardrails`). A check that could not
+ *  run keeps its own notice. */
+function collapseRepeatedChecks(items: readonly ChatItem[]): ChatRow[] {
+  const rows: ChatRow[] = [];
+  for (const item of items) {
+    const detail = item.type === 'guardrail' ? item.detail : null;
+    const last = rows.at(-1);
+    if (
+      item.type === 'guardrail' &&
+      last?.item.type === 'guardrail' &&
+      detectorError(item) === null &&
+      detectorError(last.item) === null &&
+      last.item.rule === item.rule &&
+      last.item.action === item.action
+    ) {
+      rows[rows.length - 1] = {
+        item: last.item,
+        count: last.count + 1,
+        detail: last.detail === detail ? detail : null,
+      };
+      continue;
+    }
+    rows.push({ item, count: 1, detail });
+  }
+  return rows;
+}
+
 export function ChatMessageList({
   items,
   onSelectNode,
+  onRetry,
+  retrying,
 }: {
   items: ChatItem[];
   /** §20.3: makes open-item chips actionable. Absent for every other panel,
    *  which renders the same items as plain text. */
   onSelectNode?: (nodeId: string) => void;
+  /** Answer delivery R1: shown on the last item when it is a failed banner. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const [showTrace, setShowTrace] = useState(false);
-  const hiddenCount = items.filter((item) => TRACE_ITEM_TYPES.has(item.type)).length;
-  const visible = showTrace ? items : items.filter((item) => !TRACE_ITEM_TYPES.has(item.type));
+  const hiddenCount = items.filter(isTraceItem).length;
+  // A chat turn is its own run, so a success banner closed every reply; the
+  // reply is the evidence. Failed and stopped turns keep theirs.
+  const shown = items.filter((item) => item.type !== 'banner' || item.status !== 'succeeded');
+  const firstSkipped = showTrace ? undefined : items.find((item) => detectorError(item) !== null);
+  const answerBubbles = answerBubbleIds(items);
+  const visible = (
+    showTrace ? shown : shown.filter((item) => !isTraceItem(item) || item === firstSkipped)
+  ).filter((item) => !answerBubbles.has(item.id));
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -442,10 +738,26 @@ export function ChatMessageList({
           {showTrace ? 'Hide trace' : `Show trace (${hiddenCount} step${hiddenCount === 1 ? '' : 's'})`}
         </button>
       )}
-      {visible.map((item) => {
+      {collapseRepeatedChecks(visible).map(({ item, count, detail }) => {
         switch (item.type) {
           case 'user':
             return <UserBubble key={item.id} content={item.content} />;
+          case 'question':
+            // While it is open, the live banner under the list asks it.
+            if (item.answer === undefined) return null;
+            return (
+              <AwaitingBanner
+                key={item.id}
+                state={{
+                  kind: 'input',
+                  prompt: item.prompt,
+                  pendingTool: null,
+                  nodeId: null,
+                  ...(item.choices ? { choices: item.choices } : {}),
+                }}
+                answered={{ answer: item.answer }}
+              />
+            );
           case 'assistant':
             return (
               <AssistantBubble
@@ -457,25 +769,45 @@ export function ChatMessageList({
             );
           case 'think':
             return (
-              <ThinkBubble key={item.id} iteration={item.iteration} summary={item.summary} />
+              <ThinkBubble
+                key={item.id}
+                iteration={item.iteration}
+                summary={item.summary}
+                member={item.member}
+              />
             );
           case 'act':
             return (
-              <ActBubble key={item.id} actType={item.actType} target={item.target} />
+              <ActBubble
+                key={item.id}
+                actType={item.actType}
+                target={item.target}
+                member={item.member}
+              />
             );
           case 'observe':
             return <ObserveBubble key={item.id} summary={item.summary} member={item.member} />;
           case 'guardrail':
+            if (item === firstSkipped) return <SkippedChecksNotice key={item.id} items={items} />;
             return (
               <GuardrailBadge
                 key={item.id}
                 rule={item.rule}
                 action={item.action}
-                detail={item.detail}
+                detail={detail}
+                count={count}
               />
             );
           case 'banner':
-            return <RunBanner key={item.id} status={item.status} message={item.message} />;
+            return (
+              <RunBanner
+                key={item.id}
+                status={item.status}
+                message={item.message}
+                onRetry={item === items.at(-1) ? onRetry : undefined}
+                retrying={retrying}
+              />
+            );
           case 'retracted':
             return <RetractedBubble key={item.id} />;
           case 'flow_edit':
@@ -488,6 +820,9 @@ export function ChatMessageList({
             return null;
         }
       })}
+      {openDelegations(items).map((activity, index) => (
+        <MemberActivityLine key={`${activity.member}-${index}`} {...activity} />
+      ))}
     </div>
   );
 }
@@ -497,7 +832,7 @@ export interface ChatInputBarProps {
   placeholder: string;
   onSend: (content: string) => void;
   pending?: boolean;
-  /** Incremented by the "Test chat" header control to focus this input
+  /** Incremented by the "Try your crew" header control to focus this input
    *  (Task 1.1) — a crew has no test run, so its run affordance opens the chat. */
   focusSignal?: number;
   /** §20.3: load text into the draft without sending it — the composer's empty

@@ -74,13 +74,22 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     manifest = AgentNode.manifest
     param_names = [field.name for field in manifest.params]
     # P-AGENTS: the lead's config lives on the referenced agent (agent_id);
-    # only crew composition (members) + loop knobs stay on the node.
+    # crew composition (members), this crew's changes to the agent (CE16
+    # `overrides`) and the loop knobs stay on the node. `new_agent` is the
+    # Composer's ask for an agent to create on Apply (LA7), hidden in the panel.
     assert param_names == [
         "agent_id",
+        "agent_version_id",
         "members",
+        "overrides",
+        "new_agent",
         "max_iterations",
+        "on_max_iterations",
+        "max_cost_usd",
+        "output_schema",
         "segment_max_turns",
         "human_input_timeout_s",
+        "on_human_timeout",
         "timeout_default",
     ]
     defaults = {field.name: field.default for field in manifest.params}
@@ -88,6 +97,9 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     assert defaults["max_iterations"] == 40
     assert defaults["segment_max_turns"] == 10
     assert defaults["human_input_timeout_s"] == 86_400.0
+    # The same defaults `CrewSpec` falls back to when a flow stores neither.
+    assert defaults["on_max_iterations"] == "fail"
+    assert defaults["on_human_timeout"] == "continue"
     assert defaults["timeout_default"] == (
         "No human reply arrived in time; continue with your best judgment."
     )
@@ -445,7 +457,9 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
         "prompt",
         "dry_run",
         "max_tool_calls",
+        "output_schema",
         "model_tier",
+        "agent_version_id",
     ]
     agent_param = manifest.params[0]
     # The same picker the crew lead uses (`agent_reference`), and required —
@@ -567,9 +581,9 @@ async def test_agent_step_resolves_the_agent_once_for_the_whole_batch(
     resolves: list[str] = []
     original = ctx.resolve_agent
 
-    async def counting(agent_id: str) -> Any:
+    async def counting(agent_id: str, *, version_id: str | None = None) -> Any:
         resolves.append(agent_id)
-        return await original(agent_id)
+        return await original(agent_id, version_id=version_id)
 
     monkeypatch.setattr(ctx, "resolve_agent", counting)
     outputs = await AgentStepNode().execute(ctx)

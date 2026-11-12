@@ -44,7 +44,7 @@ def test_worker_default_queues_include_tq_crew(monkeypatch: pytest.MonkeyPatch) 
         ),
     )
     assert main(["worker"]) == 0
-    assert captured["queues"] == ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+    assert captured["queues"] == ["tq-default", "tq-crew", "tq-heavy", "tq-io", "tq-tool"]
     assert captured["debug"] is False  # C7's `--debug` stays opt-in
 
 
@@ -55,14 +55,14 @@ def test_all_services_maps_the_six_d14_services() -> None:
     labels = [s.label for s in services]
     assert labels == ["api", "webhook", "worker-runs", "worker-system"]
     runs = next(s for s in services if s.label == "worker-runs")
-    assert runs.args == ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io"]
+    assert runs.args == ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"]
     system = next(s for s in services if s.label == "worker-system")
     # the system worker must poll tq-heavy/tq-default so KB ingest, eval fan-out,
     # scans, and the online-eval schedule get a poller in tamtree-system.
     assert system.args == [
         "worker",
         "--queues",
-        "tq-default,tq-crew,tq-heavy,tq-io",
+        "tq-default,tq-crew,tq-heavy,tq-io,tq-tool",
         "--namespace",
         "tamtree-system",
     ]

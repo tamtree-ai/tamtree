@@ -21,6 +21,7 @@ from tamtree_engine.stores import (
     CallbackDirectory,
     CodePackageGateway,
     ComposerRunner,
+    ConversationQueueSweeper,
     DeclarativeNodeGate,
     DigestStore,
     ErrorReporter,
@@ -55,7 +56,11 @@ TQ_DEFAULT = "tq-default"
 TQ_CREW = "tq-crew"  # crew segments — the default crew routing (§6.11)
 TQ_HEAVY = "tq-heavy"
 TQ_IO = "tq-io"
-ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO)
+# Crew step mode S3 (O13): one tool call per `run_tool` activity, on its own
+# queue so its workers scale on their own backlog and a slow plugin tool never
+# holds up a lead's model call on `tq-crew`.
+TQ_TOOL = "tq-tool"
+ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO, TQ_TOOL)
 
 #: L1: the default ceiling on a step's `timeout_s` (TAMTREE_MAX_STEP_TIMEOUT_S).
 MAX_STEP_TIMEOUT_S = 900
@@ -90,6 +95,11 @@ class EngineSettings(BaseModel):
     # sheet-records: where the app is served (`TAMTREE_PUBLIC_URL`), so a node
     # can leave a link to its run (`ctx.run_url()`). Empty ⇒ no link.
     public_url: str = ""
+    # CE15: whether this deployment can run the `code_run` built-in. The
+    # server sets it from `Settings.code_run_available()`, true everywhere:
+    # `code_run` is built in and never depends on the App Runtime. Left False
+    # (a context built without settings), a call fails closed.
+    code_run_available: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +155,9 @@ class RuntimeContext:
     # one document. None ⇒ the sweep reports zero, exactly like the partition and
     # retention ticks on a worker booted without their seams.
     kb_sync: KbSyncScanner | None = None
+    # Chat midturn message B4: the conversation-queue recovery sweep, read
+    # across workspaces in `tamtree-system`. None ⇒ the sweep reports zero.
+    conversation_queue: ConversationQueueSweeper | None = None
     # D16 batch 3: the App Runtime's actuator, swept in `tamtree-system`. Like
     # `kb_sync` it reads across workspaces rather than acting on one. None ⇒ this
     # deployment has no App Runtime fleet to reconcile (self-host, the CLI local

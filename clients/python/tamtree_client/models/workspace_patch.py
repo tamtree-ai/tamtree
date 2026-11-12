@@ -16,15 +16,23 @@ class WorkspacePatch:
     instance default).
 
         Attributes:
+            agents_may_run_code (Union[None, Unset, bool]):
             max_concurrent_runs (Union[None, Unset, int]):
             name (Union[None, Unset, str]):
     """
 
+    agents_may_run_code: Union[None, Unset, bool] = UNSET
     max_concurrent_runs: Union[None, Unset, int] = UNSET
     name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        agents_may_run_code: Union[None, Unset, bool]
+        if isinstance(self.agents_may_run_code, Unset):
+            agents_may_run_code = UNSET
+        else:
+            agents_may_run_code = self.agents_may_run_code
+
         max_concurrent_runs: Union[None, Unset, int]
         if isinstance(self.max_concurrent_runs, Unset):
             max_concurrent_runs = UNSET
@@ -40,6 +48,8 @@ class WorkspacePatch:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if agents_may_run_code is not UNSET:
+            field_dict["agents_may_run_code"] = agents_may_run_code
         if max_concurrent_runs is not UNSET:
             field_dict["max_concurrent_runs"] = max_concurrent_runs
         if name is not UNSET:
@@ -50,6 +60,15 @@ class WorkspacePatch:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+
+        def _parse_agents_may_run_code(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        agents_may_run_code = _parse_agents_may_run_code(d.pop("agents_may_run_code", UNSET))
 
         def _parse_max_concurrent_runs(data: object) -> Union[None, Unset, int]:
             if data is None:
@@ -70,6 +89,7 @@ class WorkspacePatch:
         name = _parse_name(d.pop("name", UNSET))
 
         workspace_patch = cls(
+            agents_may_run_code=agents_may_run_code,
             max_concurrent_runs=max_concurrent_runs,
             name=name,
         )

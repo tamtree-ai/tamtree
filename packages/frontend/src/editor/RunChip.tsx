@@ -14,14 +14,17 @@
  *
  * The rail keeps carrying only bounded facts: elapsed time, step count, the
  * error message and the actions live in the menu, so a long failure message
- * cannot shove Save / Publish off the bar.
+ * cannot shove Save / Publish off the bar. Since the toolbar diet the rest of
+ * that sentence is off the bar too: at rest the chip is the status glyph and
+ * `#<short id>`, and the words are its tooltip, menu header and accessible
+ * text.
  *
  * While a run is in flight the chip stays a live ticker (`#<short id> · 12s ·
  * 3 of 5 steps`) — that number is the one thing worth watching, and there is
  * nothing extra to hide.
  */
 
-import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, ShieldCheck, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Eye, FlaskConical, Pencil, RotateCw, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -31,7 +34,7 @@ import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Toolti
 import type { StudioRun } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
-import { runSummary } from './run-progress';
+import { formatElapsed, runSummary } from './run-progress';
 import type { RunProgress } from './run';
 import { runChipTag } from './run-mode';
 import { shortRunId } from './use-editor-run';
@@ -43,6 +46,28 @@ import { shortRunId } from './use-editor-run';
    `queued` chip sat on `bg-surface-2` where the badge painted `bg-neutral-soft`.
    The words were unified in D-V1 for exactly this reason; everything else about
    a status went on being re-typed. */
+/**
+ * The run's status and its headline in the chip's words. Exported for the
+ * toolbar's mode chip, which stands in for this chip once a run on a run's
+ * data has settled (toolbar-modes `showRunChip`) and must say the same thing.
+ */
+export function runChipStatus(
+  progress: RunProgress | null,
+  run: StudioRun | null,
+  now: number,
+): { status: string; summary: ReturnType<typeof runSummary> | null; headline: string } {
+  const status: string = progress?.status ?? run?.status ?? 'failed';
+  const summary = progress ? runSummary(progress, progress.totalSteps, progress.startedAt, now) : null;
+  // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
+  // rather than "Failed" — so the record's plain word is the fallback, not the
+  // other way round.
+  // With neither, the POST was refused and no run exists ("No runs yet" in
+  // the drawer agrees), so this is not a run that failed — it never started.
+  const headline =
+    summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
+  return { status, summary, headline };
+}
+
 export interface RunChipProps {
   /** The live run — handed in only while it *is* the pinned one, so the ticker
    *  can never describe an execution the canvas is not showing. */
@@ -76,6 +101,8 @@ export interface RunChipProps {
   /** V3: start a run of the *draft* on this run's data. There is no running a
    *  past definition again; the label says which one runs. */
   onRerun?: () => void;
+  /** W1: save this finished run as a test case. Omitted while it runs. */
+  onSaveAsCase?: () => void;
 }
 
 /**
@@ -120,6 +147,7 @@ export function RunChip({
   onEditWithData,
   onViewAsRan,
   onRerun,
+  onSaveAsCase,
 }: RunChipProps) {
   const navigate = useNavigate();
   const running = progress?.status === 'running';
@@ -138,18 +166,10 @@ export function RunChip({
   /* The stream when there is one — it is ahead of any fetch — and the record
      otherwise. `failed` is the last resort, and it is reached only by a
      trigger error, where the POST itself is what failed. */
-  const status: string = progress?.status ?? run?.status ?? 'failed';
-  const summary = progress
-    ? runSummary(progress, progress.totalSteps, progress.startedAt, now)
-    : null;
-  // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
-  // rather than "Failed" — so the record's plain word is the fallback, not the
-  // other way round.
-  // With neither, the POST was refused and no run exists ("No runs yet" in
-  // the drawer agrees), so this is not a run that failed — it never started.
-  const headline =
-    summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
-  const error = progress?.error ?? triggerError ?? null;
+  const { status, summary, headline } = runChipStatus(progress ?? null, run ?? null, now);
+  /* A pinned past run has no stream, so its reason comes off the record. */
+  const recordError = typeof run?.error?.message === 'string' ? run.error.message : null;
+  const error = progress?.error ?? triggerError ?? recordError;
   const Icon = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.idle;
   const tone = runStatusTone(status).soft;
   const runId = progress?.runId ?? run?.id ?? null;
@@ -214,45 +234,57 @@ export function RunChip({
   }
 
   const detailsTo = runId ? `/runs/${runId}` : null;
-  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun);
+  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun || onSaveAsCase);
+
+  /* Toolbar diet (option B): at rest the bar shows the status glyph and the
+     id — the tone already says how it went — and the sentence (`Failed ·
+     Manual test · 3h ago · Latest`) is the chip's tooltip, its menu header,
+     and its text to a screen reader. With no id (a run that never started)
+     the headline stays visible: it is then the only thing to say. */
+  const facts = [attribution, isLatest ? 'Latest' : null].filter(Boolean).join(' · ');
+  /* The menu's second line adds the run's own measures — the stream's when
+     there is one (`14s · 3 of 5 steps`), else what the record holds: how long
+     it took and how many steps ran. */
+  const recordMeasures =
+    !summary && run
+      ? [
+          run.started_at && run.completed_at
+            ? formatElapsed(Date.parse(run.completed_at) - Date.parse(run.started_at))
+            : null,
+          run.step_count > 0 ? `${run.step_count} ${run.step_count === 1 ? 'step' : 'steps'}` : null,
+        ]
+      : [];
+  const menuFacts = [facts, summary?.detail, ...recordMeasures].filter(Boolean).join(' · ');
+  const sentence = [headline, facts].filter(Boolean).join(' · ');
 
   return (
     <div className="flex shrink-0 items-center">
-      <span
-        role="status"
-        className={cn(
-          'inline-flex h-7 max-w-[46ch] items-center gap-1 overflow-hidden rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
-          tone,
-        )}
-      >
-        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {label && <span className="shrink-0">{`${label} · `}</span>}
-        {readOnlyVersion && <span className="shrink-0">{`${readOnlyVersion} · `}</span>}
-        {/* Up front, beside what ran, so a narrow bar truncates the
-            attribution rather than the one word that says it can't be edited. */}
-        {readOnlyVersion !== undefined && (
-          <span className="mr-1 shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
-            Read-only
-          </span>
-        )}
-        {/* Truncated rather than allowed to grow: `runSummary` names the step a
-            run failed at, and a step can be named anything at all. */}
-        <span className="min-w-[4ch] truncate">{headline}</span>
-        {/* Viewing, the bar carries the version and Read-only instead, and
-            this moves into the menu — the bar has no room for all three. */}
-        {attribution && readOnlyVersion === undefined && (
-          <span className="min-w-0 shrink-[8] truncate font-normal opacity-80">{` · ${attribution}`}</span>
-        )}
-        {/* A4: the tag answers the question a reader of an older run is about
-            to ask. Its absence is information too, which is why the run list
-            (Phase B) is the thing it points at. */}
-        {isLatest && (
-          <span className="shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
-            Latest
-          </span>
-        )}
-        {dryRunTag}
-      </span>
+      <Tooltip content={label ? `${label} · ${sentence}` : sentence}>
+        <span
+          role="status"
+          className={cn(
+            'inline-flex h-7 max-w-[32ch] items-center gap-1 overflow-hidden rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
+            tone,
+          )}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {label && <span className="shrink-0 tabular-nums">{label}</span>}
+          {readOnlyVersion && <span className="shrink-0">{` · ${readOnlyVersion} ·`}</span>}
+          {readOnlyVersion !== undefined && (
+            <span className="ml-0.5 shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
+              Read-only
+            </span>
+          )}
+          {label ? (
+            <span className="sr-only">{` · ${sentence}`}</span>
+          ) : (
+            /* Truncated rather than allowed to grow: a trigger error can say
+               anything at all. */
+            <span className="min-w-[4ch] truncate">{headline}</span>
+          )}
+          {dryRunTag}
+        </span>
+      </Tooltip>
       <Menu>
         <Tooltip content={'Run details'}>
           <MenuTrigger asChild>
@@ -267,33 +299,39 @@ export function RunChip({
           </MenuTrigger>
         </Tooltip>
         <MenuContent className="min-w-[240px]" align="end">
-          <div className="px-4 py-2">
-            <div className={cn('text-sm font-semibold', runStatusTone(status).ink)}>{headline}</div>
-            {attribution && readOnlyVersion !== undefined && (
-              <p className="mt-0.5 text-xs text-ink-3">{attribution}</p>
-            )}
-            {summary && (
-              <>
-                <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>
-                {/* E5: the same fraction as a length. `2 of 5` has to be read
-                    and divided; a bar that stops two-fifths along has already
-                    been. It is deliberately under the *facts* line rather than
-                    the headline — it measures the count printed directly above
-                    it. */}
-                <ChipProgress
-                  fraction={summary.fraction}
-                  className={cn('relative mt-2 block h-1 rounded-full', runStatusTone(status).ink)}
-                />
-              </>
+          {/* The header is the chip's whole sentence, in three lines: which run
+              and how it ended; who, when, how long and how far; and why, in
+              the danger ink — the one line that should catch the eye. The
+              status word carries the outcome, so the title is plain ink. */}
+          <div className="max-w-[320px] px-4 py-2.5">
+            <div className="text-sm font-semibold text-ink">
+              {label ? `${label} · ${headline}` : headline}
+            </div>
+            {/* A4: who started it, when, and whether it is the newest — the
+                question a reader of an older run is about to ask — then the
+                run's own measures. */}
+            {menuFacts && (
+              <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{menuFacts}</p>
             )}
             {error && (
-              <p className="mt-1.5 text-sm leading-snug text-danger-ink">{error}</p>
+              <p className="mt-1 text-xs leading-snug text-danger-ink">{error}</p>
             )}
           </div>
-          {/* V3/W2: moving between the run as it ran and the one draft. A run is
-              immutable, so each leaves it as it is. Save as test case is the
-              header's while viewing (W1) and the drawer's otherwise. */}
-          {hasActions && <MenuSeparator />}
+          {/* Doing something with the run, then reading it elsewhere; stopping
+              is set apart below. Moving between the run as it ran and the
+              draft on its data is the canvas mode strip's switch, which sits in
+              view whenever a run is pinned (V3/W2). */}
+          {(hasActions || detailsTo) && <MenuSeparator />}
+          {onRerun && (
+            <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
+              Rerun
+            </MenuItem>
+          )}
+          {onSaveAsCase && (
+            <MenuItem icon={<FlaskConical className="h-4 w-4" aria-hidden />} onSelect={onSaveAsCase}>
+              Save as test case
+            </MenuItem>
+          )}
           {onEditWithData && (
             <MenuItem icon={<Pencil className="h-4 w-4" aria-hidden />} onSelect={onEditWithData}>
               Edit the draft with this data
@@ -304,27 +342,23 @@ export function RunChip({
               View this run as it ran
             </MenuItem>
           )}
-          {onRerun && (
-            <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
-              Re-run on the draft
-            </MenuItem>
-          )}
-          {(detailsTo || onClear) && <MenuSeparator />}
           {detailsTo && (
             <MenuItem
               icon={<ExternalLink className="h-4 w-4" aria-hidden />}
               onSelect={() => navigate(detailsTo)}
             >
-              View details
+              Open run page
             </MenuItem>
           )}
-          {/* A4: the way back to build mode. It belongs beside "View details"
-              because the two are the only things you can do *about* a run you
-              are looking at — keep reading it elsewhere, or stop. */}
+          {/* A4: the way back to build mode — set apart and quieter, since it
+              ends the looking rather than continuing it. */}
           {onClear && (
-            <MenuItem icon={<X className="h-4 w-4" />} onSelect={onClear}>
-              Stop showing this run
-            </MenuItem>
+            <>
+              <MenuSeparator />
+              <MenuItem icon={<X className="h-4 w-4" />} onSelect={onClear} className="text-ink-3">
+                Clear run
+              </MenuItem>
+            </>
           )}
         </MenuContent>
       </Menu>

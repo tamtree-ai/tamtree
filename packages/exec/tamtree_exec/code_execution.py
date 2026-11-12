@@ -36,7 +36,7 @@ import os
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
 
@@ -365,6 +365,33 @@ scope = {
     "inputs": payload.get("inputs", {}),
     "variables": dict(payload.get("variables") or {}),
 }
+
+
+def _restricted_builtins(allowed):
+    # CE15 `code_run`: the import allowlist again at run time, behind the
+    # caller's static pre-check, so a dynamic import it missed is refused too.
+    # Only the author's code gets this table; the stdlib modules it imports
+    # keep the real one, so their own imports are unaffected.
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level or name.split(".", 1)[0] not in allowed:
+            raise ImportError("code_run can't import " + str(name))
+        return real_import(name, globals, locals, fromlist, level)
+
+    table = dict(vars(builtins))
+    for name in ("eval", "exec", "compile", "breakpoint", "input", "globals", "vars", "locals"):
+        table.pop(name, None)
+    table["__import__"] = guarded_import
+    return table
+
+
+if payload.get("import_allowlist") is not None:
+    scope["__builtins__"] = _restricted_builtins(frozenset(payload["import_allowlist"]))
+    scope["data"] = payload.get("inputs", {}).get("data")
+del _restricted_builtins
 result_channel = sys.stdout
 captured = io.StringIO()
 # User print()/write goes to a buffer we return as logs — never the result
@@ -422,14 +449,17 @@ sys.stdout = result_channel
 # opted into materialize_binaries, user code sets it to a list of
 # {path, item, name, mime_type} the runtime reads back off disk. Absent on
 # every ordinary step, so the shape is unchanged for them.
-json.dump(
-    {
-        "items": scope.get("items", []),
-        "logs": captured.getvalue(),
-        "output_files": scope.get("output_files", []),
-    },
-    result_channel,
-)
+_output = {
+    "items": scope.get("items", []),
+    "logs": captured.getvalue(),
+    "output_files": scope.get("output_files", []),
+}
+if payload.get("return_result"):
+    # CE15: `code_run` answers with what the code assigned to `result`. Only
+    # when asked, so a Code step's own `result` variable never has to be JSON.
+    # `default=str` turns a Decimal or a datetime into text rather than a crash.
+    _output["result"] = json.loads(json.dumps(scope.get("result"), default=str))
+json.dump(_output, result_channel)
 """
 )
 
@@ -662,13 +692,17 @@ def deno_binary() -> str:
 #: metadata endpoints and this machine.
 DENO_DENIED_NET = (
     "169.254.169.254",
-    "fd00:ec2::254",
+    "[fd00:ec2::254]",
     "metadata.google.internal",
     "localhost",
     "127.0.0.1",
     "0.0.0.0",
     "[::1]",
 )
+
+
+#: `DENO_DIR` for a JavaScript run with no package set — inside its workdir.
+SCRATCH_DENO_DIR = ".deno"
 
 
 def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnPlan:
@@ -724,7 +758,11 @@ def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnP
     return SpawnPlan(
         argv=argv,
         files={LAUNCHER_FILENAME: JS_LAUNCHER},
-        extra_env=({"DENO_DIR": paths.deno_dir} if paths.deno_dir else {}),
+        # Deno will not start without a cache directory. With no package set it
+        # would fall back to the home directory, and a pooled uid has none (no
+        # passwd entry, no `HOME`), so it gets a private one in the scratch dir:
+        # relative, so Deno resolves it against the cwd, which is the workdir.
+        extra_env={"DENO_DIR": paths.deno_dir or SCRATCH_DENO_DIR},
         # SEC-D1 divergence, flagged not silent: V8 reserves a multi-terabyte
         # virtual-memory cage at startup, so `RLIMIT_AS = memory_mb` makes Deno
         # fail to boot rather than cap it. Memory is capped at the V8 heap
@@ -802,8 +840,15 @@ async def run_code(
     binary_files: dict[str, bytes] | None = None,
     collect: Callable[[str, SandboxResult], dict[str, bytes]] | None = None,
     fsize_limit_bytes: int = DEFAULT_FSIZE_BYTES,
+    import_allowlist: Collection[str] | None = None,
+    return_result: bool = False,
 ) -> CodeExecution:
     """Run one code step under SEC-D1 confinement and normalise what came back.
+
+    `import_allowlist` and `return_result` are `code_run`'s (CE15): the code
+    gets a builtins table that refuses other imports and `eval`/`exec`, `data`
+    is bound from `inputs["data"]`, and `raw["result"]` carries the value the
+    code assigned to `result`. Python only; both are off for a Code step.
 
     This is the whole execution: build the launcher payload, choose the spawn
     plan, confine it, and turn stdout, a non-zero exit, a timeout or an
@@ -850,6 +895,10 @@ async def run_code(
         return fail(unsupported_language(language))
     if not code.strip():
         return fail(EMPTY_CODE_MESSAGE)
+    if (import_allowlist is not None or return_result) and language != "python":
+        # Only the Python launcher implements them; JavaScript would run the
+        # code unrestricted rather than refuse.
+        return fail("code_run runs Python only")
 
     payload = json.dumps(
         {
@@ -866,6 +915,10 @@ async def run_code(
             "egress_allowlist": limits.egress_allowlist,
             "python_path": paths.python_path,
             "read_roots": list(paths.read_roots),
+            "import_allowlist": (
+                sorted(import_allowlist) if import_allowlist is not None else None
+            ),
+            "return_result": return_result,
         }
     ).encode()
 

@@ -4,12 +4,17 @@ Router with `mock_response` (the fake-provider seam), so the whole call
 path is exercised with no key and no network; the OpenAI-shape translation
 helpers are tested against constructed payloads."""
 
+import ast
+import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+import tamtree_ai
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -39,6 +44,9 @@ from tamtree_ai.providers import (
     get_cascading_chat_model,
     get_chat_model,
 )
+from tamtree_ai.testing import provider_errors
+from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
+from tamtree_kernel.errors import TamtreeRunError, classify
 
 
 def _fake_profile(name: str = "dev") -> ModelProfile:
@@ -188,6 +196,190 @@ async def test_astream_surfaces_final_usage_frame(monkeypatch: pytest.MonkeyPatc
     assert with_usage == [{"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}]
 
 
+# -- answer delivery B1: a crew call streams into progress ----------------------
+
+
+def _frame(
+    *,
+    content: str | None = None,
+    reasoning: str | None = None,
+    call: tuple[int, str | None, str | None, str] | None = None,
+    finish: str | None = None,
+) -> Any:
+    """One streamed frame. `call` is (index, id, name, argument text)."""
+    tool_calls = None
+    if call is not None:
+        index, call_id, name, arguments = call
+        tool_calls = [
+            SimpleNamespace(
+                index=index, id=call_id, function=SimpleNamespace(name=name, arguments=arguments)
+            )
+        ]
+    delta = SimpleNamespace(content=content, reasoning_content=reasoning, tool_calls=tool_calls)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=delta, finish_reason=finish)], usage=None, model="m/x"
+    )
+
+
+async def _crew_call(
+    model: TamtreeChatModel,
+    frames: list[Any] | Callable[[], AsyncIterator[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[AIMessage, int, list[str]]:
+    """`ainvoke` inside a crew segment: the activity hook and the token
+    sink both set. Returns the reply, the stamps and the tokens published."""
+    from tamtree_ai.events import (
+        reset_activity_hook,
+        reset_token_sink,
+        set_activity_hook,
+        set_token_sink,
+    )
+
+    async def frames_of() -> Any:
+        for frame in frames if isinstance(frames, list) else ():
+            yield frame
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        assert kwargs["stream"] is True
+        assert kwargs["stream_options"] == {"include_usage": True}
+        return frames_of() if isinstance(frames, list) else frames()
+
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
+    stamps: list[None] = []
+    tokens: list[str] = []
+
+    async def sink(delta: str) -> None:
+        tokens.append(delta)
+
+    hook = set_activity_hook(lambda: stamps.append(None))
+    sink_token = set_token_sink(sink)
+    try:
+        reply = await model.ainvoke([HumanMessage("ping")])
+    finally:
+        reset_token_sink(sink_token)
+        reset_activity_hook(hook)
+    return reply, len(stamps), tokens
+
+
+async def test_a_crew_call_stamps_every_frame_and_answers_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reasoning-only and tool-call frames count as activity, the reply is
+    reassembled as the non-streamed call would return it, and nothing reaches
+    the chat as tokens — the lead's text still goes out with its message."""
+    frames = [
+        _frame(reasoning="Let me think"),
+        _frame(reasoning=" about margins."),
+        _frame(content="Checking."),
+        _frame(call=(0, "call_1", "lookup", '{"order')),
+        _frame(call=(0, None, None, '_id": "42"}')),
+        _frame(finish="tool_calls"),
+        _usage_frame(11, 4),
+    ]
+    reply, stamps, tokens = await _crew_call(_litellm_model(_fake_profile()), frames, monkeypatch)
+
+    assert stamps == len(frames)
+    assert tokens == []
+    assert reply.content == "Checking."
+    assert reply.tool_calls == [
+        {"name": "lookup", "args": {"order_id": "42"}, "id": "call_1", "type": "tool_call"}
+    ]
+    assert reply.usage_metadata == {"input_tokens": 11, "output_tokens": 4, "total_tokens": 15}
+
+
+async def test_a_crew_call_cut_mid_arguments_is_marked_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LL6 still applies to the reassembled reply: half-written arguments
+    on a `length` finish are marked, not raised."""
+    frames = [_frame(call=(0, "call_1", "write", '{"body": "half')), _frame(finish="length")]
+    reply, _, _ = await _crew_call(_litellm_model(_fake_profile()), frames, monkeypatch)
+
+    [call] = reply.tool_calls
+    assert call["args"] == {INVALID_ARGUMENTS: '{"body": "half', TRUNCATED: True}
+
+
+async def test_a_crew_call_streams_through_the_real_router() -> None:
+    """LiteLLM's own stream objects reassemble too (mock_response, no network)."""
+    from tamtree_ai.events import reset_activity_hook, set_activity_hook
+
+    stamps: list[None] = []
+    hook = set_activity_hook(lambda: stamps.append(None))
+    try:
+        reply = await get_chat_model(_fake_profile()).ainvoke([HumanMessage("ping")])
+    finally:
+        reset_activity_hook(hook)
+    assert reply.content == FAKE_RESPONSE
+    assert stamps
+
+
+def _paced(count: int, every_s: float) -> Callable[[], AsyncIterator[Any]]:
+    async def frames() -> AsyncIterator[Any]:
+        for _ in range(count):
+            await asyncio.sleep(every_s)
+            yield _frame(reasoning="…")
+        yield _frame(content="Done.", finish="stop")
+
+    return frames
+
+
+async def test_a_crew_call_silent_past_the_idle_timeout_fails_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """G2: a call that stops sending fails as one retryable provider error,
+    long before the segment's stall budget would notice."""
+    from tamtree_ai import providers
+
+    monkeypatch.setattr(providers, "CREW_CALL_IDLE_S", 0.05)
+
+    async def goes_quiet() -> AsyncIterator[Any]:
+        yield _frame(reasoning="Let me think")
+        await asyncio.sleep(10)
+        yield _frame(content="never")
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await _crew_call(_litellm_model(_fake_profile()), goes_quiet, monkeypatch)
+    assert raised.value.error.code == "transient.llm_provider"
+    assert raised.value.error.retryable
+    assert "sent nothing for" in raised.value.error.message
+
+
+async def test_a_crew_call_streaming_steadily_runs_to_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The evidence run's 306 s call succeeded: steady frames are never cut
+    by the idle timeout, however long the call — only the deadline ends it."""
+    from tamtree_ai import providers
+
+    monkeypatch.setattr(providers, "CREW_CALL_IDLE_S", 0.05)
+    monkeypatch.setattr(providers, "CREW_CALL_DEADLINE_S", 2.0)
+    reply, stamps, _ = await _crew_call(
+        _litellm_model(_fake_profile()), _paced(30, 0.01), monkeypatch
+    )  # ~6x the idle timeout
+    assert reply.content == "Done."
+    assert stamps == 31
+
+    monkeypatch.setattr(providers, "CREW_CALL_DEADLINE_S", 0.1)
+    with pytest.raises(TamtreeRunError) as raised:
+        await _crew_call(_litellm_model(_fake_profile()), _paced(30, 0.01), monkeypatch)
+    assert "did not finish within" in raised.value.error.message
+
+
+async def test_outside_a_crew_a_call_does_not_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pipeline `ai` nodes keep today's request: no hook, no `stream`."""
+    model = _litellm_model(_fake_profile())
+    seen: dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        message = SimpleNamespace(content="ok", tool_calls=None)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None, model="")
+
+    monkeypatch.setattr(model.router, "acompletion", fake_acompletion)
+    assert (await model.ainvoke([HumanMessage("ping")])).content == "ok"
+    assert "stream" not in seen
+
+
 def test_shared_router_is_reused() -> None:
     """Workers build one Router from the DB and hand it to every profile."""
     profile = _fake_profile()
@@ -257,21 +449,42 @@ def test_to_result_handles_empty_arguments() -> None:
     assert generation.message.tool_calls[0]["args"] == {}  # type: ignore[attr-defined]
 
 
-def test_truncated_tool_call_arguments_raise_a_clear_value_error() -> None:
-    """LL6: a `max_tokens`-truncated tool call leaves half-written JSON — the
-    adapter must raise a ValueError naming the tool (truncation) instead of a
-    bare JSONDecodeError deep in the parse."""
+def test_unparseable_tool_call_arguments_are_marked_not_raised() -> None:
+    """LL6, revised after run 01a1a43a: raising here failed the whole run as
+    `platform.unexpected`. The call is marked instead, with the raw text, so
+    `ToolArgumentsMiddleware` can tell the model what went wrong."""
     message = SimpleNamespace(
         content=None,
         tool_calls=[
             SimpleNamespace(
                 id="call_3",
+                function=SimpleNamespace(
+                    name="web_fetch", arguments='{"input": https://example.com}'
+                ),
+            )
+        ],
+    )
+    [call] = _to_result(_completion(message)).generations[0].message.tool_calls  # type: ignore[attr-defined]
+    assert call["name"] == "web_fetch"
+    assert call["id"] == "call_3"
+    assert call["args"] == {INVALID_ARGUMENTS: '{"input": https://example.com}', TRUNCATED: False}
+
+
+def test_truncated_tool_call_arguments_are_marked_as_truncated() -> None:
+    message = SimpleNamespace(
+        content=None,
+        tool_calls=[
+            SimpleNamespace(
+                id="call_4",
                 function=SimpleNamespace(name="place_order", arguments='{"order_id": "42'),
             )
         ],
     )
-    with pytest.raises(ValueError, match=r"place_order.*truncated"):
-        _to_result(_completion(message))
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="length")], usage=None, model="m"
+    )
+    [call] = _to_result(response).generations[0].message.tool_calls  # type: ignore[attr-defined]
+    assert call["args"][TRUNCATED] is True
 
 
 def test_to_chunk_carries_tool_call_deltas() -> None:
@@ -694,3 +907,137 @@ async def test_cascade_fails_over_past_a_keyless_bedrock_profile() -> None:
         outcome = cascading.last_outcome
         assert outcome is not None
         assert [record.outcome for record in outcome.attempts] == ["error", "accepted"]
+
+
+# -- provider errors are translated at the call (provider_failure) -------------
+
+
+def _profile_on(name: str, model: str, provider: str = FAKE_PROVIDER) -> ModelProfile:
+    return ModelProfile(id=f"id-{name}", name=name, provider=provider, model=model)
+
+
+def _raising_per_model(errors: dict[str, Callable[[], Exception]]) -> Callable[..., Any]:
+    """A stand-in for `litellm.acompletion` (what the Router calls) that raises
+    the scripted error for the deployment's model."""
+
+    async def call(**kwargs: Any) -> Any:
+        raise errors[kwargs["model"].split("/", 1)[-1]]()
+
+    return call
+
+
+async def test_chat_model_raises_the_provider_failure_on_ainvoke_and_astream() -> None:
+    model = get_chat_model(_profile_on("Bedrock_Haiku", "haiku", provider=FAKE_PROVIDER))
+    assert isinstance(model, TamtreeChatModel)
+    model.provider = "bedrock"
+    denied = _raising_per_model({"haiku": provider_errors.bedrock_marketplace_denial})
+    with patch("litellm.acompletion", denied):
+        with pytest.raises(TamtreeRunError) as raised:
+            await model.ainvoke(_ping())
+        assert raised.value.error.code == "resource.model_access_denied"
+        assert "Amazon Bedrock refused model profile “Bedrock_Haiku”" in str(raised.value)
+        with pytest.raises(TamtreeRunError, match="Model access is denied"):
+            async for _ in model.astream(_ping()):
+                pass
+
+
+async def test_cascade_surfaces_the_denial_of_the_profile_it_ended_on() -> None:
+    """Failover still works on a translated error (it is an `Exception`), and
+    the error that surfaces names the profile that refused last — not the
+    first one, and not "the model provider"."""
+    cascading = get_cascading_chat_model(
+        [_profile_on("Small", "small"), _profile_on("Bedrock_Haiku", "haiku")]
+    )
+    for inner in cascading.models:
+        assert isinstance(inner, TamtreeChatModel)
+        inner.provider = "bedrock"
+    errors = {
+        "small": provider_errors.model_not_found,
+        "haiku": provider_errors.bedrock_marketplace_denial,
+    }
+    with (
+        patch("litellm.acompletion", _raising_per_model(errors)),
+        pytest.raises(TamtreeRunError) as raised,
+    ):
+        await cascading.ainvoke(_ping())
+    assert raised.value.error.code == "resource.model_access_denied"
+    assert "“Bedrock_Haiku”" in raised.value.error.message
+    assert classify(raised.value).code == "resource.model_access_denied"
+
+
+# -- every model call that can fail a run goes through `translating` -----------
+
+_MODEL_CALLS = frozenset({"acompletion", "completion", "aembedding", "embedding"})
+
+#: Call sites that deliberately sit outside `translating`, and why.
+_UNTRANSLATED = {
+    # "Test connection" returns the provider's sentence as a result; it never raises.
+    ("models.py", "test_connection"),
+    # Its only caller, `_stream_turn`, wraps both the call and the stream it returns.
+    ("nodes.py", "_agent_completion"),
+    # A failed rerank keeps the original order; a failed extraction contributes nothing.
+    ("rerankers.py", "rerank"),
+    ("graph_extract.py", "extract_graph"),
+}
+
+
+def _untranslated_calls(path: Path) -> list[tuple[str, str, int]]:
+    tree = ast.parse(path.read_text())
+    covered: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.With | ast.AsyncWith) and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Name)
+            and item.context_expr.func.id == "translating"
+            for item in node.items
+        ):
+            covered.update(id(inner) for inner in ast.walk(node))
+    found: list[tuple[str, str, int]] = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _MODEL_CALLS
+                and id(node) not in covered
+            ):
+                found.append((path.name, function.name, node.lineno))
+    return found
+
+
+def test_every_model_call_translates_provider_errors() -> None:
+    """A model call outside `translating` fails a run as `platform.unexpected`
+    with the provider's sentence hidden — the incident this exists for. Wrap
+    the new call site, or add it above with the reason it may not raise."""
+    package = Path(tamtree_ai.__file__).parent
+    offenders = [
+        (name, function, line)
+        for path in sorted(package.rglob("*.py"))
+        if "testing" not in path.parts
+        for name, function, line in _untranslated_calls(path)
+        if (name, function) not in _UNTRANSLATED
+    ]
+    assert offenders == []
+
+
+def test_a_step_mode_call_makes_one_try_at_the_router() -> None:
+    """Crew step mode S4: Temporal owns retries, so a call made while the
+    segment says so asks the router for no retries of its own. Outside it the
+    router keeps its default."""
+    from langchain_core.messages import HumanMessage as _Human
+    from tamtree_ai.events import reset_provider_retries, set_provider_retries
+    from tamtree_ai.models import _Router
+    from tamtree_ai.providers import TamtreeChatModel
+
+    router = _Router(
+        model_list=[{"model_name": "m", "litellm_params": {"model": "openai/x", "api_key": "k"}}]
+    )
+    chat = TamtreeChatModel(router=router, model="m")
+    assert "num_retries" not in chat._request([_Human("hi")], None)
+    token = set_provider_retries(0)
+    try:
+        assert chat._request([_Human("hi")], None)["num_retries"] == 0
+    finally:
+        reset_provider_retries(token)

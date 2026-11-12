@@ -1,4 +1,4 @@
-"""`KnowledgeProvider` — a knowledge base whose storage and retrieval live outside Tamtree (2.12.0).
+"""`KnowledgeProvider` — a knowledge base whose storage and retrieval live outside Tamtree (2.14.0).
 
 ADR D1 (knowledge-plugins): custom knowledge lives only in a store the customer
 brings. A knowledge base names its *backing*, and there are two:

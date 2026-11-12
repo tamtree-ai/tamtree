@@ -35,13 +35,14 @@ from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.admission import check_budget, check_concurrency
+from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
-from tamtree_server.callbacks import verify as verify_signature
+from tamtree_server.callback_delivery import verify as verify_signature
+from tamtree_server.deps import IngressDepsDep, V1Deps, workspace_tx
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
 from tamtree_server.settings import Settings
-from tamtree_server.studio import _tx
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget, check_concurrency
 from tamtree_server.webhook_capture import parse_body, record_delivery
 
 __all__ = ["webhook_router"]
@@ -133,7 +134,7 @@ async def _record_fire(
     if trigger_id is None:
         return
     try:
-        async with _tx(deps, workspace_id) as conn:
+        async with workspace_tx(deps, workspace_id) as conn:
             await write_trigger_state(
                 conn,
                 trigger_id,
@@ -247,7 +248,7 @@ def _authored_response(envelope: dict[str, Any], run_id: str) -> Response:
 
 
 async def _run_status(deps: V1Deps, workspace_id: str, run_id: str) -> str:
-    async with _tx(deps, workspace_id) as conn:
+    async with workspace_tx(deps, workspace_id) as conn:
         status = (
             await conn.execute(text("SELECT status FROM runs WHERE id = :id"), {"id": run_id})
         ).scalar_one()
@@ -413,7 +414,7 @@ async def _admit_run(
     Returns the original run's (id, status) when a concurrent redelivery won the
     idempotency race, None when this delivery's run was inserted. Raises the
     gates' `ApiError` — the caller records `skipped` health around it."""
-    async with _tx(deps, workspace_id) as conn:
+    async with workspace_tx(deps, workspace_id) as conn:
         await check_budget(conn, workspace_id)  # P4.9: 402 before the INSERT
         await check_concurrency(conn, workspace_id)  # P9.7: 429, same transaction as the INSERT
         try:
@@ -467,7 +468,7 @@ async def _admit_run(
 
 
 @webhook_router.post("/webhook/{path}")
-async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Response:
+async def receive_webhook(path: str, request: Request, deps: IngressDepsDep) -> Response:
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.temporal is None:
@@ -488,7 +489,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
         raise not_found
     workspace_id, flow_id = str(hook.workspace_id), str(hook.flow_id)
 
-    async with _tx(deps, workspace_id) as conn:
+    async with workspace_tx(deps, workspace_id) as conn:
         flow = (
             await conn.execute(
                 text(
@@ -551,7 +552,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     if idempotency_key is not None:
         # A duplicate returns the *original* run in the normal envelope — the
         # caller cannot tell it was a redelivery, and no second run starts.
-        async with _tx(deps, workspace_id) as conn:
+        async with workspace_tx(deps, workspace_id) as conn:
             original = (
                 await conn.execute(
                     text(
@@ -633,7 +634,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
         return _accepted(run_id, "queued")
 
     finished = await _wait_terminal(deps, workspace_id, run_id, int(flow.sync_timeout_ms))
-    async with _tx(deps, workspace_id) as conn:
+    async with workspace_tx(deps, workspace_id) as conn:
         run = (
             await conn.execute(
                 text("SELECT status, error FROM runs WHERE id = :id"), {"id": run_id}
@@ -690,7 +691,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
 
 
 @webhook_router.post("/webhook/test/{token}")
-async def receive_test_capture(token: str, request: Request, deps: DepsDep) -> Response:
+async def receive_test_capture(token: str, request: Request, deps: IngressDepsDep) -> Response:
     """T3.7 "listen for a test event": catch one delivery, start nothing.
 
     A deliberately separate path from the live ingress above. This one exists
@@ -726,7 +727,7 @@ async def receive_test_capture(token: str, request: Request, deps: DepsDep) -> R
     body = await _read_body(request)
     content_type = request.headers.get("content-type")
     payload = parse_body(body, content_type)
-    async with _tx(deps, workspace_id) as conn:
+    async with workspace_tx(deps, workspace_id) as conn:
         stored = await record_delivery(
             conn,
             workspace_id=workspace_id,

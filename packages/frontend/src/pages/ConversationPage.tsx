@@ -1,0 +1,505 @@
+/**
+ * /conversations/:id — one chat, read as one conversation (chat run grouping
+ * A7). A chat leaves one run per turn, and a turn's answer depends on the
+ * turns before it, so reading one turn at a time on `/runs/:id` is reading a
+ * conversation through a keyhole. This is where it is read; `/runs/:id` stays
+ * the page one turn is debugged on, and every turn marker links there.
+ *
+ * **Read-only by construction.** It renders the editor's chat bubbles with no
+ * input bar, so there is nothing to type into and no band to explain why. The
+ * one action is on a failed latest turn: **Retry from where it failed**
+ * (answer delivery R1), which resumes that turn as a new run.
+ *
+ * Where each line comes from (server `GET /api/conversations/{id}`): the
+ * person's words and the crew's mid-turn questions are persisted trace
+ * events; the crew's answer is the turn's own output. A turn past trace
+ * retention keeps its answer and loses its messages, and says so.
+ *
+ * The latest turn may still be running. Its answer is streamed as tokens
+ * arrive and the conversation is refetched when it ends.
+ */
+
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { ExternalLink, Gauge, MessagesSquare } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+
+import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { runStatusTone } from '../components/runs/run-status';
+import {
+  Badge,
+  Button,
+  DETAIL_COLUMN,
+  DETAIL_GRID,
+  DETAIL_PAGE_FRAME,
+  DETAIL_PAGE_WRAPPER,
+  DETAIL_RAIL_SCROLLING,
+  EmptyState,
+  IdentityTile,
+  MetaBar,
+  PageHeader,
+  RailEmpty,
+  RailStat,
+  RailWidget,
+  Section,
+  Skeleton,
+  StatusDot,
+} from '../components/ui';
+import {
+  AssistantBubble,
+  AwaitingBanner,
+  RunBanner,
+  UserBubble,
+} from '../editor/chat/ChatBubbles';
+import { useRunStream } from '../hooks/useRunStream';
+import { usePageHeader } from '../layouts/AppShell';
+import { ApiError } from '../lib/api';
+import { retryConversationTurn } from '../lib/conversations';
+import {
+  getConversation,
+  type StudioConversation,
+  type StudioRun,
+  type TranscriptEntry,
+} from '../lib/flows';
+import { formatDuration, formatUsd, relativeTime, runDurationMs } from '../lib/format';
+import { chatTurnsLabel, turnLabel } from '../lib/run-grouping';
+import { cn } from '../lib/utils';
+
+const MOVING = new Set(['queued', 'running']);
+
+/** The DOM id a rail dot jumps to. */
+const turnAnchor = (turn: number) => `turn-${turn}`;
+
+export function ConversationPage() {
+  const { id = '' } = useParams();
+  usePageHeader({ title: 'Conversation', icon: Gauge, back: '/runs' });
+
+  const query = useInfiniteQuery({
+    queryKey: ['conversation', id],
+    queryFn: ({ pageParam }) => getConversation(id, pageParam ?? undefined),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next_before_turn,
+    enabled: Boolean(id),
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+
+  if (query.isLoading) return <ConversationSkeleton />;
+  if (query.isError || !query.data) {
+    if (query.error instanceof ApiError && query.error.status === 404) {
+      return (
+        <div className={DETAIL_PAGE_FRAME}>
+          <EmptyState
+            title="This conversation doesn’t exist."
+            detail="It may have been deleted, or the link is from another workspace."
+            action={
+              <Link to="/runs" className="mt-4 inline-block text-sm font-medium text-brand-ink">
+                Back to Runs
+              </Link>
+            }
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="p-8">
+        <p className="text-sm text-danger-ink">Couldn’t load this conversation.</p>
+        <Button variant="ghost" onClick={() => void query.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
+  // Pages come newest first; a chat reads oldest first.
+  const pages = [...query.data.pages].reverse();
+  const head = query.data.pages[0];
+  return (
+    <ConversationView
+      head={head}
+      turns={pages.flatMap((page) => page.turns)}
+      transcript={pages.flatMap((page) => page.transcript)}
+      trimmed={new Set(pages.flatMap((page) => page.trimmed_run_ids))}
+      hasEarlier={query.hasNextPage}
+      loadingEarlier={query.isFetchingNextPage}
+      onLoadEarlier={() => void query.fetchNextPage()}
+      onTurnEnded={() => void query.refetch()}
+    />
+  );
+}
+
+function ConversationView({
+  head,
+  turns,
+  transcript,
+  trimmed,
+  hasEarlier,
+  loadingEarlier,
+  onLoadEarlier,
+  onTurnEnded,
+}: {
+  head: StudioConversation;
+  turns: StudioRun[];
+  transcript: TranscriptEntry[];
+  trimmed: ReadonlySet<string>;
+  hasEarlier: boolean;
+  loadingEarlier: boolean;
+  onLoadEarlier: () => void;
+  onTurnEnded: () => void;
+}) {
+  const navigate = useNavigate();
+  const latest = turns.at(-1);
+  const live = latest && MOVING.has(latest.status) ? latest : null;
+  const streamed = useStreamedAnswer(live?.id ?? null, onTurnEnded);
+  const byRun = groupByRun(transcript);
+  const retry = useTurnRetry(head.conversation_id, onTurnEnded);
+  const who = head.end_user_name ?? (head.end_user_id ? 'End user' : 'Manual test');
+
+  return (
+    <div className={DETAIL_PAGE_FRAME}>
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <PageHeader
+          sticky
+          back={{ to: '/runs', label: 'Runs' }}
+          eyebrow={
+            <MetaBar
+              items={[
+                latest ? (
+                  <StatusDot
+                    key="status"
+                    tone={latest.status === 'failed' ? 'danger' : live ? 'running' : 'good'}
+                    label={live ? 'Turn running' : `Latest turn ${latest.status}`}
+                  />
+                ) : null,
+                <Badge key="chip" tone="neutral">
+                  {chatTurnsLabel(head.turn_count)}
+                </Badge>,
+                who,
+                `Last active ${relativeTime(head.last_active_at)}`,
+              ]}
+            />
+          }
+          title={
+            <span className="flex items-center gap-3">
+              <IdentityTile id={head.flow_id} label={head.flow_name} />
+              {head.flow_name}
+            </span>
+          }
+          lede="Every turn of this chat, in order. Open a turn to debug it on its own."
+          actions={
+            <Button
+              icon={<ExternalLink className="h-4 w-4" aria-hidden />}
+              onClick={() => void navigate(`/flows/${head.flow_id}/edit`)}
+            >
+              Open in editor
+            </Button>
+          }
+        />
+
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
+            <Section
+              density="page"
+              icon={MessagesSquare}
+              title="Transcript"
+              description="What was said, turn by turn. Each turn is one run; its marker opens that run."
+              count={<>· {head.turn_count === 1 ? '1 turn' : `${head.turn_count} turns`}</>}
+            >
+              <div className="flex flex-col gap-2.5 p-5">
+                {hasEarlier && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="self-center"
+                    onClick={onLoadEarlier}
+                    disabled={loadingEarlier}
+                  >
+                    {loadingEarlier ? 'Loading…' : 'Load earlier turns'}
+                  </Button>
+                )}
+                {turns.length === 0 && (
+                  <EmptyState
+                    title="Nothing has been said yet."
+                    detail="This conversation was opened but never written to."
+                  />
+                )}
+                {turns.map((run) => (
+                  <TurnBlock
+                    key={run.id}
+                    run={run}
+                    entries={byRun.get(run.id) ?? []}
+                    trimmed={trimmed.has(run.id)}
+                    streamed={run.id === live?.id ? streamed : null}
+                    retry={run === latest && run.status === 'failed' ? retry : undefined}
+                  />
+                ))}
+              </div>
+            </Section>
+          </div>
+          <div className={DETAIL_RAIL_SCROLLING}>
+            <RailWidget icon={Gauge} label="Totals" right="All turns">
+              <RailStat label="Turns" value={<span className="tabular-nums">{head.turn_count}</span>} />
+              <RailStat
+                label="Failed"
+                value={<span className="tabular-nums">{head.failed_turns}</span>}
+              />
+              <RailStat
+                label="Cost"
+                value={<span className="tabular-nums">{formatUsd(head.total_cost_usd)}</span>}
+              />
+              <RailStat
+                label="Tokens"
+                value={
+                  <span className="tabular-nums">
+                    {head.tokens_in.toLocaleString()} in · {head.tokens_out.toLocaleString()} out
+                  </span>
+                }
+              />
+            </RailWidget>
+            <RailWidget icon={MessagesSquare} label="Turns" right="Oldest first">
+              {turns.length === 0 ? (
+                <RailEmpty>No turns yet</RailEmpty>
+              ) : (
+                <TurnStrip turns={turns} />
+              )}
+            </RailWidget>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One turn: its lines, then the marker that says how it went and opens it. */
+/** Answer delivery R1: retry a failed latest turn, then refetch so the new
+ *  run appears as the latest turn and streams. */
+function useTurnRetry(conversationId: string, onStarted: () => void): TurnRetry {
+  const [state, setState] = useState<{ pending: boolean; error: string | null }>({
+    pending: false,
+    error: null,
+  });
+  const run = useCallback(
+    (runId: string) => {
+      setState({ pending: true, error: null });
+      retryConversationTurn(conversationId, runId).then(
+        () => {
+          setState({ pending: false, error: null });
+          onStarted();
+        },
+        (cause: unknown) =>
+          setState({
+            pending: false,
+            error: cause instanceof Error ? cause.message : 'Couldn’t retry this turn.',
+          }),
+      );
+    },
+    [conversationId, onStarted],
+  );
+  return { run, ...state };
+}
+
+interface TurnRetry {
+  run: (runId: string) => void;
+  pending: boolean;
+  error: string | null;
+}
+
+function TurnBlock({
+  run,
+  entries,
+  trimmed,
+  streamed,
+  retry,
+}: {
+  run: StudioRun;
+  entries: TranscriptEntry[];
+  trimmed: boolean;
+  streamed: string | null;
+  retry?: TurnRetry;
+}) {
+  const turn = run.turn ?? 0;
+  const answered = entries.some((entry) => entry.kind === 'answer');
+  return (
+    <div id={turnAnchor(turn)} className="flex scroll-mt-24 flex-col gap-2.5">
+      {trimmed && (
+        <p className="self-center text-xs text-ink-3">Transcript no longer kept for this turn.</p>
+      )}
+      {entries.map((entry, index) => (
+        <TranscriptLine
+          key={`${entry.kind}-${entry.seq ?? 'end'}`}
+          entry={entry}
+          answered={
+            entry.kind === 'question' &&
+            entries.slice(index + 1).some((later) => later.kind === 'user')
+          }
+          retry={retry ? { ...retry, run: () => retry.run(run.id) } : undefined}
+        />
+      ))}
+      {retry?.error && <p className="self-start text-xs text-danger-ink">{retry.error}</p>}
+      {streamed !== null && <AssistantBubble content={streamed} streaming />}
+      {!answered && run.status === 'succeeded' && !trimmed && (
+        <p className="self-start text-xs text-ink-3">
+          This turn’s answer wasn’t kept — it finished before answers were saved.
+        </p>
+      )}
+      <TurnMarker run={run} />
+    </div>
+  );
+}
+
+function TranscriptLine({
+  entry,
+  answered = false,
+  retry,
+}: {
+  entry: TranscriptEntry;
+  /** A `question` a later line in its turn replied to. */
+  answered?: boolean;
+  retry?: { run: () => void; pending: boolean };
+}) {
+  switch (entry.kind) {
+    case 'user':
+      if (entry.decision) {
+        return (
+          <p className="self-end text-xs font-medium text-ink-2">
+            {decisionLabel(entry.decision)}
+            {entry.text && `: “${entry.text}”`}
+          </p>
+        );
+      }
+      return <UserBubble content={entry.text} />;
+    case 'answer':
+      return <AssistantBubble content={entry.text} />;
+    case 'question':
+      // The banner the editor showed when the crew asked, kept in place.
+      return (
+        <AwaitingBanner
+          state={{
+            kind: entry.question_kind === 'approval' ? 'approval' : 'input',
+            prompt: entry.text,
+            pendingTool: null,
+            nodeId: null,
+          }}
+          answered={answered ? {} : undefined}
+        />
+      );
+    case 'error':
+      // Inline, at the point where the conversation broke.
+      return (
+        <RunBanner
+          status="failed"
+          message={entry.text}
+          onRetry={retry?.run}
+          retrying={retry?.pending}
+        />
+      );
+    case 'notice':
+      return <p className="self-center text-xs text-ink-3">{entry.text}</p>;
+    default:
+      return null;
+  }
+}
+
+function decisionLabel(decision: string): string {
+  if (decision === 'approve') return 'Approved';
+  if (decision === 'reject') return 'Rejected';
+  if (decision === 'edit') return 'Approved with edits';
+  return decision;
+}
+
+/** "Turn 3 · Done · $0.02 · 4.1s →", linking to the turn's own run page. */
+function TurnMarker({ run }: { run: StudioRun }) {
+  const moving = MOVING.has(run.status);
+  return (
+    <Link
+      to={`/runs/${run.id}`}
+      className="flex items-center gap-2 self-stretch border-t border-line pt-2 text-xs text-ink-3 hover:text-ink"
+      aria-label={`${turnLabel(run.turn) ?? 'Turn'}, ${run.status} — open this run`}
+    >
+      <span className="font-semibold text-ink-2">{turnLabel(run.turn)}</span>
+      <RunStatusBadge dense status={run.status} />
+      {!moving && <span className="tabular-nums">{formatUsd(run.total_cost_usd)}</span>}
+      {!moving && <span className="tabular-nums">{formatDuration(runDurationMs(run))}</span>}
+      <span className="ml-auto">{startedByLabel(run)} · Open run →</span>
+    </Link>
+  );
+}
+
+/** The rail's per-turn strip: one dot per turn, oldest to newest, each
+ *  jumping to its turn in the transcript. The word is in the label, so the
+ *  colour is never the only signal. */
+function TurnStrip({ turns }: { turns: StudioRun[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {turns.map((run) => (
+        <a
+          key={run.id}
+          href={`#${turnAnchor(run.turn ?? 0)}`}
+          aria-label={`${turnLabel(run.turn)}: ${run.status}`}
+          title={`${turnLabel(run.turn)}: ${run.status}`}
+          className="grid size-5 place-items-center rounded-full hover:bg-hover"
+        >
+          <span
+            aria-hidden
+            className={cn('size-2.5 rounded-full', runStatusTone(run.status).fill)}
+          />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/** The running turn's answer so far, from its token stream. `null` while no
+ *  turn is running. Calls `onEnded` once the turn finishes, so the page
+ *  refetches the answer it kept. */
+function useStreamedAnswer(runId: string | null, onEnded: () => void): string | null {
+  const [text, setText] = useState<{ runId: string; value: string } | null>(null);
+  const onEvent = useCallback(
+    (data: unknown) => {
+      if (!runId || typeof data !== 'object' || data === null) return;
+      const event = data as { event?: string; delta?: string; member?: string | null };
+      // The lead's tokens are the answer; a member's are its own work.
+      if (event.event !== 'token' || event.member || typeof event.delta !== 'string') return;
+      const delta = event.delta;
+      setText((was) => ({
+        runId,
+        value: (was?.runId === runId ? was.value : '') + delta,
+      }));
+    },
+    [runId],
+  );
+  useRunStream(runId, { onEvent, onTerminal: onEnded });
+  if (!runId) return null;
+  return text?.runId === runId ? text.value : '';
+}
+
+function groupByRun(transcript: TranscriptEntry[]): Map<string, TranscriptEntry[]> {
+  const byRun = new Map<string, TranscriptEntry[]>();
+  for (const entry of transcript) {
+    const list = byRun.get(entry.run_id) ?? [];
+    list.push(entry);
+    byRun.set(entry.run_id, list);
+  }
+  return byRun;
+}
+
+function ConversationSkeleton() {
+  return (
+    <div className={DETAIL_PAGE_FRAME} aria-busy="true">
+      <div className={DETAIL_PAGE_WRAPPER}>
+        <Skeleton className="h-24 w-full" />
+        <div className={DETAIL_GRID}>
+          <div className={DETAIL_COLUMN}>
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-16 w-2/3 self-end" />
+            <Skeleton className="h-24 w-3/4" />
+            <Skeleton className="h-16 w-2/3 self-end" />
+          </div>
+          <div className={DETAIL_RAIL_SCROLLING}>
+            <Skeleton className="h-36 w-full" />
+            <Skeleton className="h-20 w-full" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

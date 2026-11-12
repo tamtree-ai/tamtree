@@ -49,7 +49,7 @@ workers:
       targetQueueSize: 3
       scaleQueues: ["tq-default", "tq-io"]
   crew:
-    queues: "tq-crew,tq-heavy"
+    queues: "tq-crew,tq-heavy,tq-tool"
     namespace: ""
     replicas: 2
     resources:
@@ -59,9 +59,9 @@ workers:
       minReplicas: 2
       maxReplicas: 20
       targetQueueSize: 2
-      scaleQueues: ["tq-crew", "tq-heavy"]
+      scaleQueues: ["tq-crew", "tq-heavy", "tq-tool"]
   system:
-    queues: "tq-default,tq-crew,tq-heavy,tq-io"
+    queues: "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"
     namespace: "tamtree-system"
     replicas: 2
     resources:
@@ -73,7 +73,7 @@ workers:
       minReplicas: 1
       maxReplicas: 10
       targetQueueSize: 5
-      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io", "tq-tool"]
 
 podDisruptionBudget:
   enabled: true

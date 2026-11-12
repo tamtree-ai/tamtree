@@ -474,18 +474,59 @@ def test_members_land_on_the_lead_rather_than_as_a_second_agent() -> None:
     subject = draft("crew")
     subject.add_node(AGENT, {"instructions": "Answer tickets."})
 
-    result = subject.update_node(
-        "agent_1", params={"members": [{"name": "Researcher", "description": "Looks things up."}]}
-    )
+    member = {
+        "name": "Researcher",
+        "description": "Looks things up.",
+        "new_agent": {"instructions": "Find sources."},
+    }
+    result = subject.update_node("agent_1", params={"members": [member]})
 
     assert result.ok
     lead = subject.node("agent_1")
     assert lead is not None
-    assert lead.params["members"] == [{"name": "Researcher", "description": "Looks things up."}]
+    assert lead.params["members"] == [member]
     # Still one lead — the second-lead open item is what a second node would
     # have cost.
     assert len(subject.definition.nodes) == 1
     assert subject.advisory_issues() == []
+
+
+def test_the_real_lead_accepts_a_new_agent_record() -> None:
+    """LA7: when no listed agent fits, the lead carries `new_agent` until Apply
+    creates the agent. The fixture catalog is not the real manifest, and an
+    undeclared param is refused, so this pins the declaration."""
+    from tamtree_ai.nodes import AgentNode
+
+    subject = ComposerDraft(empty_flow("crew"), {AgentNode.name: AgentNode.manifest})
+
+    result = subject.add_node(AGENT, {"new_agent": {"instructions": "Lead the crew."}})
+
+    assert result.ok
+    lead = subject.node("agent_1")
+    assert lead is not None
+    assert lead.params["new_agent"] == {"instructions": "Lead the crew."}
+    # LA2 makes the lead's `agent_id` required; a `new_agent` record answers it.
+    assert subject.advisory_issues() == []
+
+
+def test_a_lead_or_member_with_no_agent_is_an_open_item() -> None:
+    """LA2: Publish refuses both, so the Composer is told before it finishes."""
+    from tamtree_ai.nodes import AgentNode
+
+    subject = ComposerDraft(empty_flow("crew"), {AgentNode.name: AgentNode.manifest})
+    members = [
+        {"name": "Researcher", "agent_id": "ag_2"},
+        {"name": "Writer", "instructions": "Write."},
+        {"name": "Editor", "new_agent": {"instructions": "Edit."}},
+    ]
+    subject.add_node(AGENT, {"members": members})
+
+    items = subject.advisory_issues()
+    assert "agent_1 needs a value for 'agent_id'" in items
+    assert [item for item in items if "member" in item] == [
+        "agent_1: member 'Writer' needs an agent"
+        " — set agent_id to a listed agent, or write new_agent"
+    ]
 
 
 def test_state_line_reports_shape_and_open_items() -> None:

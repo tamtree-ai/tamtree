@@ -22,6 +22,7 @@ never on a `running` write, and never twice for one attempt.
 
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -100,7 +101,7 @@ def _terminal(
     )
 
 
-async def _ledger(admin_engine: AsyncEngine, run_id: str) -> list[dict[str, object]]:
+async def _ledger(admin_engine: AsyncEngine, run_id: str) -> list[dict[str, Any]]:
     async with admin_engine.connect() as conn:
         rows = (
             await conn.execute(
@@ -294,3 +295,25 @@ async def test_an_unpriced_call_with_no_tokens_still_reaches_the_ledger(
     step = await _step(admin_engine, run_id)
     assert step["cost_usd"] is None
     assert step["cost_source"] == "unpriced"
+
+
+async def test_spent_usd_sums_only_the_steps_under_a_prefix(
+    store: PostgresRunStore, seeded_run: tuple[str, str]
+) -> None:
+    """CE13: a Crew step's cost cap counts that step's rows — its lead, members
+    and pipeline-as-tool children, all under its prefix — and not the parent
+    pipeline's. The prefix is matched literally: `_` in a node id is not a
+    wildcard."""
+    ws_id, run_id = seeded_run
+
+    async def spend(node_id: str, cost: str) -> None:
+        record = _terminal(ws_id, run_id, 1, status="succeeded", cost_usd=Decimal(cost))
+        await store.record_step(record.model_copy(update={"node_id": node_id}))
+
+    await spend("ask_crew.crew-usage:0", "0.30")
+    await spend("ask_crew.pipe2.enrich", "0.20")
+    await spend("askXcrew.other", "5")
+    await spend("summarise", "9")
+
+    assert await store.spent_usd(ws_id, run_id, step_prefix="ask_crew.") == pytest.approx(0.5)
+    assert await store.spent_usd(ws_id, run_id) == pytest.approx(14.5)

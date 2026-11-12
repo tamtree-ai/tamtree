@@ -26,6 +26,8 @@ if TYPE_CHECKING:
         ProfileSource,
         SkillStore,
     )
+    from tamtree_ai.rate_limits import ProviderLimiter
+    from tamtree_ai.usage_middleware import Reserve
 
 __all__ = [
     "LazyComposerRunner",
@@ -53,8 +55,12 @@ class LazyCrewSegmentRunner:
         agents: "AgentSource | None" = None,
         tool_runtime: "ToolRuntime | None" = None,
         guardrails: "GuardrailSource | None" = None,
+        provider_limiter: "ProviderLimiter | None" = None,
+        provider_rpm: int | None = None,
     ) -> None:
         self._registry = registry
+        self._provider_limiter = provider_limiter
+        self._provider_rpm = provider_rpm
         self._flows = flows
         self._models = models
         self._object_store = object_store
@@ -104,6 +110,8 @@ class LazyCrewSegmentRunner:
             agents=self._agents,
             tool_runtime=self._tool_runtime,
             guardrails=self._guardrails,
+            provider_limiter=self._provider_limiter,
+            provider_rpm=self._provider_rpm,
         )
 
     async def _get(self) -> "CrewSegmentRunner":
@@ -113,9 +121,17 @@ class LazyCrewSegmentRunner:
         return self._runner
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: "Reserve | None" = None,
     ) -> dict[str, Any]:
-        return await (await self._get()).run_segment(segment, heartbeat=heartbeat)
+        # `reserve` (S4d) is passed only in step mode with a cost cap. Missing it
+        # here failed every capped crew in production with a TypeError, because
+        # the tests drive `CrewSegmentRunner` directly; see
+        # `test_lazy_runner_forwards_the_real_runners_signature`.
+        return await (await self._get()).run_segment(segment, heartbeat=heartbeat, reserve=reserve)
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
         """Forward the engine's `SegmentRunner.extract_memory` (P6.4). This
@@ -217,6 +233,8 @@ def build_crew_runner(
     agents: "AgentSource | None" = None,
     tool_runtime: "ToolRuntime | None" = None,
     guardrails: "GuardrailSource | None" = None,
+    provider_limiter: "ProviderLimiter | None" = None,
+    provider_rpm: int | None = None,
 ) -> LazyCrewSegmentRunner:
     """The worker-boot entry point (`tamtree_server.cli` resolves it via
     importlib). `database_url` is a plain psycopg conninfo/DSN — the caller
@@ -232,4 +250,6 @@ def build_crew_runner(
         agents=agents,
         tool_runtime=tool_runtime,
         guardrails=guardrails,
+        provider_limiter=provider_limiter,
+        provider_rpm=provider_rpm,
     )

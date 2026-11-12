@@ -33,7 +33,7 @@ from tamtree_kernel.breaker import BreakerStatus
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.manifest import ParamField
-from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
+from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.store_health import (
@@ -43,8 +43,17 @@ from tamtree_server.store_health import (
     host_budget,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vector_store_resolution import (
+    CONNECTION_SELECT,
+    adapter_for_connection,
+    connection_params,
+    resolve_kb_adapter,
+)
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
+# `adapter_for_connection` and `resolve_kb_adapter` live in
+# `vector_store_resolution` so the workers can reach them without this router
+# (MO7); they stay importable from here (D7).
 __all__ = [
     "adapter_for_connection",
     "resolve_kb_adapter",
@@ -57,10 +66,7 @@ connections_router = APIRouter(
 )
 vector_store_connections_router = connections_router
 
-_SELECT = (
-    "SELECT id, name, provider, credential_id, params, created_at, updated_at"
-    " FROM vector_store_connections"
-)
+_SELECT = CONNECTION_SELECT
 
 
 class ConnectionCreate(BaseModel):
@@ -111,15 +117,12 @@ class ConnectionPage(BaseModel):
 
 
 def _out(row: Any) -> ConnectionOut:
-    params = row.params
-    if isinstance(params, str):
-        params = json.loads(params or "{}")
     return ConnectionOut(
         id=str(row.id),
         name=str(row.name),
         provider=str(row.provider),
         credential_id=str(row.credential_id) if row.credential_id is not None else None,
-        params=dict(params or {}),
+        params=connection_params(row),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -218,27 +221,6 @@ def validate_connection(
         types = ", ".join(sorted({c.type for c in required_credentials}))
         raise ApiError(422, "validation_error", f"this store needs a {types} credential")
     return _validate_params(fields, params)
-
-
-async def adapter_for_connection(
-    deps_registry: Any,
-    *,
-    provider: str,
-    params: dict[str, Any],
-    credential: dict[str, str],
-) -> VectorStoreAdapter:
-    """The adapter instance bound to one connection's configuration.
-
-    Split from `validate_connection` because they run in different places and at
-    different times: validation is a write-path concern in the API, this is a
-    read/ingest-path concern in the worker, and the worker must not re-refuse a
-    connection that was valid when it was saved — a plugin uninstalled since is
-    an operational failure, not a validation error.
-    """
-    adapter = resolve_adapter(deps_registry, provider)
-    if not isinstance(adapter, ConnectionConfigurable):
-        raise UnknownVectorStoreError(provider, sorted(deps_registry.vector_stores()))
-    return adapter.for_connection(params=params, credential=credential)
 
 
 @connections_router.get("")
@@ -413,48 +395,4 @@ async def connection_health_check(
         breakers=host_breakers(deps.registry),
         budget=host_budget(deps.registry),
         refresh=refresh,
-    )
-
-
-async def resolve_kb_adapter(
-    conn: Any,
-    registry: Any,
-    *,
-    workspace_id: str,
-    vector_store: str,
-    connection_id: str | None,
-) -> VectorStoreAdapter:
-    """The adapter a knowledge base's vectors live in: its connection's (D-K12).
-
-    knowledge-plugins A6 (ADR D1): every vector-store KB names a connection, which
-    the `knowledge_bases_backing_complete` CHECK enforces, so there is no
-    fallback to the `vector_store` column or an instance-wide store. A KB with no
-    connection here is unbound, and is refused rather than written somewhere
-    nobody chose.
-
-    The credential is decrypted through `registry.host`, which is the only place
-    that may (BC-D). A host that is absent — an ephemeral registry in a test —
-    gives an empty credential rather than failing: an adapter that needs one
-    will say so far more clearly than a `NoneType` here would.
-
-    Takes an open connection rather than an engine because both call sites
-    already hold one with the tenant GUC set, and opening a second would read
-    the row outside the transaction that decided to.
-    """
-    if not connection_id:
-        raise UnknownVectorStoreError(vector_store or "(none)", sorted(registry.vector_stores()))
-    row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
-    if row is None:
-        # The FK makes this unreachable through the API; it is reachable through
-        # a hand-edited row, and a clear error beats an AttributeError.
-        raise UnknownVectorStoreError(vector_store, sorted(registry.vector_stores()))
-    connection = _out(row)
-    credential: dict[str, str] = {}
-    if connection.credential_id and getattr(registry, "host", None) is not None:
-        credential = await registry.host.credential(workspace_id, connection.credential_id)
-    return await adapter_for_connection(
-        registry,
-        provider=connection.provider,
-        params=connection.params,
-        credential=credential,
     )

@@ -22,6 +22,8 @@ const STREAM_EVENTS = [
   'usage',
   // knowledge-plugins E2: the sources behind an answer, after its tokens.
   'citations',
+  // Chat midturn message B6: a queued message's outcome.
+  'message_status',
 ] as const;
 
 export interface RunFollower {

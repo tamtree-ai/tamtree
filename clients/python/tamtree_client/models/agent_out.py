@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from ..models.agent_knowledge_summary import AgentKnowledgeSummary
     from ..models.agent_skill_summary import AgentSkillSummary
     from ..models.agent_tool_summary import AgentToolSummary
+    from ..models.builtin_tool_entry import BuiltinToolEntry
 
 
 T = TypeVar("T", bound="AgentOut")
@@ -39,6 +40,7 @@ class AgentOut:
         tool_ids (list[str]):
         updated_at (datetime.datetime):
         version (int):
+        builtin_tools (Union[Unset, list['BuiltinToolEntry']]):
         knowledge (Union[Unset, list['AgentKnowledgeSummary']]):
         skills (Union[Unset, list['AgentSkillSummary']]):
         tools (Union[Unset, list['AgentToolSummary']]):
@@ -62,6 +64,7 @@ class AgentOut:
     tool_ids: list[str]
     updated_at: datetime.datetime
     version: int
+    builtin_tools: Union[Unset, list["BuiltinToolEntry"]] = UNSET
     knowledge: Union[Unset, list["AgentKnowledgeSummary"]] = UNSET
     skills: Union[Unset, list["AgentSkillSummary"]] = UNSET
     tools: Union[Unset, list["AgentToolSummary"]] = UNSET
@@ -110,6 +113,13 @@ class AgentOut:
 
         version = self.version
 
+        builtin_tools: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.builtin_tools, Unset):
+            builtin_tools = []
+            for builtin_tools_item_data in self.builtin_tools:
+                builtin_tools_item = builtin_tools_item_data.to_dict()
+                builtin_tools.append(builtin_tools_item)
+
         knowledge: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.knowledge, Unset):
             knowledge = []
@@ -155,6 +165,8 @@ class AgentOut:
                 "version": version,
             }
         )
+        if builtin_tools is not UNSET:
+            field_dict["builtin_tools"] = builtin_tools
         if knowledge is not UNSET:
             field_dict["knowledge"] = knowledge
         if skills is not UNSET:
@@ -169,6 +181,7 @@ class AgentOut:
         from ..models.agent_knowledge_summary import AgentKnowledgeSummary
         from ..models.agent_skill_summary import AgentSkillSummary
         from ..models.agent_tool_summary import AgentToolSummary
+        from ..models.builtin_tool_entry import BuiltinToolEntry
 
         d = dict(src_dict)
         allow_general_subagents = d.pop("allow_general_subagents")
@@ -237,6 +250,13 @@ class AgentOut:
 
         version = d.pop("version")
 
+        builtin_tools = []
+        _builtin_tools = d.pop("builtin_tools", UNSET)
+        for builtin_tools_item_data in _builtin_tools or []:
+            builtin_tools_item = BuiltinToolEntry.from_dict(builtin_tools_item_data)
+
+            builtin_tools.append(builtin_tools_item)
+
         knowledge = []
         _knowledge = d.pop("knowledge", UNSET)
         for knowledge_item_data in _knowledge or []:
@@ -277,6 +297,7 @@ class AgentOut:
             tool_ids=tool_ids,
             updated_at=updated_at,
             version=version,
+            builtin_tools=builtin_tools,
             knowledge=knowledge,
             skills=skills,
             tools=tools,

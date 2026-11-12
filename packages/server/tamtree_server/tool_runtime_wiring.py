@@ -2,16 +2,19 @@
 
 Both the Temporal worker (`cli.build_runtime_context`) and the studio web tier
 (the `/api/tools/{id}/test` Inspector) execute tools through the *same* runtime
-wiring — code (subprocess or App Runtime) + curated CLI + MCP HTTP + managed
+wiring — code (this app's sandbox) + App (App Runtime) + curated CLI + MCP HTTP + managed
 native tools (knowledge.search, memory.read/memory.write) with Postgres
 idempotency — so the composition lives here once rather than being duplicated
 per entry point.
 
-**This is also the driver selection point** (D16, §17.6 driver model): whether a
-Code step runs in this worker's subprocess sandbox or in the workspace's App
-Runtime pod is decided here and nowhere else. That is what keeps the studio's
-Run-Code test and a published run on the same driver — a step must never behave
-differently because of where it was run from.
+**This is also the driver selection point** (D16, §17.6 driver model). Code
+execution (the Code node, crew code tools, `code_run`) is built in: it runs in
+the built-in code executor when `TAMTREE_CODE_EXECUTOR_URL` is set, otherwise
+in this app's own sandbox, and outside dev only where that sandbox can isolate
+it (code-execution-independent E3/E4). Only an App step goes to the App Runtime. Deciding
+it here and nowhere else keeps the studio's Run-Code test and a published run
+on the same driver: a step must never behave differently because of where it
+was run from.
 """
 
 from __future__ import annotations
@@ -26,6 +29,18 @@ from tamtree_plugin_sdk.tools import ToolRuntime, ToolSpec
 
 from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
 from tamtree_server.app_runtime_reconciler import build_workspace_runtime_waker
+from tamtree_server.builtin_tools import (
+    CURRENT_DATETIME,
+    HTTP_REQUEST,
+    WEB_FETCH,
+    WEB_SEARCH,
+    CodeRunAvailability,
+    CurrentDatetimeRuntime,
+    HttpRequestRuntime,
+    WebFetchRuntime,
+    WebSearchRuntime,
+)
+from tamtree_server.code_executor import CodeExecutorRuntime
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -40,34 +55,34 @@ from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.settings import Settings
 
-__all__ = ["bind_code_runtime", "build_code_runtime", "build_tool_runtime"]
+__all__ = [
+    "bind_node_runtimes",
+    "build_app_runtime",
+    "build_tool_runtime",
+    "configure_code_execution",
+]
 
-#: The node types that execute on the code/app driver (D16, §17.6) — the Code
-#: node's inline snippet and the App node's published version. Named by string
-#: rather than imported: `tamtree_nodes` is a plugin (§20 microkernel), and the
-#: server importing one at module load is the thing the kernel-smoke boot exists
-#: to catch. Missing from the registry (a kernel boot with no node plugin) is an
-#: ordinary miss, not an error.
-_DRIVEN_NODE_TYPES = ("tamtree.code", "tamtree.app")
+#: Which node runs on which driver. The Code node is built-in code execution
+#: and always runs in this app's sandbox; the App node runs a hosted
+#: application in the App Runtime (D16). Named by string rather than imported:
+#: `tamtree_nodes` is a plugin (§20 microkernel). Missing from the registry (a
+#: kernel boot with no node plugin) is an ordinary miss, not an error.
+_CODE_NODE_TYPE = "tamtree.code"
+_APP_NODE_TYPE = "tamtree.app"
 
 
-def bind_code_runtime(registry: PluginRegistry, runtime: ToolRuntime) -> None:
-    """Hand the selected driver to the nodes that execute on it.
+def bind_node_runtimes(
+    registry: PluginRegistry, *, code_runtime: ToolRuntime, app_runtime: ToolRuntime
+) -> None:
+    """Hand each driver to the node that executes on it.
 
-    `build_code_runtime` decides *which* runtime a Code or App step reaches, but
-    the nodes are registered as instances built at import — so without this the
-    decision never arrived: a worker with `TAMTREE_APP_RUNTIME_ENDPOINT` set ran
-    every pipeline Code step in its own subprocess sandbox anyway (the setting
-    silently doing nothing, the same failure the Compose profile had), and a
-    step's declared packages were unavailable there because the cache is
-    attached to the registry's *tool* singleton, which is a different object.
-
-    On hosted multi-tenant the old behaviour was fail-closed rather than unsafe
-    — the subprocess driver refuses outright on that profile (SEC-D3) — so what
-    a lifted workspace got was a step that failed after admission had promised
-    it would run in the pod. Both halves are this one line's job.
+    The nodes are registered as instances built at import, so without this the
+    boot's choice never reaches them: a worker with an App Runtime would still
+    run App steps on the instance's own sandbox, which refuses them, and a Code
+    step's declared packages would be missing, because the package cache is
+    attached to the registry's *tool* singleton, a different object.
     """
-    for node_type in _DRIVEN_NODE_TYPES:
+    for node_type, runtime in ((_CODE_NODE_TYPE, code_runtime), (_APP_NODE_TYPE, app_runtime)):
         bind = getattr(registry.nodes().get(node_type), "set_runtime", None)
         if bind is not None:
             bind(runtime)
@@ -110,29 +125,28 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
     return resolve
 
 
-def build_code_runtime(
+#: `code_run`'s entrypoint (ADR 0023): never a native runtime, only checked.
+CODE_RUN_ENTRYPOINT = "builtin.code_run"
+
+
+def build_app_runtime(
     settings: Settings,
     subprocess_runtime: ToolRuntime,
     *,
     db_engine: AsyncEngine | None = None,
 ) -> ToolRuntime:
-    """Which driver runs a Code step on this deployment (D16).
+    """Which driver runs an App step on this deployment (D16).
 
-    Three shapes, one decision point, in the order they are ruled out:
+    Only App steps. Code steps and `code_run` are built-in code execution and
+    always run in this app's own sandbox, whatever is configured here.
 
-    1. **Hosted multi-tenant** — always the App Runtime driver, resolving an
-       endpoint *per workspace* from `workspace_runtimes` (batch 3). The
-       subprocess sandbox is never a legal driver here (SEC-D3), so it is not
-       selected even when a workspace has no runtime: that workspace's steps
-       fail with a refusal, which is the outcome the control exists to produce.
-    2. **`TAMTREE_APP_RUNTIME_ENDPOINT` set** — the self-host shape: one agent
-       container beside the app, every workspace on it the same tenant.
-    3. **Neither** — this worker's subprocess sandbox, exactly as always.
-
-    In none of them is the subprocess driver kept as a fallback behind the App
-    Runtime one: falling back to a weaker boundary when the stronger one is
-    unreachable is precisely what SEC-D3 forbids, so an unreachable runtime
-    fails the step.
+    1. **Hosted multi-tenant**: the App Runtime driver, resolving an endpoint
+       *per workspace* from `workspace_runtimes`.
+    2. **`TAMTREE_APP_RUNTIME_ENDPOINT` set**: the self-host shape, one agent
+       container beside the app.
+    3. **Neither**: the sandbox, which refuses an App by naming the missing
+       App Runtime. An App is an image built for that runtime; there is
+       nowhere else to run it.
     """
     endpoint = (settings.app_runtime_endpoint or "").strip()
     if settings.is_hosted_profile():
@@ -180,6 +194,26 @@ def build_code_runtime(
     )
 
 
+def configure_code_execution(
+    subprocess_runtime: ToolRuntime, settings: Settings, *, packages: PgCodePackageStore | None
+) -> None:
+    """Where code runs, and under which rule (code-execution-independent E3/E4).
+
+    Set on the registry's singleton, the one object every code path reaches —
+    the Code node (bound below), `code_run` and crew code tools (through the
+    composite), Studio "Run code", and knowledge-ingest prep scripts — so no
+    path can end up on a different driver or a weaker rule than another.
+    """
+    set_rule = getattr(subprocess_runtime, "set_isolation_required", None)
+    if set_rule is not None:
+        set_rule(settings.env != "dev")
+    set_executor = getattr(subprocess_runtime, "set_code_executor", None)
+    if set_executor is None:
+        return
+    url = (settings.code_executor_url or "").strip()
+    set_executor(CodeExecutorRuntime(url, packages=packages) if url else None)
+
+
 def build_tool_runtime(
     *,
     db_engine: AsyncEngine,
@@ -206,11 +240,13 @@ def build_tool_runtime(
     # CN6/T3.2: attach the package cache to the registry's singleton, so the
     # worker and the studio Run Code path share one cache and one code path (I3)
     # — a step cannot behave differently depending on where it was run from.
+    packages = PgCodePackageStore(db_engine)
     attach = getattr(subprocess_runtime, "set_package_provider", None)
     if attach is not None:
-        attach(PgCodePackageStore(db_engine))
-    code_runtime = build_code_runtime(Settings(), subprocess_runtime, db_engine=db_engine)
-    bind_code_runtime(registry, code_runtime)
+        attach(packages)
+    configure_code_execution(subprocess_runtime, Settings(), packages=packages)
+    app_runtime = build_app_runtime(Settings(), subprocess_runtime, db_engine=db_engine)
+    bind_node_runtimes(registry, code_runtime=subprocess_runtime, app_runtime=app_runtime)
     resolver = models or PostgresModelResolver(db_engine, crypto)
     native_runtimes: dict[str, ToolRuntime] = {
         KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
@@ -218,13 +254,23 @@ def build_tool_runtime(
         ),
         MEMORY_READ: MemoryReadRuntime(engine=db_engine, registry=registry, models=resolver),
         MEMORY_WRITE: MemoryWriteRuntime(engine=db_engine, registry=registry, models=resolver),
+        # CE5: the built-ins go out with the same private-range posture as MCP.
+        WEB_FETCH: WebFetchRuntime(block_private=Settings().egress_block_private_effective()),
+        HTTP_REQUEST: HttpRequestRuntime(block_private=Settings().egress_block_private_effective()),
+        CURRENT_DATETIME: CurrentDatetimeRuntime(),
+        WEB_SEARCH: WebSearchRuntime(
+            engine=db_engine,
+            registry=registry,
+            block_private=Settings().egress_block_private_effective(),
+        ),
     }
     # Dev-only echo tool for the crew-HiL browser verify (P10.11/CW6); never
     # registered in production, and only the dev seed ever attaches it.
     if Settings().env != "prod":
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
-        code_runtime=code_runtime,
+        code_runtime=subprocess_runtime,
+        app_runtime=app_runtime,
         curated_runtime=curated_runtime if isinstance(curated_runtime, ToolRuntime) else None,
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
@@ -232,4 +278,10 @@ def build_tool_runtime(
         native_runtimes=native_runtimes,
         mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
         mcp_block_private=Settings().egress_block_private_effective(),  # M5
+        # C5: `code_run` is left out of a crew where it cannot run.
+        availability={
+            CODE_RUN_ENTRYPOINT: CodeRunAvailability(
+                engine=db_engine, runtime=Settings().code_run_available()
+            )
+        },
     )

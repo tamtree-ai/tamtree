@@ -71,6 +71,11 @@ export interface WidgetSession {
 export interface WidgetMessageResult {
   runId: string;
   token: string | null;
+  /** Chat midturn message B6; absent from an older server. */
+  messageId?: string;
+  /** `started`, `resumed` or `queued` — an open set: anything unknown is
+   *  treated as `queued`. */
+  disposition?: string;
 }
 
 /** A stored upload (P8.7): the `POST /v1/widgets/{id}/upload` result. The

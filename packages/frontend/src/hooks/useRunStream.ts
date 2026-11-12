@@ -34,6 +34,9 @@ export const RUN_STREAM_EVENTS = [
   // these names, because only the composer stream emits them.
   'flow_edit',
   'composer_done',
+  // Chat midturn message B6: a queued message's outcome. Without the entry a
+  // live chat never hears that the running turn took it.
+  'message_status',
 ] as const;
 
 export type RunStreamEventName = (typeof RUN_STREAM_EVENTS)[number];

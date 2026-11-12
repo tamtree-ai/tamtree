@@ -22,8 +22,11 @@ import { formatTimestamp, relativeTime } from '../lib/format';
 import {
   DEFAULT_KEY_SCOPES,
   KEY_SCOPES,
+  MCP_PRESET_EXPIRY_DAYS,
+  MCP_PRESET_SCOPES,
   SCOPE_LABELS,
   createKey,
+  isExpired,
   listKeys,
   revokeKey,
   type ApiKey,
@@ -110,9 +113,14 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   },
   code: {
     title: 'Code security',
-    lede: 'Which websites code steps may reach — unbounded by default.',
+    lede: 'Which websites code steps may reach, and whether agents may run code.',
     docs: 'user-guide/workspace/settings',
-    render: () => <CodeSecurityPanel />,
+    render: () => (
+      <>
+        <CodeSecurityPanel />
+        <AgentCodePanel />
+      </>
+    ),
   },
   catalog: {
     title: 'Community catalog',
@@ -761,17 +769,49 @@ function MembersPanel({ isOwner }: { isOwner: boolean }) {
 
 // -- API keys tab -------------------------------------------------------------
 
+const KEY_EXPIRY_CHOICES: { label: string; days: number | null }[] = [
+  { label: 'Never', days: null },
+  { label: '7 days', days: 7 },
+  { label: '30 days', days: 30 },
+  { label: '90 days', days: 90 },
+];
+
+type KeyPreset = 'custom' | 'mcp';
+
 function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<KeyScope[]>(DEFAULT_KEY_SCOPES);
+  const [preset, setPreset] = useState<KeyPreset>('custom');
+  const [expiryDays, setExpiryDays] = useState<number | null>(null);
+
+  const choosePreset = (next: KeyPreset) => {
+    setPreset(next);
+    if (next === 'mcp') {
+      setScopes(MCP_PRESET_SCOPES);
+      setExpiryDays(MCP_PRESET_EXPIRY_DAYS);
+      if (!name.trim()) setName('Claude (MCP)');
+    } else {
+      setScopes(DEFAULT_KEY_SCOPES);
+      setExpiryDays(null);
+    }
+  };
 
   const create = useMutation({
-    mutationFn: () => createKey({ name: name.trim(), scopes }),
+    mutationFn: () =>
+      createKey({
+        name: name.trim(),
+        scopes,
+        expires_in_days: expiryDays,
+        // The preset's agent uses `flows_run`, not one MCP tool per flow.
+        mcp_flow_tools: preset !== 'mcp',
+      }),
     onSuccess: (key) => {
       onCreated(key);
       setName('');
       setScopes(DEFAULT_KEY_SCOPES);
+      setPreset('custom');
+      setExpiryDays(null);
       void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
     },
   });
@@ -789,6 +829,34 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
         if (name.trim() && scopes.length) create.mutate();
       }}
     >
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Key preset">
+        <span className="text-sm font-semibold text-ink">Start from</span>
+        <Button
+          type="button"
+          size="sm"
+          variant={preset === 'custom' ? 'secondary' : 'ghost'}
+          aria-pressed={preset === 'custom'}
+          onClick={() => choosePreset('custom')}
+        >
+          Custom
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={preset === 'mcp' ? 'secondary' : 'ghost'}
+          aria-pressed={preset === 'mcp'}
+          onClick={() => choosePreset('mcp')}
+        >
+          Claude / MCP
+        </Button>
+      </div>
+      {preset === 'mcp' && (
+        <p className="max-w-xl text-sm text-ink-3">
+          For an AI agent on <code className="font-mono">/v1/mcp</code>: it can build and test
+          drafts, run workflows and ask you for credentials. It cannot publish, change
+          settings or manage keys unless you tick those below, and it never sees a secret.
+        </p>
+      )}
       <div className="flex max-w-md flex-col gap-1.5">
         <Label htmlFor="key-name">Name</Label>
         <Input
@@ -818,6 +886,23 @@ function CreateKeyForm({ onCreated }: { onCreated: (key: ApiKeyCreated) => void 
           ))}
         </div>
       </fieldset>
+      <div className="flex max-w-xs flex-col gap-1.5">
+        <Label htmlFor="key-expiry">Expires</Label>
+        <select
+          id="key-expiry"
+          className={fieldClass}
+          value={expiryDays ?? ''}
+          onChange={(event) =>
+            setExpiryDays(event.target.value === '' ? null : Number(event.target.value))
+          }
+        >
+          {KEY_EXPIRY_CHOICES.map((choice) => (
+            <option key={choice.label} value={choice.days ?? ''}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </div>
       {create.isError && (
         <p className="text-sm text-danger-ink">
           {errorMessage(create.error, 'Could not create the key.')}
@@ -847,7 +932,12 @@ function KeysPanel() {
     const used = key.last_used_at
       ? `last used ${relativeTime(key.last_used_at)}`
       : 'never used';
-    return `${scopes} · ${used}`;
+    const expiry = key.expires_at
+      ? isExpired(key)
+        ? `expired ${relativeTime(key.expires_at)}`
+        : `expires ${formatTimestamp(key.expires_at)}`
+      : null;
+    return [scopes, used, expiry].filter(Boolean).join(' · ');
   };
 
   return (
@@ -874,6 +964,7 @@ function KeysPanel() {
           <ul className="mt-4 divide-y divide-line rounded border border-line">
             {keys.data.items.map((key) => {
               const revoked = key.revoked_at !== null;
+              const expired = !revoked && isExpired(key);
               return (
                 <li key={key.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
@@ -883,6 +974,10 @@ function KeysPanel() {
                       {revoked ? (
                         <span className="rounded-full bg-neutral-soft px-2 py-0.5 text-sm font-semibold text-ink-2">
                           Revoked
+                        </span>
+                      ) : expired ? (
+                        <span className="rounded-full bg-warn-soft px-2 py-0.5 text-sm font-semibold text-warn-ink">
+                          Expired
                         </span>
                       ) : (
                         <span className="rounded-full bg-good-soft px-2 py-0.5 text-sm font-semibold text-good-ink">
@@ -1047,6 +1142,49 @@ function CodeSecurityPanel() {
             </Button>
           </div>
       </div>
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * CE15: the workspace switch for the `code_run` built-in. On by default (code
+ * execution is built in); with it off, no agent can switch `code_run` on, and agents that already have it
+ * stop running code at their next call. Saved as soon as it is changed, and
+ * audited as `workspace.update`.
+ */
+function AgentCodePanel() {
+  const queryClient = useQueryClient();
+  const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
+  const save = useMutation({
+    mutationFn: (allowed: boolean) => updateWorkspace({ agents_may_run_code: allowed }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['workspace'], updated);
+      void queryClient.invalidateQueries({ queryKey: ['agents', 'builtin-tools'] });
+    },
+  });
+
+  if (workspace.isLoading || !workspace.data) return null;
+  const allowed = Boolean(workspace.data.agents_may_run_code);
+
+  return (
+    <Section
+      title="Agents running code"
+      description="Whether agents may use Run code: short Python programs for exact sums and reshaping data."
+    >
+      <div className="max-w-xl space-y-3 p-5">
+        <Checkbox
+          label="Agents may run code"
+          description="Lets an agent’s author switch on Run code. The code runs in a sandbox with no internet access, no stored secrets and no package installs, and every run is recorded on the run."
+          checked={allowed}
+          disabled={save.isPending}
+          onChange={(event) => save.mutate(event.target.checked)}
+        />
+        {save.isError && (
+          <p className="text-sm text-danger-ink">
+            {errorMessage(save.error, 'Could not change the setting.')}
+          </p>
+        )}
       </div>
     </Section>
   );

@@ -68,11 +68,19 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 make schemas-check && make clients-check                 # when contracts move
 ```
 
-`schemas-check`/`clients-check` are CI gates that nothing else runs locally, so a
-break in them survives until CI says so — one stayed red across two phases of the
-workflow-nodes branch. Run them whenever a `FlowDefinition` field, a `/v1` schema
-or an API route changes: the generated clients and the OpenAPI snapshot are
-committed artifacts and drift silently.
+**GitHub Actions runs nothing on push or PR (since 2026-10-31, to save
+minutes).** CI is local: `make ci` runs every gate that needs no Docker (the
+lines above plus per-package coverage, the JS build, licences, kernel/wheels,
+generated files and docs); `make ci-smoke` runs the Compose, prod-overlay and
+restore smokes and trivy (`make infra-down` first). Run `make ci` before pushing
+to `main` and `make ci-smoke` before a deploy that touches the image or
+`deploy/`. kind/Helm and OpenTofu run only from Actions → ci → Run workflow.
+Deploys are `make deploy` or Actions → deploy → Run workflow — neither runs gates.
+
+Nothing stops a red push any more, so `schemas-check`/`clients-check` matter
+most: run them whenever a `FlowDefinition` field, a `/v1` schema or an API route
+changes — the generated clients and the OpenAPI snapshot are committed artifacts
+and drift silently.
 
 **When** these run is governed by the Test execution policy at the bottom of
 this file: the slow ones run once at the end of a batch, not after every edit.

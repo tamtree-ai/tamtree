@@ -107,6 +107,14 @@ export const INSPECTOR_VW = 30;
  *  `inspector-layout.test.ts` holds the CSS declaration to these constants. */
 export const INSPECTOR_WIDTH_CLASS = 'w-[var(--inspector-w)]';
 
+/** The run plan dock's own width. It floats over the canvas like the
+ *  inspector but no longer shares its width: a step opens in the full-width
+ *  workbench now, so the inspector's (dragged, remembered) width says nothing
+ *  about the plan, and its 384px floor squeezed the plan's three header
+ *  fields and its rows. Nothing measures the dock, so a literal clamp will do.
+ *  Spelled out: Tailwind only compiles class names it can read whole. */
+export const RUN_PLAN_WIDTH_CLASS = 'w-[clamp(440px,34vw,600px)]';
+
 /** The drawer opening from nothing. A transition cannot animate an element that
  *  mounts already open, so arrival is a keyframe and every later open/close is
  *  the `transition-[width]` beside it — two mechanisms, one motion.
@@ -224,8 +232,6 @@ export function canvasFitWidthPx(
 }
 
 export type SidePanelOccupant =
-  /** An agent's config facet (crew), pre-empting everything. */
-  | 'config'
   /** A selected crew member's inspector. */
   | 'member'
   /** The node inspector, with a step selected — the floating step panel. */
@@ -234,14 +240,13 @@ export type SidePanelOccupant =
   | 'none';
 
 export interface SidePanelState {
-  configFacet: boolean;
   selectedMember: boolean;
   /** A pipeline/crew step is selected. */
   selectedNode: boolean;
 }
 
 /** Who holds the right-hand cell right now. Priority order, highest first:
- *  a config facet, a selected member, a selected step — and otherwise nobody.
+ *  a selected member, a selected step — and otherwise nobody.
  *
  *  E7 removed the "select a step" placeholder along with the chat occupant. It
  *  existed to keep a cell that was reserved anyway from sitting visibly empty;
@@ -249,7 +254,6 @@ export interface SidePanelState {
  *  empty state you have to build a track for is a wall where canvas should be.
  */
 export function sidePanelOccupant(state: SidePanelState): SidePanelOccupant {
-  if (state.configFacet) return 'config';
   if (state.selectedMember) return 'member';
   if (state.selectedNode) return 'node';
   return 'none';
@@ -260,13 +264,6 @@ export function sidePanelOccupant(state: SidePanelState): SidePanelOccupant {
  *  taking a track, and can be closed. */
 export function isStepInspector(occupant: SidePanelOccupant): boolean {
   return occupant === 'node';
-}
-
-/** True when the occupant wants a real grid track down the right edge. The
- *  step panel does not — it floats (see `isStepInspector`) — so this is the
- *  crew-only pair, and on a pipeline it is always false. */
-export function hasRightDock(occupant: SidePanelOccupant): boolean {
-  return occupant === 'config' || occupant === 'member';
 }
 
 /** The Composer's own track (E7). Narrower than the crew dock below because a
@@ -321,7 +318,8 @@ export interface EditorGridState {
    *  add a whole palette track as well; see the note above `CHAT_DOCK_PX`'s
    *  neighbourhood. */
   crew: boolean;
-  /** An occupant that takes a real track down the right — see `hasRightDock`. */
+  /** A real track down the right. Nothing takes one at present: the step
+   *  panel and the member drawer float over the canvas. */
   rightDock: boolean;
   /** No dock is mounted at all — a viewed run on a pipeline has no Composer
    *  and no crew chat (run view modes). Its track has to go with it: grid

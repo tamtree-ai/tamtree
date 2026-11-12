@@ -43,6 +43,12 @@ export interface WidgetChatMessage {
   streaming?: boolean;
   /** Filenames of any uploads sent with a user turn (P8.7), shown as chips. */
   attachments?: string[];
+  /** Chat midturn message B6: sent while the assistant was still answering,
+   *  and waiting behind that turn. Shown last, with a label, until its own
+   *  turn — or the running one — takes it. */
+  queued?: boolean;
+  /** The server's id for a user message, once it has answered the send. */
+  messageId?: string;
   /** knowledge-plugins E2: the passages an assistant answer cites as `[n]`. */
   citations?: WidgetCitation[];
 }
@@ -136,6 +142,11 @@ export interface WidgetChatState {
    *  the visitor sends their next message (`appendUserMessage`), not on a
    *  timer: it is meant to be read, not to flash past. */
   notice: string | null;
+  /** Chat midturn message B6: what the followed run's wire `seq` is shifted
+   *  by. Every chat turn is its own run and §17.4's `seq` restarts at 1 on
+   *  each, so without it a later turn's events sorted in among the earlier
+   *  turn's. Set by `followNextRun`; absent means 0. */
+  seqBase?: number;
 }
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
@@ -194,10 +205,29 @@ export function appendUserMessage(
   };
 }
 
+/** The newest message that isn't waiting in the queue (B6): a queued
+ *  message sits last, below the reply it was sent during, and must not
+ *  split that reply in two. */
+function lastLiveIndex(messages: WidgetChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) if (!messages[i].queued) return i;
+  return -1;
+}
+
+function replaceAt(
+  messages: WidgetChatMessage[],
+  i: number,
+  message: WidgetChatMessage,
+): WidgetChatMessage[] {
+  const next = [...messages];
+  next[i] = message;
+  return next;
+}
+
 function appendToken(messages: WidgetChatMessage[], delta: string): WidgetChatMessage[] {
-  const last = messages[messages.length - 1];
+  const i = lastLiveIndex(messages);
+  const last = messages[i];
   if (last?.role === 'assistant' && last.streaming) {
-    return [...messages.slice(0, -1), { ...last, content: last.content + delta }];
+    return replaceAt(messages, i, { ...last, content: last.content + delta });
   }
   return [
     ...messages,
@@ -206,21 +236,68 @@ function appendToken(messages: WidgetChatMessage[], delta: string): WidgetChatMe
 }
 
 function finalizeStream(messages: WidgetChatMessage[]): WidgetChatMessage[] {
-  const last = messages[messages.length - 1];
+  const i = lastLiveIndex(messages);
+  const last = messages[i];
   if (last?.role === 'assistant' && last.streaming) {
-    return [...messages.slice(0, -1), { ...last, streaming: false }];
+    return replaceAt(messages, i, { ...last, streaming: false });
   }
   return messages;
 }
 
 /** Stable sort into true wire order (issues-manual #5). */
 function sortMessages(messages: WidgetChatMessage[]): WidgetChatMessage[] {
-  return [...messages].sort((a, b) => a.seq - b.seq);
+  // A queued message stays below everything still arriving for the turn in
+  // front of it.
+  return [...messages].sort((a, b) => Number(!!a.queued) - Number(!!b.queued) || a.seq - b.seq);
+}
+
+/** Start following the next turn's run: its wire `seq` is shifted past the
+ *  transcript so far (see `seqBase`). */
+export function followNextRun(state: WidgetChatState): WidgetChatState {
+  return { ...state, seqBase: nextSeq(state.messages) - 1 };
+}
+
+/** Record the server's answer to a send on the visitor's newest message with
+ *  this text, marking it queued when it waits behind the running turn. */
+export function settleUserMessage(
+  state: WidgetChatState,
+  content: string,
+  messageId: string,
+  queued: boolean,
+): WidgetChatState {
+  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+    const message = state.messages[i];
+    if (message.role === 'user' && message.content === content && !message.messageId) {
+      const messages = [...state.messages];
+      messages[i] = queued ? { ...message, messageId, queued } : { ...message, messageId };
+      return { ...state, messages: sortMessages(messages) };
+    }
+  }
+  return state;
+}
+
+/** A queued message's turn took it: it joins the transcript here, after
+ *  what has arrived so far. */
+export function unqueueMessage(state: WidgetChatState, messageId: string): WidgetChatState {
+  const i = state.messages.findIndex((m) => m.messageId === messageId && m.queued);
+  if (i < 0) return state;
+  const rest = state.messages.filter((_, at) => at !== i);
+  const message = { ...state.messages[i], queued: false, seq: nextSeq(rest) };
+  return { ...state, messages: sortMessages([...rest, message]) };
 }
 
 interface WireEvent {
   event: string;
   [key: string]: unknown;
+}
+
+/** A real wire `seq` moved past the turns before this run (`seqBase`); a
+ *  token's `0` stays `0`, so it is still appended. */
+function shiftSeq(data: unknown, base: number): unknown {
+  if (base === 0 || !isWireEvent(data) || typeof data.seq !== 'number' || data.seq <= 0) {
+    return data;
+  }
+  return { ...data, seq: data.seq + base };
 }
 
 function isWireEvent(data: unknown): data is WireEvent {
@@ -261,7 +338,7 @@ function appendPrompt(
   content: string,
   wireSeq: number,
 ): WidgetChatMessage[] {
-  const last = messages[messages.length - 1];
+  const last = messages[lastLiveIndex(messages)];
   if (last?.role === 'assistant' && last.content === content) return messages;
   return [
     ...messages,
@@ -278,7 +355,7 @@ export function applyWidgetEvent(
   data: unknown,
   transparency: WidgetTransparency = 'minimal',
 ): WidgetChatState {
-  const next = applyWidgetEventUnsorted(state, data, transparency);
+  const next = applyWidgetEventUnsorted(state, shiftSeq(data, state.seqBase ?? 0), transparency);
   return next.messages === state.messages
     ? next
     : { ...next, messages: sortMessages(next.messages) };
@@ -312,6 +389,9 @@ function applyWidgetEventUnsorted(
 ): WidgetChatState {
   if (!isWireEvent(data)) return state;
   switch (data.event) {
+    case 'message_status':
+      // B6: the running turn took a queued message as its reply.
+      return data.status === 'delivered' ? unqueueMessage(state, str(data.message_id)) : state;
     case 'token':
       return {
         ...state,
@@ -371,7 +451,7 @@ function applyWidgetEventUnsorted(
       // Replay after a reload re-delivers the visitor's own turn; skip it when
       // it just duplicates the message we already added optimistically.
       const content = str(data.content);
-      const last = state.messages[state.messages.length - 1];
+      const last = state.messages[lastLiveIndex(state.messages)];
       if (last?.role === 'user' && last.content === content) return state;
       return {
         ...state,

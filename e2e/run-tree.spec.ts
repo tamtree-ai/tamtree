@@ -40,7 +40,7 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
 
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- 1. the tree is the run, from the wire's own rows -----------------------
   const drawer = page.getByRole('region', { name: 'Run', exact: true });

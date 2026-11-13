@@ -21,7 +21,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `usage` | `UsageEvent` | `tokens_in`, `tokens_out`, `cost_usd` |
 | `run_complete` | `RunCompleteEvent` | `status`, `output_ref`, `duration_ms`, `total_cost_usd` |
 | `run_failed` | `RunFailedEvent` | `error_code`, `message`, `category`, `ref`, `node_id`, `attempt`, `field` |
-| `llm_call` | `LlmCallEvent` | `step_id`, `iteration`, `member`, `model`, `provider`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`, `payload_ref` |
+| `llm_call` | `LlmCallEvent` | `step_id`, `iteration`, `member`, `model`, `provider`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`, `payload_ref`, `delegation_id` |
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
 | `step_waiting` | `StepWaitingEvent` | `step_id`, `kind`, `deadline`, `step_path` |
@@ -182,6 +182,7 @@ OB-T2: one completed model call inside an agent step.      Emitted **only when t
 | `cost_usd` | `float` | yes |
 | `duration_ms` | `int` | yes |
 | `payload_ref` | `str \| None` | no |
+| `delegation_id` | `str \| None` | no |
 
 ### `flow_edit`
 

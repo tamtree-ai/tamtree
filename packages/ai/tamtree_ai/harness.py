@@ -1580,6 +1580,18 @@ def _priced(rates: dict[str, Any] | None, cost: Decimal) -> dict[str, Any]:
     return {"cost_usd": str(cost), "cost_source": str(rates.get("source") or "listed")}
 
 
+def _capture_key(seg: "_SegmentInput", kind: str, name: str) -> str:
+    """Where a captured model call (`llm`) or a cut tool result (`tools`)
+    lives, under the run's prefix. A member's step (S4b) shares its
+    `segment_seq` with the lead's segment and counts its calls from 0, so
+    without the delegation's scope its bodies landed on the lead's keys and
+    overwrote them (conversation debugging F-T6-1). Deterministic, so an
+    activity retry still overwrites rather than orphans."""
+    scope = re.sub(r"[^A-Za-z0-9_-]", "_", _usage_scope(seg))
+    run = seg.run
+    return f"ws/{run.workspace_id}/runs/{run.run_id}/{kind}/{scope}{seg.segment_seq}-{name}.json"
+
+
 def _usage_scope(seg: "_SegmentInput") -> str:
     """S4b: a member's step counts its own steps, so its usage keys carry its
     delegation (`m:<lead turn>:<call id>:`) and never meet the lead's or
@@ -2704,15 +2716,15 @@ class CrewSegmentRunner:
         emitter.register_member(member, provider=provider, model=model, rates=cache[key])
 
     def _capture_sink(
-        self, run: _SegmentRun, emitter: CrewEventEmitter, segment_seq: int
+        self, seg: _SegmentInput, emitter: CrewEventEmitter
     ) -> Callable[[CapturedLlmCall], Awaitable[None]]:
         """OB-T2: store each model call's prompt and response, and announce it
         on the §17.4 stream.
 
         The body goes to the object store under the run's own prefix
-        (`ws/{ws}/runs/{run}/llm/…`), so the GDPR erase sweep and trace
+        (`ws/{ws}/runs/{run}/llm/…`, `_capture_key`), so the GDPR erase sweep and trace
         retention already cover it with no extra fan-out; only a slim
-        `llm_call` event references it. The key is `{segment_seq}-{n}` rather
+        `llm_call` event references it. The key is `{scope}{segment_seq}-{n}` rather
         than a random id, so an at-least-once activity retry — which replays
         the segment's calls in the same order — overwrites the same objects
         instead of orphaning a second copy.
@@ -2726,7 +2738,7 @@ class CrewSegmentRunner:
         async def sink(call: CapturedLlmCall) -> None:
             nonlocal call_index
             body, truncated = capture_payload(call)
-            key = f"ws/{run.workspace_id}/runs/{run.run_id}/llm/{segment_seq}-{call_index}.json"
+            key = _capture_key(seg, "llm", str(call_index))
             call_index += 1
             ref: str | None = key
             try:
@@ -2741,7 +2753,7 @@ class CrewSegmentRunner:
         return sink
 
     def _result_writer(
-        self, run: _SegmentRun, segment_seq: int
+        self, seg: _SegmentInput
     ) -> Callable[[str | None, str], Awaitable[str | None]]:
         """Conversation debugging T6b: write a tool result whose trace
         summary was cut, whole, beside the captured model calls — under the
@@ -2756,7 +2768,7 @@ class CrewSegmentRunner:
             if not name:
                 name = f"n{unnamed}"
                 unnamed += 1
-            key = f"ws/{run.workspace_id}/runs/{run.run_id}/tools/{segment_seq}-{name}.json"
+            key = _capture_key(seg, "tools", name)
             try:
                 await self._store.put_bytes(key, result_payload(text))
             except Exception:
@@ -3306,15 +3318,9 @@ class CrewSegmentRunner:
         retries_token = set_provider_retries(0)
         limiter_token = set_provider_limiter(self._provider_limiter, rpm=self._provider_rpm)
         capture_token = (
-            set_capture_sink(self._capture_sink(run, emitter, seg.segment_seq))
-            if seg.capture_prompts
-            else None
+            set_capture_sink(self._capture_sink(seg, emitter)) if seg.capture_prompts else None
         )
-        result_token = (
-            set_result_writer(self._result_writer(run, seg.segment_seq))
-            if seg.capture_prompts
-            else None
-        )
+        result_token = set_result_writer(self._result_writer(seg)) if seg.capture_prompts else None
 
         def beat() -> None:
             # A3: every beat carries the usage so far. Temporal keeps the last

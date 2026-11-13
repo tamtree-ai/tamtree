@@ -227,6 +227,41 @@ async def test_a_call_inside_a_delegation_is_the_members() -> None:
     lead, member = sink.events
     assert lead.member is None
     assert member.member == "Fact Checker"
+    # F-T6-2: grouped under its delegation in the trace, as its tool calls are.
+    assert lead.delegation_id is None
+    assert member.delegation_id == "call-1"
+
+
+def test_a_members_step_never_writes_to_the_leads_keys() -> None:
+    """F-T6-1: a member's step shares its `segment_seq` with the lead's
+    segment and counts its calls from 0, so both wrote `llm/0-0.json` and the
+    lead's transcript was overwritten by the member's. Keys stay deterministic
+    (an activity retry overwrites) and the lead's keep their old shape."""
+    from tamtree_ai.harness import _capture_key, _SegmentInput
+
+    run = {
+        "run_id": "r",
+        "flow_id": "f",
+        "flow_version": 1,
+        "workspace_id": "w",
+        "conversation_id": "c",
+    }
+    lead = _SegmentInput.model_validate({"run": run, "thread_id": "t", "turn_budget": 5})
+    member = _SegmentInput.model_validate(
+        {
+            "run": run,
+            "thread_id": "t",
+            "turn_budget": 5,
+            "member": {"name": "Fact Checker", "call_id": "call:1", "brief": "b", "lead_turn": 1},
+        }
+    )
+
+    assert _capture_key(lead, "llm", "0") == "ws/w/runs/r/llm/0-0.json"
+    member_key = _capture_key(member, "llm", "0")
+    assert member_key != _capture_key(lead, "llm", "0")
+    assert member_key == _capture_key(member, "llm", "0")
+    assert member_key == "ws/w/runs/r/llm/m_1_call_1_0-0.json"
+    assert _capture_key(member, "tools", "c1") != _capture_key(lead, "tools", "c1")
 
 
 def test_llm_call_is_additive_to_the_frozen_event_union() -> None:

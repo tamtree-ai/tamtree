@@ -447,6 +447,18 @@ describe('AgentTracePanel', () => {
       expect(group).not.toContainElement(screen.getByText('Found it.'));
     });
 
+    it('nests the member’s model calls with its tool calls (F-T6-2)', () => {
+      const call = event({
+        event: 'llm_call',
+        seq: 2,
+        member: 'researcher',
+        payload: { model: 'member-model', delegation_id: 'call-task' },
+      });
+      mount([delegate, call, ...inner.map((e) => ({ ...e, seq: e.seq + 1 })), { ...result, seq: 5 }]);
+      const group = screen.getByText('3 steps').closest('details');
+      expect(group).toContainElement(screen.getByText('member-model'));
+    });
+
     it('says the member is working while the delegation is open', () => {
       mount([delegate, ...inner]);
       expect(screen.getByText('Working…')).toBeInTheDocument();

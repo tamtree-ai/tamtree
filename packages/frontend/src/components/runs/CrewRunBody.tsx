@@ -16,8 +16,14 @@
  *
  * A failed run opens on the delegation that never came back, because that is
  * where it stopped; anything else opens on the whole conversation.
+ *
+ * The whole conversation ends on the lead's answer. The trace is events only,
+ * and the answer is not an event: it is the run's output, so it is read from
+ * there once the run has succeeded. A turn the lead answered without
+ * delegating (a "hello") otherwise showed the question and nothing after it.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 
 import {
@@ -31,8 +37,9 @@ import {
 } from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
+import { AssistantBubble } from '../../editor/chat/ChatBubbles';
 import { isRunInFlight } from '../../editor/use-editor-run';
-import type { RunEventOut } from '../../lib/flows';
+import { getRunOutput, type RunEventOut, type RunOutput } from '../../lib/flows';
 import { cn } from '../../lib/utils';
 
 export interface CrewRunBodyProps {
@@ -72,8 +79,28 @@ export function workSummary(part: CrewPart): string {
   return 'Answered without tools';
 }
 
+/** The lead's answer from a crew run's output, as markdown: its text, or a
+ *  structured answer (an `output_schema` crew) laid out as JSON. Null when the
+ *  run produced none. */
+export function crewAnswer(output: RunOutput | undefined): string | null {
+  const first = output?.ports.main?.[0]?.json;
+  if (!first) return null;
+  const answer = 'answer' in first ? first.answer : first;
+  if (answer === null || answer === undefined || answer === '') return null;
+  if (typeof answer === 'string') return answer;
+  return `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
+}
+
 export function CrewRunBody({ runId, events, loading, runStatus, expanded }: CrewRunBodyProps) {
   const parts = useMemo(() => crewParts(events ?? []), [events]);
+  // `runs.output_ref` is written on success only. The run page's own query
+  // key, so the two share one fetch.
+  const output = useQuery({
+    queryKey: ['run-output', runId],
+    queryFn: () => getRunOutput(runId),
+    enabled: runStatus === 'succeeded',
+  });
+  const answer = crewAnswer(output.data);
   const opening =
     runStatus === 'failed'
       ? ([...parts].reverse().find((part) => part.open)?.id ?? 'whole')
@@ -151,7 +178,14 @@ export function CrewRunBody({ runId, events, loading, runStatus, expanded }: Cre
       </div>
       <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
         {selected.member === null ? (
-          <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
+          <>
+            <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
+            {answer !== null && (
+              <div className="mt-2 flex flex-col" aria-label="The lead’s answer">
+                <AssistantBubble content={answer} />
+              </div>
+            )}
+          </>
         ) : (
           <section>
             <p className="text-sm font-semibold text-ink">What {selected.member} did</p>

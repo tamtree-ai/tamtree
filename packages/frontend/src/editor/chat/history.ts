@@ -45,12 +45,13 @@ const DECISION_TEXT: Record<string, string> = {
   respond: 'Replied',
 };
 
-/** The editor's own test chats, newest first. A chat run on the draft is a
- *  manual test (`flow_version` 0); a widget visitor's runs on a published
- *  version, and is theirs to continue, not the author's. */
+/** The editor's own test chats, newest first. A widget visitor's chat is
+ *  theirs to continue, not the author's, and is the only kind that carries an
+ *  `end_user_id`. The version is no guide: once a crew is published, the
+ *  editor's test chat runs on the published version, not the draft. */
 export function editorChats(items: readonly StudioRunGroupItem[]): StudioConversationGroup[] {
   return items.flatMap((item) =>
-    item.kind === 'conversation' && item.conversation && item.conversation.latest.flow_version === 0
+    item.kind === 'conversation' && item.conversation && !item.conversation.end_user_id
       ? [item.conversation]
       : [],
   );

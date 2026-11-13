@@ -89,7 +89,9 @@ export function workSummary(part: CrewPart): string {
  *  structured answer (an `output_schema` crew) laid out as JSON. Null when the
  *  run produced none. */
 export function crewAnswer(output: RunOutput | undefined): string | null {
-  const first = output?.ports.main?.[0]?.json;
+  // `ports` too: a body without it (an error page, an older server) is no answer,
+  // not a crash that blanks the editor.
+  const first = output?.ports?.main?.[0]?.json;
   if (!first) return null;
   const answer = 'answer' in first ? first.answer : first;
   if (answer === null || answer === undefined || answer === '') return null;

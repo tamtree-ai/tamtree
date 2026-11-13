@@ -76,6 +76,7 @@ import {
 } from '../components/ui';
 import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
+import { crewDefinitionStates } from '../components/runs/crew-node-state';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
@@ -638,6 +639,12 @@ export function RunDetailPage() {
   const runRecord = runQuery.data ?? null;
   const traceEventsAll = traceQuery.data?.items ?? [];
   const pendingGate = runRecord ? pendingApproval(runRecord, traceEventsAll) : null;
+  /* B4: a crew's lead records no step row, so its card takes the run's own
+     status (and a member's its delegations) rather than "not started". */
+  const crewFacts = useMemo(
+    () => crewDefinitionStates(ranDefinition, traceQuery.data?.items, runRecord?.status),
+    [ranDefinition, traceQuery.data, runRecord?.status],
+  );
   const tree = useRunTree({
     runId: id,
     live: null,
@@ -672,6 +679,7 @@ export function RunDetailPage() {
     status: runRecord?.status as RunOverallStatus | undefined,
     inFlight: isRunInFlight(runRecord?.status),
     waitingStepId: pendingGate?.nodeId ?? null,
+    crewFacts,
   });
 
   /* Where the page lands. `useRunTree` defaults to the run root, which is the
@@ -1323,6 +1331,7 @@ export function RunDetailPage() {
               events={traceEvents}
               loading={traceQuery.isLoading}
               standalone
+              steps={steps}
             />
           </div>
         </Section>
@@ -1449,6 +1458,7 @@ export function RunDetailPage() {
         steps={steps}
         usage={usage}
         traceLinks={traceLinks}
+        events={traceQuery.data?.items}
       />
       </div>
     </div>

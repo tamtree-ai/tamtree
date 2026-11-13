@@ -32,6 +32,7 @@ import {
   crewParts,
   itemKey,
   ReturnedBlock,
+  RunStepsProvider,
   TraceItemRow,
   type CrewPart,
 } from './AgentTracePanel';
@@ -39,7 +40,7 @@ import { RunStatusBadge } from './RunStatusBadge';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { AssistantBubble } from '../../editor/chat/ChatBubbles';
 import { isRunInFlight } from '../../editor/use-editor-run';
-import { getRunOutput, type RunEventOut, type RunOutput } from '../../lib/flows';
+import { getRunOutput, type RunEventOut, type RunOutput, type StepOut } from '../../lib/flows';
 import { cn } from '../../lib/utils';
 
 export interface CrewRunBodyProps {
@@ -48,7 +49,12 @@ export interface CrewRunBodyProps {
   loading: boolean;
   runStatus: string;
   expanded?: boolean;
+  /** The run's step rows: its `crew.usage` rows name the model each agent ran
+   *  on, which a model call's own event does not. */
+  steps?: readonly StepOut[];
 }
+
+const NO_STEPS: readonly StepOut[] = [];
 
 /** A part's status, read off the run's: a delegation that never came back is
  *  still working while the run is, and did not finish once it is over. */
@@ -91,7 +97,14 @@ export function crewAnswer(output: RunOutput | undefined): string | null {
   return `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
 }
 
-export function CrewRunBody({ runId, events, loading, runStatus, expanded }: CrewRunBodyProps) {
+export function CrewRunBody({
+  runId,
+  events,
+  loading,
+  runStatus,
+  expanded,
+  steps = NO_STEPS,
+}: CrewRunBodyProps) {
   const parts = useMemo(() => crewParts(events ?? []), [events]);
   // `runs.output_ref` is written on success only. The run page's own query
   // key, so the two share one fetch.
@@ -119,95 +132,97 @@ export function CrewRunBody({ runId, events, loading, runStatus, expanded }: Cre
   };
 
   return (
-    <div className="flex h-full min-h-0" data-testid="crew-run-body">
-      <div
-        className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
-        style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
-      >
-        <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-3">
-          This run worked as one conversation, not as steps.
-        </p>
+    <RunStepsProvider value={steps}>
+      <div className="flex h-full min-h-0" data-testid="crew-run-body">
         <div
-          ref={listRef}
-          role="listbox"
-          aria-label="Parts of this run"
-          className="min-h-0 flex-1 overflow-auto"
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              move(1);
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              move(-1);
-            }
-          }}
+          className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
+          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
         >
-          {parts.map((part) => {
-            const status = crewPartStatus(part, runStatus);
-            const chosen = part.id === selected.id;
-            return (
-              <div
-                key={part.id}
-                data-part-id={part.id}
-                role="option"
-                aria-selected={chosen}
-                tabIndex={chosen ? 0 : -1}
-                onClick={() => setPicked(part.id)}
-                className={cn(
-                  'flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
-                  part.member === null ? 'pl-3' : 'pl-7',
-                  'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                  chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
-                )}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className={cn('block truncate text-sm text-ink', chosen && 'font-bold')}>
-                    {part.member === null ? 'The whole conversation' : `Asked ${part.member}`}
+          <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-3">
+            This run worked as one conversation, not as steps.
+          </p>
+          <div
+            ref={listRef}
+            role="listbox"
+            aria-label="Parts of this run"
+            className="min-h-0 flex-1 overflow-auto"
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                move(1);
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                move(-1);
+              }
+            }}
+          >
+            {parts.map((part) => {
+              const status = crewPartStatus(part, runStatus);
+              const chosen = part.id === selected.id;
+              return (
+                <div
+                  key={part.id}
+                  data-part-id={part.id}
+                  role="option"
+                  aria-selected={chosen}
+                  tabIndex={chosen ? 0 : -1}
+                  onClick={() => setPicked(part.id)}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
+                    part.member === null ? 'pl-3' : 'pl-7',
+                    'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className={cn('block truncate text-sm text-ink', chosen && 'font-bold')}>
+                      {part.member === null ? 'The whole conversation' : `Asked ${part.member}`}
+                    </span>
+                    <span className="block truncate text-xs text-ink-3">
+                      {partDescription(part, status)}
+                    </span>
                   </span>
-                  <span className="block truncate text-xs text-ink-3">
-                    {partDescription(part, status)}
-                  </span>
-                </span>
-                {(part.member === null || status !== 'succeeded') && (
-                  <RunStatusBadge status={status} dense />
+                  {(part.member === null || status !== 'succeeded') && (
+                    <RunStatusBadge status={status} dense />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
+          {selected.member === null ? (
+            <>
+              <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
+              {answer !== null && (
+                <div className="mt-2 flex flex-col" aria-label="The lead’s answer">
+                  <AssistantBubble content={answer} />
+                </div>
+              )}
+            </>
+          ) : (
+            <section>
+              <p className="text-sm font-semibold text-ink">What {selected.member} did</p>
+              <p className="text-xs text-ink-3">{workSummary(selected)}</p>
+              <div className="mt-2 space-y-2">
+                <ChecksSummary checks={selected.checks} />
+                {selected.items.map((item) => (
+                  <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
+                ))}
+                {selected.result ? (
+                  <ReturnedBlock event={selected.result} />
+                ) : (
+                  <p className="text-sm text-ink-3">
+                    {isRunInFlight(runStatus)
+                      ? `${selected.member} is still working.`
+                      : `${selected.member} didn’t hand anything back to the lead.`}
+                  </p>
                 )}
               </div>
-            );
-          })}
+            </section>
+          )}
         </div>
       </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
-        {selected.member === null ? (
-          <>
-            <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
-            {answer !== null && (
-              <div className="mt-2 flex flex-col" aria-label="The lead’s answer">
-                <AssistantBubble content={answer} />
-              </div>
-            )}
-          </>
-        ) : (
-          <section>
-            <p className="text-sm font-semibold text-ink">What {selected.member} did</p>
-            <p className="text-xs text-ink-3">{workSummary(selected)}</p>
-            <div className="mt-2 space-y-2">
-              <ChecksSummary checks={selected.checks} />
-              {selected.items.map((item) => (
-                <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
-              ))}
-              {selected.result ? (
-                <ReturnedBlock event={selected.result} />
-              ) : (
-                <p className="text-sm text-ink-3">
-                  {isRunInFlight(runStatus)
-                    ? `${selected.member} is still working.`
-                    : `${selected.member} didn’t hand anything back to the lead.`}
-                </p>
-              )}
-            </div>
-          </section>
-        )}
-      </div>
-    </div>
+    </RunStepsProvider>
   );
 }

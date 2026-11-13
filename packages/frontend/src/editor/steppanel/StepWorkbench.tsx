@@ -193,6 +193,10 @@ export interface StepWorkbenchProps {
    *  carried by the bar's one case chip. */
   caseScope?: CaseScope;
   /** UX3 O1: the step's node type, for its result in its own words. */
+  /** B4: the step is a crew's lead or member. A crew run writes no output
+   *  for either: its work is the conversation, so "returned nothing" and an
+   *  item count of 0 would both say something false. */
+  crewStep?: boolean;
   nodeType?: string;
   /** UQ7: the flow toolbar is hidden while this drawer is open (focus mode),
    *  so the bar carries the flow's Tests ▾ — otherwise Run all would be out
@@ -231,6 +235,7 @@ export function StepWorkbench({
   flowName,
   position,
   caseScope,
+  crewStep = false,
   nodeType,
   showTestsMenu = false,
 }: StepWorkbenchProps) {
@@ -504,7 +509,7 @@ export function StepWorkbench({
         ? summaries.input
         : String(inputCount),
     settings: undefined,
-    output: hasOutput && !output.loading ? String(outputCount) : undefined,
+    output: hasOutput && !output.loading && !crewStep ? String(outputCount) : undefined,
   };
   const inputFrom = carried ? carried.from : input.source?.name;
 
@@ -694,6 +699,7 @@ export function StepWorkbench({
             <div ref={setBannerSlot} className="mb-2 empty:hidden" data-testid="run-banner-slot" />
             <OutputPane
               nodeType={nodeType}
+              crewStep={crewStep}
               stale={staleRun}
               onResume={shown ? undefined : onResume}
               onRevert={
@@ -1533,6 +1539,7 @@ interface AttemptNav {
 
 function OutputPane({
   nodeType,
+  crewStep = false,
   state,
   hasRun,
   attempt,
@@ -1550,6 +1557,8 @@ function OutputPane({
   recording,
 }: {
   nodeType?: string;
+  /** A crew's lead or member: its work is in the conversation, not here. */
+  crewStep?: boolean;
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
@@ -1651,7 +1660,7 @@ function OutputPane({
         <span className="text-xs text-ink-3">
           {[
             dryRun ? 'Dry run' : null,
-            succeeded ? null : `${count} item${count === 1 ? '' : 's'}`,
+            succeeded || crewStep ? null : `${count} item${count === 1 ? '' : 's'}`,
             state.durationMs != null ? `${state.durationMs} ms` : null,
             state.costUsd != null ? `$${state.costUsd.toFixed(4)}` : null,
           ]
@@ -1730,7 +1739,11 @@ function OutputPane({
       )}
       {tab === 'output' &&
         (ports.length === 0 ? (
-          <p className="text-sm text-ink-3">This step returned nothing.</p>
+          <p className="text-sm text-ink-3">
+            {crewStep
+              ? 'A crew’s work is in the conversation, in the run panel below.'
+              : 'This step returned nothing.'}
+          </p>
         ) : (
           ports.map(([port, items]) => (
             /* Dimmed, not hidden: it is what the run recorded, not what the

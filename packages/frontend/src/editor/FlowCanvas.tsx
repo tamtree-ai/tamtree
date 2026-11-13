@@ -276,6 +276,7 @@ import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
+import { crewDefinitionStates } from '../components/runs/crew-node-state';
 import { type RunDrawerMode, drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
@@ -1677,6 +1678,11 @@ export function EditorSidePanel({
                   flowName={belongsToFlow ?? flowName}
                   caseScope={caseScope}
                   nodeType={selected?.data.manifest?.name}
+                  crewStep={
+                    showCrewChat &&
+                    (isCrewMemberNodeId(selectedId) ||
+                      CREW_LEAD_TYPES.has(selected?.data.instance?.type ?? ''))
+                  }
                   showTestsMenu={flowBarHidden}
                   position={stepNeighbours(selectedId, stepOrderIds ?? [])}
                 >
@@ -3308,11 +3314,18 @@ function FlowCanvasInner({
        announcement — "Waiting for you — Review" — renders in *every* drawer
        mode, and collapsed it is the only thing on screen saying this run wants
        a person; gating the gate's own query on the drawer being open would have
-       taken that away. The trace is the opposite case: it is only ever read
-       inside a body nobody can see while collapsed. */
+       taken that away. The trace is otherwise read inside a body nobody can
+       see while collapsed, with two exceptions. A crew's canvas tiles take
+       their state from it (a crew run writes no step row for the lead or a
+       member), so a crew reads it in every mode, or the tiles would go idle
+       when the drawer closes. And the Run details fold reads its checks from
+       it, so any run reads it while that fold is on screen. */
     enabled:
       Boolean(pinnedRunId) &&
-      (parked || (runDrawer.mode !== 'collapsed' && (hasAgentStep || isCrew))),
+      (parked ||
+        isCrew ||
+        isOverlayMode(runDrawer.mode) ||
+        (runDrawer.mode !== 'collapsed' && hasAgentStep)),
     /* The trace keeps growing while the run does. Fetched once, a crew run's
        events froze at the delegations: the members' returns landed after, the
        record went terminal, and every delegation read as one that never came
@@ -3399,6 +3412,13 @@ function FlowCanvasInner({
       })),
     [edges],
   );
+  /* B4: a crew run records no step row for its lead or members, so their
+     tiles take their state from the run's status and its delegations. */
+  const crewFacts = useMemo(
+    () =>
+      pinnedRunId ? crewDefinitionStates(definition, runEvents.data?.items, pinnedStatus) : undefined,
+    [pinnedRunId, definition, runEvents.data, pinnedStatus],
+  );
   const runTree = useRunTree({
     runId: pinnedRunId,
     live,
@@ -3427,6 +3447,7 @@ function FlowCanvasInner({
        step row is right as persistence and wrong as a word: nothing is
        executing at a gate. */
     waitingStepId: pendingGate?.nodeId ?? null,
+    crewFacts,
   });
 
   /* §2.3 — what this run has cost so far. `runUsage` is `/runs/:id`'s own
@@ -6932,6 +6953,7 @@ function FlowCanvasInner({
                   }
                 }
                 traceLinks={Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : []}
+                events={runEvents.data?.items}
               />
             ) : undefined
           }

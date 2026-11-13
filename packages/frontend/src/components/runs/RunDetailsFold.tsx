@@ -32,10 +32,12 @@ import {
   Hourglass,
   Link2,
   ShieldCheck,
+  TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { isTraceCheckError } from '../../lib/guardrails';
 import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import {
@@ -50,7 +52,7 @@ import {
 import { runDurationLabel } from './runtree/run-detail';
 import { startedByLabel } from './RunStatusBadge';
 import { TrustStatusBadge, trustStatusLabel } from '../../trust/TrustStatusBadge';
-import type { StepOut, StudioRun } from '../../lib/flows';
+import type { RunEventOut, StepOut, StudioRun } from '../../lib/flows';
 import type { RunTraceLink } from '../../lib/observability';
 import type { RunUsage } from './run-usage';
 
@@ -78,6 +80,11 @@ export interface RunDetailsFoldProps {
   /** The run's rollup, already computed by the page (`runUsage`). */
   usage: RunUsage;
   traceLinks: readonly RunTraceLink[];
+  /** The run's trace events, when the page has them. Only they know that a
+   *  check couldn't run: the server leaves such a run `clean` on purpose, so
+   *  `trust_status` alone would say "All passed" over a check that never
+   *  looked. Without them the cell reads as it always has. */
+  events?: readonly RunEventOut[];
   className?: string;
 }
 
@@ -86,8 +93,10 @@ export function RunDetailsFold({
   steps,
   usage,
   traceLinks,
+  events,
   className,
 }: RunDetailsFoldProps) {
+  const checks = checkCounts(events);
   return (
     /* The design's `.more`, drawn here rather than through the shared
        `Disclosure` — this is the one fold in the product whose header the
@@ -139,7 +148,18 @@ export function RunDetailsFold({
           {/* Keyed on metered steps, not on a zero cost and zero tokens: a
               speech or video call nobody could price has both, and is exactly
               the step this panel must not describe as costing nothing. */}
-          {usage.meteredSteps === 0 ? (
+          {usage.meteredSteps === 0 &&
+          usage.pinnedSteps === 0 &&
+          usage.tokens > 0 &&
+          (run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled') ? (
+            /* Usage rows written before they carried a `cost_source` (crew
+               turns before 2026-11-06) count as no metered step, yet the run's
+               tokens are real. "Spent nothing" beside them would be false. */
+            <>
+              <Row k="Tokens" v={formatTokens(usage.tokens)} />
+              <Note>This run used tokens, but what they cost was not recorded.</Note>
+            </>
+          ) : usage.meteredSteps === 0 ? (
             <Note>
               {usage.reusedSteps > 0
                 ? `No spend in this run: ${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'} reused earlier outputs and did not re-run. What those outputs cost was paid by the runs that made them.`
@@ -195,7 +215,14 @@ export function RunDetailsFold({
           <Row
             k="Result"
             v={
-              run.trust_status === 'clean' || !trustStatusLabel(run.trust_status) ? (
+              checks.errored > 0 && run.trust_status === 'clean' ? (
+                /* A clean run with a check that never looked is not "All
+                   passed". Same pill as below, in the warning tone. */
+                <span className="inline-flex h-[22px] items-center gap-[5px] rounded-full border border-current bg-warn-soft px-2 text-xs font-bold tracking-[0.04em] text-warn-ink uppercase">
+                  <TriangleAlert aria-hidden strokeWidth={2.5} className="size-3.5" />
+                  {checks.errored === checks.total ? 'Not checked' : 'Partly checked'}
+                </span>
+              ) : run.trust_status === 'clean' || !trustStatusLabel(run.trust_status) ? (
                 /* The design draws this as a badge — `✓ ALL PASSED` — not as a
                    word. `TrustStatusBadge` renders nothing for `clean` and that
                    is right where it lives (a badge on every row of the runs
@@ -213,7 +240,28 @@ export function RunDetailsFold({
               )
             }
           />
-          {TRUST_NOTE[run.trust_status] && <Note>{TRUST_NOTE[run.trust_status]}</Note>}
+          {checks.errored > 0 && run.trust_status === 'clean' ? (
+            <Note>
+              {checks.errored === checks.total
+                ? `${countChecks(checks.errored)} couldn’t run, so this run went out unchecked.`
+                : `${checks.errored} of ${countChecks(checks.total)} couldn’t run. Nothing was flagged by the rest.`}
+            </Note>
+          ) : (
+            <>
+              {TRUST_NOTE[run.trust_status] && <Note>{TRUST_NOTE[run.trust_status]}</Note>}
+              {checks.errored > 0 && <Note>{countChecks(checks.errored)} couldn’t run.</Note>}
+            </>
+          )}
+          {/* The one cause worth naming, matched on its words alone: the rest
+              of `detail` is a raw exception string and never shown (U2). */}
+          {checks.noJudge && (
+            <Note>
+              No judge model is set.{' '}
+              <Link to="/trust" className="font-semibold text-brand-ink hover:underline">
+                Set a judge model
+              </Link>
+            </Note>
+          )}
           <RailLink to="/trust">See what the checks do →</RailLink>
         </Widget>
 
@@ -327,6 +375,33 @@ function Timing({ run }: { run: StudioRun }) {
       )}
     </>
   );
+}
+
+const NO_JUDGE = 'no guardrail judge model configured';
+
+/** How many of the run's guardrail checks ran, and how many couldn't. */
+function checkCounts(events: readonly RunEventOut[] | undefined): {
+  total: number;
+  errored: number;
+  noJudge: boolean;
+} {
+  let total = 0;
+  let errored = 0;
+  let noJudge = false;
+  for (const event of events ?? []) {
+    if (event.event !== 'guardrail') continue;
+    total += 1;
+    if (!isTraceCheckError(event.payload)) continue;
+    errored += 1;
+    if (typeof event.payload.detail === 'string' && event.payload.detail.includes(NO_JUDGE)) {
+      noJudge = true;
+    }
+  }
+  return { total, errored, noJudge };
+}
+
+function countChecks(n: number): string {
+  return n === 1 ? '1 check' : `${n} checks`;
 }
 
 interface ModelSpend {

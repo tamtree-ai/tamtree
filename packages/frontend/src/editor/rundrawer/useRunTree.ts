@@ -37,6 +37,7 @@ import type { NodeRunState, RunProgress } from '../run';
 import { parseStepFailure } from '../../lib/run-errors';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
+import type { RunStatus } from '../types';
 import type {
   DetailContext,
   DetailView,
@@ -82,6 +83,13 @@ const EMPTY_STEPS: readonly StepOut[] = [];
 /** Stable identity for "this canvas has no edges", so the graph memo does not
  *  rebuild on every render of a flow that is one node long. */
 const EMPTY_EDGES: readonly RunGraphEdge[] = [];
+
+/** The canvas's node ids, plus any crew tile the crew facts name. */
+function withCrewIds(ids: string[], crewFacts: ReadonlyMap<string, RunStatus> | undefined): string[] {
+  if (!crewFacts || crewFacts.size === 0) return ids;
+  const known = new Set(ids);
+  return [...ids, ...[...crewFacts.keys()].filter((id) => !known.has(id))];
+}
 
 export interface UseRunTreeArgs {
   /** The run the drawer is showing: the live one, or the flow's last one. */
@@ -165,6 +173,13 @@ export interface UseRunTreeArgs {
    * the one that looks busiest.
    */
   waitingStepId?: string | null;
+  /**
+   * B4: a crew's tile states, from the caller (`crewDefinitionStates`). A crew
+   * run writes no step row for its lead or its members, so without these every
+   * crew tile reads "Didn't run" on a run that plainly did. A step row, where
+   * one exists, wins; the live stream wins over both, as it does for rows.
+   */
+  crewFacts?: ReadonlyMap<string, RunStatus>;
 }
 
 export interface RunTreeController {
@@ -260,6 +275,7 @@ export function useRunTree({
   inFlight = false,
   versionMatches = false,
   waitingStepId = null,
+  crewFacts,
 }: UseRunTreeArgs): RunTreeController {
   const queryClient = useQueryClient();
   /* In flight, not merely `running`: a run parked on an approval gate is
@@ -334,6 +350,9 @@ export function useRunTree({
        measured, `skippedStepRows` would drop it, and the row would appear and
        disappear on alternate renders. */
     if (measured) walk(measured);
+    for (const [id, status] of crewFacts ?? []) {
+      if (!out.has(id)) out.set(id, { status });
+    }
     for (const [id, state] of Object.entries(live?.nodes ?? {})) {
       /* A7, the same rule `settleRunningRows` applies to the tree: once the run
          has ended, the stream's last word about a step may not be `running`. A
@@ -348,7 +367,7 @@ export function useRunTree({
       else out.set(id, { status: state.status });
     }
     return out;
-  }, [measured, live?.nodes, finished]);
+  }, [measured, crewFacts, live?.nodes, finished]);
 
   /**
    * The panel's half of the same facts — see `nodeStates` on the controller for
@@ -404,13 +423,15 @@ export function useRunTree({
   const graph = useMemo(
     () =>
       runGraph({
-        nodeIds: nodeIdsKey ? nodeIdsKey.split(ID_SEP) : [],
+        /* A crew's member tiles are not canvas nodes of the definition, so
+           they join the graph only where the crew facts say something. */
+        nodeIds: withCrewIds(nodeIdsKey ? nodeIdsKey.split(ID_SEP) : [], crewFacts),
         edges: [...edgeList],
         facts: canvasFacts,
         inFlight,
         waitingNodeId: waitingStepId,
       }),
-    [nodeIdsKey, edgeList, canvasFacts, inFlight, waitingStepId],
+    [nodeIdsKey, crewFacts, edgeList, canvasFacts, inFlight, waitingStepId],
   );
 
   /**

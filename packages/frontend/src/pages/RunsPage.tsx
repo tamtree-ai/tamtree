@@ -606,6 +606,7 @@ function runCostBasis(run: StudioRun): RunCostBasis | null {
     meteredSteps: run.metered_steps,
     pinnedSteps: run.pinned_steps ?? 0,
     unpricedSteps: run.unpriced_steps ?? 0,
+    tokens: run.tokens_in + run.tokens_out,
   };
 }
 

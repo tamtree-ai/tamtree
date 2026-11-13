@@ -18,6 +18,8 @@ from tamtree_kernel.hooks import (
     AuthProvider,
     EntitlementGate,
     Grants,
+    PromotionApprover,
+    PromotionReview,
     WorkspaceContext,
     WorkspaceResolver,
 )
@@ -130,6 +132,28 @@ class AuthorizationPolicyContract:
     async def test_a_missing_role_is_not_an_error(self) -> None:
         grants = await self.make_policy().grants("ws_a", "user_a", None)
         assert isinstance(grants, Grants)
+
+
+class PromotionApproverContract:
+    """§17.7 `PromotionApprover` conformance: answers a gate-passing candidate
+    with a bool (licensing S6)."""
+
+    def make_approver(self) -> PromotionApprover:
+        raise NotImplementedError("override make_approver()")
+
+    async def test_answers_a_gate_passing_candidate(self) -> None:
+        approver = self.make_approver()
+        assert isinstance(approver, PromotionApprover)
+        verdict = await approver.review(
+            PromotionReview(
+                workspace_id="ws_a",
+                flow_id="f1",
+                version_id="v2",
+                candidate_version=2,
+                eval_score=0.9,
+            )
+        )
+        assert verdict in (True, False)
 
 
 class AssetStoreContract:

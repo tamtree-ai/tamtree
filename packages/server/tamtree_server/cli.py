@@ -353,7 +353,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # the runs namespace (§10.3); connected lazily on first activation.
         return await _temporal_connect(settings.temporal_address, NAMESPACE_RUNS)
 
-    promotions = PgPromotionGateway(db_engine, runs_client_factory=_promotion_runs_client)
+    promotions = PgPromotionGateway(
+        db_engine, runs_client_factory=_promotion_runs_client, registry=registry
+    )
     from tamtree_server.codepackage_gateway import PgCodePackageGateway
     from tamtree_server.skillscan_gateway import PgSkillScanGateway
 

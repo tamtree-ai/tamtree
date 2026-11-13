@@ -3,7 +3,7 @@ name = "tamtree-evals"
 version = "0.1.0.dev0"
 description = "Tamtree built-in eval judges, suites, gates, simulation"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "FSL-1.1-ALv2"
 dependencies = ["tamtree-kernel", "jsonschema>=4.21", "pydantic>=2.9"]
 
 [project.entry-points."tamtree.eval_judges"]

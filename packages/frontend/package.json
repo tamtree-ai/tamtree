@@ -2,6 +2,7 @@
   "name": "@tamtree/frontend",
   "private": true,
   "version": "0.1.0-dev.0",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     "./ext": "./src/ext/index.ts"

@@ -3,7 +3,7 @@ name = "tamtree-engine"
 version = "0.1.0.dev0"
 description = "Tamtree kernel: workflows, activities, graph model, expressions"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "FSL-1.1-ALv2"
 dependencies = [
     "jsonschema>=4.21",
     "sqlalchemy[asyncio]>=2.0.51",

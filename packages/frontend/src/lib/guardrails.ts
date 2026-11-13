@@ -341,6 +341,32 @@ export function ruleHeadline(rule: string): string {
   return DETECTOR_COPY[rule]?.event ?? `Guardrail: ${rule}`;
 }
 
+/** What a check that couldn't run meant for the reply. Its detail is the
+ *  SDK's raw exception string, which never reaches the UI verbatim (U2). */
+export function detectorErrorSentence(action: string): string {
+  return action === 'block'
+    ? 'The reply was held back while this check is being fixed.'
+    : 'The reply went out unchecked while this check is being fixed.';
+}
+
+/** A run trace's `guardrail` event for a check that couldn't run. The event
+ *  carries no `detector_error` flag (the feed's rows do); both emitters write
+ *  this detail prefix instead (`tamtree_kernel.guardrails`, the engine's
+ *  guardrail step). */
+export function isTraceCheckError(payload: Record<string, unknown>): boolean {
+  return (
+    payload.detector_error === true ||
+    (typeof payload.detail === 'string' && payload.detail.startsWith('detector error ('))
+  );
+}
+
+/** A trace check's headline: what it found, or that it couldn't run — never
+ *  "found" over a check that never looked. */
+export function traceCheckHeadline(payload: Record<string, unknown>): string {
+  const rule = String(payload.rule ?? '');
+  return isTraceCheckError(payload) ? `${detectorCopy(rule).name} couldn’t run` : ruleHeadline(rule);
+}
+
 /** What one `pii` decision hid: its detail is `redacted N span(s): a, b`. */
 export interface Redaction {
   count: number;

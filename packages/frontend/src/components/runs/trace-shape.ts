@@ -18,6 +18,7 @@
  */
 
 import type { RunEventOut } from '../../lib/flows';
+import { isTraceCheckError } from '../../lib/guardrails';
 
 /** The worker's cap on `observe.summary` (`_OBSERVE_MAX`, tamtree_ai/events.py). */
 export const OBSERVE_SUMMARY_MAX = 500;
@@ -155,7 +156,14 @@ export function splitChecks(events: readonly RunEventOut[]): {
 export function groupChecks(checks: readonly RunEventOut[]): RunEventOut[][] {
   const groups = new Map<string, RunEventOut[]>();
   for (const event of checks) {
-    const key = [event.payload.rule, event.payload.action, event.member].map(String).join('\u0000');
+    const key = [
+      event.payload.rule,
+      event.payload.action,
+      event.member,
+      isTraceCheckError(event.payload),
+    ]
+      .map(String)
+      .join('\u0000');
     const group = groups.get(key);
     if (group) group.push(event);
     else groups.set(key, [event]);

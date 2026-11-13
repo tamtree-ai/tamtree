@@ -47,11 +47,13 @@ import {
   actionOutcome,
   actionTone,
   detectorCopy,
+  detectorErrorSentence,
   directionLabel,
+  isTraceCheckError,
   parseRedaction,
   redactionSentence,
-  ruleHeadline,
   totalRedaction,
+  traceCheckHeadline,
 } from '../../lib/guardrails';
 import { detectorIcon } from '../../lib/icons';
 import { getObservabilityConfig } from '../../lib/observability';
@@ -352,20 +354,21 @@ function DelegationRow({
 
 /** What one decision did, in plain words: "Hid 1 value (key or token)". */
 function guardrailSentence(event: RunEventOut): string | null {
+  if (isTraceCheckError(event.payload)) return detectorErrorSentence(String(event.payload.action ?? ''));
   const detail = typeof event.payload.detail === 'string' ? event.payload.detail : null;
   const redaction = parseRedaction(detail);
   return redaction ? redactionSentence(redaction) : detail;
 }
 
-function OutcomeBadge({ action }: { action: string }) {
+function OutcomeBadge({ action, errored = false }: { action: string; errored?: boolean }) {
   return (
     <span
       className={cn(
         'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
-        actionTone({ action, detector_error: false }),
+        actionTone({ action, detector_error: errored }),
       )}
     >
-      {actionOutcome(action || 'flag')}
+      {errored && action !== 'block' ? 'Not checked' : actionOutcome(action || 'flag')}
     </span>
   );
 }
@@ -391,11 +394,11 @@ function GuardrailRow({ event }: { event: RunEventOut }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-ink">
           <MemberLabel member={event.member} />
-          {ruleHeadline(rule)}
+          {traceCheckHeadline(event.payload)}
         </p>
         {line && <p className="mt-0.5 break-words text-sm text-ink-3">{line}</p>}
       </div>
-      <OutcomeBadge action={action} />
+      <OutcomeBadge action={action} errored={isTraceCheckError(event.payload)} />
     </div>
   );
 }
@@ -420,9 +423,9 @@ function GuardrailGroupRow({ events }: { events: RunEventOut[] }) {
         <span className="flex flex-wrap items-center gap-2">
           <span>
             <MemberLabel member={first.member} />
-            {ruleHeadline(rule)} <span className="text-ink-3">×{events.length}</span>
+            {traceCheckHeadline(first.payload)} <span className="text-ink-3">×{events.length}</span>
           </span>
-          <OutcomeBadge action={action} />
+          <OutcomeBadge action={action} errored={isTraceCheckError(first.payload)} />
         </span>
       }
       description={description}
@@ -744,18 +747,26 @@ export function ReturnedBlock({ event }: { event: RunEventOut }) {
 export function ChecksSummary({ checks }: { checks: readonly RunEventOut[] }) {
   if (checks.length === 0) return null;
   const groups = groupChecks(checks);
+  // A check that couldn't run didn't act: say so, rather than count it in.
+  const errored = checks.filter((check) => isTraceCheckError(check.payload)).length;
+  const acted = checks.length - errored;
+  const plural = (n: number) => `${n} ${n === 1 ? 'check' : 'checks'}`;
+  const count = [
+    acted > 0 && `${plural(acted)} acted`,
+    errored > 0 && `${plural(errored)} couldn’t run`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <Disclosure
       dense
       title={
         <>
           <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-ink-3" />
-          <span>
-            {checks.length} {checks.length === 1 ? 'check' : 'checks'} acted
-          </span>
+          <span>{count}</span>
           <span className="min-w-0 truncate text-ink-3">
             {groups
-              .map((group) => `${ruleHeadline(String(group[0].payload.rule ?? ''))} ×${group.length}`)
+              .map((group) => `${traceCheckHeadline(group[0].payload)} ×${group.length}`)
               .join(' · ')}
           </span>
         </>

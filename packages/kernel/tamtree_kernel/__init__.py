@@ -37,6 +37,7 @@ from tamtree_kernel.errors import (
 from tamtree_kernel.events import (
     ActEvent,
     AwaitingHumanEvent,
+    CitationsEvent,
     ComposerDoneEvent,
     FlowEditEvent,
     GuardrailEvent,
@@ -88,7 +89,13 @@ from tamtree_kernel.kb_config import (
     PREP_MODES,
 )
 from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
-from tamtree_kernel.registry import LoadedPlugin, PluginError, PluginRefusedError, PluginRegistry
+from tamtree_kernel.registry import (
+    FailedPlugin,
+    LoadedPlugin,
+    PluginError,
+    PluginRefusedError,
+    PluginRegistry,
+)
 from tamtree_kernel.resources import (
     RESOURCE_API_VERSION,
     SPEC_MODELS,
@@ -142,6 +149,7 @@ __all__ = [
     "AuditSink",
     "AuthProvider",
     "AwaitingHumanEvent",
+    "CitationsEvent",
     "ComposerDoneEvent",
     "Connection",
     "ContractField",
@@ -154,6 +162,7 @@ __all__ = [
     "EvalCaseSpec",
     "EvalGateSpec",
     "EvalSuiteSpec",
+    "FailedPlugin",
     "FlowDefinition",
     "FlowEditEvent",
     "FlowSettings",

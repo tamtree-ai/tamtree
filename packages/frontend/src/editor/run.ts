@@ -115,6 +115,19 @@ interface ChatItemBase {
   seq: number;
 }
 
+/** One passage an answer cites, as the run's `citations` event carries it. */
+export interface AnswerCitation {
+  n: number;
+  chunk_id?: string;
+  kb_id?: string;
+  document_id?: string;
+  title?: string;
+  uri?: string;
+  page?: number;
+  image_ref?: string;
+  snippet?: string;
+}
+
 /**
  * CE1: who a trace item belongs to. A crew member's own steps carry its name
  * and the `delegationId` of the lead's `task` call they ran inside; the lead's
@@ -130,7 +143,13 @@ interface MemberStep {
 
 export type ChatItem =
   | (ChatItemBase & { type: 'user'; content: string })
-  | (ChatItemBase & { type: 'assistant'; content: string; streaming?: boolean })
+  | (ChatItemBase & {
+      type: 'assistant';
+      content: string;
+      streaming?: boolean;
+      /** knowledge-plugins E2: the passages the answer cites as `[n]`. */
+      citations?: AnswerCitation[];
+    })
   | (ChatItemBase & MemberStep & { type: 'think'; iteration: number; summary: string })
   | (ChatItemBase &
       MemberStep & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
@@ -397,6 +416,10 @@ interface UsagePayload extends WirePayloadBase {
   tokens_out: number;
   cost_usd: number;
 }
+interface CitationsPayload extends WirePayloadBase {
+  event: 'citations';
+  citations: AnswerCitation[];
+}
 interface FlowEditPayload extends WirePayloadBase {
   event: 'flow_edit';
   op: string;
@@ -426,6 +449,7 @@ type KnownEvent =
   | HumanMessagePayload
   | GuardrailPayload
   | UsagePayload
+  | CitationsPayload
   | FlowEditPayload
   | ComposerDonePayload;
 
@@ -522,6 +546,7 @@ export const KNOWN_EVENTS = new Set([
   'human_message',
   'guardrail',
   'usage',
+  'citations',
   'flow_edit',
   'composer_done',
 ]);
@@ -570,6 +595,20 @@ function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
       streaming: true,
     },
   ];
+}
+
+/** E2: citations follow the answer they belong to — the latest one. */
+function attachCitations(messages: ChatItem[], citations: AnswerCitation[]): ChatItem[] {
+  if (!citations.length) return messages;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    if (item.type === 'assistant') {
+      const next = messages.slice();
+      next[i] = { ...item, citations };
+      return next;
+    }
+  }
+  return messages;
 }
 
 function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
@@ -937,6 +976,16 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
         ],
       };
     }
+    case 'citations':
+      return {
+        ...progress,
+        messages: attachCitations(
+          progress.messages,
+          (Array.isArray(data.citations) ? data.citations : []).filter(
+            (c) => typeof c?.n === 'number',
+          ),
+        ),
+      };
     case 'usage': {
       // The event is this run's running total; the footer is the chat's.
       const base = progress.usageBase;

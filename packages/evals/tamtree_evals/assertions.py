@@ -16,6 +16,7 @@ rather than passing silently or crashing the eval run.
 """
 
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -63,6 +64,16 @@ class StepResult(BaseModel):
     error: str | None = None
 
 
+class RetrievedPassage(BaseModel):
+    """knowledge-plugins G1: one passage the run was shown by a retrieval
+    tool, in rank order. Recorded in simulate mode beside the tool call."""
+
+    id: str
+    text: str = ""
+    document_id: str = ""
+    kb_id: str = ""
+
+
 class RunResult(BaseModel):
     """A finished run as the evaluator sees it. `output_json` is the parsed
     output document when one exists; `output_text` is the rendered answer
@@ -77,6 +88,9 @@ class RunResult(BaseModel):
     latency_ms: int | None = None
     tokens: int | None = None
     steps: dict[str, StepResult] = Field(default_factory=dict)
+    #: G1: every passage a retrieval tool returned during the run, in the
+    #: order returned (a passage returned twice counts once, at its first rank).
+    retrieved: list[RetrievedPassage] = Field(default_factory=list)
 
     def step(self, node_id: str) -> StepResult:
         return self.steps.get(node_id) or StepResult(status="not_run")
@@ -507,6 +521,215 @@ class JudgeAssertion(BaseModel):
         )
 
 
+# -- knowledge-plugins G1: retrieval quality ---------------------------------------
+
+
+def _step_passages(step: StepResult) -> list[RetrievedPassage]:
+    """The chunks a retrieval step emitted, in order — either shape the
+    knowledge nodes write: one item per chunk (`chunk_id`/`id`, `text`), or
+    one item carrying `chunks`."""
+    out: list[RetrievedPassage] = []
+    for item in step.ports.get("main", []):
+        doc = item.get("json", item) if isinstance(item, dict) else {}
+        if not isinstance(doc, dict):
+            continue
+        listed = doc.get("chunks")
+        chunks: list[Any] = listed if isinstance(listed, list) else [doc]
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                continue
+            chunk_id = chunk.get("chunk_id") or chunk.get("id")
+            if chunk_id is None or chunk.get("is_context"):
+                continue
+            out.append(
+                RetrievedPassage(
+                    id=str(chunk_id),
+                    text=str(chunk.get("text") or ""),
+                    document_id=str(chunk.get("document_id") or ""),
+                    kb_id=str(chunk.get("kb_id") or ""),
+                )
+            )
+    return out
+
+
+class _RetrievalAssertion(BaseModel):
+    """What a run retrieved, against the passages it should have.
+
+    `expected_chunks` and `expected_documents` name what is relevant — a chunk
+    id is the strictest, a document id forgives re-chunking. The ranked list is
+    the run's retrieval-tool results (`RunResult.retrieved`), or, with `step`,
+    what that workflow step emitted. `min` is the score the case needs."""
+
+    expected_chunks: list[str] = Field(default_factory=list)
+    expected_documents: list[str] = Field(default_factory=list)
+    k: int = Field(default=5, ge=1, le=100)
+    step: str | None = None
+    min: float = Field(default=1.0, ge=0.0, le=1.0)
+
+    def _ranked(self, result: RunResult) -> list[RetrievedPassage]:
+        passages = _step_passages(result.step(self.step)) if self.step else result.retrieved
+        seen: set[tuple[str, str]] = set()
+        ranked: list[RetrievedPassage] = []
+        for passage in passages:
+            key = (passage.kb_id, passage.id)
+            if key not in seen:
+                seen.add(key)
+                ranked.append(passage)
+        return ranked[: self.k]
+
+    def _hits(self, ranked: list[RetrievedPassage]) -> list[str | None]:
+        """For each rank, the expected identifier it matches, if any."""
+        chunks, documents = set(self.expected_chunks), set(self.expected_documents)
+        hits: list[str | None] = []
+        for passage in ranked:
+            if passage.id in chunks:
+                hits.append(f"chunk:{passage.id}")
+            elif passage.document_id in documents:
+                hits.append(f"document:{passage.document_id}")
+            else:
+                hits.append(None)
+        return hits
+
+    def _expected_count(self) -> int:
+        return len(set(self.expected_chunks)) + len(set(self.expected_documents))
+
+    def _score(self, hits: list[str | None]) -> float:
+        raise NotImplementedError
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        kind = str(getattr(self, "type", "retrieval"))
+        if self._expected_count() == 0:
+            return AssertionResult(
+                type=kind, passed=False, detail="name expected_chunks or expected_documents"
+            )
+        ranked = self._ranked(result)
+        if not ranked:
+            where = f"step {self.step!r}" if self.step else "the run"
+            return AssertionResult(
+                type=kind, passed=False, score=0.0, detail=f"{where} retrieved nothing"
+            )
+        score = self._score(self._hits(ranked))
+        detail = f"{score:.2f} over the top {len(ranked)} (needs {self.min:.2f})"
+        return AssertionResult(type=kind, passed=score >= self.min, score=score, detail=detail)
+
+
+class RetrievalRecallAssertion(_RetrievalAssertion):
+    """The share of the expected passages found in the top `k`."""
+
+    type: Literal["retrieval_recall_at_k"] = "retrieval_recall_at_k"
+
+    def _score(self, hits: list[str | None]) -> float:
+        found = {hit for hit in hits if hit is not None}
+        return len(found) / self._expected_count()
+
+
+class RetrievalMrrAssertion(_RetrievalAssertion):
+    """1 / the rank of the first relevant passage (0 when none is in the top `k`)."""
+
+    type: Literal["retrieval_mrr"] = "retrieval_mrr"
+    min: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    def _score(self, hits: list[str | None]) -> float:
+        return next((1.0 / rank for rank, hit in enumerate(hits, start=1) if hit), 0.0)
+
+
+class RetrievalNdcgAssertion(_RetrievalAssertion):
+    """nDCG@k with binary relevance: relevant passages ranked high score high."""
+
+    type: Literal["retrieval_ndcg"] = "retrieval_ndcg"
+    min: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    def _score(self, hits: list[str | None]) -> float:
+        counted: set[str] = set()
+        dcg = 0.0
+        for rank, hit in enumerate(hits, start=1):
+            if hit is not None and hit not in counted:
+                counted.add(hit)
+                dcg += 1.0 / math.log2(rank + 1)
+        ideal = sum(
+            1.0 / math.log2(r + 1) for r in range(1, min(self._expected_count(), self.k) + 1)
+        )
+        return dcg / ideal if ideal > 0 else 0.0
+
+
+#: How much of each passage a judge reads, and how many.
+_JUDGE_PASSAGE_CHARS = 600
+_JUDGE_PASSAGES = 10
+
+
+def _passages_text(passages: Sequence[RetrievedPassage]) -> str:
+    return "\n\n".join(
+        f"[{i + 1}] {' '.join(p.text.split())[:_JUDGE_PASSAGE_CHARS]}"
+        for i, p in enumerate(passages[:_JUDGE_PASSAGES])
+    )
+
+
+class _RetrievalJudgeAssertion(BaseModel):
+    """An LLM-judged retrieval check, through the same `EvalJudge` the
+    `judge` assertion uses (1-5, passes at `score >= threshold`)."""
+
+    threshold: float = Field(default=3.5, ge=1.0, le=5.0)
+    judge: str = "llm"
+    step: str | None = None
+    RUBRIC: ClassVar[str] = ""
+
+    def _subject(self, result: RunResult, passages: str) -> str:
+        raise NotImplementedError
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        kind = str(getattr(self, "type", "judge"))
+        impl = ctx.judges.get(self.judge)
+        if impl is None:
+            return AssertionResult(
+                type=kind, passed=False, detail=f"no eval judge registered: {self.judge!r}"
+            )
+        passages = _step_passages(result.step(self.step)) if self.step else result.retrieved
+        if not passages:
+            return AssertionResult(type=kind, passed=False, detail="the run retrieved nothing")
+        verdict = await impl.score(
+            self.RUBRIC,
+            case_input,
+            self._subject(result, _passages_text(passages)),
+            ctx.judge_context,
+        )
+        passed = verdict.score >= self.threshold
+        detail = (
+            verdict.rationale
+            if passed
+            else (
+                f"score {verdict.score:g} below threshold {self.threshold:g}: {verdict.rationale}"
+            )
+        )
+        return AssertionResult(type=kind, passed=passed, score=verdict.score, detail=detail)
+
+
+class ContextPrecisionAssertion(_RetrievalJudgeAssertion):
+    """Were the retrieved passages relevant to the question? (judged)"""
+
+    type: Literal["context_precision"] = "context_precision"
+    RUBRIC: ClassVar[str] = (
+        "Score how many of the retrieved passages are relevant to answering the question:"
+        " 5 when all of them are, 1 when none are. Judge the passages, not any answer."
+    )
+
+    def _subject(self, result: RunResult, passages: str) -> str:
+        return f"Retrieved passages:\n{passages}"
+
+
+class FaithfulnessAssertion(_RetrievalJudgeAssertion):
+    """Is everything the answer claims supported by what was retrieved? (judged)"""
+
+    type: Literal["faithfulness"] = "faithfulness"
+    RUBRIC: ClassVar[str] = (
+        "Score whether every claim in the answer is supported by the retrieved passages:"
+        " 5 when all are, 1 when the answer relies on things the passages do not say."
+        " An answer that says it does not know is faithful."
+    )
+
+    def _subject(self, result: RunResult, passages: str) -> str:
+        return f"Retrieved passages:\n{passages}\n\nAnswer:\n{result.output_text}"
+
+
 class _StepAssertion(BaseModel):
     """2.3: an assertion about one step of a workflow run."""
 
@@ -656,7 +879,12 @@ AnyAssertion = Annotated[
     | StepStatusAssertion
     | BranchTakenAssertion
     | ErrorMatchesAssertion
-    | VariableEqualsAssertion,
+    | VariableEqualsAssertion
+    | RetrievalRecallAssertion
+    | RetrievalMrrAssertion
+    | RetrievalNdcgAssertion
+    | ContextPrecisionAssertion
+    | FaithfulnessAssertion,
     Field(discriminator="type"),
 ]
 

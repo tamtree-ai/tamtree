@@ -89,7 +89,6 @@ from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.v1_authoring import authoring_v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
-from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
 
 # MO8: the webhook role is its own app now; both names stay importable from here.
@@ -256,10 +255,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("runtime-role boot guard skipped (database unavailable): %s", exc)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    # pgvector backs agent memory only (ADR D1); knowledge lives in the KB's own store.
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
 
-    configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
     # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
     # the same instance is handed to /v1 below.
@@ -344,6 +342,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
                     ensure_app_image_gc_schedule,
+                    ensure_asset_expiry_schedule,
                     ensure_asset_trash_purge_schedule,
                     ensure_binary_gc_schedule,
                     ensure_conversation_queue_sweep_schedule,
@@ -372,6 +371,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_asset_trash_purge_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("asset-trash-purge schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_asset_expiry_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("asset-expiry schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_trace_retention_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
@@ -489,8 +492,12 @@ def create_app(
         app.state.registry = deps.registry
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, str | int]:
+        # B4 (ADR D3): quarantined plugins, so monitoring can alert on a boot
+        # that went on without one. Still `ok` — the process is serving.
+        registry = deps.registry if deps is not None else None
+        failed = len(registry.failed()) if registry is not None else 0
+        return {"status": "ok", "plugins_failed": failed}
 
     @app.get("/metrics")
     async def metrics() -> Response:
@@ -556,7 +563,6 @@ def create_app(
         observability_router,  # trace export status + capture/retention config (OB-T4)
         observability_connectors_router,  # per-workspace vendor connectors (OB2-T11)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
-        vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)

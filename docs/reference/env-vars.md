@@ -65,12 +65,16 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_FORWARDED_ALLOW_IPS` | `str` | `127.0.0.1` | Whose `X-Forwarded-For` the api and webhook roles believe: uvicorn's `forwarded_allow_ips` (comma-separated addresses or CIDRs, or `*`). Behind a reverse proxy it must name the proxy, or `request.client` is the proxy for everyone and each per-address limit (login, resume) becomes one shared bucket. `*` is right only where nothing but the proxy can reach the roles: the prod compose overlay, and Helm with its NetworkPolicy. |
 | `TAMTREE_GOOGLE_BOT_PROJECT` | `str` | — | sheet-records 3b: the Google Cloud project where Tamtree makes one bot (service account) per workspace. Empty ⇒ no "Google (Tamtree bot)" connections; the key of the identity that makes and acts as them is the standard GOOGLE_APPLICATION_CREDENTIALS, read where it is used. |
 | `TAMTREE_JWT_SECRET` | `str` | — |  |
+| `TAMTREE_KB_BREAKER_COOLDOWN_S` | `float` | `30.0` |  |
+| `TAMTREE_KB_BREAKER_FAILURES` | `int` | `5` |  |
+| `TAMTREE_KB_BREAKER_WINDOW_S` | `float` | `60.0` |  |
 | `TAMTREE_KB_VOLUME_ROOTS` | `str` | — | P7.1 (D-K8): which folders on this server a knowledge base may index — colon-separated absolute paths, the shape `PATH` already taught everyone. **Empty is the default, and means the `local_volume` source does not register at all**, so an operator who never sets this has no filesystem source to reason about rather than one that exists and refuses everything.  A real `Settings` field read by core, deliberately: `local_volume` is core (D-K8), so it never goes through `registry.host.setting()` and is not a declared plugin setting. Contrast P11.3's fastembed cache directory, which *is* one — a plugin cannot read this file, and that is the distinction. Parsed and resolved by `tamtree_nodes.local_volume.parse_volume_roots`. |
 | `TAMTREE_LOG_LEVEL` | `str` | `info` |  |
 | `TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE` | `int` | `50` | P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of active polling triggers a workspace may register, and the floor on their poll interval — one tenant's chatty triggers must not starve another's. |
 | `TAMTREE_MAX_POLL_RESPONSE_BYTES` | `int` | `10485760` | SEC-E1 mirror: cap the poll response body the worker will read (10 MB). |
 | `TAMTREE_MAX_STEP_TIMEOUT_S` | `int` | `900` | L1: the longest one step may run. Save refuses a larger `timeout_s`; the engine clamps a flow stored before the ceiling existed. |
 | `TAMTREE_MAX_SUSPEND_S` | `float` | `604800` | §17.13 step suspension: the longest a step may wait for a callback or a poll (seconds). Refused at save above this, and capped again when a worker mints the resume token. Handed to `EngineSettings.max_suspend_s`. |
+| `TAMTREE_MEMORY_STORE` | `str` | `pgvector` | knowledge-plugins E3: the registered `MemoryStore` agent memory uses — `pgvector` (built in), or a memory-service plugin's name. Read by the API and the worker alike (`memorystores.configured_store_name`). |
 | `TAMTREE_METRICS_PORT` | `int` | `0` | Prometheus `/metrics` is always served by the API (pull-based, local — no egress). The worker has no HTTP server of its own, so it starts a metrics server only when a port is set (0 ⇒ off). |
 | `TAMTREE_MIN_POLL_INTERVAL_MINUTES` | `int` | `1` |  |
 | `TAMTREE_MULTI_NODE` | `bool` | `False` | A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split). It refuses a `file://` object store at boot — a shared local volume can't back pods on different nodes, so multi-node requires `s3://`. |
@@ -80,15 +84,17 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_OTEL_SERVICE_NAME` (also `OTEL_SERVICE_NAME`) | `str` | `tamtree` |  |
 | `TAMTREE_OTEL_TRACES_EXPORTER` (also `OTEL_TRACES_EXPORTER`) | `str` | — | P9.5 observability (WS7). OTel traces are OFF by default (D7 — no phone-home): a run only leaves the box when the operator names an exporter. Standard OTEL_* env vars are honoured as aliases. |
 | `TAMTREE_PLUGINS_ALLOWED` | `str` | — | SEC-G1 comma-separated boot allowlist of plugin manifest names; empty = all installed plugins allowed. |
+| `TAMTREE_PLUGINS_STRICT` | `bool` | `False` | knowledge-plugins B4 (ADR D3): a plugin that crashes on load is quarantined and boot continues. `true` makes such a crash stop boot again. False in every image, production included (Malith, 2026-10-28). A refused plugin (manifest, permission, contract) stops boot either way. |
 | `TAMTREE_PUBLIC_URL` | `str` | `http://localhost:5173` |  |
-| `TAMTREE_QDRANT_API_KEY` | `str` | — |  |
-| `TAMTREE_QDRANT_URL` | `str` | — | Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter stays unregistered and KBs use the built-in pgvector default. |
 | `TAMTREE_REDIS_URL` (also `REDIS_URL`) | `str` | `redis://localhost:6379/0` |  |
 | `TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR` | `int` | `10` | M4: sign-ups per client IP per hour, counted in Redis across replicas (none without Redis — fail-open, like the `/v1` key limiter). 0 turns it off. Invite redemptions count too: each one is an Argon2id hash. |
 | `TAMTREE_REGISTRY_PUBLIC_KEY` | `str` | — | The pinned Tamtree release public key the catalog index is verified against (catalog spec §02 §4) — raw Ed25519, base64. **Empty by default, and an empty key is a hard verification failure, not a bypass**: an instance that cannot verify shows nothing from the index and says why, because falling back to unverified catalog content is the one thing §02 §4 forbids. Set it to point at a mirror signed by a different key. |
 | `TAMTREE_REGISTRY_URL` | `str` | `https://registry.tamtree.dev/catalog-index.json` | Wave C (catalog federation): the instance default for the public catalog index. This is only a *default* — the feature is gated by the workspace setting `community_catalog_enabled`, never by the presence of this URL, so shipping a real default here turns nothing on. A workspace may point at its own mirror (`community_catalog_url`), which is how an air-gapped org gets a private catalog without us building one (catalog spec §01 §6). |
 | `TAMTREE_RESUME_IP_RATE_PER_MIN` | `int` | `120` | §17.13: callbacks one client address may send to the resume route per minute, across every token (0 = off). A per-token limit cannot bound a flood of made-up tokens; this does. It keys on the address uvicorn reports, which is only the caller's behind a proxy listed in `forwarded_allow_ips` — otherwise every callback shares the proxy's. |
 | `TAMTREE_RESUME_MAX_BYTES` | `int` | `10485760` | §17.13: the largest callback `POST /webhook/resume/{token}` accepts. Bigger results go to the object store (the envelope's `data_urls.out`). |
+| `TAMTREE_RETRIEVAL_BACKOFF_S` | `float` | `0.2` |  |
+| `TAMTREE_RETRIEVAL_RETRIES` | `int` | `1` |  |
+| `TAMTREE_RETRIEVAL_TIMEOUT_S` | `float` | `10.0` | knowledge-plugins B1/B2: how retrieval treats the customer's store. Per stage: a timeout per attempt, retries on transient failures only, and a breaker that stops calling a store that keeps failing. A KB may override the budget under `provider_config["budget"]`. |
 | `TAMTREE_ROOT_KEY` | `str` | — |  |
 | `TAMTREE_ROOT_KEY_PREVIOUS` | `str` | — | SEC-B2 root rotation: during a `tamtree keys rotate-root` the operator sets the previous root key here so DEKs still wrapped under it stay decryptable until they are re-wrapped. |
 | `TAMTREE_S3_ENDPOINT_URL` (also `AWS_ENDPOINT_URL_S3`) | `str` | — | Optional S3-compatible endpoint for the `s3://` object store. Empty ⇒ real AWS S3; set to e.g. http://minio:9000 (MinIO) or an R2/GCS S3 endpoint. Region + credentials come from the standard AWS_* env (boto3 chain). |
@@ -134,10 +140,9 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_MEDIA_MAX_CONCURRENT` | `nodes/tamtree_nodes/media.py` |
 | `TAMTREE_MEDIA_MEMORY_MB` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_TIMEOUT_S` | `nodes/tamtree_nodes/ffmpeg.py` |
+| `TAMTREE_MEMORY_STORE` | `ai/tamtree_ai/harness.py`, `server/tamtree_server/memorystores.py` |
 | `TAMTREE_OTEL_CONTENT` | `server/tamtree_server/telemetry.py` |
 | `TAMTREE_PKG_CACHE` | `server/tamtree_server/code_package_store.py` |
-| `TAMTREE_QDRANT_API_KEY` | `server/tamtree_server/host_services.py` |
-| `TAMTREE_QDRANT_URL` | `server/tamtree_server/host_services.py` |
 | `TAMTREE_S3_GET_MAX_BYTES` | `nodes/tamtree_nodes/connectors/launch.py` |
 | `TAMTREE_SANDBOX_GID` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `exec/tamtree_exec/sandbox.py` |

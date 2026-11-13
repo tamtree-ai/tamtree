@@ -138,7 +138,7 @@ says what configures it. Three rules the manifest enforces at parse time:
 - Namespace: every key starts with `TAMTREE_PLUGIN_<YOUR_NAME_UPPERCASED>_`,
   with non-alphanumerics collapsed to `_`, so `acme.tickets-source` gives
   `TAMTREE_PLUGIN_ACME_TICKETS_SOURCE_`. This is what stops you claiming a core
-  key (`TAMTREE_QDRANT_URL` stays the server's) or colliding with another plugin.
+  key (`TAMTREE_DATABASE_URL` stays the server's) or colliding with another plugin.
 - Never secret-shaped: a key containing `KEY`, `SECRET`, `TOKEN`, `PASSWORD`
   or `DSN` is refused. The check is on shape, not intent, and deliberately so:
   environment variables are readable from the process, unencrypted at rest, and

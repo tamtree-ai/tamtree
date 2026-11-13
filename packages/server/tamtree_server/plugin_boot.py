@@ -125,7 +125,12 @@ def build_registry(
         if engine is not None
         else None
     )
-    registry = PluginRegistry(allowed_plugins=parse_allowlist(settings.plugins_allowed), host=host)
+    registry = PluginRegistry(
+        allowed_plugins=parse_allowlist(settings.plugins_allowed),
+        host=host,
+        # B4 (ADR D3): a crashing plugin is quarantined, not fatal, unless strict.
+        strict=settings.plugins_strict,
+    )
     if host is not None:
         # Bound before discover() so a plugin's register() can already use it.
         host.bind(registry)

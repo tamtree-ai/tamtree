@@ -415,6 +415,40 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             ),
         ],
     ),
+    # knowledge-plugins A5: a knowledge base on the core `http` provider. Same
+    # shape as `https_function` and for the same reason: the URL is on the
+    # credential, so the token and the signature only ever go to its origin.
+    "knowledge_http": CredentialTypeSpec(
+        type="knowledge_http",
+        display_name="Knowledge service (HTTP)",
+        description=(
+            "A service that stores and searches your knowledge, speaking Tamtree's "
+            "knowledge HTTP contract. Requests are signed with Standard Webhooks when "
+            "a signing secret is set."
+        ),
+        auth_kind="bearer",
+        fields=[
+            CredentialFieldSpec(
+                name="url",
+                label="Service URL",
+                secret=False,
+                placeholder="https://knowledge.example.com",
+            ),
+            CredentialFieldSpec(
+                name="token",
+                label="Bearer token (optional)",
+                secret=True,
+                required=False,
+            ),
+            CredentialFieldSpec(
+                name="signing_secret",
+                label="Signing secret (optional)",
+                secret=True,
+                required=False,
+                placeholder="whsec_…",
+            ),
+        ],
+    ),
     # §17.13: a role in the customer's AWS account that Tamtree assumes — no
     # keys stored. The ExternalId is generated per connection and never
     # editable, which is what makes it a confused-deputy guard rather than a

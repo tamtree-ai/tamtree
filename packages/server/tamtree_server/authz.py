@@ -398,6 +398,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/knowledge-bases/{kb_id}"): _EDITOR,
     ("GET", "/api/knowledge-bases/{kb_id}"): _VIEWER,
     ("PATCH", "/api/knowledge-bases/{kb_id}"): _EDITOR,
+    ("POST", "/api/knowledge-bases/{kb_id}/publish"): _EDITOR,
     ("GET", "/api/knowledge-bases/{kb_id}/documents"): _VIEWER,
     # P4.2: what the KB can be filtered on. Viewer, matching search — describing
     # the shape of what is stored is not more sensitive than searching it.
@@ -407,8 +408,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # and it is the answer to "why is this document here", which the people
     # asking are as often readers as editors.
     ("GET", "/api/knowledge-bases/{kb_id}/indexing-runs"): _VIEWER,
-    ("GET", "/api/knowledge-bases/{kb_id}/graph"): _VIEWER,
-    ("GET", "/api/knowledge-bases/{kb_id}/graph/entities/{entity_id}"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
@@ -428,6 +427,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/vector-store-connections"): _EDITOR,
     ("PATCH", "/api/vector-store-connections/{connection_id}"): _EDITOR,
     ("DELETE", "/api/vector-store-connections/{connection_id}"): _EDITOR,
+    # B5: a probe reads nothing private and changes nothing, so viewers may ask.
+    ("POST", "/api/vector-store-connections/{connection_id}/health"): _VIEWER,
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     # P1.2 playground: POST because a query with filters does not belong in a
@@ -437,11 +438,16 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # "check what the agent will actually find" out of reach of exactly the
     # people who need to check it.
     ("POST", "/api/knowledge-bases/{kb_id}/search"): _VIEWER,
+    ("POST", "/api/knowledge-bases/{kb_id}/health"): _VIEWER,
+    # G1: drafting a starter golden set writes nothing, but it spends a model
+    # call per passage — editor, like the other actions that cost money.
+    ("POST", "/api/knowledge-bases/{kb_id}/golden-set"): _EDITOR,
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,
     ("GET", "/api/assets/groups"): _VIEWER,
     ("GET", "/api/assets/facets"): _VIEWER,
+    ("GET", "/api/assets/folders"): _VIEWER,
     ("GET", "/api/assets/trash"): _VIEWER,
     ("GET", "/api/assets/retention"): _VIEWER,
     ("PUT", "/api/assets/retention"): _ADMIN,
@@ -607,7 +613,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("PATCH", "/api/tools/{tool_id}"): _ADMIN,
     ("POST", "/api/tools/{tool_id}/test"): _EDITOR,
     # -- vector stores (P6.3) ----------------------------------------------------
-    ("GET", "/api/vector-stores"): _VIEWER,
     # -- extensions (G9, §17.8) — listing matches /api/vector-stores. A probe
     # opens a connection using a workspace credential, so it is admin. ---------
     ("GET", "/api/extensions"): _VIEWER,

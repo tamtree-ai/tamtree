@@ -138,6 +138,37 @@ describe('Widget chat (P8.2)', () => {
     await vi.waitFor(() => expect(source.closed).toBe(true));
   });
 
+  it('links an answer\'s [n] markers to the sources the run cited', async () => {
+    mockApi();
+    const target = await mountAndOpen();
+    await typeAndSend(target, 'How long do refunds take?');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const source = MockEventSource.instances[0];
+
+    source.emit('token', { event: 'token', delta: 'Five business days [1].' });
+    source.emit('citations', {
+      event: 'citations',
+      citations: [
+        {
+          n: 1,
+          title: 'Refund policy',
+          page: 2,
+          uri: 'https://help.example.com/refunds',
+          image_ref: 'javascript:alert(1)',
+          snippet: 'Refunds are paid within five business days.',
+        },
+      ],
+    });
+    await vi.waitFor(() => {
+      expect(target.querySelector('.tt-cite')?.getAttribute('title')).toBe('Refund policy, p. 2');
+    });
+    const sources = target.querySelector('.tt-sources');
+    expect(sources?.textContent).toContain('1 source');
+    const links = Array.from(sources?.querySelectorAll('a') ?? []);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://help.example.com/refunds']);
+    expect(sources?.textContent).toContain('Refunds are paid within five business days.');
+  });
+
   it('shows an error and does not open a stream when the API is unreachable', async () => {
     mockApi();
     (fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {

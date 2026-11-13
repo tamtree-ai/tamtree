@@ -106,6 +106,41 @@ class MemoryStore(Protocol):
     async def erase(self, workspace_id: str, *, scope_key: str | None = None) -> None: ...
 
 
+@runtime_checkable
+class TextRecallable(Protocol):
+    """Optional: a `MemoryStore` that owns extraction and embedding (2.14.0).
+
+    A memory service (Mem0, Zep) decides for itself what is worth remembering
+    and how to find it again. Such a store is handed the *text* — a finished
+    conversation's transcript to learn from, this turn's question to recall
+    against — instead of facts Tamtree extracted and vectors Tamtree embedded.
+    The harness asks for it with `isinstance` and prefers it when present; a
+    store without it (the pgvector default) is used exactly as before.
+
+    Optional for the reason `NeighborSearchable` is: `MemoryStore` is
+    `runtime_checkable`, so a new member there would refuse every installed
+    store at boot.
+    """
+
+    async def recall_text(
+        self, workspace_id: str, scope: str, scope_key: str, query: str, k: int
+    ) -> list[MemoryRecord]:
+        """Up to `k` memories for `scope`/`scope_key` relevant to `query`."""
+        ...
+
+    async def write_text(
+        self,
+        workspace_id: str,
+        *,
+        scope: str,
+        scope_key: str,
+        text: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Learn from `text` — a conversation transcript — for `scope_key`."""
+        ...
+
+
 class SourceDocument(BaseModel):
     """One document a knowledge source produces — fetched, or merely discovered.
 

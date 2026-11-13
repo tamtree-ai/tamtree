@@ -9,6 +9,7 @@ renders. The tool runtime's own behaviour stays pinned by
 the regression proof that this refactor changed no retrieval semantics.
 """
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, ClassVar
@@ -29,8 +30,14 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeRetrievalService,
 )
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import (
+    MEMORY_STORE,
+    InMemoryVectorStore,
+    api_memory_backing,
+    install_memory_store,
+    memory_kb_columns,
+)
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x07" * 32
@@ -82,10 +89,16 @@ class FakeModels:
 
 @pytest.fixture
 def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
+
+
+def _memory(registry: PluginRegistry) -> InMemoryVectorStore:
+    store = registry.vector_stores()[MEMORY_STORE]
+    assert isinstance(store, InMemoryVectorStore)
+    return store
 
 
 async def _seed_workspace(admin: AsyncEngine) -> str:
@@ -100,6 +113,8 @@ async def _seed_workspace(admin: AsyncEngine) -> str:
 
 async def _seed_kb(admin: AsyncEngine, ws: str, **columns: Any) -> str:
     kb = str(uuid.uuid4())
+    # ADR D1: every KB names a store; the tests' is the in-memory one.
+    columns = {**await memory_kb_columns(admin, ws), **columns}
     extra_names = "".join(f", {name}" for name in columns)
     extra_binds = "".join(f", :{name}" for name in columns)
     async with admin.begin() as conn:
@@ -195,7 +210,7 @@ async def test_used_echoes_the_effective_config(
     assert defaults.alpha == pytest.approx(0.7)
     assert defaults.distance_metric == "l2"
     assert defaults.embed_profile == "fake"
-    assert defaults.vector_store == "pgvector"
+    assert defaults.vector_store == "memory"
 
     # Per-call args win over the KB's defaults, and `used` reports what ran —
     # not what the KB is configured with.
@@ -245,16 +260,10 @@ async def test_per_call_filters_merge_over_kb_defaults(
     ws = await _seed_workspace(admin_engine)
     kb = await _seed_kb(admin_engine, ws)
     doc = await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
-    # Chunk metadata is written `{}` until P3.3, so tag the rows directly — the
-    # behaviour under test is filter *merging*, not where metadata comes from.
+    # Tag the chunks directly — the behaviour under test is filter *merging*,
+    # not where metadata comes from.
+    _memory(registry).set_metadata(ws, kb, document_id=doc, metadata={"lang": "en"})
     async with admin_engine.begin() as conn:
-        await conn.execute(
-            text(
-                'UPDATE kb_chunks SET metadata = CAST(\'{"lang": "en"}\' AS jsonb)'
-                " WHERE document_id = :doc"
-            ),
-            {"doc": doc},
-        )
         await conn.execute(
             text("UPDATE knowledge_bases SET retriever_filters = CAST(:f AS jsonb) WHERE id = :id"),
             {"f": '{"lang": "en"}', "id": kb},
@@ -498,9 +507,9 @@ async def test_document_title_is_preferred_over_the_uri_once_there_is_one(
 
 @pytest.fixture
 def app(app_engine: AsyncEngine, engine_role_engine: AsyncEngine) -> FastAPI:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -534,7 +543,11 @@ async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[st
     because ingestion is seeded out of band with the superuser engine."""
     created = await api.post(
         "/api/knowledge-bases",
-        json={"name": f"Searchable {uuid.uuid4().hex[:6]}", "embed_profile": "fake"},
+        json={
+            "name": f"Searchable {uuid.uuid4().hex[:6]}",
+            "embed_profile": "fake",
+            **await api_memory_backing(api),
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
@@ -559,6 +572,55 @@ async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[st
     return kb_id, workspace_id
 
 
+async def test_search_endpoint_also_searches_other_bases_and_names_each_chunks_base(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    """F3: the playground's "Also search" — one request, several bases, one list."""
+    kb_id, ws = await _api_kb(api, admin_engine)
+    other = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Ledger", "embed_profile": "fake", **await api_memory_backing(api)},
+        headers=CSRF,
+    )
+    assert other.status_code == 201, other.text
+    other_id = other.json()["id"]
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, _FRUIT, uri="fruit.txt")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, other_id, _LEDGER, uri="l.txt")
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "banana revenue", "k": 4, "also_search": [other_id], "mode": "keyword"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert {chunk["kb_id"] for chunk in resp.json()["chunks"]} == {kb_id, other_id}
+
+
+async def test_golden_set_drafts_a_question_per_passage_without_saving_anything(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    """G1: drafts come back with a retrieval check expecting their passage."""
+    kb_id, ws = await _api_kb(api, admin_engine)
+    long_text = b"Refunds are paid within thirty days of purchase for every plan we sell. " * 3
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, long_text, uri="r.txt")
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/golden-set", json={"count": 2, "k": 4}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    cases = resp.json()["cases"]
+    assert cases and all(case["input"] for case in cases)
+    (check,) = cases[0]["assertions"]
+    assert check["type"] == "retrieval_recall_at_k" and check["k"] == 4
+    assert len(check["expected_chunks"]) == 1
+
+
 async def test_search_endpoint_returns_ranked_chunks_and_used(
     api: httpx.AsyncClient,
     admin_engine: AsyncEngine,
@@ -580,16 +642,18 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
     assert first["document_title"] == "fruit.txt"
     assert set(first) >= {"id", "document_id", "ord", "text", "score", "metadata"}
     assert first["dense_rank"] is not None or first["keyword_rank"] is not None
+    # D1: the stage trace, by name — durations differ every run.
+    assert [stage["name"] for stage in payload["used"].pop("stages")] == ["retrieve", "cite"]
     assert payload["used"] == {
         "mode": "hybrid",
         "k": 3,
         "alpha": None,
         "distance_metric": "cosine",
         "embed_profile": "fake",
-        "vector_store": "pgvector",
+        "vector_store": "memory",
         "reranked": False,
         "neighbor_radius": 0,
-        "graph_expanded": False,
+        "degraded": None,
     }
 
 
@@ -637,7 +701,11 @@ async def test_search_on_a_kb_in_another_workspace_is_404(
         kb_id = (
             await owner.post(
                 "/api/knowledge-bases",
-                json={"name": "Private", "embed_profile": "fake"},
+                json={
+                    **await api_memory_backing(owner),
+                    "name": "Private",
+                    "embed_profile": "fake",
+                },
                 headers=CSRF,
             )
         ).json()["id"]
@@ -711,9 +779,9 @@ class LocalModels(FakeModels):
 
 @pytest.fixture
 def local_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(GROUP_EMBEDDING_PROVIDERS, "localonnx", _LocalEmbedder(), plugin="p")
     return reg
 
@@ -818,9 +886,9 @@ class _InvertingReranker:
 
 @pytest.fixture
 def rerank_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(GROUP_RERANKERS, "llm", _InvertingReranker(), plugin="p")
     return reg
 
@@ -948,361 +1016,284 @@ async def test_a_configured_kb_reranks_and_ledgers_the_spend(
     assert rows[0].tokens_in == 0 and rows[0].cost_usd == 0
 
 
-# -- P10.2 (D-K13): graph-expanded retrieval -----------------------------------
-#
-# The graph is seeded by hand rather than extracted, deliberately. What is under
-# test here is the *traversal* — one hop, the cap, the dedupe, tenant scoping —
-# and driving it through a model would make every one of those assertions depend
-# on what the extractor happened to name. Extraction has its own tests
-# (`test_graph_extract.py`, `test_knowledge_graph.py`).
-
-
-async def _chunk_ids(admin: AsyncEngine, kb: str, uri: str) -> list[str]:
-    async with admin.connect() as conn:
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT c.id FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
-                    " WHERE c.kb_id = :kb AND d.uri = :uri ORDER BY c.ord"
-                ),
-                {"kb": kb, "uri": uri},
-            )
-        ).all()
-    return [str(row.id) for row in rows]
-
-
-async def _seed_entity(
-    admin: AsyncEngine, ws: str, kb: str, name: str, chunk_ids: Sequence[str]
-) -> str:
-    entity = str(uuid.uuid4())
-    async with admin.begin() as conn:
+async def test_searching_an_unbound_kb_says_it_needs_storage(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ADR D1: a template-carried KB arrives unbound and answers nothing until
+    bound — with `409 needs_storage`, never an empty result."""
+    kb_id, _ws = await _api_kb(api, admin_engine)
+    async with admin_engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO kb_entities (id, workspace_id, kb_id, name, canonical, type)"
-                " VALUES (:id, :ws, :kb, :name, :canon, 'org')"
+                "UPDATE knowledge_bases SET backing = NULL, vector_store = NULL,"
+                " vector_store_connection_id = NULL WHERE id = :id"
             ),
-            {"id": entity, "ws": ws, "kb": kb, "name": name, "canon": name.lower()},
+            {"id": kb_id},
         )
-        for chunk_id in chunk_ids:
-            await conn.execute(
-                text(
-                    "INSERT INTO kb_chunk_entities"
-                    " (workspace_id, kb_id, document_id, chunk_id, entity_id)"
-                    " SELECT :ws, :kb, c.document_id, c.id, :entity"
-                    " FROM kb_chunks c WHERE c.id = :chunk"
-                ),
-                {"ws": ws, "kb": kb, "chunk": chunk_id, "entity": entity},
-            )
-    return entity
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "banana"}, headers=CSRF
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "needs_storage"
 
 
-async def _relate(admin: AsyncEngine, ws: str, kb: str, source: str, target: str) -> None:
+async def test_a_provider_backed_kb_answers_through_the_same_service(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Batch A acceptance (ADR D1): a KB on a vector store and a KB on a
+    provider answer `knowledge.search` with the same shape — the engine sees one
+    interface, whichever backing a KB has."""
+    from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_PROVIDERS
+    from tamtree_plugin_sdk.testing import InMemoryKnowledgeProvider
+
+    provider = InMemoryKnowledgeProvider()
+    registry.register(GROUP_KNOWLEDGE_PROVIDERS, "memprov", provider, plugin="tests")
+    ws = await _seed_workspace(admin_engine)
+    on_store = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, on_store, _FRUIT, uri="fruit.txt")
+    on_provider = await _seed_kb(
+        admin_engine, ws, backing="provider", provider="memprov", vector_store_connection_id=None
+    )
+    provider.seed(ws, on_provider, {"fruit": _FRUIT.decode()})
+
+    service = _service(engine_role_engine, registry)
+    stored = await service.search(ws, on_store, "banana", k=1)
+    provided = await service.search(ws, on_provider, "banana", k=1)
+
+    assert stored.chunks and provided.chunks
+    assert type(stored.chunks[0]) is type(provided.chunks[0])
+    assert "banana" in provided.chunks[0].text
+    assert provided.chunk_ids == [chunk.id for chunk in provided.chunks]
+    assert provider.requests[-1].workspace_id == ws, "the request is tenant-scoped"
+
+
+# -- knowledge-plugins B2/B3: budgets, the breaker, degraded modes ----------------
+
+
+async def _set_budget(admin: AsyncEngine, kb: str, budget: dict[str, Any]) -> None:
+    import json
+
     async with admin.begin() as conn:
         await conn.execute(
-            text(
-                "INSERT INTO kb_relations (id, workspace_id, kb_id, source_entity_id,"
-                " target_entity_id, label) VALUES (:id, :ws, :kb, :s, :t, 'relates to')"
-            ),
-            {"id": str(uuid.uuid4()), "ws": ws, "kb": kb, "s": source, "t": target},
+            text("UPDATE knowledge_bases SET provider_config = CAST(:c AS jsonb) WHERE id = :id"),
+            {"c": json.dumps({"budget": budget}), "id": kb},
         )
 
 
-async def _enable_graph(admin: AsyncEngine, kb: str) -> None:
-    async with admin.begin() as conn:
-        await conn.execute(
-            text("UPDATE knowledge_bases SET graph_enabled = true WHERE id = :kb"), {"kb": kb}
-        )
-
-
-async def _two_document_graph(
-    admin: AsyncEngine, engine_role: AsyncEngine, registry: PluginRegistry
-) -> tuple[str, str, list[str]]:
-    """A KB where the fruit document and the ledger document are linked through
-    one relation, and nothing else is. Returns the ledger's chunk ids — the set
-    an expansion from a fruit hit should reach."""
-    ws, kb = await _seed_corpus(admin, engine_role, registry)
-    fruit = await _chunk_ids(admin, kb, "fruit.txt")
-    ledger = await _chunk_ids(admin, kb, "ledger.txt")
-    apple = await _seed_entity(admin, ws, kb, "Apple", fruit)
-    books = await _seed_entity(admin, ws, kb, "Ledger", ledger)
-    await _relate(admin, ws, kb, apple, books)
-    return ws, kb, ledger
-
-
-async def test_graph_expansion_reaches_a_related_document(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+async def test_a_store_that_keeps_timing_out_is_retried_then_store_unavailable(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The point of the whole feature: a question about fruit also surfaces the
-    ledger passage, because the two are related — which no amount of lexical or
-    vector similarity between "apple" and "quarterly revenue" would ever do."""
-    ws, kb, ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=1, graph_expand=True
-    )
+    """B2/B3: per-attempt timeout, one retry, then a typed error naming the
+    connection — never an empty result (ADR D1, decision 7)."""
+    from tamtree_plugin_sdk.knowledge_provider import StoreUnavailableError
 
-    expanded = [chunk for chunk in result.chunks if chunk.via == "graph"]
-    assert expanded, "the related document should have been pulled in"
-    assert {chunk.id for chunk in expanded} <= set(ledger)
-    # And it says *why*, which is the difference between evidence and a non
-    # sequitur: a passage from an unrelated document with no explanation is
-    # either ignored or miscited.
-    assert all(chunk.via_entity == "Ledger" for chunk in expanded)
-    assert all(chunk.is_context for chunk in expanded)
-    assert all(chunk.score == 0.0 for chunk in expanded), "never ranked, so never scored"
-    assert result.used.graph_expanded is True
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _set_budget(admin_engine, kb, {"timeout_s": 0.05, "retries": 1, "backoff_s": 0.01})
+    attempts = 0
+
+    async def hangs(*_args: Any, **_kwargs: Any) -> list[Any]:
+        nonlocal attempts
+        attempts += 1
+        await asyncio.sleep(1)
+        return []
+
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", hangs)
+    with pytest.raises(StoreUnavailableError, match="memory connection") as raised:
+        await _service(engine_role_engine, registry).search(ws, kb, "banana")
+    assert "timed out" in str(raised.value)
+    assert attempts == 2
 
 
-async def test_graph_context_is_counted_in_chunk_ids(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+async def test_the_breaker_stops_calling_a_store_that_keeps_failing(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BC1-grade: the groundedness guardrail judges against `chunk_ids`, so it
-    has to be everything the model was shown. A graph chunk is text the model
-    read, and omitting it would make grounded answers look ungrounded — D-K4's
-    rule, extended to the second kind of context."""
-    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=1, graph_expand=True
-    )
-    assert result.chunk_ids == [chunk.id for chunk in result.chunks]
-    assert any(chunk.via == "graph" for chunk in result.chunks)
+    from tamtree_plugin_sdk.knowledge_provider import StoreUnavailableError
 
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
+    await _set_budget(admin_engine, kb, {"retries": 0})
+    calls = 0
 
-async def test_expansion_is_one_hop_and_stops(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """Two hops over a graph a language model built from prose reaches almost
-    anything, and a result set that wanders is worse than a narrow one because
-    the reader cannot tell which of it was actually asked for."""
-    ws, kb, ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    await _ingest(
-        admin_engine,
-        engine_role_engine,
-        registry,
-        ws,
-        kb,
-        b"telescope observatory nebula constellation",
-        uri="stars.txt",
-    )
-    far_chunks = await _chunk_ids(admin_engine, kb, "stars.txt")
-    assert far_chunks, "the third document should have chunks"
-    async with admin_engine.connect() as conn:
-        books = (
-            await conn.execute(
-                text("SELECT id FROM kb_entities WHERE kb_id = :kb AND canonical = 'ledger'"),
-                {"kb": kb},
-            )
-        ).scalar_one()
-    stars = await _seed_entity(admin_engine, ws, kb, "Stars", far_chunks)
-    await _relate(admin_engine, ws, kb, str(books), stars)
+    async def refused(*_args: Any, **_kwargs: Any) -> list[Any]:
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("connection refused")
 
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=1, graph_expand=True
-    )
-    reached = {chunk.id for chunk in result.chunks if chunk.via == "graph"}
-    assert reached & set(ledger), "one hop is reached"
-    assert not reached & set(far_chunks), "two hops is not"
-
-
-async def test_relations_are_followed_in_both_directions(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """ "What is related to this" has no direction, and an edge stored as
-    Apple→Ledger answers a question asked from Ledger just as well. Storing each
-    relation twice would be the alternative, and it would double the table to
-    express nothing new."""
-    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
-
-    # The edge points Apple→Ledger; this query lands on the *ledger* document.
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "quarterly revenue ledger", k=1, graph_expand=True
-    )
-    reached = {chunk.id for chunk in result.chunks if chunk.via == "graph"}
-    assert reached & set(fruit), "the edge is walked backwards too"
-
-
-async def test_a_seed_chunk_is_never_re_added_as_graph_context(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """Two entities on the same chunk make the traversal come back to where it
-    started. The same text appearing twice would also be counted twice by the
-    groundedness judge, which is the part that actually misleads someone."""
-    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
-    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
-    left = await _seed_entity(admin_engine, ws, kb, "Left", fruit)
-    right = await _seed_entity(admin_engine, ws, kb, "Right", fruit)
-    await _relate(admin_engine, ws, kb, left, right)
-
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=5, graph_expand=True
-    )
-    assert len(result.chunk_ids) == len(set(result.chunk_ids))
-    assert not [chunk for chunk in result.chunks if chunk.via == "graph"]
-
-
-async def test_graph_and_neighbour_context_share_one_dedupe(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """Two kinds of context over one corpus will collide. One dedupe across both
-    is the only way the same passage cannot appear twice in an answer."""
-    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=2, neighbor_radius=2, graph_expand=True
-    )
-    assert len(result.chunk_ids) == len(set(result.chunk_ids))
-
-
-async def test_expansion_is_capped_however_connected_the_graph_is(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """A company named in every document of a knowledge base about that company
-    reaches the whole corpus in one hop. The cap is what keeps "follow related
-    topics" from quietly becoming "return everything"."""
-    from tamtree_server.knowledge_retrieval import MAX_GRAPH_EXTRA
-
-    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
-    fruit = await _chunk_ids(admin_engine, kb, "fruit.txt")
-    everything: list[str] = []
-    for index in range(MAX_GRAPH_EXTRA + 4):
-        await _ingest(
-            admin_engine,
-            engine_role_engine,
-            registry,
-            ws,
-            kb,
-            f"filler document number {index} about widgets".encode(),
-            uri=f"filler{index}.txt",
-        )
-        everything.extend(await _chunk_ids(admin_engine, kb, f"filler{index}.txt"))
-    apple = await _seed_entity(admin_engine, ws, kb, "Apple", fruit)
-    hub = await _seed_entity(admin_engine, ws, kb, "Hub", everything)
-    await _relate(admin_engine, ws, kb, apple, hub)
-
-    result = await _service(engine_role_engine, registry).search(
-        ws, kb, "apple", k=1, graph_expand=True
-    )
-    expanded = [chunk for chunk in result.chunks if chunk.via == "graph"]
-    assert 0 < len(expanded) <= MAX_GRAPH_EXTRA
-
-
-# -- when expansion does not run -----------------------------------------------
-
-
-async def test_a_kb_with_no_graph_retrieves_exactly_as_it_did(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """BC1. Nothing about P10 may change what a knowledge base that never
-    enabled the graph returns."""
-    ws, kb = await _seed_corpus(admin_engine, engine_role_engine, registry)
-    result = await _service(engine_role_engine, registry).search(ws, kb, "apple", k=2)
-    assert all(chunk.via == "" for chunk in result.chunks)
-    assert result.used.graph_expanded is False
-
-
-async def test_the_kb_setting_is_the_default_and_the_call_overrides_it(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
-) -> None:
-    """There is deliberately no separate `retriever_graph_expand` column: a KB
-    that went to the expense of extracting a graph meant it to be used, so
-    `graph_enabled` is the default and a caller may still say otherwise."""
-    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", refused)
     service = _service(engine_role_engine, registry)
-
-    # Graph data exists but the KB has the feature off: a caller saying nothing
-    # gets no expansion, and one asking explicitly gets it.
-    assert (await service.search(ws, kb, "apple", k=1)).used.graph_expanded is False
-    assert (await service.search(ws, kb, "apple", k=1, graph_expand=True)).used.graph_expanded
-
-    await _enable_graph(admin_engine, kb)
-    assert (await service.search(ws, kb, "apple", k=1)).used.graph_expanded is True
-    assert (
-        await service.search(ws, kb, "apple", k=1, graph_expand=False)
-    ).used.graph_expanded is False
+    for _ in range(5):  # the default threshold
+        with pytest.raises(StoreUnavailableError):
+            await service.search(ws, kb, "banana")
+    with pytest.raises(StoreUnavailableError, match="not retrying"):
+        await service.search(ws, kb, "banana")
+    assert calls == 5, "an open circuit refuses without calling the store"
 
 
-async def test_a_store_that_cannot_fetch_by_id_degrades_to_no_expansion(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+async def test_a_store_refusal_is_not_dressed_up_as_unavailable(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The same posture `NeighborSearchable` takes: a knowledge base whose store
-    lacks an *optional* capability is still perfectly searchable, and failing the
-    search over it would be the worse trade."""
-    from tamtree_plugin_sdk.vectorstore import ChunkFetchable
+    """A malformed request says nothing about whether the store is up: it
+    surfaces as itself, unretried, and the breaker does not count it."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
 
-    ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    service = _service(engine_role_engine, registry)
-    adapter = await service._adapter(ws, await service._load_config(ws, kb))
-    assert isinstance(adapter, ChunkFetchable), "pgvector declares it, so the negative is a fake"
+    async def refuses(*_args: Any, **_kwargs: Any) -> list[Any]:
+        raise ValueError("unsupported filter")
 
-    class _NoFetch:
-        """Everything the adapter has, minus the one method — which is what an
-        out-of-tree store written before P10.2 looks like."""
-
-        capabilities = adapter.capabilities
-
-        def __getattr__(self, name: str) -> Any:
-            if name == "get_chunks":
-                raise AttributeError(name)
-            return getattr(adapter, name)
-
-    async def _fake_adapter(*_args: Any, **_kwargs: Any) -> Any:
-        return _NoFetch()
-
-    service._adapter = _fake_adapter  # type: ignore[method-assign]
-    result = await service.search(ws, kb, "apple", k=1, graph_expand=True)
-    assert result.chunks, "the search still answers"
-    assert result.used.graph_expanded is False, "and says plainly that it did not expand"
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", refuses)
+    with pytest.raises(ValueError, match="unsupported filter"):
+        await _service(engine_role_engine, registry).search(ws, kb, "banana")
 
 
-async def test_graph_expansion_never_leaves_the_knowledge_base(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+async def test_degraded_an_unreachable_embedder_falls_back_to_keyword_and_says_so(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BC3 on the traversal. The relation table is keyed by kb, but so is every
-    join in the query — a graph is not a way around tenant scoping."""
-    ws_a, kb_a, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
-    ws_b, kb_b = await _seed_corpus(admin_engine, engine_role_engine, registry)
-    other = await _chunk_ids(admin_engine, kb_b, "ledger.txt")
+    """B3: the store scores keywords itself, so it can still answer — worse,
+    and recorded, never silently."""
+    from tamtree_server.knowledge_providers import VectorStoreProvider
 
-    # An entity in workspace B, linked to B's chunks and related to nothing in A
-    # — the traversal in A must not see it whatever it is called.
-    await _seed_entity(admin_engine, ws_b, kb_b, "Apple", other)
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _set_budget(admin_engine, kb, {"retries": 0})
 
-    result = await _service(engine_role_engine, registry).search(
-        ws_a, kb_a, "apple", k=2, graph_expand=True
-    )
-    assert not {chunk.id for chunk in result.chunks} & set(other)
-    assert ws_a != ws_b
+    async def embedder_down(*_args: Any, **_kwargs: Any) -> list[float]:
+        raise ConnectionError("embedding provider unreachable")
+
+    monkeypatch.setattr(VectorStoreProvider, "_embed_query", embedder_down)
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana")
+    assert result.chunks, "keyword search still finds it"
+    assert result.used.mode == "keyword"
+    assert result.used.degradations == ["embed_unavailable:keyword"]
 
 
-async def test_the_search_endpoint_carries_the_graph_reason(
-    api: httpx.AsyncClient,
+async def test_degraded_a_failing_reranker_keeps_the_order_and_records_it(
     admin_engine: AsyncEngine,
     engine_role_engine: AsyncEngine,
     registry: PluginRegistry,
 ) -> None:
-    """The playground draws "related via <entity>" from these two fields, so
-    they have to survive the DTO rather than stopping at the service."""
-    # Through `_api_kb` rather than `_two_document_graph`, because the endpoint
-    # answers for the *authenticated* workspace and a hand-seeded one is not it.
-    kb, ws = await _api_kb(api, admin_engine)
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, rerank_profile="fake")
     await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
-    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _LEDGER, uri="ledger.txt")
-    apple = await _seed_entity(
-        admin_engine, ws, kb, "Apple", await _chunk_ids(admin_engine, kb, "fruit.txt")
-    )
-    books = await _seed_entity(
-        admin_engine, ws, kb, "Ledger", await _chunk_ids(admin_engine, kb, "ledger.txt")
-    )
-    await _relate(admin_engine, ws, kb, apple, books)
 
-    resp = await api.post(
-        f"/api/knowledge-bases/{kb}/search",
-        json={"query": "apple", "k": 1, "graph_expand": True},
+    class Broken:
+        name: ClassVar[str] = "llm"
+
+        async def rerank(self, *_args: Any, **_kwargs: Any) -> list[Any]:
+            raise ConnectionError("reranker down")
+
+    registry.register(GROUP_RERANKERS, "llm", Broken(), plugin="tests")
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana", rerank=True)
+    assert result.chunks
+    assert result.used.reranked is False
+    assert "rerank_unavailable" in result.used.degradations
+
+
+# -- G2: restricted knowledge bases ----------------------------------------------------
+
+
+async def test_a_restricted_base_shows_each_user_only_their_passages(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Chunks carry `allowed_principals` from their source; a restricted base
+    filters on it, and a chunk with no list is shown to nobody."""
+    from tamtree_plugin_sdk.vectorstore import Chunk
+    from tamtree_server.knowledge_retrieval import KnowledgeBaseRestrictedError
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, restricted=True, retriever_mode="keyword")
+    store = _memory(registry)
+    await store.ensure_collection(ws, kb, 8)
+    await store.upsert(
+        ws,
+        kb,
+        [
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for engineering",
+                embedding=[0.1] * 8,
+                metadata={"allowed_principals": ["alice", "hr"]},
+            ),
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for sales",
+                embedding=[0.1] * 8,
+                metadata={"allowed_principals": ["bob"]},
+            ),
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for everyone",
+                embedding=[0.1] * 8,
+                metadata={},
+            ),
+        ],
+    )
+    service = _service(engine_role_engine, registry)
+
+    alice = await service.search(ws, kb, "salary bands", principal="alice")
+    assert [c.text for c in alice.chunks] == ["salary bands for engineering"]
+    bob = await service.search(ws, kb, "salary bands", principal="bob")
+    assert [c.text for c in bob.chunks] == ["salary bands for sales"]
+    with pytest.raises(KnowledgeBaseRestrictedError):
+        await service.search(ws, kb, "salary bands")
+
+
+async def test_restricted_round_trips_and_the_playground_says_why_it_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id, _ = await _api_kb(api, admin_engine)
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb_id}", json={"restricted": True}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["restricted"] is True
+
+    refused = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "anything"}, headers=CSRF
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "restricted"
+    as_alice = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "anything", "principal": "alice"},
         headers=CSRF,
     )
-    assert resp.status_code == 200, resp.text
-    payload = resp.json()
-    expanded = [chunk for chunk in payload["chunks"] if chunk["via"] == "graph"]
-    assert expanded, "the related document should have been pulled in"
-    assert expanded[0]["via_entity"] == "Ledger"
-    assert expanded[0]["is_context"] is True
-    assert payload["used"]["graph_expanded"] is True
+    assert as_alice.status_code == 200, as_alice.text
+
+
+async def test_searching_a_draft_kb_is_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """knowledge-plugins H2: nothing uses a draft. The search endpoint, the
+    agent tool and workflow nodes all load the KB through the same config,
+    which refuses a draft before anything is searched."""
+    kb_id, _ws = await _api_kb(api, admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'draft' WHERE id = :id"), {"id": kb_id}
+        )
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "banana"}, headers=CSRF
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "draft"

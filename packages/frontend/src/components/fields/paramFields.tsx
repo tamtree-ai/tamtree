@@ -24,7 +24,7 @@ import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { ParamField } from '../../editor/types';
 import { listCredentialTypes, listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
-import { listKnowledgeBases } from '../../lib/knowledge';
+import { isUsable, listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -78,7 +78,9 @@ export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
   // Tamtree's own API, so it belongs here rather than in H5's declarative
   // `load_options` spec, which exists to call a *vendor's* API.
   listKnowledgeBases: async () =>
-    (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
+    (await listKnowledgeBases()).items
+      .filter(isUsable) // H3: drafts are not offered to workflows
+      .map((kb) => ({ value: kb.id, label: kb.name })),
   // P9.3: the P6.2 `tamtree.retrieve` node asks for `knowledge_bases`, a name
   // nothing ever registered — so its picker sat on "Loading choices…"
   // permanently, in the very palette group this task assembles. Registered as
@@ -87,7 +89,9 @@ export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
   // not disturb G9's reverted behaviour: an *unregistered* method still shows
   // the loading placeholder, which is the case that revert was about.
   knowledge_bases: async () =>
-    (await listKnowledgeBases()).items.map((kb) => ({ value: kb.id, label: kb.name })),
+    (await listKnowledgeBases()).items
+      .filter(isUsable) // H3: drafts are not offered to workflows
+      .map((kb) => ({ value: kb.id, label: kb.name })),
 };
 
 export function loadOptionsMethod(name: string | null | undefined): LoadOptionsFn | undefined {

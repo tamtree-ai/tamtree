@@ -23,18 +23,25 @@ the wrong thing at the wrong time.
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from tamtree_kernel.breaker import BreakerStatus
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.manifest import ParamField
 from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.store_health import (
+    StoreHealthOut,
+    check_store_health,
+    host_breakers,
+    host_budget,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vector_store_resolution import (
     CONNECTION_SELECT,
@@ -89,6 +96,20 @@ class ConnectionOut(BaseModel):
     params: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    #: knowledge-plugins B1: this API process's breaker for the connection —
+    #: `healthy`, `degraded` (recent failures, or one probe in flight) or
+    #: `open` (searches refused until the cooldown passes). A worker keeps its
+    #: own; this is the view from where the request landed.
+    health: Literal["healthy", "degraded", "open"] = "healthy"
+
+
+def connection_health(registry: Any, workspace_id: str, connection_id: str) -> BreakerStatus:
+    """The breaker state retrieval keeps for a connection (`connection:<id>`)."""
+    board = getattr(getattr(registry, "host", None), "breakers", None)
+    if board is None:
+        return "healthy"
+    status: BreakerStatus = board.status(workspace_id, f"connection:{connection_id}")
+    return status
 
 
 class ConnectionPage(BaseModel):
@@ -133,10 +154,13 @@ def _validate_params(fields: list[ParamField], params: dict[str, Any]) -> dict[s
     resolved: dict[str, Any] = {}
     for name, field in declared.items():
         if name not in params or params[name] in (None, ""):
-            if field.required:
-                raise ApiError(422, "validation_error", f"{field.label} is required")
+            # A required field with a default is satisfied by it. The form shows
+            # the default as already chosen and posts only what the user
+            # touched, so refusing here failed a save the probe had just passed.
             if field.default is not None:
                 resolved[name] = field.default
+            elif field.required:
+                raise ApiError(422, "validation_error", f"{field.label} is required")
             continue
         resolved[name] = _coerce(field, params[name])
     return resolved
@@ -206,7 +230,10 @@ async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
         )
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
-    return ConnectionPage(items=[_out(row) for row in rows])
+    items = [_out(row) for row in rows]
+    for item in items:
+        item.health = connection_health(deps.registry, ctx.workspace_id, item.id)
+    return ConnectionPage(items=items)
 
 
 @connections_router.post("", status_code=201)
@@ -331,3 +358,41 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
     if deleted is None:
         raise ApiError(404, "not_found", f"connection {connection_id} not found")
     return Response(status_code=204)
+
+
+@connections_router.post("/{connection_id}/health")
+async def connection_health_check(
+    connection_id: str, ctx: WorkspaceDep, deps: DepsDep, refresh: bool = False
+) -> StoreHealthOut:
+    """B5: probe this connection's store, cached for a short while.
+
+    The adapter's own `health()` when it has one (`HealthCheckable`), and this
+    process's breaker either way. Separate from the extensions probe, which
+    validates a configuration *before* it is saved; this asks whether a saved
+    one is reachable now.
+    """
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"connection {connection_id} not found")
+        try:
+            adapter = await resolve_kb_adapter(
+                conn,
+                deps.registry,
+                workspace_id=ctx.workspace_id,
+                vector_store=str(row.provider),
+                connection_id=connection_id,
+            )
+        except UnknownVectorStoreError as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    return await check_store_health(
+        adapter,
+        workspace_id=ctx.workspace_id,
+        key=f"connection:{connection_id}",
+        breakers=host_breakers(deps.registry),
+        budget=host_budget(deps.registry),
+        refresh=refresh,
+    )

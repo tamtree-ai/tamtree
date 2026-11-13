@@ -45,7 +45,6 @@ from tamtree_server.credentials import EnvelopeEncryptionProvider
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.host_services import ServerHostServices
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
 from tamtree_server.scaffold import ScaffoldError
 from tamtree_server.scaffold_extension import (
     render_declarative_extension_scaffold,
@@ -53,6 +52,7 @@ from tamtree_server.scaffold_extension import (
 )
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x07" * 32
@@ -170,11 +170,11 @@ def crypto() -> EnvelopeCrypto:
 
 @pytest.fixture
 def registry(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> PluginRegistry:
-    configure_pgvector(engine=app_engine)
     host = ServerHostServices(settings=Settings(), engine=app_engine)
     reg = PluginRegistry(host=host)
     host.bind(reg)
     reg.discover()
+    install_memory_store(reg)
     reg.register(
         GROUP_CREDENTIAL_PROVIDERS,
         "envelope",
@@ -295,7 +295,13 @@ async def test_lists_code_extensions_with_their_manifest(api: httpx.AsyncClient)
     assert acme["manifest"]["params"][0]["name"] == "endpoint"
     assert acme["manifest"]["credentials"][0]["type"] == "api_key"
     # `capabilities` is the family-specific extra the manifest does not carry.
-    assert acme["capabilities"] == {"native_hybrid": True, "native_keyword": False}
+    # F2: and which optional Protocols it implements (this fake: neither).
+    assert acme["capabilities"] == {
+        "native_hybrid": True,
+        "native_keyword": False,
+        "neighbors": False,
+        "full_context": False,
+    }
 
 
 async def test_an_undeclared_implementation_gets_a_synthesized_manifest(
@@ -320,6 +326,9 @@ async def test_an_undeclared_implementation_gets_a_synthesized_manifest(
         "credentials": [],
         "supports_probe": False,
         "docs_url": None,
+        "use_cases": [],
+        "requires_service": None,
+        "cost_hint": None,
     }
 
 

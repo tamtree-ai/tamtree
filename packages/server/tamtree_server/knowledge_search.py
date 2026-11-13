@@ -1,7 +1,8 @@
 """P6.2 managed `knowledge.search` tool (§17.6 ToolRuntime path).
 
 A native tool agents call as `knowledge.search(kb_id, query, k, mode, threshold,
-filters)`. Since P1.2 this module owns only the *tool* concerns — argument
+filters)` — or, D2, with `kb_ids` to search several bases as one fused list.
+Since P1.2 this module owns only the *tool* concerns — argument
 coercion, and turning outcomes into a `ToolResult` an agent can read — while the
 retrieval itself lives in `KnowledgeRetrievalService` (D-K10), shared with the
 search endpoint, the RAG flow node and agent wiring.
@@ -21,22 +22,29 @@ the service:
   Applied as a post-filter on the returned score (mode-dependent scale).
 - `neighbor_radius` — how many chunks either side of each hit to include as
   context (0-2); falls back to the KB's `retriever_neighbor_radius`.
-- `graph_expand` — also return chunks about things the hits mention (P10.2,
-  D-K13); falls back to whether the KB has a graph at all.
+- `transforms` — query transforms by name (`condense`, `multi_query`,
+  `decompose`, `hyde`, or a plugin's); falls back to the KB's `query_pipeline`.
+  `[]` runs none.
+- `max_rounds` — above 1, a deep search: rounds of retrieval, each judged for
+  whether it answers the question (at most 5).
 """
 
+import dataclasses
 import time
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.pipeline import ConversationTurn
+from tamtree_plugin_sdk.retrieval import Citation
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeRetrievalService,
 )
+from tamtree_server.retrieval_pipeline import MAX_FEDERATED_KBS
 
 __all__ = ["KnowledgeSearchRuntime"]
 
@@ -64,30 +72,53 @@ class KnowledgeSearchRuntime:
         binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
+        kb_ids = _as_kb_ids(input.get("kb_ids"))
         kb_id = str(input.get("kb_id") or input.get("kb") or "")
+        if not kb_ids and kb_id:
+            kb_ids = [kb_id]
+        if not kb_ids:
+            # E1: an agent's tool leaves the bases out to search all it has
+            # attached — up to the federation cap, in attachment order.
+            kb_ids = _as_kb_ids(tool.config.get("kb_ids"))[:MAX_FEDERATED_KBS]
         query = str(input.get("query") or "")
-        if not kb_id or not query:
-            return self._fail("kb_id and query are required", start)
+        if not kb_ids or not query:
+            return self._fail("kb_ids (or kb_id) and query are required", start)
 
-        refusal = _allowlist_refusal(tool, kb_id)
-        if refusal is not None:
-            # Before retrieval, not after filtering results: an out-of-list base
-            # must not be read at all, and a refusal that arrived after the
-            # search would already have cost the embedding call it was meant to
-            # prevent.
-            return self._fail(refusal, start)
+        for candidate in kb_ids:
+            refusal = _allowlist_refusal(tool, candidate)
+            if refusal is not None:
+                # Before retrieval, not after filtering results: an out-of-list
+                # base must not be read at all, and a refusal that arrived after
+                # the search would already have cost the embedding call it was
+                # meant to prevent.
+                return self._fail(refusal, start)
 
         try:
             result = await self._retrieval.search(
                 workspace_id,
-                kb_id,
+                kb_ids[0],
                 query,
+                kb_ids=kb_ids if len(kb_ids) > 1 else None,
                 k=_maybe_number(input.get("k")),
                 mode=str(input.get("mode") or "") or None,
                 filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
                 threshold=_maybe_float(input.get("threshold")),
                 neighbor_radius=_maybe_number(input.get("neighbor_radius")),
-                graph_expand=_maybe_bool(input.get("graph_expand")),
+                # D3: the agent may choose its own transforms (`[]` for none);
+                # absent, the knowledge base's own run.
+                transforms=_as_names(input.get("transforms")),
+                # D5: a deep search when the agent asks for more than one round.
+                max_rounds=_maybe_number(input.get("max_rounds")),
+                # E1: the recent conversation, which the harness adds for a
+                # tool that asks for it (never the model), for `condense`.
+                history=_as_history(input.get("history")),
+                # G2: the end user the run acts for — the harness's, for a tool
+                # whose spec asks for it, never a value the model supplied.
+                principal=(
+                    str(input.get("principal") or "") or None
+                    if tool.config.get("pass_principal")
+                    else None
+                ),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)
@@ -114,12 +145,11 @@ class KnowledgeSearchRuntime:
                 # mistake for a match. Only emitted when it is true, so an
                 # unexpanded search returns exactly the shape it always has.
                 **({"is_context": True} if chunk.is_context else {}),
-                # P10.2: *why* a graph-reached chunk is here. An agent handed a
-                # passage from an unrelated document with no explanation will
-                # either ignore it or cite it as if it answered the question;
-                # naming the link is what makes it usable evidence. Emitted only
-                # when true, so an unexpanded search keeps its exact shape.
-                **({"via": chunk.via, "via_entity": chunk.via_entity} if chunk.via else {}),
+                # D2: which base, when the search covered more than one.
+                **({"kb_id": chunk.kb_id} if len(kb_ids) > 1 else {}),
+                # E2: where it came from — the page, the box, the source's own
+                # id — for the answer's citations. Empty fields left out.
+                **({"citation": _citation_json(chunk.citation)} if chunk.citation else {}),
             }
             for chunk in result.chunks
         ]
@@ -127,6 +157,14 @@ class KnowledgeSearchRuntime:
             "chunks": chunks,
             "chunk_ids": list(result.chunk_ids),  # per-step capture (groundedness)
         }
+        # B3: never silent. When part of the search could not run (the embedder,
+        # the re-ranker, surrounding context), the model is told, so it can say
+        # the results may be incomplete instead of presenting them as the whole.
+        if result.used.degradations:
+            output["degraded"] = list(result.used.degradations)
+            output["note"] = (
+                "Some of the knowledge search could not run; these results may be incomplete."
+            )
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
 
     def _fail(self, message: str, start: float) -> ToolResult:
@@ -164,6 +202,35 @@ def _allowlist_refusal(tool: ToolSpec, kb_id: str) -> str | None:
     return f"This agent doesn't have access to that knowledge base.{known}"
 
 
+def _as_kb_ids(value: object) -> list[str]:
+    """`kb_ids` as the model sent it: a list of ids, deduplicated in order.
+    Anything else is treated as absent, so `kb_id` still works."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(str(entry) for entry in value if entry))
+
+
+def _citation_json(citation: Citation) -> dict[str, Any]:
+    data = dataclasses.asdict(citation)
+    return {key: value for key, value in data.items() if value not in ("", None)}
+
+
+def _as_history(value: object) -> list[ConversationTurn]:
+    if not isinstance(value, list):
+        return []
+    return [
+        ConversationTurn(role=turn["role"], text=str(turn.get("text") or ""))
+        for turn in value
+        if isinstance(turn, dict) and turn.get("role") in ("user", "assistant")
+    ]
+
+
+def _as_names(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return [str(entry) for entry in value if isinstance(entry, str) and entry]
+
+
 def _maybe_number(value: object) -> int | None:
     """A tool argument that should be an int. Anything unparseable becomes None
     so the service falls back to the KB default — a bad `k` from a model is not
@@ -180,18 +247,6 @@ def _maybe_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
-
-
-def _maybe_bool(value: object) -> bool | None:
-    """A three-valued tool argument (P10.2).
-
-    `None` is not "off": it means "use the KB's setting", which for graph
-    expansion is "follow the graph if there is one". So anything that is not
-    literally a boolean falls through to the KB rather than being coerced — a
-    model that answered `"yes"` has expressed an intent this cannot safely read,
-    and guessing changes what the agent gets shown without saying so.
-    """
-    return value if isinstance(value, bool) else None
 
 
 def _elapsed_ms(start: float) -> int:

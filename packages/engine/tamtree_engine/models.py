@@ -738,6 +738,9 @@ class SegmentResult(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # knowledge-plugins E2: on `final_answer`, the passages its `[n]` markers
+    # cite (already published to the run's stream as a `citations` event).
+    citations: list[dict[str, Any]] = Field(default_factory=list)
     # CE14: the object a `final_answer` carried when the crew has an
     # `output_schema`; `answer` then holds the chat's text for it.
     structured: dict[str, Any] | None = None
@@ -949,6 +952,9 @@ class AsyncGuardrailInput(BaseModel):
     output_ref: str | None = None
     text: str | None = None
     chunk_ids: list[str] = Field(default_factory=list)
+    #: knowledge-plugins G3: the answer's citations (`n`, `chunk_id`, `text`),
+    #: so groundedness can check each cited claim against what it cites.
+    citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PersistErrorOutputInput(BaseModel):
@@ -1806,13 +1812,10 @@ class IngestPlan(BaseModel):
     #: over this one at ingest. Defaulted, so a plan already in flight through
     #: Temporal when this shipped still deserializes and prepares nothing.
     prep: dict[str, Any] = Field(default_factory=dict)
-    #: P10.1 (D-K13): whether this KB builds a knowledge graph, and with which
-    #: chat profile (empty = the workspace default). Defaulted off for the same
-    #: reason `prep` is defaulted empty — a plan already in flight through
-    #: Temporal still deserializes — and because extraction costs a model call
-    #: per handful of chunks, so it may only ever happen on request.
-    graph_enabled: bool = False
-    graph_profile: str = ""
+    #: knowledge-plugins C3 (ADR D2): the KB's ingest pipeline — parser,
+    #: chunker, enrichers, on_error. `None` is the built-in behaviour, and the
+    #: default so a plan already in flight still deserializes.
+    pipeline: dict[str, Any] | None = None
 
 
 class IngestResult(BaseModel):
@@ -2217,6 +2220,17 @@ class AssetTrashPurgeInput(BaseModel):
 class AssetTrashPurgeResult(BaseModel):
     trashed: int = 0  # run outputs retention moved to the trash
     purged: int = 0  # trashed assets deleted with their bytes
+
+
+class AssetExpiryInput(BaseModel):
+    """`AssetExpiryWorkflow` argument: one hourly expiry sweep (H1).
+    `max_per_workspace` bounds it so a backlog drains over several ticks."""
+
+    max_per_workspace: int = 500
+
+
+class AssetExpiryResult(BaseModel):
+    expired: int = 0  # assets past `expires_at` moved to the trash
 
 
 # -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------

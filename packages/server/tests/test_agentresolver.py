@@ -703,14 +703,18 @@ async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngin
                 {"id": docs, "name": "Support docs", "description": "Refund policy."},
                 {"id": specs, "name": "Product specs", "description": ""},
             ],
+            "history_turns": 6,  # E1: recent turns, for condensing follow-ups
+            "cites": True,  # E2: number passages, resolve the answer's [n]
+            "pass_principal": True,  # G2: the run's end user, for restricted bases
         },
     }
-    # Contracts 1.33.0: and the advertisement, which it must. `kb_id`/`query`
-    # are what the runtime refuses the call without, and the enum restates the
-    # allowlist where the model can read it rather than guess a base.
+    # Contracts 1.33.0: and the advertisement, which it must. E1: `query` is
+    # all a call needs — leaving `kb_ids` out searches every attached base —
+    # and the enum restates the allowlist where the model can read it rather
+    # than guess a base.
     assert spec["description"]
-    assert spec["input_schema"]["required"] == ["kb_id", "query"]
-    assert spec["input_schema"]["properties"]["kb_id"]["enum"] == [docs, specs]
+    assert spec["input_schema"]["required"] == ["query"]
+    assert spec["input_schema"]["properties"]["kb_ids"]["items"]["enum"] == [docs, specs]
     # The addendum names what it may search; the author's own instructions stay
     # first, because this is a capability note rather than a directive.
     assert resolved["instructions"].startswith("Be helpful.")
@@ -748,5 +752,5 @@ async def test_a_deleted_knowledge_base_cannot_widen_the_allowlist(
     assert resolved["tools"][0]["config"]["kb_ids"] == [kept]
     # The advertised enum is the same list, or the model would be offered a base
     # the runtime is about to refuse.
-    assert resolved["tools"][0]["input_schema"]["properties"]["kb_id"]["enum"] == [kept]
+    assert resolved["tools"][0]["input_schema"]["properties"]["kb_ids"]["items"]["enum"] == [kept]
     assert "Doomed" not in resolved["instructions"]

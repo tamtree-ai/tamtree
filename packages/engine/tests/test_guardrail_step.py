@@ -145,7 +145,6 @@ class FakeGateway:
     def __init__(self, rules: list[GuardrailRule] | None = None) -> None:
         self._rules = rules or []
         self.events: list[GuardrailEventRecord] = []
-        self.chunk_requests: list[list[str]] = []
 
     async def rules(
         self, workspace_id: str, *, agent_version_id: str | None = None
@@ -159,10 +158,6 @@ class FakeGateway:
 
     async def record_event(self, record: GuardrailEventRecord) -> None:
         self.events.append(record)
-
-    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
-        self.chunk_requests.append(list(chunk_ids))
-        return [f"text-of-{chunk_id}" for chunk_id in chunk_ids]
 
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
         return []
@@ -400,22 +395,38 @@ async def test_detector_error_fails_closed_per_rule(client: Client) -> None:
 
 async def test_async_tier_flags_ungrounded_output_off_the_hot_path(client: Client) -> None:
     """The async tier runs after the step persisted: the run still succeeds,
-    the chunk ids captured in the output resolve to groundedness context, and
-    the failing verdict lands as a `flag` event (WS4 groundedness default)."""
+    the chunks captured in the output become groundedness context, and the
+    failing verdict lands as a `flag` event (WS4 groundedness default).
+
+    knowledge-plugins A4: the chunk text comes from the step's own output, where
+    the retrieval wrote it beside `chunk_ids`; there is no table to look it up
+    in. An uncaptured chunk (`c3`) is not judged against."""
     judge = StubDetector(
         "grounded", passes=frozenset({"out"}), tier="async", needle="moon is cheese"
     )
     gateway = FakeGateway([GuardrailRule(detector="grounded", action="flag")])
     ctx, _, events = _runtime(
         SeedNode({"text": "what is the moon?"}),
-        ScriptedAiNode([{"text": "the moon is cheese", "chunk_ids": ["c1", "c2"]}]),
+        ScriptedAiNode(
+            [
+                {
+                    "text": "the moon is cheese",
+                    "chunk_ids": ["c1", "c2"],
+                    "chunks": [
+                        {"id": "c2", "text": "text-of-c2"},
+                        {"id": "c1", "text": "text-of-c1"},
+                        {"id": "c3", "text": "not-captured"},
+                    ],
+                }
+            ]
+        ),
         [judge],
         gateway,
     )
     result = await _execute(client, ctx, _run("run-g-async"))
     assert isinstance(result, RunOutput) and result.status == "succeeded"
-    # The P6.2 capture reached the detector as resolved chunk texts.
-    assert gateway.chunk_requests == [["c1", "c2"]]
+    # The P6.2 capture reached the detector as the captured chunks' text, in
+    # capture order.
     assert judge.seen_chunks == [["text-of-c1", "text-of-c2"]]
     flagged = next(e for e in gateway.events if e.detector == "grounded")
     assert flagged.tier == "async" and flagged.action == "flag"

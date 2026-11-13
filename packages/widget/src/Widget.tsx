@@ -22,6 +22,7 @@ import {
   type WidgetChatState,
   type WidgetInterrupt,
   type WidgetStep,
+  citationLabel,
 } from './chat';
 import { renderMarkdown } from './markdown';
 
@@ -517,14 +518,60 @@ function Panel(props: PanelProps) {
 
 function AssistantMessage({ message }: { message: WidgetChatMessage }) {
   // Assistant replies render as sanitized markdown (SEC-E4). A still-streaming
-  // bubble shows the caret via CSS.
-  const html = useMemo(() => renderMarkdown(message.content), [message.content]);
-  return (
+  // bubble shows the caret via CSS. E2: cited `[n]` markers name their source.
+  const citations = message.citations;
+  const html = useMemo(
+    () =>
+      renderMarkdown(
+        message.content,
+        citations?.length ? new Map(citations.map((c) => [c.n, citationLabel(c)])) : undefined,
+      ),
+    [message.content, citations],
+  );
+  const body = (
     <div
       class={`tt-msg tt-msg-assistant${message.streaming ? ' tt-streaming' : ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
+  if (!citations?.length) return body;
+  return (
+    <div class="tt-cited">
+      {body}
+      <details class="tt-sources">
+        <summary>
+          {citations.length === 1 ? '1 source' : `${citations.length} sources`}
+        </summary>
+        <ol>
+          {citations.map((c) => (
+            <li key={c.n} value={c.n}>
+              {safeLink(c.uri) ? (
+                <a href={c.uri} target="_blank" rel="noopener noreferrer nofollow">
+                  {citationLabel(c)}
+                </a>
+              ) : (
+                <span>{citationLabel(c)}</span>
+              )}
+              {safeLink(c.image_ref) ? (
+                <>
+                  {' · '}
+                  <a href={c.image_ref} target="_blank" rel="noopener noreferrer nofollow">
+                    View page
+                  </a>
+                </>
+              ) : null}
+              {c.snippet ? <p class="tt-source-snippet">{c.snippet}</p> : null}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </div>
+  );
+}
+
+/** Only http(s) links leave the widget; anything else renders as text. */
+function safeLink(url: string | undefined): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url);
 }
 
 interface InterruptViewProps {

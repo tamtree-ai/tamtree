@@ -33,8 +33,12 @@ from tamtree_engine.assets import (
     ASSET_KINDS,
     ASSET_RETENTION_SETTING,
     KEEP_TAG,
+    KNOWLEDGE_FOLDER,
+    KNOWLEDGE_TAG,
+    KNOWLEDGE_UPLOAD_TTL,
     LIVE,
     RETENTION_CANDIDATES,
+    ROOT_FOLDER,
     AssetRecord,
     _row_to_record,
     asset_filter_sql,
@@ -48,7 +52,12 @@ from tamtree_engine.assets import (
 
 __all__ = [
     "ASSET_KINDS",
+    "KNOWLEDGE_FOLDER",
+    "KNOWLEDGE_TAG",
+    "KNOWLEDGE_UPLOAD_TTL",
+    "ROOT_FOLDER",
     "AssetFacets",
+    "AssetFolder",
     "AssetGroup",
     "AssetImpact",
     "AssetRecord",
@@ -57,11 +66,13 @@ __all__ = [
     "create_asset",
     "delete_asset",
     "delete_impact",
+    "deletes_at",
     "detect_kind",
     "get_asset",
     "get_retention_days",
     "list_asset_groups",
     "list_assets",
+    "list_folders",
     "purge_assets",
     "resolve_asset",
     "restore_asset",
@@ -80,9 +91,12 @@ async def update_asset(
     *,
     name: str | None = None,
     metadata: dict[str, Any] | None = None,
+    set_folder: bool = False,
+    folder: str | None = None,
 ) -> AssetRecord | None:
     """Editable metadata only — the bytes are immutable (a revision is a new
-    id). No-op fields are left untouched."""
+    id). No-op fields are left untouched. With `set_folder`, the asset moves to
+    `folder` (None: the top level); its bytes and `storage_key` do not move."""
     sets: list[str] = ["updated_at = now()"]
     params: dict[str, Any] = {"id": asset_id}
     if name is not None:
@@ -91,6 +105,9 @@ async def update_asset(
     if metadata is not None:
         sets.append("metadata = CAST(:meta AS jsonb)")
         params["meta"] = json.dumps(metadata)
+    if set_folder:
+        sets.append("folder = :folder")
+        params["folder"] = folder
     row = (
         await conn.execute(
             text(
@@ -147,11 +164,16 @@ async def trash_assets(conn: AsyncConnection, workspace_id: str, ids: Sequence[s
 async def restore_asset(
     conn: AsyncConnection, workspace_id: str, asset_id: str
 ) -> AssetRecord | None:
-    """Take an asset out of the trash; None when it is not in the trash."""
+    """Take an asset out of the trash; None when it is not in the trash.
+
+    H1: a restore also clears `expires_at` — whoever restored an expired file
+    chose to keep it, and leaving the time on it would trash it again within
+    the hour."""
     row = (
         await conn.execute(
             text(
-                "UPDATE assets SET deleted_at = NULL WHERE id = :id AND deleted_at IS NOT NULL "
+                "UPDATE assets SET deleted_at = NULL, expires_at = NULL"
+                " WHERE id = :id AND deleted_at IS NOT NULL "
                 f"RETURNING {_COLUMNS}"
             ),
             {"id": asset_id},
@@ -400,6 +422,7 @@ async def list_asset_groups(
     name_query: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    folder: str | None = None,
     order: str = "newest",
     limit: int = 24,
     offset: int = 0,
@@ -417,6 +440,7 @@ async def list_asset_groups(
         name_query=name_query,
         created_after=created_after,
         created_before=created_before,
+        folder=folder,
     )
     grouped = (
         "SELECT COALESCE(created_by_run_id, id) AS group_key, max(created_at) AS latest, "
@@ -485,9 +509,11 @@ async def asset_facets(
     name_query: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    folder: str | None = None,
     tag_limit: int = 12,
 ) -> AssetFacets:
     common: dict[str, Any] = {
+        "folder": folder,
         "tags": tags,
         "name_query": name_query,
         "created_after": created_after,
@@ -536,3 +562,66 @@ async def asset_facets(
         sources={"uploaded": int(sources.uploaded), "generated": int(sources.generated)},
         tags=[(row.tag, int(row.n)) for row in tag_rows],
     )
+
+
+@dataclass(frozen=True)
+class AssetFolder:
+    """One folder in the library: a name with live files in it (H1)."""
+
+    name: str
+    files: int
+    size_bytes: int
+    updated_at: datetime
+    #: The soonest any file in it leaves on its own, or None when none expire.
+    next_expiry: datetime | None
+
+
+async def list_folders(conn: AsyncConnection, workspace_id: str) -> list[AssetFolder]:
+    """H1: the library's folders, by name. A folder exists while it holds a
+    live file, the way an object-store prefix does — there is no empty folder
+    to list, and moving the last file out removes it."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT folder, count(*) AS n, COALESCE(SUM(size_bytes), 0) AS b,"
+                " max(created_at) AS latest, min(expires_at) AS next_expiry"
+                f" FROM assets WHERE {LIVE} AND folder IS NOT NULL"
+                " GROUP BY folder ORDER BY folder"
+            )
+        )
+    ).all()
+    return [
+        AssetFolder(
+            name=row.folder,
+            files=int(row.n),
+            size_bytes=int(row.b),
+            updated_at=row.latest,
+            next_expiry=row.next_expiry,
+        )
+        for row in rows
+    ]
+
+
+def deletes_at(
+    record: AssetRecord, *, retention_days: int | None, trash_days: int
+) -> datetime | None:
+    """H1: when this asset leaves the library on its own, or None when it stays
+    until someone removes it. The answer the Assets page puts on every item.
+
+    - In the trash: purged `trash_days` after it was trashed.
+    - With an expiry (a knowledge upload): trashed at `expires_at`.
+    - A run output where retention is on and it is not tagged `keep`: trashed
+      `retention_days` after its last use — the clause the sweep applies.
+    """
+    if record.deleted_at is not None:
+        return record.deleted_at + timedelta(days=trash_days)
+    if record.expires_at is not None:
+        return record.expires_at
+    if (
+        retention_days is not None
+        and record.created_by_run_id is not None
+        and record.last_used_at is not None
+        and KEEP_TAG not in (record.metadata.get("tags") or [])
+    ):
+        return record.last_used_at + timedelta(days=retention_days)
+    return None

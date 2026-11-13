@@ -1846,12 +1846,15 @@ async def _install_template_package(
         spec = {name: kb.spec.get(name) for name in _KB_FIELDS}
         await conn.execute(
             text(
+                # ADR D1: unbound — no `backing`, no store. A template never
+                # decides where a customer's data goes; the KB refuses ingest and
+                # search with `needs_storage` until someone binds it.
                 "INSERT INTO knowledge_bases (id, workspace_id, name, description,"
                 " embed_profile, chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
-                " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
+                " retriever_top_k, retriever_min_score, retriever_filters)"
                 " VALUES (:id, :ws, :name, :description, '', :chunk_target_tokens,"
                 " :chunk_overlap_pct, :retriever_mode, :retriever_top_k, :retriever_min_score,"
-                " CAST(:retriever_filters AS jsonb), 'pgvector')"
+                " CAST(:retriever_filters AS jsonb))"
             ),
             {
                 "id": kb_id,

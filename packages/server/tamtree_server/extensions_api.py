@@ -25,7 +25,7 @@ than carrying a second, hand-written copy of it.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -33,11 +33,13 @@ from tamtree_plugin_sdk import ExtensionManifest, extension_manifest_of
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_EMBEDDING_PROVIDERS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_PLUGINS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
+from tamtree_plugin_sdk.vectorstore import ChunkIterable, NeighborSearchable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import (
@@ -114,6 +116,10 @@ class ExtensionOut(BaseModel):
     )
     plugin: str | None = None
     enabled: bool = True
+    #: knowledge-plugins B1: for a knowledge provider, this API process's breaker
+    #: for it in the caller's workspace — `healthy`, `degraded` or `open`.
+    #: `None` for every other family, which has no breaker.
+    health: Literal["healthy", "degraded", "open"] | None = None
 
 
 class ExtensionPage(BaseModel):
@@ -267,7 +273,18 @@ def _capabilities(group: str, implementation: object) -> dict[str, Any] | None:
         return {
             "native_hybrid": bool(getattr(capabilities, "native_hybrid", False)),
             "native_keyword": bool(getattr(capabilities, "native_keyword", False)),
+            # F2: the optional Protocols a knowledge base's settings depend on —
+            # surrounding text needs neighbours, `full_context` needs to read
+            # every chunk back. Asked of the implementation, never its name.
+            "neighbors": isinstance(implementation, NeighborSearchable),
+            "full_context": isinstance(implementation, ChunkIterable),
         }
+    if group == GROUP_KNOWLEDGE_PROVIDERS:
+        # F2: what a provider owns (ingest, sync, its own re-ranking), so the
+        # page can say "Managed by …" and show only what applies.
+        declared = getattr(implementation, "capabilities", None)
+        dump = getattr(declared, "model_dump", None)
+        return dict(dump()) if callable(dump) else None
     if group == GROUP_EMBEDDING_PROVIDERS:
         dim = getattr(implementation, "dim", None)
         return None if dim is None else {"dim": int(dim)}
@@ -328,6 +345,12 @@ async def _family_extensions(
     deps: V1Deps, group: str, family: str, ctx: WorkspaceDep, *, disabled: set[str]
 ) -> list[ExtensionOut]:
     items = _code_extensions(deps, group, family, disabled=disabled)
+    if group == GROUP_KNOWLEDGE_PROVIDERS:
+        board = getattr(getattr(deps.registry, "host", None), "breakers", None)
+        for item in items:
+            item.health = (
+                board.status(ctx.workspace_id, f"provider:{item.name}") if board else "healthy"
+            )
     known = {item.name for item in items}
     # Code wins a name clash (D-G5), so a shadowed declarative row is not listed
     # twice under one name — the listing shows what would actually resolve.

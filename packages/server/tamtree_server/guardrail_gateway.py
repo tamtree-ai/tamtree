@@ -381,20 +381,6 @@ class PgGuardrailGateway:
             },
         )
 
-    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]:
-        if not chunk_ids:
-            return []
-        async with self._engine.begin() as conn:
-            await self._begin(conn, workspace_id)
-            rows = await conn.execute(
-                text(
-                    "SELECT text FROM kb_chunks"
-                    " WHERE workspace_id = :workspace_id AND id = ANY(:ids)"
-                ),
-                {"workspace_id": workspace_id, "ids": chunk_ids},
-            )
-            return [str(row.text) for row in rows]
-
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)

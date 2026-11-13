@@ -29,7 +29,7 @@ the form the adapter's own manifest renders:
 | Field | |
 |---|---|
 | **Endpoint** | `https://opensearch.internal:9200`, or an Amazon OpenSearch Service domain endpoint |
-| **Authentication** | Username and password · API key header · AWS SigV4 |
+| **Authentication** | Username and password · API key header · AWS SigV4 · None |
 | **Index prefix** | `tt` by default; indexes are `{prefix}_{workspace}_{kb}` |
 | **CA certificate path** | PEM bundle that signed the cluster's certificate — a self-managed cluster is usually behind a private CA |
 | **Verify the TLS certificate** | on by default; turn off for a test cluster only |
@@ -39,6 +39,12 @@ types Tamtree already ships — a Basic auth pair, an API key (with the optional
 `header_name` if your proxy does not use `Authorization`), or the same
 `aws_sigv4` credential the Bedrock model path uses. **Three auth modes, zero new
 credential types**, which is the reuse-over-invention rule earning its keep.
+
+**None** is for a cluster with the security plugin disabled — typically the local
+Docker image run with `DISABLE_SECURITY_PLUGIN=true` over plain `http://`. Attach
+no credential; none is sent. Anyone who can reach that endpoint can read every
+index, so keep it to local and test clusters. `configure` takes
+`--auth-mode none` and needs no `--admin-user` for it.
 
 For AWS, the **region comes from the credential**, not from a field on this form:
 it is a property of where the keys are valid, and splitting the two across two

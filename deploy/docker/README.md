@@ -50,8 +50,9 @@ docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector 
 
 - **`local-ai`** — bundles Ollama. Add a model profile in the studio with
   provider `ollama` and base URL `http://ollama:11434`.
-- **`qdrant`** — bundles Qdrant. Set `TAMTREE_QDRANT_URL=http://qdrant:6333` in
-  `.env`; otherwise knowledge bases use the built-in pgvector store.
+- **`qdrant`** — bundles Qdrant. Add a Qdrant vector-store connection in Studio
+  with the URL `http://qdrant:6333`. Knowledge bases have no built-in store: each
+  one names its own connection or provider.
 - **`app-runtime`** — bundles the App Runtime agent (D16), so a Code step runs
   in a container of its own instead of a subprocess inside the worker. Set
   `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. The app image
@@ -69,7 +70,7 @@ anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — se
 [Using AWS Bedrock](../../docs/self-hosting/index.md#using-aws-bedrock).
 
 **BYO-external:** point `TAMTREE_DATABASE_URL` / `TAMTREE_REDIS_URL` /
-`TAMTREE_TEMPORAL_ADDRESS` / `TAMTREE_QDRANT_URL` at your own managed services
+`TAMTREE_TEMPORAL_ADDRESS` at your own managed services
 and simply don't start the bundled container (§18.1). For BYO Postgres also set
 `TAMTREE_DATABASE_URL_RUNTIME` / `TAMTREE_ENGINE_DATABASE_URL` to non-owner roles
 and run `tamtree db provision-roles` (or pre-create them `WITH LOGIN`) — SEC-C1.

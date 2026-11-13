@@ -44,6 +44,7 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.settings import Settings
 from tamtree_server.template_registry import clear_index_cache
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 from temporalio.client import Client as TemporalClient
 
 from .test_templates import FakeSystemClient
@@ -179,11 +180,10 @@ def ws_app(
     app_engine: Any, private_key: Ed25519PrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> FastAPI:
     from cryptography.hazmat.primitives import serialization
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     app = create_app(
         V1Deps(
             db=app_engine,

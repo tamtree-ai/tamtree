@@ -12,6 +12,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { Button, Input, Label } from '../ui';
@@ -20,14 +21,16 @@ import type { Extension } from '../../lib/extensions';
 import {
   createVectorStoreConnection,
   listVectorStoreConnections,
+  STORE_HEALTH_LABEL,
   storeBadges,
 } from '../../lib/vectorStores';
 import { cn } from '../../lib/utils';
 
 export interface StorageChoice {
-  /** The registered adapter name — what `knowledge_bases.vector_store` holds. */
+  /** The registered adapter name the connection names. */
   vector_store: string;
-  /** The connection the vectors live in, or null for the built-in path. */
+  /** The connection the knowledge lives in. `null` means none chosen yet —
+   *  there is no built-in store to fall back to (ADR D1). */
   vector_store_connection_id: string | null;
 }
 
@@ -93,6 +96,24 @@ export function StoragePicker({
     },
   });
 
+  if (stores.isSuccess && items.length === 0) {
+    // F4: knowledge lives only in a store the customer brings (ADR D1), and
+    // none is installed. Say what to do rather than show an empty list.
+    return (
+      <div className="rounded border border-line-2 bg-nested p-4" data-testid="no-vector-store">
+        <p className="text-sm font-medium text-ink">Connect a vector store</p>
+        <p className="mt-1 text-sm text-ink-3">
+          Knowledge lives in a vector store you run or subscribe to, and none is installed yet.
+          Each store in the catalogue explains how to run it locally with Docker or set it up in
+          the cloud.
+        </p>
+        <Link to="/extensions" className="mt-2 inline-block text-sm text-brand hover:underline">
+          Browse vector stores
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {grouped(items).map(([group, groupItems]) => (
@@ -102,16 +123,15 @@ export function StoragePicker({
           </p>
           {groupItems.map((extension) => {
             const existing = rows.filter((row) => row.provider === extension.name);
-            const selected =
-              value.vector_store === extension.name && value.vector_store_connection_id === null;
+            // A store on its own is not a choice: knowledge lives in a
+            // connection (ADR D1), so the row opens the form to add one.
+            const selected = false;
             return (
               <div key={extension.name} className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   aria-pressed={selected}
-                  onClick={() =>
-                    onChange({ vector_store: extension.name, vector_store_connection_id: null })
-                  }
+                  onClick={() => setConfiguring(extension)}
                   className={cn(
                     'flex flex-col items-start gap-0.5 rounded border p-3 text-left',
                     selected
@@ -159,13 +179,20 @@ export function StoragePicker({
                     )}
                   >
                     {row.name}
+                    {row.health && row.health !== 'healthy' && (
+                      <span
+                        className={cn(
+                          'ml-2 text-xs',
+                          row.health === 'open' ? 'text-danger-ink' : 'text-warn-ink',
+                        )}
+                      >
+                        {STORE_HEALTH_LABEL[row.health]}
+                      </span>
+                    )}
                   </button>
                 ))}
 
-                {/* Offered only where the adapter can actually be configured
-                    per workspace — the built-in store is the deployment's
-                    setting, and a form for it would collect nothing. */}
-                {extension.manifest.params.length > 0 && configuring?.name !== extension.name && (
+                {configuring?.name !== extension.name && (
                   <button
                     type="button"
                     className="ml-4 w-fit text-sm text-brand underline-offset-2 hover:underline"

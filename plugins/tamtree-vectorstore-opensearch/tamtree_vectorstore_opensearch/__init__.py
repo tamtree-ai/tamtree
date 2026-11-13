@@ -3,12 +3,11 @@
 The only BYO store in the set with **both** halves of hybrid retrieval done
 properly: HNSW k-NN over a `knn_vector` field, and BM25 with **real scores** over
 an analyzed `text` field. Every other remote adapter has to fake one of the two,
-which is why this one is the closest a remote store gets to pgvector's local
-hybrid quality.
+which is why this one has the strongest hybrid retrieval of the remote stores.
 
-**Configured per connection, not per process** (D-K12). Unlike the Qdrant plugin —
-which reads a process-wide `TAMTREE_QDRANT_URL` and registers conditionally — this
-adapter registers unconditionally as a *template* instance that knows no endpoint,
+**Configured per connection, not per process** (D-K12). Like every vector store
+since knowledge-plugins A6, this adapter registers unconditionally as a
+*template* instance that knows no endpoint,
 and `for_connection()` hands back an instance bound to one workspace's row: its
 URL, its auth mode, its credential, its index prefix. That is what makes the same
 Tamtree instance serve two workspaces pointing at two different clusters.
@@ -31,7 +30,8 @@ the retrieval-quality suite means the same thing everywhere it runs. A search
 pipeline would be a single-round-trip *optimization* — worth doing one day, behind
 a version gate — never a correctness upgrade. Do not "fix" this.
 
-**Supported in v1:** self-managed clusters (basic auth or a header API key) and
+**Supported in v1:** self-managed clusters (basic auth, a header API key, or no
+auth at all where the security plugin is disabled) and
 **Amazon OpenSearch Service** (SigV4, reusing the existing `aws_sigv4` credential
 type built for Bedrock — no new credential machinery for three auth modes).
 
@@ -87,10 +87,16 @@ DEFAULT_DISTANCE_METRIC: Final = "cosine"
 AUTH_BASIC: Final = "basic"
 AUTH_API_KEY: Final = "api_key"
 AUTH_SIGV4: Final = "aws_sigv4"
-AUTH_MODES: Final[tuple[str, ...]] = (AUTH_BASIC, AUTH_API_KEY, AUTH_SIGV4)
+#: A cluster with the security plugin disabled — the local Docker image run with
+#: `DISABLE_SECURITY_PLUGIN=true`, or a dev cluster behind a private network.
+#: Without it such a cluster cannot be connected at all: every other mode refuses
+#: a connection that carries no credential, and there is none to give.
+AUTH_NONE: Final = "none"
+AUTH_MODES: Final[tuple[str, ...]] = (AUTH_BASIC, AUTH_API_KEY, AUTH_SIGV4, AUTH_NONE)
 
-#: The credential type each auth mode reads. All three already exist — the point
-#: of §3.5 (reuse over invention): three auth modes, zero new credential types.
+#: The credential type each credentialed auth mode reads — every mode but
+#: `none`. All three already exist — the point of §3.5 (reuse over invention):
+#: three credentialed modes, zero new credential types.
 CREDENTIAL_TYPE_BY_MODE: Final[dict[str, str]] = {
     AUTH_BASIC: "basic_auth",
     AUTH_API_KEY: "api_key",
@@ -223,6 +229,7 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
                     ParamOption(value=AUTH_BASIC, label="Username and password"),
                     ParamOption(value=AUTH_API_KEY, label="API key header"),
                     ParamOption(value=AUTH_SIGV4, label="AWS SigV4 (Amazon OpenSearch Service)"),
+                    ParamOption(value=AUTH_NONE, label="None (security plugin disabled)"),
                 ],
                 description="Then choose the credential of the matching type below.",
             ),
@@ -288,17 +295,23 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
                         "Select an AWS SigV4 credential. The region is read from the "
                         "credential's AWS region field, so set it there.",
                     ),
+                    (
+                        AUTH_NONE,
+                        "No credential is sent — leave the credential fields empty. Use "
+                        "this only for a local or test cluster with the security plugin "
+                        "disabled: anyone who can reach the endpoint can read every index.",
+                    ),
                 )
             ),
         ],
-        # One requirement per mode, none of them required, because exactly one
-        # applies and the connection carries a single credential. Non-required is
+        # One requirement per credentialed mode, none of them required, because
+        # at most one applies and the connection carries a single credential. Non-required is
         # what keeps `validate_connection` from demanding all three; the adapter
         # refuses at `for_connection` if the one the chosen mode needs is absent,
         # and the probe surfaces that before anything is saved.
         credentials=[
-            CredentialRequirement(type=CREDENTIAL_TYPE_BY_MODE[mode], required=False)
-            for mode in AUTH_MODES
+            CredentialRequirement(type=credential_type, required=False)
+            for credential_type in CREDENTIAL_TYPE_BY_MODE.values()
         ],
         supports_probe=True,
     )
@@ -477,8 +490,10 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
             # of it expects.
             header = self._credential.get("header_name") or "Authorization"
             kwargs["headers"] = {header: self._credential.get("api_key", "")}
-        else:
+        elif self._auth_mode == AUTH_SIGV4:
             kwargs["http_auth"] = _sigv4_auth(self._credential)
+        # AUTH_NONE sends nothing, even if a credential was left selected: the
+        # mode is the user's statement of how the cluster is secured.
         return AsyncOpenSearch(**kwargs)
 
     # -- index lifecycle ------------------------------------------------------
@@ -760,6 +775,8 @@ def _require_credential(auth_mode: str, credential: dict[str, str]) -> None:
     one is right. "Authentication failed" would send them to the cluster's logs
     for a mistake that is entirely in the form they just filled in.
     """
+    if auth_mode == AUTH_NONE:
+        return
     required = {
         AUTH_BASIC: ("username", "password"),
         AUTH_API_KEY: ("api_key",),

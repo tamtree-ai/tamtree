@@ -25,7 +25,7 @@ import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-re
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { formatTimestamp } from '../lib/format';
@@ -39,7 +39,9 @@ import {
   kbActivity,
   kbAttentionTone,
   kbCountChips,
+  kbDraftSummary,
   kbEmbeddingLabel,
+  kbHref,
   kbIsStale,
   kbMatchesSearch,
 } from '../lib/knowledge-card';
@@ -370,7 +372,7 @@ export function KnowledgePage() {
           {pageRows.map((kb) => (
             <EntityCard
               key={kb.id}
-              to={`/knowledge/${kb.id}`}
+              to={kbHref(kb)}
               tone={kbAttentionTone(kb)}
               leading={
                 <IdentityTile
@@ -380,8 +382,11 @@ export function KnowledgePage() {
                 />
               }
               title={kb.name}
+              badge={kb.status === 'draft' ? <Badge tone="warn">Draft</Badge> : undefined}
               description={
-                kb.description || <span className="italic">No description yet</span>
+                kb.status === 'draft'
+                  ? kbDraftSummary(kb)
+                  : kb.description || <span className="italic">No description yet</span>
               }
               chips={
                 <>
@@ -411,7 +416,7 @@ export function KnowledgePage() {
                   kb={kb}
                   pinned={pinned.has(kb.id)}
                   busy={remove.isPending}
-                  onOpen={() => navigate(`/knowledge/${kb.id}`)}
+                  onOpen={() => navigate(kbHref(kb))}
                   onPin={() => togglePin(kb.id)}
                   onDelete={() => setConfirming(kb)}
                 />
@@ -439,7 +444,7 @@ export function KnowledgePage() {
                 <Tr
                   key={kb.id}
                   interactive
-                  onClick={() => navigate(`/knowledge/${kb.id}`)}
+                  onClick={() => navigate(kbHref(kb))}
                 >
                   <Td className="font-medium text-ink">
                     <span className="flex items-center gap-2">
@@ -450,6 +455,7 @@ export function KnowledgePage() {
                         tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
                       />
                       {kb.name}
+                      {kb.status === 'draft' && <Badge tone="warn">Draft</Badge>}
                       {pinned.has(kb.id) && (
                         <>
                           <Pin size={13} className="text-brand" aria-hidden />
@@ -474,7 +480,7 @@ export function KnowledgePage() {
                       pinned={pinned.has(kb.id)}
                       busy={remove.isPending}
                       dense
-                      onOpen={() => navigate(`/knowledge/${kb.id}`)}
+                      onOpen={() => navigate(kbHref(kb))}
                       onPin={() => togglePin(kb.id)}
                       onDelete={() => setConfirming(kb)}
                     />

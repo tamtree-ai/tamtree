@@ -27,6 +27,7 @@ from tamtree_server.declarative_extensions import (
     upsert_declarative_extension,
     warn_on_shadowed_declarative_extensions,
 )
+from tamtree_testkit.vectorstore import install_memory_store, memory_kb_columns
 
 SPEC: dict[str, Any] = {
     "kind": "acme-tickets",
@@ -556,14 +557,17 @@ class _FakeModels:
 async def _seed_kb(engine: AsyncEngine, workspace_id: str) -> tuple[str, str]:
     """A KB plus one document whose `source_kind` names the declarative source."""
     kb_id, document_id = str(uuid.uuid4()), str(uuid.uuid4())
+    backing = await memory_kb_columns(engine, workspace_id)
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct)"
-                " VALUES (:id, :ws, 'KB', 'fake', 40, 25)"
+                " chunk_target_tokens, chunk_overlap_pct,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, 'KB', 'fake', 40, 25,"
+                " :backing, :vector_store, :vector_store_connection_id)"
             ),
-            {"id": kb_id, "ws": workspace_id},
+            {"id": kb_id, "ws": workspace_id, **backing},
         )
         await conn.execute(
             text(
@@ -584,8 +588,6 @@ async def test_a_declarative_source_ingests_end_to_end(
     from tamtree_engine.stores import InMemoryObjectStore
     from tamtree_plugin_sdk.http_client import SafeHttpClient
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
-    from tamtree_server.pgvector_adapter import PgVectorAdapter
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
     workspace_id = await _workspace(admin_engine, "declingest")
     kb_id, document_id = await _seed_kb(admin_engine, workspace_id)
@@ -601,9 +603,9 @@ async def test_a_declarative_source_ingests_end_to_end(
     }
     await _install(admin_engine, workspace_id, public)
 
-    configure_pgvector(engine=engine_role_engine)
     registry = PluginRegistry()
     registry.discover()
+    store = install_memory_store(registry)
 
     # Stub the transport, never the policy: the spec still goes through
     # `SafeHttpClient`, so the egress rules are the real ones.
@@ -641,8 +643,7 @@ async def test_a_declarative_source_ingests_end_to_end(
     # The `{param.project}` in the spec resolved from the document's config.
     assert seen == ["https://api.acme.example/v2/projects/ACME/tickets"]
     assert result.chunk_count > 0
-    adapter = PgVectorAdapter(engine_role_engine)
-    assert await adapter.keyword_search(workspace_id, kb_id, "word", k=10)
+    assert await store.keyword_search(workspace_id, kb_id, "word", k=10)
 
 
 async def test_a_credential_is_taken_from_the_context() -> None:

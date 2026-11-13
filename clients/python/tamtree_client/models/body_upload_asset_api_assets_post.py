@@ -14,6 +14,7 @@ class BodyUploadAssetApiAssetsPost:
     """
     Attributes:
         file (str):
+        folder (Union[None, Unset, str]):
         kind (Union[None, Unset, str]):
         metadata (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
@@ -21,6 +22,7 @@ class BodyUploadAssetApiAssetsPost:
     """
 
     file: str
+    folder: Union[None, Unset, str] = UNSET
     kind: Union[None, Unset, str] = UNSET
     metadata: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
@@ -29,6 +31,12 @@ class BodyUploadAssetApiAssetsPost:
 
     def to_dict(self) -> dict[str, Any]:
         file = self.file
+
+        folder: Union[None, Unset, str]
+        if isinstance(self.folder, Unset):
+            folder = UNSET
+        else:
+            folder = self.folder
 
         kind: Union[None, Unset, str]
         if isinstance(self.kind, Unset):
@@ -61,6 +69,8 @@ class BodyUploadAssetApiAssetsPost:
                 "file": file,
             }
         )
+        if folder is not UNSET:
+            field_dict["folder"] = folder
         if kind is not UNSET:
             field_dict["kind"] = kind
         if metadata is not UNSET:
@@ -76,6 +86,15 @@ class BodyUploadAssetApiAssetsPost:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         file = d.pop("file")
+
+        def _parse_folder(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        folder = _parse_folder(d.pop("folder", UNSET))
 
         def _parse_kind(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -115,6 +134,7 @@ class BodyUploadAssetApiAssetsPost:
 
         body_upload_asset_api_assets_post = cls(
             file=file,
+            folder=folder,
             kind=kind,
             metadata=metadata,
             name=name,

@@ -31,6 +31,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.templates_api import gallery_dir
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -57,13 +58,11 @@ def ws_app(
     app_engine: AsyncEngine,
     system_client: FakeSystemClient,
 ) -> FastAPI:
-    # Register the pgvector adapter (before discover) so the KB round-trip's
-    # vector_store validation accepts the default 'pgvector' (P6.3 pattern).
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
+    # The memory store, so a KB created here can name a connection (ADR D1).
+    # An imported KB arrives unbound and needs none.
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -126,7 +125,12 @@ async def _seed_closure(api: httpx.AsyncClient) -> dict[str, Any]:
     assert skill.json()["scan_status"] == "clean"
     kb = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Product docs", "description": "docs", "retriever_top_k": 7},
+        json={
+            **await api_memory_backing(api),
+            "name": "Product docs",
+            "description": "docs",
+            "retriever_top_k": 7,
+        },
         headers=CSRF,
     )
     assert kb.status_code == 201, kb.text

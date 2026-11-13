@@ -9,8 +9,8 @@ version = "0.1.0.dev0"
 kinds = ["vector_store", "plugin"]
 
 [capabilities]
-# `network` because the adapter talks to a Qdrant endpoint; `secrets` because it
-# reads TAMTREE_QDRANT_API_KEY through the host.
+# `network` because the adapter talks to a Qdrant endpoint; `secrets` because a
+# connection's API key reaches it.
 #
 # **No `egress_allowlist`, deliberately.** An allowlist names hosts the plugin may
 # reach, and this endpoint is whatever the operator configured — there is no host

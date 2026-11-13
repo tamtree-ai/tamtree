@@ -61,6 +61,7 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 import base64
 import json
 import logging
+import os
 import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -82,6 +83,7 @@ from langchain.agents.middleware import (
     TodoListMiddleware,
 )
 from langchain.agents.middleware.types import AgentMiddleware
+from langchain.tools import InjectedState
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
@@ -100,7 +102,7 @@ from tamtree_kernel.guardrails import (
 from tamtree_kernel.ids import uuid7
 from tamtree_kernel.pricing import catalog_rates, resolve_cost
 from tamtree_kernel.tools import accepts_binary_store
-from tamtree_plugin_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.extensions import MemoryRecord, TextRecallable
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
@@ -226,6 +228,14 @@ _log = logging.getLogger(__name__)
 # profile in v1 — a known gap), and both recall and extraction degrade to a
 # no-op on any failure so memory never breaks a run.
 _MEMORY_STORE = "pgvector"
+
+
+def _memory_store_name() -> str:
+    """The deployment's memory store: `TAMTREE_MEMORY_STORE`, else pgvector —
+    the variable the API's `memorystores.configured_store_name` reads too."""
+    return os.environ.get("TAMTREE_MEMORY_STORE", "").strip() or _MEMORY_STORE
+
+
 # P6.5 memory_mode gate: block-⑤ recall and post-conversation extraction run
 # only in these modes — "none"/"conversation" turn long-term memory off. The
 # mode is resolved in ONE place (here, via `crew_config_from_flow`); the
@@ -989,11 +999,114 @@ def _delegation_step_ids(delegations: list[tuple[int, str]]) -> list[tuple[str, 
 
 
 class _TurnClock:
-    """Shared mutable turn counter: the segment loop advances it, tool
-    shims read it for the §17.6 idempotency key."""
+    """Segment state every tool shim shares: the turn counter (the segment
+    loop advances it, shims read it for the §17.6 idempotency key) and, E2,
+    the citation book the knowledge tool's passages are numbered in."""
 
     def __init__(self, start: int = 0) -> None:
         self.turn = start
+        self.citations = CitationBook()
+
+
+#: `[3]`, the citation marker the agent is told to use.
+_CITATION_MARKER = re.compile(r"\[(\d{1,3})\]")
+#: How much of a cited passage travels with the citation, for a popover.
+_SNIPPET_CHARS = 300
+#: How much travels for the groundedness check of the claims that cite it.
+_CITED_TEXT_CHARS = 2000
+
+
+class CitationBook:
+    """knowledge-plugins E2: every passage a citing tool returned in this
+    thread, numbered in the order first seen.
+
+    The numbers are the platform's, written into the tool output the model
+    reads (`"n": 3`), so a `[3]` in the answer can be resolved to the passage
+    it names — and a number the agent was never shown resolves to nothing,
+    rather than to an invented source. The same passage returned twice keeps
+    its first number.
+
+    Every crew run steps (O16), and a step is one model call: the search runs
+    in one step and the answer citing it comes in a later one. So the book is
+    `seed`ed at the start of each step from the thread's own tool messages,
+    which carry the numbers the model was shown, rather than kept in memory."""
+
+    def __init__(self) -> None:
+        self._numbers: dict[str, int] = {}
+        self._entries: dict[int, dict[str, Any]] = {}
+
+    @staticmethod
+    def _key(chunk: dict[str, Any]) -> str:
+        return f"{chunk.get('kb_id') or ''}\x1f{chunk['id']}"
+
+    def seed(self, messages: list[Any]) -> None:
+        """Take back the numbers earlier steps wrote into tool results."""
+        for message in messages:
+            if str(getattr(message, "type", "")) != "tool":
+                continue
+            content = getattr(message, "content", None)
+            if not isinstance(content, str) or '"n"' not in content:
+                continue
+            try:
+                output = json.loads(content).get("output")
+            except (ValueError, AttributeError):
+                continue
+            chunks = output.get("chunks") if isinstance(output, dict) else None
+            for chunk in chunks if isinstance(chunks, list) else []:
+                n = chunk.get("n") if isinstance(chunk, dict) else None
+                if not isinstance(n, int) or isinstance(n, bool) or n < 1 or not chunk.get("id"):
+                    continue
+                if n not in self._entries:
+                    self._numbers.setdefault(self._key(chunk), n)
+                    self._entries[n] = _citation_entry(n, chunk)
+
+    def number(self, output: dict[str, Any]) -> dict[str, Any]:
+        chunks = output.get("chunks")
+        if not isinstance(chunks, list):
+            return output
+        numbered: list[Any] = []
+        for chunk in chunks:
+            if not isinstance(chunk, dict) or not chunk.get("id"):
+                numbered.append(chunk)
+                continue
+            key = self._key(chunk)
+            n = self._numbers.get(key)
+            if n is None:
+                n = max(self._entries, default=0) + 1
+                self._numbers[key] = n
+                self._entries[n] = _citation_entry(n, chunk)
+            numbered.append({**chunk, "n": n})
+        return {**output, "chunks": numbered}
+
+    def resolve(self, answer: str) -> list[dict[str, Any]]:
+        """The passages `answer` cites, in the order first cited."""
+        cited: list[int] = []
+        for match in _CITATION_MARKER.finditer(answer):
+            n = int(match.group(1))
+            if n in self._entries and n not in cited:
+                cited.append(n)
+        return [self._entries[n] for n in cited]
+
+
+def _citation_entry(n: int, chunk: dict[str, Any]) -> dict[str, Any]:
+    raw = chunk.get("citation")
+    citation: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    entry = {
+        "n": n,
+        "chunk_id": chunk.get("id"),
+        "kb_id": chunk.get("kb_id"),
+        "document_id": chunk.get("document_id"),
+        "title": citation.get("title"),
+        "uri": citation.get("uri"),
+        "page": citation.get("page"),
+        "bbox": citation.get("bbox"),
+        "image_ref": citation.get("image_ref"),
+        "provider_doc_id": citation.get("provider_doc_id"),
+        "snippet": " ".join(str(chunk.get("text") or "").split())[:_SNIPPET_CHARS],
+        # G3: enough of the passage for groundedness to check what cites it.
+        "text": str(chunk.get("text") or "")[:_CITED_TEXT_CHARS],
+    }
+    return {key: value for key, value in entry.items() if value not in (None, "", [])}
 
 
 class _CrewBinaryPutter:
@@ -1038,6 +1151,7 @@ def runtime_tool(
     binary_sink: dict[str, BinaryRef] | None = None,
     park: bool = False,
     key_scope: str = "",
+    principal: str | None = None,
 ) -> BaseTool:
     """A langchain tool that executes through the `ToolRuntime` (§17.6) —
     never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
@@ -1057,10 +1171,21 @@ def runtime_tool(
     own turns, so its keys carry its delegation (`m:<lead turn>:<call id>:`)
     and never meet the lead's at the same turn number."""
 
-    async def _execute(
-        input: dict[str, Any],
-        tool_call_id: Annotated[str, InjectedToolCallId],
+    cites = bool(spec.config.get("cites"))
+
+    async def _run(
+        input: dict[str, Any], tool_call_id: str, history: list[dict[str, str]] | None = None
     ) -> str | ToolMessage:
+        if history is not None:
+            # The conversation, from the agent's own state — never from the
+            # model, which could otherwise put words in the user's mouth.
+            input = {**input, "history": history}
+        if spec.config.get("pass_principal"):
+            # G2: who the run acts for, from the run — whatever the model put
+            # there is dropped, or it could search as somebody else.
+            input = {key: value for key, value in input.items() if key != "principal"}
+            if principal:
+                input["principal"] = principal
         if park:
             answer = interrupt(
                 tool_interrupt(
@@ -1077,6 +1202,7 @@ def runtime_tool(
                 spec.id,
                 object_store=object_store,
                 binary_sink=binary_sink,
+                citations=clock.citations if cites else None,
             )
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id, run_id)
@@ -1098,17 +1224,85 @@ def runtime_tool(
         )
         if not result.ok:
             return json.dumps({"error": result.error})
+        output = result.output
+        if cites and isinstance(output, dict):
+            # E2: number the passages so the answer can cite them as `[n]`.
+            output = clock.citations.number(output)
         if binary_sink is not None and result.binary:
             for name, ref in result.binary.items():
                 binary_sink[f"{tool_call_id}:{name}"] = ref
-        return json.dumps({"output": result.output, "deduplicated": result.deduplicated})
+        return json.dumps({"output": output, "deduplicated": result.deduplicated})
+
+    async def _execute(
+        input: dict[str, Any],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+    ) -> str | ToolMessage:
+        return await _run(input, tool_call_id)
+
+    # knowledge-plugins E1: a tool that asks for the conversation (its spec's
+    # `config.history_turns`, set by the resolver for `knowledge.search` so a
+    # follow-up can be condensed) gets the agent state injected and the last
+    # turns added to its input as `history`.
+    history_turns = _history_turns(spec)
+
+    async def _execute_with_history(
+        input: dict[str, Any],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        state: Annotated[Any, InjectedState],
+    ) -> str | ToolMessage:
+        return await _run(input, tool_call_id, recent_turns(state, history_turns))
 
     return StructuredTool.from_function(
-        coroutine=_execute,
+        coroutine=_execute_with_history if history_turns else _execute,
         name=spec.id,
         description=description or spec.advertised_description(),
-        args_schema=_args_schema(spec),
+        args_schema=_args_schema(spec, with_state=bool(history_turns)),
     )
+
+
+#: The most turns a tool may ask for; a condense prompt needs a few, not a log.
+MAX_HISTORY_TURNS = 20
+
+
+def _history_turns(spec: ToolSpec) -> int:
+    value = spec.config.get("history_turns") if isinstance(spec.config, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return 0
+    return min(value, MAX_HISTORY_TURNS)
+
+
+def recent_turns(state: Any, limit: int) -> list[dict[str, str]]:
+    """The last `limit` user and assistant turns with text, oldest first.
+
+    Tool calls and tool results are not turns: an assistant message that calls
+    a tool — including the one making this call, whatever it says alongside —
+    is an action rather than an answer, and a tool's output is the tool's, not
+    the conversation's."""
+    messages = (
+        state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+    )
+    turns: list[dict[str, str]] = []
+    for message in messages or []:
+        role = {"human": "user", "ai": "assistant"}.get(str(getattr(message, "type", "")))
+        if role is None or getattr(message, "tool_calls", None):
+            continue
+        text = _message_text(getattr(message, "content", ""))
+        if text:
+            turns.append({"role": role, "text": text})
+    return turns[-limit:] if limit > 0 else []
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            str(block.get("text") or "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        return " ".join(p.strip() for p in parts if p.strip())
+    return ""
 
 
 #: Crew step mode S3: the interrupt kind of a parked tool call.
@@ -1154,6 +1348,7 @@ async def _parked_tool_reply(
     *,
     object_store: "ObjectStore | None",
     binary_sink: dict[str, BinaryRef] | None,
+    citations: CitationBook | None = None,
 ) -> str | ToolMessage:
     """What the model reads for a call `run_tool` ran: the same JSON the
     in-process path returns. A result too big for workflow history comes back
@@ -1182,9 +1377,11 @@ async def _parked_tool_reply(
     if binary_sink is not None:
         for name, ref in binary.items():
             binary_sink[f"{tool_call_id}:{name}"] = BinaryRef.model_validate(ref)
-    return json.dumps(
-        {"output": result.get("output"), "deduplicated": bool(result.get("deduplicated"))}
-    )
+    output = result.get("output")
+    if citations is not None and isinstance(output, dict):
+        # E2: a parked call's passages are numbered like an in-process one's.
+        output = citations.number(output)
+    return json.dumps({"output": output, "deduplicated": bool(result.get("deduplicated"))})
 
 
 async def _interrupt_only(chunk: Any, on_interrupt: Callable[[], Awaitable[None]]) -> bool:
@@ -1217,7 +1414,7 @@ def _envelope_specs(specs: list[ToolSpec]) -> dict[str, ToolSpec]:
     return {spec.id: spec for spec in specs if spec.entrypoint != CODE_RUN_ENTRYPOINT}
 
 
-def _args_schema(spec: ToolSpec) -> type[BaseModel]:
+def _args_schema(spec: ToolSpec, *, with_state: bool = False) -> type[BaseModel]:
     """The `_execute` signature restated as a model, so the tool's real input
     schema (contracts 1.33.0) reaches the provider.
 
@@ -1237,11 +1434,14 @@ def _args_schema(spec: ToolSpec) -> type[BaseModel]:
     at call time — but only when it can find it, which is why the model is
     declared rather than passed as a plain dict (a dict `args_schema` defeats
     the injection lookup and `_execute` is then called without it)."""
-    return create_model(
-        f"ToolArgs_{spec.id.replace('-', '_')}",
-        input=(Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
-        tool_call_id=(Annotated[str, InjectedToolCallId], ...),
-    )
+    fields: dict[str, Any] = {
+        "input": (Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
+        "tool_call_id": (Annotated[str, InjectedToolCallId], ...),
+    }
+    if with_state:
+        # Injected like the call id, so equally invisible to the model.
+        fields["state"] = (Annotated[Any, InjectedState], ...)
+    return create_model(f"ToolArgs_{spec.id.replace('-', '_')}", **fields)
 
 
 # -- segment payloads (dict twins of the engine models) -----------------------
@@ -1739,9 +1939,15 @@ class CrewSegmentRunner:
         if run.end_user_id is None or not query.strip():
             return ""
         try:
-            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            store = self._registry.memory_stores().get(_memory_store_name())
             if store is None:
                 return ""
+            if isinstance(store, TextRecallable):
+                # E3: a memory service recalls from the question itself.
+                records = await store.recall_text(
+                    run.workspace_id, "user", run.end_user_id, query, _RECALL_K
+                )
+                return "\n".join(f"- {r.text.strip()}" for r in records if r.text.strip())
             profile = await self._models.resolve_profile(run.workspace_id, None)
             if profile is None:
                 return ""
@@ -1788,11 +1994,22 @@ class CrewSegmentRunner:
             )
             if config.memory_mode not in _LONG_TERM_MEMORY_MODES:
                 return
-            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            store = self._registry.memory_stores().get(_memory_store_name())
             if store is None:
                 return
             transcript = await self._conversation_transcript(workspace_id, conversation_id)
             if not transcript:
+                return
+            if isinstance(store, TextRecallable):
+                # E3: a memory service decides what is worth remembering and
+                # embeds it itself; it is handed the conversation, not facts.
+                await store.write_text(
+                    workspace_id,
+                    scope="user",
+                    scope_key=end_user_id,
+                    text=transcript,
+                    metadata={"conversation_id": conversation_id},
+                )
                 return
             profile = await self._models.resolve_profile(workspace_id, None)
             if profile is None:
@@ -1920,6 +2137,7 @@ class CrewSegmentRunner:
                     # recorder mocks them (P7.4).
                     park=park and not run.simulate,
                     key_scope=key_scope,
+                    principal=run.end_user_id,
                 )
             )
         return tools
@@ -2531,7 +2749,12 @@ class CrewSegmentRunner:
         for record in recorder.calls:
             if record.key is not None and record.key in seen:
                 continue
-            calls.append(record.model_dump(mode="json"))
+            data = record.model_dump(mode="json")
+            if not data.get("retrieved"):
+                # G1: only retrieval tools carry passages; every other call
+                # keeps the shape it was recorded in before.
+                data.pop("retrieved", None)
+            calls.append(data)
         await self._store.put_json(key, calls)
 
     async def _initial_message(self, run: _SegmentRun) -> str:
@@ -2909,6 +3132,9 @@ class CrewSegmentRunner:
             # already there) and the calls are answered as interrupted.
             pending = None
         has_checkpoint = bool(getattr(state, "values", None))
+        # E2: the passages earlier steps numbered, so this step's answer can
+        # cite them and its own searches number on from them.
+        clock.citations.seed((getattr(state, "values", None) or {}).get("messages", []))
         if member_step is None:
             # S4b: the delegations this step may close were made in an earlier one.
             emitter.remember_delegations((getattr(state, "values", None) or {}).get("messages", []))
@@ -3235,6 +3461,12 @@ class CrewSegmentRunner:
                     "",
                 )
                 result |= {"kind": "final_answer", "answer": answer}
+            # E2: the passages the answer's `[n]` markers point to, published
+            # after its tokens and carried on the result.
+            cited = clock.citations.resolve(answer)
+            if cited:
+                result["citations"] = cited
+                await emitter.on_citations(cited)
         if delegation is not None:
             # S4b: the cap's counts go on to the member's next step.
             shown, hidden = emitter.member_events(delegation.delegation_id)

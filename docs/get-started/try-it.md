@@ -17,7 +17,7 @@ flowchart LR
     T --> Tm["Temporal"]
 ```
 
-- Postgres holds your workspace data. Its pgvector add-on lets agents search documents.
+- Postgres holds your workspace data, and its pgvector add-on holds agent memory. Documents your agents search live in a store you connect (for example the `qdrant` profile below); Tamtree keeps no copy.
 - Redis is a fast store the app uses for shared counters, such as the limit on sign-ups.
 - Temporal keeps runs going when something restarts.
 - The `tamtree` container runs the app, the address that receives webhooks, and the workers: the part of Tamtree that carries out runs.
@@ -68,7 +68,7 @@ Each of these commands turns on one extra service alongside the rest:
 
 ```sh
 docker compose --profile local-ai up -d   # Ollama, pre-wired as a local model backend
-docker compose --profile qdrant  up -d    # Qdrant as the vector store (else pgvector)
+docker compose --profile qdrant  up -d    # Qdrant, for knowledge bases (add a connection in Studio)
 docker compose --profile minio   up -d    # MinIO as an S3-compatible object store
 ```
 

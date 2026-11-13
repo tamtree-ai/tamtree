@@ -9,6 +9,7 @@ from tamtree_kernel.errors import ErrorCategory
 from tamtree_kernel.events import (
     ActEvent,
     AwaitingHumanEvent,
+    CitationsEvent,
     ComposerDoneEvent,
     FlowEditEvent,
     GuardrailEvent,
@@ -84,6 +85,7 @@ ALL_EVENTS = [
         revision=1,
     ),
     StepWaitingEvent(**BASE, step_id="fn", kind="callback", deadline=TS, step_path="fn"),
+    CitationsEvent(**BASE, citations=[{"n": 1, "chunk_id": "c1", "title": "Handbook", "page": 4}]),
     MessageStatusEvent(**BASE, message_id="msg-1", status="delivered", answered_by="r1"),
 ]
 

@@ -60,12 +60,13 @@ async def resolve_kb_adapter(
     vector_store: str,
     connection_id: str | None,
 ) -> VectorStoreAdapter:
-    """The adapter a knowledge base's vectors live in — connection first (D-K12).
+    """The adapter a knowledge base's vectors live in: its connection's (D-K12).
 
-    Precedence is connection → the `vector_store` column → the built-in default,
-    and the second two are exactly what they were before P8: a KB with no
-    connection resolves as it always did, including the legacy environment path
-    the extracted Qdrant plugin reads through `registry.host.setting()` (BC1).
+    knowledge-plugins A6 (ADR D1): every vector-store KB names a connection, which
+    the `knowledge_bases_backing_complete` CHECK enforces, so there is no
+    fallback to the `vector_store` column or an instance-wide store. A KB with no
+    connection here is unbound, and is refused rather than written somewhere
+    nobody chose.
 
     The credential is decrypted through `registry.host`, which is the only place
     that may (BC-D). A host that is absent — an ephemeral registry in a test —
@@ -77,7 +78,7 @@ async def resolve_kb_adapter(
     the row outside the transaction that decided to.
     """
     if not connection_id:
-        return resolve_adapter(registry, vector_store)
+        raise UnknownVectorStoreError(vector_store or "(none)", sorted(registry.vector_stores()))
     row = (
         await conn.execute(text(f"{CONNECTION_SELECT} WHERE id = :id"), {"id": connection_id})
     ).first()

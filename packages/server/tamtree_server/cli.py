@@ -208,10 +208,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.credentials import configure as configure_credentials
 
     configure_credentials(engine=db_engine, crypto=crypto)
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    # pgvector backs agent memory only (ADR D1); knowledge lives in the KB's own store.
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
 
-    configure_pgvector(engine=db_engine)
     configure_pgvector_memory(engine=db_engine)
     from tamtree_server.plugin_boot import build_registry
 
@@ -430,7 +429,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # above, so a tool executes identically whichever end calls it.
         tool_runtime=tool_runtime,
         composer=composer,
-        knowledge=PostgresKbStore(db_engine),
+        # ADR D1: it deletes a document's original once ingest is terminal.
+        knowledge=PostgresKbStore(db_engine, object_store),
         # P6.1 (D-K7): the 30-minute re-sync scan. Takes the registry as well
         # as the engine because re-syncability is asked of each document's
         # registered source rather than matched against a list of kinds.

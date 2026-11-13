@@ -15,6 +15,7 @@ The reserved provider ``fake`` (the §13/D15 dev profile seeded by
 through the exact same Router path with no key and no network.
 """
 
+import functools
 import json
 import logging
 import os
@@ -141,6 +142,7 @@ __all__ = [
     "billed_cost",
     "billed_cost_of_response",
     "build_router",
+    "context_window",
     "forget_host_model_env",
     "is_role_backed",
     "missing_credential",
@@ -159,6 +161,40 @@ class TestConnectionResult(BaseModel):
     #: rerank profile, where the question has no answer — distinct from 0, which
     #: would claim the model returned an empty vector.
     dim: int | None = None
+
+
+def context_window(profile: dict[str, Any] | ModelProfile) -> int | None:
+    """How many input tokens the profile's model takes (knowledge-plugins D4).
+
+    `params["context_window"]` wins, so a workspace can state it for a model
+    LiteLLM does not know (a self-hosted one, a new release); otherwise
+    LiteLLM's model catalogue, which is bundled and needs no network. `None`
+    when neither knows — the caller picks a conservative default.
+    """
+    resolved = (
+        profile if isinstance(profile, ModelProfile) else ModelProfile.model_validate(profile)
+    )
+    stated = resolved.params.get("context_window")
+    if isinstance(stated, int) and not isinstance(stated, bool) and stated > 0:
+        return stated
+    return _catalogue_window(resolved.provider, resolved.model)
+
+
+@functools.lru_cache(maxsize=256)
+def _catalogue_window(provider: str, model: str) -> int | None:
+    """LiteLLM's catalogue entry, once per model: the lookup is cheap, but an
+    unknown model makes LiteLLM print its provider list every time."""
+    import litellm
+
+    for name in (f"{provider}/{model}", model):
+        try:
+            info = litellm.get_model_info(name)
+        except Exception:
+            continue
+        window = info.get("max_input_tokens") or info.get("max_tokens")
+        if isinstance(window, int) and window > 0:
+            return window
+    return None
 
 
 # Profile params that are routing configuration, not sampling parameters.

@@ -19,6 +19,9 @@ dependencies = [
     # sheet-records: a Google service account signs its own token request
     # (RS256), which is all the Google Sheets source needs from an auth library.
     "pyjwt[crypto]>=2.8",
+    # knowledge-plugins C3 (ADR D2): Word documents, the one format gap core closes
+    # itself. Imported lazily, like pypdf.
+    "python-docx>=1.1",
 ]
 
 [project.entry-points."tamtree.nodes"]
@@ -41,6 +44,14 @@ core = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
 
 [project.entry-points."tamtree.record_sources"]
 google_sheets = "tamtree_nodes.google_sheets:GoogleSheetsRecordSource"
+
+# knowledge-plugins C2 (ADR D2): the built-in parsers and chunkers, re-registered
+# as family members with no behaviour change.
+[project.entry-points."tamtree.document_parsers"]
+builtin = "tamtree_nodes.pipeline_builtins:DOCUMENT_PARSERS"
+
+[project.entry-points."tamtree.chunkers"]
+builtin = "tamtree_nodes.pipeline_builtins:CHUNKERS"
 
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }

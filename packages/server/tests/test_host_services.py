@@ -51,13 +51,11 @@ def test_registry_carries_the_host_it_was_given() -> None:
 # -- setting() allowlist -------------------------------------------------------
 
 
-def test_setting_returns_an_allowlisted_value() -> None:
-    host = _host(TAMTREE_QDRANT_URL="https://qdrant.example")
-    assert host.setting("TAMTREE_QDRANT_URL") == "https://qdrant.example"
-
-
-def test_setting_is_none_when_allowlisted_but_unset() -> None:
-    assert _host().setting("TAMTREE_QDRANT_URL") is None
+def test_no_core_setting_is_allowlisted_any_more() -> None:
+    """knowledge-plugins A6: the allowlist held only the instance-wide Qdrant,
+    which per-KB connections replaced. A vendor key belongs in that vendor's
+    manifest (D-H2), never here."""
+    assert frozenset() == SETTING_ALLOWLIST
 
 
 def test_setting_is_none_for_anything_off_the_allowlist() -> None:
@@ -69,18 +67,10 @@ def test_setting_is_none_for_anything_off_the_allowlist() -> None:
     assert host.setting("nonsense") is None
 
 
-def test_allowlist_admits_no_secret_shaped_key_except_the_qdrant_api_key() -> None:
-    """Guards the list against a careless future addition.
-
-    `TAMTREE_QDRANT_API_KEY` is the one exception, and it is deliberate: the
-    Qdrant adapter already reads it today, and it is what lets that adapter live
-    outside `packages/server` once it is extracted.
-    """
-    offenders = {
-        key
-        for key in SETTING_ALLOWLIST
-        if any(word in key for word in _SECRET_SHAPED) and key != "TAMTREE_QDRANT_API_KEY"
-    }
+def test_allowlist_admits_no_secret_shaped_key() -> None:
+    """Guards the list against a careless future addition: a secret belongs in
+    the credential system, not an env var a plugin can read."""
+    offenders = {key for key in SETTING_ALLOWLIST if any(word in key for word in _SECRET_SHAPED)}
     assert offenders == set()
 
 
@@ -215,8 +205,7 @@ def test_core_keys_are_unaffected_by_a_plugins_declarations(
 ) -> None:
     monkeypatch.setenv("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT", "https://acme.internal")
     _discover(monkeypatch, SETTINGS_EP)
-    host = _host(TAMTREE_QDRANT_URL="https://qdrant.example")
-    assert host.setting("TAMTREE_QDRANT_URL") == "https://qdrant.example"
+    host = _host()
     assert host.setting("TAMTREE_ROOT_KEY") is None
 
 
@@ -232,6 +221,5 @@ def test_no_declared_plugin_key_is_a_settings_field(monkeypatch: pytest.MonkeyPa
 
 def test_a_host_with_no_registry_answers_only_core_keys() -> None:
     """The ephemeral case — a host bound to nothing must not raise."""
-    host = _host(TAMTREE_QDRANT_URL="https://qdrant.example")
-    assert host.setting("TAMTREE_QDRANT_URL") == "https://qdrant.example"
+    host = _host()
     assert host.setting("TAMTREE_PLUGIN_SETTINGSPLUGIN_ENDPOINT") is None

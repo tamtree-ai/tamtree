@@ -133,6 +133,8 @@ async def embed_texts(
     *,
     registry: PluginRegistry | None = None,
     heartbeat: Callable[[], None] | None = None,
+    timeout: float | None = None,
+    num_retries: int | None = None,
 ) -> EmbeddingBatch:
     """Embed `texts` with a resolved `model_profiles` row (the dict shape the
     engine's `ModelResolver.resolve_profile` returns, credential decrypted).
@@ -201,8 +203,16 @@ async def embed_texts(
         if heartbeat is not None:
             heartbeat()
         window = texts[start:end]
+        # knowledge-plugins B2: only the retrieval path sets these — a query
+        # embedding runs inside a per-stage budget that owns its own retries.
+        # Ingest leaves both unset and keeps LiteLLM's behaviour exactly.
+        limits: dict[str, Any] = {}
+        if timeout is not None:
+            limits["timeout"] = timeout
+        if num_retries is not None:
+            limits["num_retries"] = num_retries
         with translating(profile.name, profile.provider):
-            response = await router.aembedding(model=profile.name, input=window)
+            response = await router.aembedding(model=profile.name, input=window, **limits)
         # Ordered by the provider's own `index` where it gives one. The single
         # call this replaced could take `data` order on trust; a dozen calls
         # zipped back against the original pieces cannot, and a silent

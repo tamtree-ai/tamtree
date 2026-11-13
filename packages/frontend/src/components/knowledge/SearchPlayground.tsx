@@ -21,11 +21,13 @@
  *   exactly the reading the number cannot support.
  */
 
-import { useMutation } from '@tanstack/react-query';
-import { Fragment, useEffect, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Fragment, useState } from 'react';
 
 import {
   distanceMetricLabel,
+  isUsable,
+  listKnowledgeBases,
   searchKnowledgeBase,
   NEIGHBOR_RADII,
   NEIGHBOR_RADIUS_LABEL,
@@ -34,6 +36,7 @@ import {
   type KnowledgeBase,
   type RetrieverMode,
   type SearchChunk,
+  type SearchStageTrace,
   type SearchUsedConfig,
 } from '../../lib/knowledge';
 import { safeHref } from '../../lib/safe-href';
@@ -177,11 +180,73 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
   );
 }
 
-function UsedSummary({ used }: { used: SearchUsedConfig }) {
-  // P8.2 (D-K12): the one degradation the platform applies on the user's
-  // behalf. Said out loud, because a hybrid search that quietly ran as
-  // dense-only looks like a ranking problem rather than a storage capability.
-  const degraded = degradedNotice(used.degraded);
+/** Plain names for the stages a search runs through (D1), in the trace. */
+const STAGE_LABEL: Record<string, string> = {
+  transform: 'Rewrote the question',
+  retrieve: 'Searched',
+  fuse: 'Merged the result lists',
+  rerank: 'Re-ranked',
+  threshold: 'Applied the relevance floor',
+  expand: 'Added surrounding text',
+  pack: 'Packed the results',
+  full_context: 'Sent the whole knowledge base',
+  round: 'Search round',
+  cite: 'Attached sources',
+};
+
+/** F3: the questions actually searched — the one asked, plus any rewrites the
+ *  knowledge base's query pipeline produced. Nothing when it searched as asked. */
+function SearchedAs({ stages }: { stages: SearchStageTrace[] }) {
+  const transform = stages.find((stage) => stage.name === 'transform');
+  const queries = Array.isArray(transform?.detail.queries)
+    ? (transform.detail.queries as unknown[]).map(String)
+    : [];
+  if (queries.length < 2 && typeof transform?.detail.rewritten !== 'string') return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-ink-3">
+      <span>Searched as:</span>
+      {queries.map((text, index) => (
+        <span key={index} className="rounded-full bg-surface px-2 py-0.5 text-ink-2">
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** F3: how the search ran, stage by stage — "why did I get these results" is
+ *  usually answered by which stage dropped or reordered what. */
+function StageTrace({ stages }: { stages: SearchStageTrace[] }) {
+  if (stages.length === 0) return null;
+  return (
+    <details className="mt-2 text-xs text-ink-3">
+      <summary className="cursor-pointer">How this search ran</summary>
+      <ol className="mt-1 grid gap-0.5 pl-4" data-testid="stage-trace">
+        {stages.map((stage, index) => (
+          <li key={index} className="list-decimal">
+            {STAGE_LABEL[stage.name] ?? stage.name}
+            {(stage.input_count > 0 || stage.output_count > 0) &&
+              ` · ${stage.input_count} → ${stage.output_count}`}
+            {stage.duration_ms > 0 && ` · ${Math.round(stage.duration_ms)} ms`}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function UsedSummary({
+  used,
+  nameOf,
+}: {
+  used: SearchUsedConfig;
+  nameOf: (kbId: string) => string;
+}) {
+  // P8.2 (D-K12) and B3/D2: what ran short, said out loud — a hybrid search
+  // that quietly ran as dense-only, or a base that did not answer, looks like
+  // a ranking problem otherwise.
+  const degraded = degradedNotice(used.degraded, nameOf);
+  const stages = used.stages ?? [];
   return (
     <>
     {degraded !== '' && (
@@ -189,6 +254,7 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
         {degraded}
       </p>
     )}
+    <SearchedAs stages={stages} />
     <p className="mt-2 text-xs text-ink-3">
       Searched with {RETRIEVER_MODE_LABEL[used.mode as RetrieverMode] ?? used.mode} · top {used.k} ·{' '}
       {distanceMetricLabel(used.distance_metric)}
@@ -197,31 +263,34 @@ function UsedSummary({ used }: { used: SearchUsedConfig }) {
       {/* Only when it actually happened: "re-ranked" beside an unchanged
           ordering would be the one claim this echo must never make. */}
       {used.reranked && ' · re-ranked'}
-      {/* Same rule: only when the graph actually contributed something. */}
-      {used.graph_expanded && ' · followed related topics'}
       {used.embed_profile && ` · ${used.embed_profile}`}
     </p>
+    <StageTrace stages={stages} />
     </>
   );
 }
 
-export function SearchPlayground({
-  kb,
-  prefill,
+/** F3: how many matches each knowledge base contributed to a combined search. */
+function Contributions({
+  matches,
+  nameOf,
 }: {
-  kb: KnowledgeBase;
-  /**
-   * P10.3: a question handed over from the graph explorer — clicking a topic
-   * asks "what does this base actually say about Acme", and the playground is
-   * where that gets answered.
-   *
-   * Not a controlled value: the box stays the user's to edit after it arrives,
-   * so this only *seeds* it. Carried as `{ text, at }` rather than a bare
-   * string because asking about the same topic twice in a row must refill the
-   * box both times, and an unchanged string would look like nothing happened.
-   */
-  prefill?: { text: string; at: number };
+  matches: SearchChunk[];
+  nameOf: (kbId: string) => string;
 }) {
+  const counts = new Map<string, number>();
+  for (const chunk of matches) {
+    if (chunk.kb_id) counts.set(chunk.kb_id, (counts.get(chunk.kb_id) ?? 0) + 1);
+  }
+  if (counts.size < 2) return null;
+  return (
+    <p className="mb-2 text-xs text-ink-3" data-testid="contributions">
+      {[...counts].map(([kbId, count]) => `${nameOf(kbId)}: ${count}`).join(' · ')}
+    </p>
+  );
+}
+
+export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const [query, setQuery] = useState('');
   const [tuningOpen, setTuningOpen] = useState(false);
   const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
@@ -237,18 +306,25 @@ export function SearchPlayground({
   // Starts from whether the KB has re-ranking configured, so the playground
   // shows what an agent would get before anything is touched.
   const [rerank, setRerank] = useState(kb.rerank_profile !== '');
-  // P10.2: starts from whether the KB has a graph, for the reason `rerank`
-  // starts from its profile — the playground's job is to show what an agent
-  // would get before anything is touched.
-  const [graphExpand, setGraphExpand] = useState(kb.graph_enabled);
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-
-  const prefillAt = prefill?.at;
-  const prefillText = prefill?.text;
-  useEffect(() => {
-    if (prefillText) setQuery(prefillText);
-  }, [prefillAt, prefillText]);
+  // F3: other knowledge bases to search with this one, as one ranked list —
+  // what an agent with several attached bases sees.
+  const [alsoSearch, setAlsoSearch] = useState<string[]>([]);
+  // G2: a restricted base answers only for a known user, so the playground
+  // asks who to search as rather than failing every search.
+  const [principal, setPrincipal] = useState('');
+  const others = useQuery({
+    queryKey: ['knowledge-bases'],
+    queryFn: listKnowledgeBases,
+    enabled: tuningOpen,
+  });
+  const names = new Map((others.data?.items ?? []).map((base) => [base.id, base.name]));
+  names.set(kb.id, kb.name);
+  const nameOf = (kbId: string) => names.get(kbId) ?? 'Another knowledge base';
+  const searchable = (others.data?.items ?? []).filter(
+    (base) => base.id !== kb.id && base.backing !== null && isUsable(base),
+  );
 
   const search = useMutation({
     mutationFn: () =>
@@ -266,10 +342,12 @@ export function SearchPlayground({
         // the `used` echo should say the search ran unfiltered.
         filters: Object.keys(filters).length > 0 ? filters : undefined,
         rerank,
-        graph_expand: graphExpand,
         explain,
+        also_search: alsoSearch.length > 0 ? alsoSearch : undefined,
+        principal: principal.trim() || undefined,
       }),
   });
+  const federated = alsoSearch.length > 0;
 
   const chunks = search.data?.chunks ?? [];
   // Match % is relative to the best hit in *this* result set — see the module
@@ -279,7 +357,8 @@ export function SearchPlayground({
   // the match they belong to without shifting the numbers around them.
   const position = new Map(matches.map((chunk, index) => [chunk.id, index + 1]));
   const maxScore = matches.length > 0 ? Math.max(...matches.map((c) => c.score)) : 0;
-  const canSearch = query.trim() !== '' && !search.isPending;
+  const canSearch =
+    query.trim() !== '' && !search.isPending && (!kb.restricted || principal.trim() !== '');
 
   const submit = () => {
     if (canSearch) search.mutate();
@@ -307,6 +386,20 @@ export function SearchPlayground({
           {search.isPending ? 'Searching…' : 'Search'}
         </Button>
       </div>
+
+      {kb.restricted && (
+        <div className="mt-2 flex flex-col gap-1">
+          <Input
+            aria-label="Search as"
+            placeholder="Search as (a user id)"
+            value={principal}
+            onChange={(event) => setPrincipal(event.target.value)}
+          />
+          <p className="text-xs text-ink-3">
+            This knowledge base is restricted: each person sees only what they are allowed to.
+          </p>
+        </div>
+      )}
 
       <button
         type="button"
@@ -409,6 +502,32 @@ export function SearchPlayground({
             />
           </div>
 
+          {searchable.length > 0 && (
+            <fieldset className="flex flex-col gap-1.5">
+              <legend className="mb-1 text-sm font-medium text-ink">Also search</legend>
+              {searchable.map((base) => (
+                <label key={base.id} className="flex items-center gap-2 text-xs text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={alsoSearch.includes(base.id)}
+                    onChange={(event) =>
+                      setAlsoSearch((current) =>
+                        event.target.checked
+                          ? [...current, base.id]
+                          : current.filter((id) => id !== base.id),
+                      )
+                    }
+                  />
+                  {base.name}
+                </label>
+              ))}
+              <p className="text-xs text-ink-3">
+                Searches these with this one and merges the matches, as an agent with several
+                knowledge bases attached would.
+              </p>
+            </fieldset>
+          )}
+
           <label className="flex items-center gap-2 text-xs text-ink-2">
             <input
               type="checkbox"
@@ -416,15 +535,6 @@ export function SearchPlayground({
               onChange={(event) => setRerank(event.target.checked)}
             />
             Re-rank the results
-          </label>
-
-          <label className="flex items-center gap-2 text-xs text-ink-2">
-            <input
-              type="checkbox"
-              checked={graphExpand}
-              onChange={(event) => setGraphExpand(event.target.checked)}
-            />
-            Follow related topics
           </label>
 
           <label className="flex items-center gap-2 text-xs text-ink-2">
@@ -449,6 +559,8 @@ export function SearchPlayground({
           {matches.length === 0 ? (
             <p className="text-sm text-ink-3">No matches — try lowering the relevance floor.</p>
           ) : (
+            <>
+            {federated && <Contributions matches={matches} nameOf={nameOf} />}
             <ol className="grid gap-3">
               {chunks.map((chunk) => {
                 const isOpen = expanded[chunk.id] ?? false;
@@ -468,19 +580,13 @@ export function SearchPlayground({
                   >
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="truncate text-sm font-medium text-ink">
-                        {chunk.via === 'graph'
-                          ? // P10.2: the *reason* is the label. "Context" alone
-                            // beside a passage from a different document is a
-                            // non sequitur; naming the link is what makes it
-                            // readable as evidence.
-                            `Related via ${chunk.via_entity || 'the graph'}`
-                          : chunk.is_context
-                            ? 'Surrounding text'
-                            : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
+                        {chunk.is_context
+                          ? 'Surrounding text'
+                          : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
                       </span>
                       {chunk.is_context ? (
                         <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
-                          {chunk.via === 'graph' ? 'Related' : 'Context'}
+                          Context
                         </span>
                       ) : (
                         <span className="shrink-0 text-xs text-ink-3">
@@ -505,14 +611,18 @@ export function SearchPlayground({
                     >
                       {isOpen ? 'Show less' : 'Show more'}
                     </button>
+                    {federated && chunk.kb_id && !chunk.is_context && (
+                      <p className="mt-1 text-xs text-ink-3">From {nameOf(chunk.kb_id)}</p>
+                    )}
                     <ChunkMeta metadata={chunk.metadata ?? {}} />
                     {explain && !chunk.is_context && <ExplainBars chunk={chunk} />}
                   </li>
                 );
               })}
             </ol>
+            </>
           )}
-          <UsedSummary used={search.data.used} />
+          <UsedSummary used={search.data.used} nameOf={nameOf} />
         </div>
       )}
     </section>

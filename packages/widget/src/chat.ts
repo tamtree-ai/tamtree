@@ -49,6 +49,60 @@ export interface WidgetChatMessage {
   queued?: boolean;
   /** The server's id for a user message, once it has answered the send. */
   messageId?: string;
+  /** knowledge-plugins E2: the passages an assistant answer cites as `[n]`. */
+  citations?: WidgetCitation[];
+}
+
+/** One cited passage, as the run's `citations` event carries it. */
+export interface WidgetCitation {
+  n: number;
+  title?: string;
+  uri?: string;
+  page?: number;
+  snippet?: string;
+  image_ref?: string;
+}
+
+/** The event's citations, keeping only well-formed entries. */
+export function parseCitations(value: unknown): WidgetCitation[] {
+  if (!Array.isArray(value)) return [];
+  const out: WidgetCitation[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.n !== 'number' || !Number.isInteger(raw.n)) continue;
+    out.push({
+      n: raw.n,
+      title: typeof raw.title === 'string' ? raw.title : undefined,
+      uri: typeof raw.uri === 'string' ? raw.uri : undefined,
+      page: typeof raw.page === 'number' ? raw.page : undefined,
+      snippet: typeof raw.snippet === 'string' ? raw.snippet : undefined,
+      image_ref: typeof raw.image_ref === 'string' ? raw.image_ref : undefined,
+    });
+  }
+  return out;
+}
+
+/** `Handbook, p. 4`: a citation's short label, for a marker's tooltip. */
+export function citationLabel(citation: WidgetCitation): string {
+  const name = citation.title || citation.uri || `Source ${citation.n}`;
+  return citation.page !== undefined ? `${name}, p. ${citation.page}` : name;
+}
+
+/** Attach citations to the latest assistant answer, which they follow. */
+function attachCitations(
+  messages: WidgetChatMessage[],
+  citations: WidgetCitation[],
+): WidgetChatMessage[] {
+  if (!citations.length) return messages;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'assistant') {
+      const next = messages.slice();
+      next[i] = { ...messages[i], citations };
+      return next;
+    }
+  }
+  return messages;
 }
 
 /** A §6.8 interrupt the run is currently parked on. Transient — it exists only
@@ -422,6 +476,8 @@ function applyWidgetEventUnsorted(
         messages: finalizeStream(state.messages),
       };
     }
+    case 'citations':
+      return { ...state, messages: attachCitations(state.messages, parseCitations(data.citations)) };
     case 'run_failed':
       return {
         ...state,

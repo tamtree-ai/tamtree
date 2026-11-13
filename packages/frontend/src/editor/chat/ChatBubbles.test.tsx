@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ChatItem } from '../run';
-import { ApprovalCard, AwaitingBanner, ChatMessageList } from './ChatBubbles';
+import { ApprovalCard, AssistantBubble, AwaitingBanner, ChatMessageList } from './ChatBubbles';
 
 const ITEMS: ChatItem[] = [
   { id: 'u1', seq: 1, type: 'user', content: 'Ship the order' },
@@ -324,5 +324,31 @@ describe('AwaitingBanner markdown', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText('AI service mix').tagName).toBe('STRONG');
     expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
+  });
+});
+
+describe('AssistantBubble citations (knowledge-plugins E2)', () => {
+  it('marks cited [n] with its source and lists the sources, linking only http(s)', () => {
+    const { container } = render(
+      <AssistantBubble
+        content="Five business days [1]. Not [4]."
+        citations={[
+          {
+            n: 1,
+            title: 'Refund policy',
+            page: 2,
+            uri: 'https://help.example.com/refunds',
+            image_ref: 'javascript:alert(1)',
+            snippet: 'Refunds are paid within five business days.',
+          },
+        ]}
+      />,
+    );
+    const marker = container.querySelector('sup');
+    expect(marker?.getAttribute('title')).toBe('Refund policy, p. 2');
+    expect(container.textContent).toContain('Not [4].');
+    expect(screen.getByText('1 source')).toBeTruthy();
+    const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual(['https://help.example.com/refunds']);
   });
 });

@@ -11,6 +11,7 @@ import type { QueuedMessage } from '../../lib/conversations';
 import { cn } from '../../lib/utils';
 import { CodeEditor } from '../CodeEditor';
 import type {
+  AnswerCitation,
   AwaitingHumanState,
   ChatItem,
   PendingTool,
@@ -42,16 +43,94 @@ export function QueuedMessages({ items }: { items: QueuedMessage[] }) {
   );
 }
 
-export function AssistantBubble({ content, streaming }: { content: string; streaming?: boolean }) {
+export function AssistantBubble({
+  content,
+  streaming,
+  citations,
+}: {
+  content: string;
+  streaming?: boolean;
+  citations?: AnswerCitation[];
+}) {
   // A crew's answer is usually a markdown report (headings, tables, lists).
   // `Markdown` builds elements from a closed AST, never an HTML string, so a
-  // model's output can't put markup on the page.
-  return (
+  // model's output can't put markup on the page. knowledge-plugins E2: cited
+  // `[n]` markers in its text become superscripts naming their source.
+  const bubble = (
     <div className="min-w-0 max-w-[78%] self-start rounded rounded-bl-[4px] border border-line bg-surface px-3.5 py-2.5 text-sm leading-[1.55] text-ink">
-      <Markdown source={content} />
+      <Markdown
+        source={content}
+        renderText={
+          citations?.length ? (value) => withCitationMarkers(value, citations) : undefined
+        }
+      />
       {streaming && <span className="ml-0.5 inline-block animate-pulse text-ink-3">▍</span>}
     </div>
   );
+  if (!citations?.length) return bubble;
+  return (
+    <div className="flex max-w-[78%] flex-col gap-1 self-start">
+      {bubble}
+      <details className="px-1 text-xs text-ink-2">
+        <summary className="cursor-pointer">
+          {citations.length === 1 ? '1 source' : `${citations.length} sources`}
+        </summary>
+        <ol className="mt-1 list-decimal space-y-1.5 pl-5">
+          {citations.map((c) => (
+            <li key={c.n} value={c.n}>
+              {isHttp(c.uri) ? (
+                <a href={c.uri} target="_blank" rel="noopener noreferrer" className="underline">
+                  {citationLabel(c)}
+                </a>
+              ) : (
+                <span>{citationLabel(c)}</span>
+              )}
+              {isHttp(c.image_ref) && (
+                <>
+                  {' · '}
+                  <a href={c.image_ref} target="_blank" rel="noopener noreferrer" className="underline">
+                    View page
+                  </a>
+                </>
+              )}
+              {c.snippet && <p className="mt-0.5 text-ink-3">{c.snippet}</p>}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </div>
+  );
+}
+
+/** `Handbook, p. 4`: what a citation marker's tooltip and the source list say. */
+export function citationLabel(citation: AnswerCitation): string {
+  const name = citation.title || citation.uri || `Source ${citation.n}`;
+  return citation.page !== undefined ? `${name}, p. ${citation.page}` : name;
+}
+
+function isHttp(url: string | undefined): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url);
+}
+
+/** The answer with each cited `[n]` as a superscript naming its source; a
+ *  number the run did not cite stays as typed. React nodes, never HTML. */
+function withCitationMarkers(content: string, citations: AnswerCitation[]): ReactNode[] {
+  const byNumber = new Map(citations.map((c) => [c.n, c]));
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const match of content.matchAll(/\[(\d{1,3})\](?!\()/g)) {
+    const citation = byNumber.get(Number(match[1]));
+    if (!citation || match.index === undefined) continue;
+    out.push(content.slice(last, match.index));
+    out.push(
+      <sup key={match.index} title={citationLabel(citation)} className="cursor-help text-ink-2">
+        [{citation.n}]
+      </sup>,
+    );
+    last = match.index + match[0].length;
+  }
+  out.push(content.slice(last));
+  return out;
 }
 
 function TraceBubble({
@@ -681,7 +760,12 @@ export function ChatMessageList({
             );
           case 'assistant':
             return (
-              <AssistantBubble key={item.id} content={item.content} streaming={item.streaming} />
+              <AssistantBubble
+                key={item.id}
+                content={item.content}
+                streaming={item.streaming}
+                citations={item.citations}
+              />
             );
           case 'think':
             return (

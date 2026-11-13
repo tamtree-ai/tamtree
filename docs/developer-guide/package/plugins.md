@@ -255,27 +255,20 @@ against it with no assertion changed:
 
 ```python
 def register(registrar: PluginRegistrar) -> None:
-    host = registrar.host
-    if host is None:                       # ephemeral registry: seed, template, local run
-        return
-    url = host.setting("TAMTREE_QDRANT_URL")
-    if not url:                            # not configured — the default, not an error
-        return
     try:
         import qdrant_client                # noqa: F401
     except ImportError:                     # installed some other way, without the extra
         return
-    registrar.register(
-        GROUP_VECTOR_STORES, "qdrant",
-        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
-    )
+    # Unbound: every knowledge base names its own connection, and
+    # `QdrantAdapter.for_connection(params=..., credential=...)` binds one.
+    registrar.register(GROUP_VECTOR_STORES, "qdrant", QdrantAdapter("", None))
 ```
 
-Each of the three early returns matters. `tamtree seed`, template
-validation and local `tamtree run` build registries with no service behind them, and
-raising there breaks commands that never touch a vector store. An unset setting is
-the normal case for most installs. And an `ImportError` at boot is a worse failure
-than an absent adapter.
+The adapter registers with no endpoint at all. Configuration is per connection,
+not per process: a workspace adds a Qdrant connection (URL, optional API key),
+a knowledge base names it, and core asks the adapter for an instance bound to
+that connection. The early return matters too: an `ImportError` at boot is a worse
+failure than an absent adapter.
 
 A registrar has exactly two members, `host` and `register(group, name,
 implementation)`, and it is bound to your plugin's manifest, so there is no
@@ -371,7 +364,7 @@ and no credentials.
     created: every read `[]`, every write a no-op.
 
     Whatever mechanism you choose, the shared `test_vectorstore_conformance.py`
-    will ask you to prove it: it is parametrized over pgvector and Qdrant with
+    will ask you to prove it: it is parametrized over the in-memory reference store and Qdrant with
     no store-specific assertions, including `test_tenant_leakage_impossible`.
 
 ## Step 5: See it running in the studio

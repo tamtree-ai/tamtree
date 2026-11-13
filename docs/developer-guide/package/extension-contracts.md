@@ -51,6 +51,11 @@ runtime and works on Cloud.
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.record_sources` | `RecordSource` | `append`, `credential_types`, `find`, `name`, `schema`, `update` | code only | `name` (a Protocol member) | `RecordSourceContract` |
+| `tamtree.knowledge_providers` | `KnowledgeProvider` | `capabilities`, `name`, `search` | code only | `name` (a Protocol member) | `KnowledgeProviderContract` |
+| `tamtree.document_parsers` | `DocumentParser` | `mime_types`, `name`, `parse` | code only | `name` (a Protocol member) | `DocumentParserContract` |
+| `tamtree.chunkers` | `Chunker` | `chunk`, `name` | code only | `name` (a Protocol member) | `ChunkerContract` |
+| `tamtree.chunk_enrichers` | `ChunkEnricher` | `enrich`, `name` | code only | `name` (a Protocol member) | `ChunkEnricherContract` |
+| `tamtree.query_transforms` | `QueryTransform` | `name`, `transform` | code only | `name` (a Protocol member) | `QueryTransformContract` |
 | `tamtree.search_providers` | `SearchProvider` | `credential_type`, `display_name`, `name`, `search` | code only | `name` (a Protocol member) | `SearchProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
@@ -192,6 +197,30 @@ async def append(
     *, key_column: str | None = None,
 ) -> Record: ...
 
+# tamtree.knowledge_providers — KnowledgeProvider (a KB whose storage you own)
+name: ClassVar[str]                          # what a KB's `provider` names
+capabilities: ProviderCapabilities           # hybrid, rerank, filters, acl, ingest, sync, …
+async def search(self, request: RetrievalRequest) -> RetrievalPayload: ...
+#   unreachable store -> raise StoreUnavailableError, never return an empty result
+#   optional, asked for with isinstance: ProviderConfigurable.for_config, Ingestable.ingest,
+#   Syncable.sync/sync_status, Deletable.delete, HealthCheckable.health
+
+# ingest and query stages (ADR D2) — the engine owns the order: parse → chunk →
+# enrich → embed → write; a stage never reorders, only fills its slot.
+# tamtree.document_parsers — DocumentParser
+name: ClassVar[str]; mime_types: ClassVar[tuple[str, ...]]   # "*/*" for anything
+async def parse(self, data: bytes, mime_type: str, filename: str, ctx: PipelineContext) -> list[Block]: ...
+# tamtree.chunkers — Chunker
+name: ClassVar[str]
+async def chunk(self, blocks: list[Block], config: ChunkerConfig) -> list[ChunkDraft]: ...
+# tamtree.chunk_enrichers — ChunkEnricher (keep every chunk, in order; may add is_synthetic ones)
+name: ClassVar[str]
+async def enrich(self, doc: DocumentInfo, chunks: list[ChunkDraft], ctx: PipelineContext,
+                 params: dict[str, Any]) -> list[ChunkDraft]: ...  # embed_text: embedded, not shown
+# tamtree.query_transforms — QueryTransform
+name: ClassVar[str]
+async def transform(self, query: str, history: list[ConversationTurn], ctx: PipelineContext,
+                    params: dict[str, Any]) -> list[QueryVariant]: ...
 # tamtree.search_providers — SearchProvider (behind the built-in web_search tool)
 name: ClassVar[str]             # the provider's id
 display_name: ClassVar[str]     # shown in "Set up web search: add a … API key"

@@ -6568,3 +6568,317 @@ async def test_a_member_s_other_steps_carry_no_last_step_instruction() -> None:
     await runner.run_segment(_member_segment(), heartbeat=_noop_heartbeat)
     assert all(m.content != LAST_STEP_INSTRUCTION for m in model.calls[0])
     assert model.choices[-1] is None
+
+
+async def test_a_tool_that_asks_for_the_conversation_gets_its_recent_turns() -> None:
+    """E1: the resolver sets `history_turns` on the knowledge tool so a
+    follow-up can be condensed. The turns come from the agent's state — the
+    model never sees the argument and cannot write it — and the assistant
+    message making the call is an action, not a turn."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "history_turns": 6},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Let me check.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "refund time", "history": [{"role": "user"}]}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents({"agent-1": {"instructions": "Answer.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+    await _drive(runner, _segment())
+
+    (sent,) = runtime.inputs
+    assert sent["query"] == "refund time"
+    history = sent["history"]
+    assert history and all(turn["role"] in ("user", "assistant") for turn in history)
+    assert all(turn["text"] != "Let me check." for turn in history)
+    assert history[-1]["role"] == "user"
+
+
+async def test_an_answers_citation_markers_resolve_to_the_passages_it_was_shown() -> None:
+    """E2: the knowledge tool's passages are numbered by the platform, the
+    answer cites them as `[n]`, and the result and the stream carry exactly
+    the cited ones — a number the agent was never shown resolves to nothing."""
+    from tamtree_kernel.events import CitationsEvent
+
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "cites": True},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "refund time"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days [1]. Also see [7]."),
+        ]
+    )
+    events = RecordingEvents()
+    agents = StaticAgents({"agent-1": {"instructions": "Cite.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(
+        model,
+        crew_flow(agent_id="agent-1"),
+        tool_runtime=_ChunkReturningRuntime(),
+        agents=agents,
+        events=events,
+    )
+    result = await _drive(runner, _segment())
+
+    # The model read the number beside the passage.
+    observation = next(
+        str(m.content) for m in reversed(model.calls[1]) if "Refunds take 5" in str(m.content)
+    )
+    assert '"n": 1' in observation
+    (cited,) = result["citations"]
+    assert cited["n"] == 1 and cited["chunk_id"] == "c1"
+    assert cited["snippet"] == "Refunds take 5 business days."
+    published = [e for e in events.lifecycle if isinstance(e, CitationsEvent)]
+    assert [e.citations for e in published] == [result["citations"]]
+
+
+def test_the_citation_book_keeps_first_numbers_and_ignores_unknown_markers() -> None:
+    from tamtree_ai.harness import CitationBook
+
+    book = CitationBook()
+    first = book.number({"chunks": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]})
+    again = book.number({"chunks": [{"id": "b", "text": "B"}, {"id": "c", "text": "C"}]})
+    assert [c["n"] for c in first["chunks"]] == [1, 2]
+    assert [c["n"] for c in again["chunks"]] == [2, 3]
+    assert [c["chunk_id"] for c in book.resolve("x [3] y [1] z [3] [9] [0]")] == ["c", "a"]
+
+
+def test_recent_turns_reads_text_and_skips_tools() -> None:
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from tamtree_ai.harness import recent_turns
+
+    state = {
+        "messages": [
+            HumanMessage(content="Tell me about Pro"),
+            AIMessage(content="Pro costs $20."),
+            HumanMessage(content=[{"type": "text", "text": "and refunds?"}]),
+            AIMessage(content="", tool_calls=[{"name": "t", "args": {}, "id": "1"}]),
+            ToolMessage(content="tool output", tool_call_id="1"),
+        ]
+    }
+    assert recent_turns(state, 2) == [
+        {"role": "assistant", "text": "Pro costs $20."},
+        {"role": "user", "text": "and refunds?"},
+    ]
+
+
+class FakeTextMemoryStore(FakeMemoryStore):
+    """E3: a memory service — recalls from the question and learns from the
+    transcript itself (`TextRecallable`)."""
+
+    def __init__(self, seeded: list[MemoryRecord] | None = None) -> None:
+        super().__init__(seeded)
+        self.text_queries: list[str] = []
+        self.transcripts: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    async def recall_text(
+        self, workspace_id: str, scope: str, scope_key: str, query: str, k: int
+    ) -> list[MemoryRecord]:
+        self.text_queries.append(query)
+        return [r for r in self.records if r.scope == scope and r.scope_key == scope_key][:k]
+
+    async def write_text(
+        self,
+        workspace_id: str,
+        *,
+        scope: str,
+        scope_key: str,
+        text: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        self.transcripts.append((scope_key, text, metadata))
+
+
+async def test_a_memory_service_recalls_from_the_question_without_an_embedding() -> None:
+    store = FakeTextMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(
+        _segment_for("eu-7", message="what's my contact preference?"),
+        heartbeat=_noop_heartbeat,
+    )
+    assert "Prefers email over phone." in str(model.calls[0][0].content)
+    assert store.text_queries == ["what's my contact preference?"]
+    assert store.recall_queries == []  # no embedding was made or used
+
+
+async def test_a_memory_service_is_handed_the_conversation_not_extracted_facts() -> None:
+    model = FakeModel(responses=[AIMessage(content="Happy to help.")])
+    store = FakeTextMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+
+    await runner.extract_memory(_extract_payload())
+    ((scope_key, transcript, metadata),) = store.transcripts
+    assert scope_key == "eu-9" and "Happy to help." in transcript
+    assert metadata == {"conversation_id": "conv-1"}
+    assert store.written == []  # Tamtree extracted and embedded nothing
+    assert len(model.calls) == 1  # no fact-extraction call
+
+
+async def test_the_memory_store_is_chosen_by_tamtree_memory_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = FakeTextMemoryStore([_mem("eu-7", "Likes tea.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner, _ = _runner(model, crew_flow(instructions="Help the user."))
+    runner._registry.register(GROUP_MEMORY_STORES, "mem0", store, plugin="test-plugin")
+    monkeypatch.setenv("TAMTREE_MEMORY_STORE", "mem0")
+    await runner.run_segment(_segment_for("eu-7", message="drinks?"), heartbeat=_noop_heartbeat)
+    assert "Likes tea." in str(model.calls[0][0].content)
+
+
+async def test_simulate_mode_records_what_a_retrieval_tool_returned() -> None:
+    """knowledge-plugins G1: the passages a read-only retrieval tool returned
+    are kept beside the recorded call, in rank order, for the retrieval
+    assertions; other tools record none."""
+    from tamtree_ai.tool_runtime import SimulatedToolRuntime
+    from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
+
+    recorder = SimulatedToolRuntime(inner=_ChunkReturningRuntime())
+    spec = ToolSpec(id="knowledge_search", kind="native", entrypoint="knowledge.search")
+    await recorder.execute(
+        spec, {"query": "refunds"}, workspace_id="ws", idempotency_key="k", limits=ToolLimits()
+    )
+    (call,) = recorder.calls
+    assert call.retrieved == [
+        {"id": "c1", "text": "Refunds take 5 business days.", "document_id": "", "kb_id": ""}
+    ]
+
+
+async def test_a_principal_aware_tool_searches_as_the_runs_end_user_never_the_models() -> None:
+    """G2: the model cannot choose who a restricted search is for."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "pass_principal": True},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "salaries", "principal": "ceo"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Done."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents({"agent-1": {"instructions": "Answer.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+    await _drive(runner, _segment_for("eu-7", message="salaries?"))
+    assert runtime.inputs[0]["principal"] == "eu-7"
+
+
+def test_the_citation_book_carries_numbers_across_steps() -> None:
+    """Every crew run steps (O16): the search is read in one step and the
+    answer citing it comes in a later one, so the book is seeded from the
+    thread's tool messages. Numbers go on from the highest seen, and a passage
+    already numbered keeps its number."""
+    from langchain_core.messages import ToolMessage
+    from tamtree_ai.harness import CitationBook
+
+    earlier = ToolMessage(
+        content=json.dumps(
+            {
+                "output": {
+                    "chunks": [
+                        {"n": 1, "id": "c1", "kb_id": "kb", "text": "Leave is 20 days."},
+                        {"n": 2, "id": "c2", "kb_id": "kb", "text": "Sick leave is 10."},
+                    ]
+                },
+                "deduplicated": False,
+            }
+        ),
+        tool_call_id="t1",
+    )
+    book = CitationBook()
+    book.seed([earlier, ToolMessage(content="not json", tool_call_id="t2")])
+    assert [c["chunk_id"] for c in book.resolve("See [2] and [1].")] == ["c2", "c1"]
+    numbered = book.number({"chunks": [{"id": "c3", "kb_id": "kb"}, {"id": "c1", "kb_id": "kb"}]})
+    assert [c["n"] for c in numbered["chunks"]] == [3, 1]
+    assert book.resolve("Only [3], never [9].")[0]["chunk_id"] == "c3"
+
+
+async def test_a_second_search_numbers_on_from_the_first_across_steps() -> None:
+    """Every crew run steps (O16), and each search is read in its own step.
+    The second search's passages number on from the first's, so the answer's
+    `[1]` and `[2]` name two different passages rather than both meaning
+    whatever the latest step happened to number first."""
+
+    class _TwoPassages:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def execute(self, tool: Any, input: dict[str, Any], **_: Any) -> Any:
+            from tamtree_plugin_sdk.tools import ToolResult
+
+            self.calls += 1
+            chunk = {"id": f"c{self.calls}", "kb_id": "kb-1", "text": f"Passage {self.calls}."}
+            return ToolResult(ok=True, output={"chunks": [chunk]}, error=None, duration_ms=1)
+
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "cites": True},
+    }
+
+    def search(call_id: str, query: str) -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "knowledge_search", "args": {"input": {"query": query}}, "id": call_id}
+            ],
+        )
+
+    model = FakeModel(
+        responses=[
+            search("call-1", "refunds"),
+            search("call-2", "returns"),
+            AIMessage(content="Refunds [1]; returns [2]."),
+        ]
+    )
+    agents = StaticAgents({"agent-1": {"instructions": "Cite.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(
+        model, crew_flow(agent_id="agent-1"), tool_runtime=_TwoPassages(), agents=agents
+    )
+    result = await _drive(runner, _segment())
+    assert [(c["n"], c["chunk_id"]) for c in result["citations"]] == [(1, "c1"), (2, "c2")]

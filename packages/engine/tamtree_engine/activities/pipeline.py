@@ -78,6 +78,7 @@ from tamtree_engine.activities.boundary import (
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import (
     DbAssetStore,
+    expire_assets,
     finished_run_ids,
     live_asset_keys,
     sweep_asset_trash,
@@ -98,6 +99,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetExpiryInput,
+    AssetExpiryResult,
     AssetTrashPurgeInput,
     AssetTrashPurgeResult,
     BinaryGcInput,
@@ -1014,6 +1017,20 @@ class PipelineActivities:
             max_per_workspace=inp.max_per_workspace,
         )
         return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
+
+    @activity.defn
+    @run_error_boundary
+    async def sweep_expired_assets(self, inp: AssetExpiryInput) -> AssetExpiryResult:
+        """H1: move live assets past their `expires_at` to the trash. A worker
+        with no DB handle has no library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetExpiryResult()
+        expired = await expire_assets(
+            self._ctx.asset_db,
+            now=datetime.now(UTC),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetExpiryResult(expired=expired)
 
     @activity.defn
     @run_error_boundary
@@ -4768,6 +4785,7 @@ class _NodeExecutionContext:
         mode: str | None = None,
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
+        kb_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """P6.2 retrieval for a pipeline node, bound to this run's workspace so
         a node can never search another tenant's knowledge base. Same service,
@@ -4792,14 +4810,18 @@ class _NodeExecutionContext:
                 "this worker has no knowledge backend configured, so this step "
                 "cannot search a knowledge base"
             )
+        # D2: `kb_ids` only when there are several, so a one-base search is
+        # the call it always was.
+        federated = kb_ids is not None and len(kb_ids) > 1
         payload = await self._retriever.search(
             self.workspace_id,
-            kb_id,
+            kb_ids[0] if federated and kb_ids else kb_id,
             query,
             k=k,
             mode=mode,
             threshold=min_score,
             filters=filters,
+            kb_ids=kb_ids if federated else None,
         )
         return [
             {
@@ -4809,6 +4831,7 @@ class _NodeExecutionContext:
                 "document_id": chunk.document_id,
                 "ord": chunk.ord,
                 "metadata": dict(chunk.metadata),
+                **({"kb_id": chunk.kb_id} if federated else {}),
             }
             for chunk in payload.chunks
             if not chunk.is_context

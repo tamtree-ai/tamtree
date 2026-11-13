@@ -201,6 +201,13 @@ export const WIDGET_STYLES = `
   animation: tt-blink 1s steps(2, start) infinite;
 }
 @keyframes tt-blink { to { visibility: hidden; } }
+.tamtree-widget .tt-cite { font-size: 0.75em; line-height: 0; cursor: help; opacity: 0.8; }
+.tamtree-widget .tt-cited { display: flex; flex-direction: column; gap: 4px; align-self: flex-start; max-width: 100%; }
+.tamtree-widget .tt-sources { font-size: 12px; opacity: 0.85; padding: 0 4px; }
+.tamtree-widget .tt-sources summary { cursor: pointer; }
+.tamtree-widget .tt-sources ol { margin: 4px 0 0; padding-left: 20px; }
+.tamtree-widget .tt-sources a { color: inherit; }
+.tamtree-widget .tt-source-snippet { margin: 2px 0 6px; opacity: 0.8; }
 .tamtree-widget .tt-msg p { margin: 0 0 8px; }
 .tamtree-widget .tt-msg p:last-child { margin-bottom: 0; }
 .tamtree-widget .tt-msg ul,

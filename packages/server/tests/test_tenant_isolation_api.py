@@ -21,6 +21,7 @@ from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -89,13 +90,11 @@ RESOURCES = [
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
     # KB create validates its vector store against the registry; agents validate
     # their attachments — so discover plugins and register the pgvector default.
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4())),
         auth=AuthDeps(db=app_engine, jwt_secret="batch2-test-secret-0123456789abcdef"),
@@ -134,7 +133,11 @@ async def test_cross_tenant_id_addressed_handler_returns_404(
 ) -> None:
     client_a, client_b = tenants
 
-    created = await client_a.post(res["create"], json=res["body"], headers=CSRF)
+    body = dict(res["body"])
+    if res["name"] == "knowledge-bases":
+        # ADR D1: a KB names its store; the connection is client A's own.
+        body.update(await api_memory_backing(client_a))
+    created = await client_a.post(res["create"], json=body, headers=CSRF)
     assert created.status_code == 201, created.text
     rid = created.json()["id"]
     item = f"{res['create']}/{rid}"

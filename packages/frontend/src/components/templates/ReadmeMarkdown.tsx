@@ -16,7 +16,7 @@
  * for.
  */
 
-import { Fragment } from 'react';
+import { createContext, Fragment, useContext, type ReactNode } from 'react';
 
 import { parseReadme, type BlockNode, type InlineNode } from '../../lib/readme-markdown';
 import { cn } from '../../lib/utils';
@@ -32,13 +32,17 @@ const HEADING_CLASS: Record<number, string> = {
   6: 'mt-4 mb-1.5 text-sm font-semibold text-ink-2 first:mt-0',
 };
 
+/** How a run of plain text renders; the chat swaps it to mark citations. */
+const TextRenderer = createContext<((value: string) => ReactNode) | null>(null);
+
 function Inline({ nodes }: { nodes: InlineNode[] }) {
+  const renderText = useContext(TextRenderer);
   return (
     <>
       {nodes.map((node, index) => {
         switch (node.kind) {
           case 'text':
-            return <Fragment key={index}>{node.value}</Fragment>;
+            return <Fragment key={index}>{renderText ? renderText(node.value) : node.value}</Fragment>;
           case 'code':
             return (
               <code
@@ -175,13 +179,24 @@ const ALIGN_CLASS: Record<'left' | 'center' | 'right', string> = {
  * its empty-state line. The crew chat renders a model's answer with it, which
  * is untrusted the same way a community README is.
  */
-export function Markdown({ source, className }: { source: string; className?: string }) {
+export function Markdown({
+  source,
+  className,
+  renderText,
+}: {
+  source: string;
+  className?: string;
+  /** Plain text only: never code, never a link's address. Returns React nodes. */
+  renderText?: (value: string) => ReactNode;
+}) {
   return (
-    <div className={className}>
-      {parseReadme(source).map((block, index) => (
-        <Block key={index} node={block} />
-      ))}
-    </div>
+    <TextRenderer.Provider value={renderText ?? null}>
+      <div className={className}>
+        {parseReadme(source).map((block, index) => (
+          <Block key={index} node={block} />
+        ))}
+      </div>
+    </TextRenderer.Provider>
   );
 }
 

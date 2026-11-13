@@ -164,6 +164,28 @@ describe('AssetDetailPage', () => {
     });
   });
 
+  it('moves a file between folders, sending the folder only when it changed', async () => {
+    const fetchMock = stubApi(asset({ folder: 'knowledge' }));
+    mount();
+    const folder = (await screen.findByLabelText('Folder')) as HTMLInputElement;
+    expect(folder.value).toBe('knowledge');
+    expect(screen.getByText(/deleted 24 hours after upload/)).toBeInTheDocument();
+
+    fireEvent.change(folder, { target: { value: 'Brand kit' } });
+    fireEvent.click(saveButton());
+
+    const patch = await vi.waitFor(() => {
+      const hit = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      expect(hit).toBeTruthy();
+      return hit!;
+    });
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toMatchObject({
+      folder: 'Brand kit',
+    });
+  });
+
   it('shows the unsaved-changes bar only while dirty, and Discard restores', async () => {
     stubApi();
     mount();

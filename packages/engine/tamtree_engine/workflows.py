@@ -66,6 +66,8 @@ with workflow.unsafe.imports_passed_through():
         AppDeploymentReconcileResult,
         AppImageGcInput,
         AppImageGcResult,
+        AssetExpiryInput,
+        AssetExpiryResult,
         AssetTrashPurgeInput,
         AssetTrashPurgeResult,
         AsyncGuardrailInput,
@@ -194,6 +196,7 @@ with workflow.unsafe.imports_passed_through():
 __all__ = [
     "AppBuildSweepWorkflow",
     "AppImageGcWorkflow",
+    "AssetExpiryWorkflow",
     "AssetTrashPurgeWorkflow",
     "BinaryGcWorkflow",
     "CallbackDeliveryWorkflow",
@@ -2510,6 +2513,7 @@ class CrewWorkflow:
                     return await self._finish(inp, run, "cancelled", cancel_reason="superseded")
                 resume = taken.resume_payload()
         answer: str | None = None
+        citations: list[dict[str, Any]] = []
         structured: dict[str, Any] | None = None  # CE14
         answered = False
         # What the lead last said in a segment that ran out of turns — the
@@ -2597,6 +2601,7 @@ class CrewWorkflow:
                 )
             if seg.kind == "final_answer":
                 answer = seg.answer
+                citations = seg.citations
                 structured = seg.structured
                 answered = True
                 break
@@ -2656,7 +2661,9 @@ class CrewWorkflow:
             # Best-effort; a no-op unless a gateway and async detectors are
             # wired. Inline-tier checks ran per model call in the harness
             # middleware.
-            await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
+            await _run_async_guardrails(
+                AsyncGuardrailInput(run=run, text=answer, citations=citations)
+            )
         return await self._finish(
             inp, run, "succeeded", answer=answer, binary=binary, structured=structured
         )
@@ -3419,6 +3426,23 @@ class AssetTrashPurgeWorkflow:
     async def run(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
         return await workflow.execute_activity_method(
             PipelineActivities.purge_asset_trash,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class AssetExpiryWorkflow:
+    """H1 (tamtree-system): the hourly asset expiry sweep — live assets past
+    their `expires_at` (knowledge uploads, 24 hours) move to the trash. Hourly,
+    apart from the daily trash sweep, so a 24-hour clock means 24 hours rather
+    than up to 48. Idempotent: the cutoff is absolute."""
+
+    @workflow.run
+    async def run(self, inp: AssetExpiryInput) -> AssetExpiryResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sweep_expired_assets,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

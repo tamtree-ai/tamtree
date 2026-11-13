@@ -142,14 +142,22 @@ function PluginRow({
 }) {
   return (
     <Tr>
-      <Td className="font-medium text-ink">{plugin.name}</Td>
-      <Td>v{plugin.version}</Td>
+      <Td className="font-medium text-ink">
+        {plugin.name}
+        {plugin.status === 'failed' && (
+          <span className="block text-xs font-normal text-danger-ink">
+            Failed to load{plugin.error ? `: ${plugin.error}` : ''}
+          </span>
+        )}
+      </Td>
+      <Td>{plugin.version ? `v${plugin.version}` : '—'}</Td>
       <Td>{plugin.kinds.join(', ')}</Td>
       <Td>{plugin.node_count}</Td>
       <Td>
+        {/* A quarantined plugin has nothing loaded to switch on or off. */}
         <Switch
           checked={plugin.enabled}
-          disabled={busy}
+          disabled={busy || plugin.status === 'failed'}
           onCheckedChange={onToggle}
           aria-label={`${plugin.enabled ? 'Disable' : 'Enable'} ${plugin.name}`}
         />

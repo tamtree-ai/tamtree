@@ -118,3 +118,15 @@ describe('scoreIsPoor', () => {
     expect(scoreIsPoor({ status: 'succeeded', score: 0.95 })).toBe(false);
   });
 });
+
+describe('assertionClause — retrieval checks (knowledge-plugins G1)', () => {
+  it('says what retrieval must find, in plain words', () => {
+    expect(
+      assertionClause({ type: 'retrieval_recall_at_k', expected_chunks: ['a', 'b'], k: 3 }),
+    ).toBe('finds 2 expected passages in the top 3');
+    expect(assertionClause({ type: 'retrieval_mrr', expected_documents: ['d'] })).toBe(
+      'ranks the expected document near the top',
+    );
+    expect(assertionClause({ type: 'faithfulness' })).toBe('answers only from what it retrieved');
+  });
+});

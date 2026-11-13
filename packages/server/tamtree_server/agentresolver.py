@@ -190,6 +190,8 @@ def _tool_spec(row: Any) -> dict[str, Any]:
 # the entrypoint `knowledge.search`.
 KNOWLEDGE_TOOL_ID = "knowledge_search"
 KNOWLEDGE_ENTRYPOINT = "knowledge.search"
+#: E1: turns of the conversation the knowledge tool reads, for `condense`.
+KNOWLEDGE_HISTORY_TURNS = 6
 
 
 def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
@@ -207,6 +209,10 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
     the names, which is what makes the refusal message and the instructions
     addendum readable. Neither is per-call `input`, deliberately: the model
     supplies that, so an allowlist there would be one the model can rewrite.
+
+    knowledge-plugins E1: `kb_ids` (an array of the attached ids, all of them
+    when left out) replaced the single `kb_id` enum, so one call can search
+    several bases as one ranked list; the runtime still accepts `kb_id`.
 
     Contracts 1.33.0: the spec now also declares what it takes. `kb_id` and
     `query` are what `KnowledgeSearchRuntime` requires and refuses without, and
@@ -227,29 +233,44 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
         "endpoint": None,
         "entrypoint": KNOWLEDGE_ENTRYPOINT,
         "mcp_server_id": None,
-        "config": {"kb_ids": kb_ids, "kbs": bases},
+        # E1: `history_turns` asks the harness for the last turns of the
+        # conversation, so a follow-up ("and the second one?") can be condensed
+        # into a question that searches well.
+        # E2: `cites` asks the harness to number the passages this tool returns
+        # and resolve the answer's `[n]` markers against them.
+        "config": {
+            "kb_ids": kb_ids,
+            "kbs": bases,
+            "history_turns": KNOWLEDGE_HISTORY_TURNS,
+            "cites": True,
+            # G2: the run's end user, for restricted bases.
+            "pass_principal": True,
+        },
         "description": (
-            "Search an attached knowledge base and return the matching passages,"
-            " each with its document id and metadata so you can cite it."
+            "Search the attached knowledge bases and return the matching passages,"
+            " each with its document id, metadata and citation so you can cite it."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "kb_id": {
-                    "type": "string",
-                    "enum": kb_ids,
-                    "description": "Which attached knowledge base to search.",
-                },
                 "query": {
                     "type": "string",
                     "description": "What to search for, in natural language.",
+                },
+                "kb_ids": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": kb_ids},
+                    "description": (
+                        "Which attached knowledge bases to search. Leave it out to search"
+                        " all of them."
+                    ),
                 },
                 "k": {
                     "type": "integer",
                     "description": "How many passages to return. Defaults to the base's setting.",
                 },
             },
-            "required": ["kb_id", "query"],
+            "required": ["query"],
         },
     }
 
@@ -266,7 +287,11 @@ def _knowledge_addendum(bases: list[dict[str, str]]) -> str:
     says — the pairing of id to name, and nothing about the shape of the call,
     which the schema now carries."""
     listed = ", ".join(f"{base['name']} ({base['id']})" for base in bases)
-    return f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
+    return (
+        f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
+        " Leave kb_ids out to search all of them at once. Each passage it returns has a"
+        " number n; when you use a passage, cite it as [n] right after what it supports."
+    )
 
 
 class PostgresAgentResolver:

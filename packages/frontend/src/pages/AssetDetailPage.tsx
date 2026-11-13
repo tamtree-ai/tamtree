@@ -48,6 +48,7 @@ import {
   buttonClass,
   useToast,
 } from '../components/ui';
+import { DeletesIn } from '../components/assets/DeletesIn';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
@@ -56,6 +57,7 @@ import {
   assetKindLabel,
   assetSourceLabel,
   assetTags,
+  KNOWLEDGE_FOLDER,
   formatBytes,
   getAsset,
   updateAsset,
@@ -81,6 +83,7 @@ export function AssetDetailPage() {
 
   const [name, setName] = useState('');
   const [tags, setTags] = useState('');
+  const [folder, setFolder] = useState('');
   const [seededId, setSeededId] = useState<string | null>(null);
   /* Seeded during render rather than in an effect, which would leave one frame
      where the record has arrived and the form has not. */
@@ -88,6 +91,7 @@ export function AssetDetailPage() {
     setSeededId(asset.data.id);
     setName(asset.data.name);
     setTags(tagsOf(asset.data));
+    setFolder(asset.data.folder ?? '');
   }
 
   const [copied, setCopied] = useState(false);
@@ -106,16 +110,26 @@ export function AssetDetailPage() {
         .split(',')
         .map((tag) => tag.trim())
         .filter(Boolean);
+      const nextFolder = folder.trim() || null;
       return updateAsset(current.id, {
         name: name.trim() || current.name,
         metadata: { ...current.metadata, tags: tagList },
+        // H1: sent only when it moved — moving out of `knowledge` keeps the file.
+        ...(nextFolder !== (current.folder ?? null) ? { folder: nextFolder } : {}),
       });
     },
     onSuccess: () => {
       invalidate();
+      void queryClient.invalidateQueries({ queryKey: ['asset-folders'] });
       toast('Saved.', 'success');
     },
-    onError: () => toast('Could not save this asset.', 'error'),
+    onError: (error) =>
+      toast(
+        error instanceof Error && /knowledge folder/.test(error.message)
+          ? 'Files can’t be moved into the knowledge folder.'
+          : 'Could not save this asset.',
+        'error',
+      ),
   });
 
   const copyReference = async () => {
@@ -132,7 +146,11 @@ export function AssetDetailPage() {
   /* Trimmed on both sides: the rename trims on save, so a stored name carrying
      stray whitespace must not read as an unsaved edit on arrival. */
   const dirty =
-    record !== null && canWrite && (name.trim() !== record.name.trim() || tags !== tagsOf(record));
+    record !== null &&
+    canWrite &&
+    (name.trim() !== record.name.trim() ||
+      tags !== tagsOf(record) ||
+      folder.trim() !== (record.folder ?? ''));
 
   usePageHeader({ title: 'Asset', icon: Images, back: '/assets' });
   const guardLeave = dirty
@@ -174,6 +192,9 @@ export function AssetDetailPage() {
                 assetKindLabel(record.kind),
                 formatBytes(record.size_bytes),
                 assetSourceLabel(record.source),
+                // H1: where it is filed, and when it goes on its own.
+                record.folder ? `In ${record.folder}` : null,
+                record.deletes_at ? <DeletesIn key="deletes" at={record.deletes_at} /> : null,
               ]}
             />
           }
@@ -247,7 +268,7 @@ export function AssetDetailPage() {
                 density="page"
                 icon={Tags}
                 title="Details"
-                description="What this file is called in the library, and the tags you filter it by. Neither changes the file itself."
+                description="What this file is called in the library, the tags you filter it by, and the folder it sits in. None of these changes the file itself."
               >
                 <div className="flex flex-col gap-4 p-5">
                   <Field
@@ -274,6 +295,25 @@ export function AssetDetailPage() {
                         placeholder="e.g. brand, hero"
                         value={tags}
                         onChange={(event) => setTags(event.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    htmlFor="asset-folder"
+                    label="Folder"
+                    hint={
+                      record.folder === KNOWLEDGE_FOLDER
+                        ? 'Uploaded for a knowledge base, so it is deleted 24 hours after upload. Move it to another folder, or clear this to keep it at the top level.'
+                        : 'Leave empty to keep it at the top of the library. A new name makes a new folder.'
+                    }
+                  >
+                    {(field) => (
+                      <Input
+                        {...field}
+                        placeholder="e.g. Brand kit"
+                        maxLength={64}
+                        value={folder}
+                        onChange={(event) => setFolder(event.target.value)}
                       />
                     )}
                   </Field>

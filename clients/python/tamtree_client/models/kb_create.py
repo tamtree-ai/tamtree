@@ -4,10 +4,16 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.kb_create_backing_type_0 import KbCreateBackingType0
+from ..models.kb_create_status import KbCreateStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.kb_create_draft import KbCreateDraft
+    from ..models.kb_create_provider_config import KbCreateProviderConfig
     from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+    from ..models.kb_pipeline import KbPipeline
+    from ..models.kb_query_pipeline import KbQueryPipeline
     from ..models.prep_in import PrepIn
 
 
@@ -19,55 +25,75 @@ class KbCreate:
     """
     Attributes:
         name (str):
+        backing (Union[KbCreateBackingType0, None, Unset]):
         chunk_overlap_pct (Union[Unset, int]):  Default: 15.
         chunk_strategy (Union[Unset, str]):  Default: 'auto'.
         chunk_target_tokens (Union[Unset, int]):  Default: 800.
         description (Union[Unset, str]):  Default: ''.
         distance_metric (Union[Unset, str]):  Default: 'cosine'.
+        draft (Union[Unset, KbCreateDraft]):
         embed_profile (Union[Unset, str]):  Default: ''.
-        graph_enabled (Union[Unset, bool]):  Default: False.
-        graph_profile (Union[Unset, str]):  Default: ''.
+        pipeline (Union['KbPipeline', None, Unset]):
         prep (Union['PrepIn', None, Unset]):
+        provider (Union[None, Unset, str]):
+        provider_config (Union[Unset, KbCreateProviderConfig]):
+        query_pipeline (Union['KbQueryPipeline', None, Unset]):
         rerank_profile (Union[Unset, str]):  Default: ''.
         rerank_top_n (Union[None, Unset, int]):
+        restricted (Union[Unset, bool]):  Default: False.
         retriever_filters (Union[Unset, KbCreateRetrieverFilters]):
         retriever_hybrid_alpha (Union[None, Unset, float]):
         retriever_min_score (Union[None, Unset, float]):
         retriever_mode (Union[Unset, str]):  Default: 'hybrid'.
         retriever_neighbor_radius (Union[Unset, int]):  Default: 0.
         retriever_top_k (Union[Unset, int]):  Default: 5.
+        status (Union[Unset, KbCreateStatus]):  Default: KbCreateStatus.ACTIVE.
         sync_frequency (Union[Unset, str]):  Default: 'manual'.
-        vector_store (Union[Unset, str]):  Default: 'pgvector'.
         vector_store_connection_id (Union[None, Unset, str]):
     """
 
     name: str
+    backing: Union[KbCreateBackingType0, None, Unset] = UNSET
     chunk_overlap_pct: Union[Unset, int] = 15
     chunk_strategy: Union[Unset, str] = "auto"
     chunk_target_tokens: Union[Unset, int] = 800
     description: Union[Unset, str] = ""
     distance_metric: Union[Unset, str] = "cosine"
+    draft: Union[Unset, "KbCreateDraft"] = UNSET
     embed_profile: Union[Unset, str] = ""
-    graph_enabled: Union[Unset, bool] = False
-    graph_profile: Union[Unset, str] = ""
+    pipeline: Union["KbPipeline", None, Unset] = UNSET
     prep: Union["PrepIn", None, Unset] = UNSET
+    provider: Union[None, Unset, str] = UNSET
+    provider_config: Union[Unset, "KbCreateProviderConfig"] = UNSET
+    query_pipeline: Union["KbQueryPipeline", None, Unset] = UNSET
     rerank_profile: Union[Unset, str] = ""
     rerank_top_n: Union[None, Unset, int] = UNSET
+    restricted: Union[Unset, bool] = False
     retriever_filters: Union[Unset, "KbCreateRetrieverFilters"] = UNSET
     retriever_hybrid_alpha: Union[None, Unset, float] = UNSET
     retriever_min_score: Union[None, Unset, float] = UNSET
     retriever_mode: Union[Unset, str] = "hybrid"
     retriever_neighbor_radius: Union[Unset, int] = 0
     retriever_top_k: Union[Unset, int] = 5
+    status: Union[Unset, KbCreateStatus] = KbCreateStatus.ACTIVE
     sync_frequency: Union[Unset, str] = "manual"
-    vector_store: Union[Unset, str] = "pgvector"
     vector_store_connection_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.prep_in import PrepIn
 
         name = self.name
+
+        backing: Union[None, Unset, str]
+        if isinstance(self.backing, Unset):
+            backing = UNSET
+        elif isinstance(self.backing, KbCreateBackingType0):
+            backing = self.backing.value
+        else:
+            backing = self.backing
 
         chunk_overlap_pct = self.chunk_overlap_pct
 
@@ -79,11 +105,19 @@ class KbCreate:
 
         distance_metric = self.distance_metric
 
+        draft: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.draft, Unset):
+            draft = self.draft.to_dict()
+
         embed_profile = self.embed_profile
 
-        graph_enabled = self.graph_enabled
-
-        graph_profile = self.graph_profile
+        pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.pipeline, Unset):
+            pipeline = UNSET
+        elif isinstance(self.pipeline, KbPipeline):
+            pipeline = self.pipeline.to_dict()
+        else:
+            pipeline = self.pipeline
 
         prep: Union[None, Unset, dict[str, Any]]
         if isinstance(self.prep, Unset):
@@ -93,6 +127,24 @@ class KbCreate:
         else:
             prep = self.prep
 
+        provider: Union[None, Unset, str]
+        if isinstance(self.provider, Unset):
+            provider = UNSET
+        else:
+            provider = self.provider
+
+        provider_config: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.provider_config, Unset):
+            provider_config = self.provider_config.to_dict()
+
+        query_pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.query_pipeline, Unset):
+            query_pipeline = UNSET
+        elif isinstance(self.query_pipeline, KbQueryPipeline):
+            query_pipeline = self.query_pipeline.to_dict()
+        else:
+            query_pipeline = self.query_pipeline
+
         rerank_profile = self.rerank_profile
 
         rerank_top_n: Union[None, Unset, int]
@@ -100,6 +152,8 @@ class KbCreate:
             rerank_top_n = UNSET
         else:
             rerank_top_n = self.rerank_top_n
+
+        restricted = self.restricted
 
         retriever_filters: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.retriever_filters, Unset):
@@ -123,9 +177,11 @@ class KbCreate:
 
         retriever_top_k = self.retriever_top_k
 
-        sync_frequency = self.sync_frequency
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
 
-        vector_store = self.vector_store
+        sync_frequency = self.sync_frequency
 
         vector_store_connection_id: Union[None, Unset, str]
         if isinstance(self.vector_store_connection_id, Unset):
@@ -140,6 +196,8 @@ class KbCreate:
                 "name": name,
             }
         )
+        if backing is not UNSET:
+            field_dict["backing"] = backing
         if chunk_overlap_pct is not UNSET:
             field_dict["chunk_overlap_pct"] = chunk_overlap_pct
         if chunk_strategy is not UNSET:
@@ -150,18 +208,26 @@ class KbCreate:
             field_dict["description"] = description
         if distance_metric is not UNSET:
             field_dict["distance_metric"] = distance_metric
+        if draft is not UNSET:
+            field_dict["draft"] = draft
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
-        if graph_enabled is not UNSET:
-            field_dict["graph_enabled"] = graph_enabled
-        if graph_profile is not UNSET:
-            field_dict["graph_profile"] = graph_profile
+        if pipeline is not UNSET:
+            field_dict["pipeline"] = pipeline
         if prep is not UNSET:
             field_dict["prep"] = prep
+        if provider is not UNSET:
+            field_dict["provider"] = provider
+        if provider_config is not UNSET:
+            field_dict["provider_config"] = provider_config
+        if query_pipeline is not UNSET:
+            field_dict["query_pipeline"] = query_pipeline
         if rerank_profile is not UNSET:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
             field_dict["rerank_top_n"] = rerank_top_n
+        if restricted is not UNSET:
+            field_dict["restricted"] = restricted
         if retriever_filters is not UNSET:
             field_dict["retriever_filters"] = retriever_filters
         if retriever_hybrid_alpha is not UNSET:
@@ -174,10 +240,10 @@ class KbCreate:
             field_dict["retriever_neighbor_radius"] = retriever_neighbor_radius
         if retriever_top_k is not UNSET:
             field_dict["retriever_top_k"] = retriever_top_k
+        if status is not UNSET:
+            field_dict["status"] = status
         if sync_frequency is not UNSET:
             field_dict["sync_frequency"] = sync_frequency
-        if vector_store is not UNSET:
-            field_dict["vector_store"] = vector_store
         if vector_store_connection_id is not UNSET:
             field_dict["vector_store_connection_id"] = vector_store_connection_id
 
@@ -185,11 +251,32 @@ class KbCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_create_draft import KbCreateDraft
+        from ..models.kb_create_provider_config import KbCreateProviderConfig
         from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+        from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
         name = d.pop("name")
+
+        def _parse_backing(data: object) -> Union[KbCreateBackingType0, None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                backing_type_0 = KbCreateBackingType0(data)
+
+                return backing_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[KbCreateBackingType0, None, Unset], data)
+
+        backing = _parse_backing(d.pop("backing", UNSET))
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct", UNSET)
 
@@ -201,11 +288,31 @@ class KbCreate:
 
         distance_metric = d.pop("distance_metric", UNSET)
 
+        _draft = d.pop("draft", UNSET)
+        draft: Union[Unset, KbCreateDraft]
+        if isinstance(_draft, Unset):
+            draft = UNSET
+        else:
+            draft = KbCreateDraft.from_dict(_draft)
+
         embed_profile = d.pop("embed_profile", UNSET)
 
-        graph_enabled = d.pop("graph_enabled", UNSET)
+        def _parse_pipeline(data: object) -> Union["KbPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pipeline_type_0 = KbPipeline.from_dict(data)
 
-        graph_profile = d.pop("graph_profile", UNSET)
+                return pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbPipeline", None, Unset], data)
+
+        pipeline = _parse_pipeline(d.pop("pipeline", UNSET))
 
         def _parse_prep(data: object) -> Union["PrepIn", None, Unset]:
             if data is None:
@@ -224,6 +331,39 @@ class KbCreate:
 
         prep = _parse_prep(d.pop("prep", UNSET))
 
+        def _parse_provider(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        provider = _parse_provider(d.pop("provider", UNSET))
+
+        _provider_config = d.pop("provider_config", UNSET)
+        provider_config: Union[Unset, KbCreateProviderConfig]
+        if isinstance(_provider_config, Unset):
+            provider_config = UNSET
+        else:
+            provider_config = KbCreateProviderConfig.from_dict(_provider_config)
+
+        def _parse_query_pipeline(data: object) -> Union["KbQueryPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                query_pipeline_type_0 = KbQueryPipeline.from_dict(data)
+
+                return query_pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbQueryPipeline", None, Unset], data)
+
+        query_pipeline = _parse_query_pipeline(d.pop("query_pipeline", UNSET))
+
         rerank_profile = d.pop("rerank_profile", UNSET)
 
         def _parse_rerank_top_n(data: object) -> Union[None, Unset, int]:
@@ -234,6 +374,8 @@ class KbCreate:
             return cast(Union[None, Unset, int], data)
 
         rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n", UNSET))
+
+        restricted = d.pop("restricted", UNSET)
 
         _retriever_filters = d.pop("retriever_filters", UNSET)
         retriever_filters: Union[Unset, KbCreateRetrieverFilters]
@@ -266,9 +408,14 @@ class KbCreate:
 
         retriever_top_k = d.pop("retriever_top_k", UNSET)
 
-        sync_frequency = d.pop("sync_frequency", UNSET)
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, KbCreateStatus]
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = KbCreateStatus(_status)
 
-        vector_store = d.pop("vector_store", UNSET)
+        sync_frequency = d.pop("sync_frequency", UNSET)
 
         def _parse_vector_store_connection_id(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -281,25 +428,30 @@ class KbCreate:
 
         kb_create = cls(
             name=name,
+            backing=backing,
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
             chunk_target_tokens=chunk_target_tokens,
             description=description,
             distance_metric=distance_metric,
+            draft=draft,
             embed_profile=embed_profile,
-            graph_enabled=graph_enabled,
-            graph_profile=graph_profile,
+            pipeline=pipeline,
             prep=prep,
+            provider=provider,
+            provider_config=provider_config,
+            query_pipeline=query_pipeline,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
+            restricted=restricted,
             retriever_filters=retriever_filters,
             retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,
             retriever_mode=retriever_mode,
             retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            status=status,
             sync_frequency=sync_frequency,
-            vector_store=vector_store,
             vector_store_connection_id=vector_store_connection_id,
         )
 

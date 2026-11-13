@@ -23,6 +23,7 @@ from tamtree_kernel.events import (
     CREW_STEP_ID,
     ActEvent,
     AwaitingHumanEvent,
+    CitationsEvent,
     GuardrailEvent,
     LlmCallEvent,
     ObserveEvent,
@@ -773,6 +774,12 @@ class CrewEventEmitter:
                 delegation_id=delegation.delegation_id if delegation is not None else None,
                 call_id=call_id,
             )
+        )
+
+    async def on_citations(self, citations: list[dict[str, Any]]) -> None:
+        """E2: the sources behind the final answer, after its tokens."""
+        await self._publish(
+            CitationsEvent(run_id=self._run_id, seq=0, ts=_now(), citations=citations)
         )
 
     async def on_token_delta(self, delta: str) -> None:

@@ -44,17 +44,22 @@ families, in §17.8 for everything else.
 from typing import Final, Literal
 
 from tamtree_plugin_sdk.groups import (
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SEARCH_PROVIDERS,
@@ -116,6 +121,19 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # the part an `HttpOperationSpec` cannot say. Claiming is the nodes', not
     # the source's, so there is nothing declarative left to offer.
     GROUP_RECORD_SOURCES: frozenset({"code"}),
+    # Code-only, on the function providers' reasoning (knowledge-plugins). "Search
+    # my endpoint" is already declarative without being an extension: a KB on
+    # core's `http` provider reaches any service that speaks
+    # `docs/contracts/knowledge-http.yaml`. A provider plugin exists for what that
+    # contract cannot say — a vendor's own API, SigV4, a graph query language.
+    GROUP_KNOWLEDGE_PROVIDERS: frozenset({"code"}),
+    # Code-only (ADR D2). A stage is a transformation of a document or a query —
+    # a layout model, a chunking algorithm, an LLM prompt — with no request to
+    # describe, so there is nothing an `HttpOperationSpec` could express.
+    GROUP_DOCUMENT_PARSERS: frozenset({"code"}),
+    GROUP_CHUNKERS: frozenset({"code"}),
+    GROUP_CHUNK_ENRICHERS: frozenset({"code"}),
+    GROUP_QUERY_TRANSFORMS: frozenset({"code"}),
     # Code-only (CE6): a search provider is one HTTP call plus a response
     # mapping, already as small as a declarative spec would be, and it reads a
     # credential, which only code is handed.

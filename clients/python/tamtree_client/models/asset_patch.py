@@ -17,16 +17,24 @@ T = TypeVar("T", bound="AssetPatch")
 class AssetPatch:
     """
     Attributes:
+        folder (Union[None, Unset, str]):
         metadata (Union['AssetPatchMetadataType0', None, Unset]):
         name (Union[None, Unset, str]):
     """
 
+    folder: Union[None, Unset, str] = UNSET
     metadata: Union["AssetPatchMetadataType0", None, Unset] = UNSET
     name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.asset_patch_metadata_type_0 import AssetPatchMetadataType0
+
+        folder: Union[None, Unset, str]
+        if isinstance(self.folder, Unset):
+            folder = UNSET
+        else:
+            folder = self.folder
 
         metadata: Union[None, Unset, dict[str, Any]]
         if isinstance(self.metadata, Unset):
@@ -45,6 +53,8 @@ class AssetPatch:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if folder is not UNSET:
+            field_dict["folder"] = folder
         if metadata is not UNSET:
             field_dict["metadata"] = metadata
         if name is not UNSET:
@@ -57,6 +67,15 @@ class AssetPatch:
         from ..models.asset_patch_metadata_type_0 import AssetPatchMetadataType0
 
         d = dict(src_dict)
+
+        def _parse_folder(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        folder = _parse_folder(d.pop("folder", UNSET))
 
         def _parse_metadata(data: object) -> Union["AssetPatchMetadataType0", None, Unset]:
             if data is None:
@@ -85,6 +104,7 @@ class AssetPatch:
         name = _parse_name(d.pop("name", UNSET))
 
         asset_patch = cls(
+            folder=folder,
             metadata=metadata,
             name=name,
         )

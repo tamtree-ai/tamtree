@@ -1,5 +1,5 @@
 """P6.1b server ingest seams end-to-end: ServerIngestor drives
-fetch → parse → chunk → embed → upsert against the real pgvector adapter, and
+fetch → parse → chunk → embed → upsert against the in-memory store (ADR D1), and
 PostgresKbStore runs the document status machine. Uses the deterministic fake
 embedding profile (offline) and the NOBYPASSRLS tamtree_engine role."""
 
@@ -8,12 +8,12 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any
-from unittest.mock import patch
+from typing import Any, ClassVar
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.models import IngestPlan
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
@@ -24,8 +24,12 @@ from tamtree_server.knowledge_ingest import (
     PostgresKbStore,
     ServerIngestor,
 )
-from tamtree_server.pgvector_adapter import PgVectorAdapter
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
+from tamtree_testkit.vectorstore import (
+    current_memory_store,
+    install_memory_store,
+    memory_chunks,
+    memory_kb_sql,
+)
 
 _FAKE_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",
@@ -78,9 +82,11 @@ async def _seed(admin: AsyncEngine) -> tuple[str, str, str]:
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct)"
-                " VALUES (:id, :ws, 'KB', 'fake', 40, 25)"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                    " chunk_target_tokens, chunk_overlap_pct)"
+                    " VALUES (:id, :ws, 'KB', 'fake', 40, 25)"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -101,9 +107,9 @@ async def _seed(admin: AsyncEngine) -> tuple[str, str, str]:
 
 @pytest.fixture
 def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
 
 
@@ -131,7 +137,7 @@ async def test_ingest_upload_end_to_end(
     await kb_store.complete_ingest(ws, doc, chunk_count=result.chunk_count)
 
     # The chunks are searchable through the same adapter (dense + keyword).
-    adapter = PgVectorAdapter(engine_role_engine)
+    adapter = current_memory_store()
     keyword = await adapter.keyword_search(ws, kb, "word5", k=10)
     assert keyword, "ingested chunks must be keyword-searchable"
 
@@ -293,12 +299,7 @@ async def test_reingest_replaces_chunks(
     # Re-ingest the same document (idempotent replace) → chunk count unchanged.
     second = await ingestor.ingest(plan)
     assert second.chunk_count == first.chunk_count
-    async with admin_engine.connect() as conn:
-        total = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_chunks WHERE document_id = :d"), {"d": doc}
-            )
-        ).scalar_one()
+    total = len(memory_chunks(document_id=doc))
     assert total == first.chunk_count  # not doubled
 
 
@@ -332,9 +333,11 @@ async def _seed_with(admin: AsyncEngine, *, strategy: str, mime: str) -> tuple[s
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy)"
-                " VALUES (:id, :ws, 'KB', 'fake', 800, 15, :strategy)"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                    " chunk_target_tokens, chunk_overlap_pct, chunk_strategy)"
+                    " VALUES (:id, :ws, 'KB', 'fake', 800, 15, :strategy)"
+                )
             ),
             {"id": kb, "ws": ws, "strategy": strategy},
         )
@@ -384,19 +387,13 @@ async def test_heading_chunks_land_with_a_filterable_headings_path(
     # One piece per heading-bounded section — three sections, and no preamble.
     assert result.chunk_count == 3
 
-    async with admin_engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
-                {"kb": kb},
-            )
-        ).all()
+    rows = memory_chunks(kb)
     paths = [_as_json(row.metadata)["headings_path"] for row in rows]
     assert paths == [["Handbook"], ["Handbook", "Expenses"], ["Handbook", "Travel"]]
 
     # And it is `@>`-filterable, which is the claim that matters — a metadata
     # column nothing can query is a column nobody should have written.
-    adapter = PgVectorAdapter(engine_role_engine)
+    adapter = current_memory_store()
     hits = await adapter.keyword_search(
         ws, kb, "portal", k=10, filters={"headings_path": ["Handbook", "Travel"]}
     )
@@ -416,10 +413,7 @@ async def test_whole_strategy_indexes_the_document_unsplit(
     ).ingest(plan)
     assert result.chunk_count == 1
 
-    async with admin_engine.connect() as conn:
-        body = (
-            await conn.execute(text("SELECT text FROM kb_chunks WHERE kb_id = :kb"), {"kb": kb})
-        ).scalar_one()
+    body = memory_chunks(kb)[0].text
     assert "Expenses" in body and "Travel" in body
 
 
@@ -461,11 +455,7 @@ async def test_document_facts_land_on_every_chunk_and_the_title_is_recorded(
     ).ingest(plan)
 
     async with admin_engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"), {"kb": kb}
-            )
-        ).all()
+        rows = memory_chunks(kb)
         title = (
             await conn.execute(text("SELECT title FROM kb_documents WHERE id = :id"), {"id": doc})
         ).scalar_one()
@@ -501,7 +491,7 @@ async def test_tags_are_containment_filterable_which_is_what_a_tag_filter_means(
         engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
     ).ingest(plan)
 
-    adapter = PgVectorAdapter(engine_role_engine)
+    adapter = current_memory_store()
     assert await adapter.keyword_search(ws, kb, "portal", k=10, filters={"tags": ["hr"]})
     # A tag it does not carry matches nothing, so the filter is doing work.
     assert await adapter.keyword_search(ws, kb, "portal", k=10, filters={"tags": ["finance"]}) == []
@@ -818,9 +808,11 @@ async def _seed_mapped(
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct)"
-                " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                    " chunk_target_tokens, chunk_overlap_pct)"
+                    " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -856,7 +848,7 @@ async def test_a_mapped_csv_indexes_as_records_and_filters_by_field(
     # AU row cannot join them without making its own `country` unfilterable.
     assert result.chunk_count == 2
 
-    adapter = PgVectorAdapter(engine_role_engine)
+    adapter = current_memory_store()
     hits = await adapter.keyword_search(ws, kb, "ice", k=10, filters={"country": "AU"})
     assert len(hits) == 1
     assert hits[0].chunk.metadata["country"] == "AU"
@@ -913,13 +905,7 @@ async def test_an_unmapped_structured_file_still_indexes_as_prose(
         engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
     ).ingest(plan)
 
-    async with admin_engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                text("SELECT text, metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
-                {"kb": kb},
-            )
-        ).all()
+    rows = memory_chunks(kb)
     # One prose chunk holding the raw file, with no per-record metadata on it.
     assert len(rows) == 1
     assert "sku,name,body,country" in rows[0].text
@@ -944,15 +930,7 @@ async def test_a_field_map_on_a_file_that_is_not_records_takes_the_prose_path(
         engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
     ).ingest(plan)
 
-    async with admin_engine.connect() as conn:
-        texts = [
-            row.text
-            for row in (
-                await conn.execute(
-                    text("SELECT text FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"), {"kb": kb}
-                )
-            ).all()
-        ]
+    texts = [row.text for row in memory_chunks(kb)]
     assert any("Claim within 30 days." in body for body in texts)
     assert not any(body.startswith("name: ") for body in texts)
     assert doc
@@ -1022,12 +1000,7 @@ async def test_unchanged_bytes_and_config_skip_the_whole_pipeline(
     assert second.chunk_count == first.chunk_count
     assert models.resolved == 1, "a skipped ingest must not resolve a profile or embed"
 
-    async with admin_engine.connect() as conn:
-        total = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_chunks WHERE document_id = :d"), {"d": doc}
-            )
-        ).scalar_one()
+    total = len(memory_chunks(document_id=doc))
     assert total == first.chunk_count
     assert (stored_hash, stored_fingerprint) == await _sync_state(admin_engine, doc)
     assert kb
@@ -1110,15 +1083,7 @@ async def test_a_tag_edit_is_not_swallowed_by_the_skip(
     second = await ingestor.ingest(await kb_store.prepare_ingest(ws, doc))
     assert not second.skipped
 
-    async with admin_engine.connect() as conn:
-        metadata = [
-            _as_json(row.metadata)
-            for row in (
-                await conn.execute(
-                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb"), {"kb": kb}
-                )
-            ).all()
-        ]
+    metadata = [_as_json(row.metadata) for row in memory_chunks(kb)]
     assert metadata and all(entry.get("tags") == ["policy"] for entry in metadata)
 
 
@@ -1172,9 +1137,11 @@ async def _seed_html(admin: AsyncEngine, *, source_config: dict[str, Any]) -> tu
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct)"
-                " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                    " chunk_target_tokens, chunk_overlap_pct)"
+                    " VALUES (:id, :ws, 'KB', 'fake', 800, 15)"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -1191,16 +1158,7 @@ async def _seed_html(admin: AsyncEngine, *, source_config: dict[str, Any]) -> tu
 
 
 async def _chunk_texts(admin: AsyncEngine, kb_id: str) -> list[str]:
-    async with admin.connect() as conn:
-        return [
-            str(row.text)
-            for row in (
-                await conn.execute(
-                    text("SELECT text FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
-                    {"kb": kb_id},
-                )
-            ).all()
-        ]
+    return [str(row.text) for row in memory_chunks(kb_id)]
 
 
 async def _warning_of(admin: AsyncEngine, document_id: str) -> str:
@@ -1390,9 +1348,9 @@ class StubDiscoverySource:
 
 
 def _discovery_registry(engine: AsyncEngine, urls: list[str]) -> PluginRegistry:
-    configure_pgvector(engine=engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     # `knowledge_sources()` hands back a copy, so registering has to go through
     # the real path — which also means the stub is checked against the
     # `KnowledgeSource` Protocol exactly as a plugin would be.
@@ -1411,8 +1369,10 @@ async def _seed_discovery(admin: AsyncEngine) -> tuple[str, str, str]:
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, 'KB', 'fake')"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                    " VALUES (:id, :ws, 'KB', 'fake')"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -1679,9 +1639,9 @@ def _volume_registry(engine: AsyncEngine, roots: tuple[Path, ...]) -> PluginRegi
     environment, and it has its own tests. What matters here is the source
     running inside the real pipeline.
     """
-    configure_pgvector(engine=engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(
         GROUP_KNOWLEDGE_SOURCES,
         "local_volume",
@@ -1700,8 +1660,10 @@ async def _seed_volume(admin: AsyncEngine, source_config: dict[str, Any]) -> tup
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, 'KB', 'fake')"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                    " VALUES (:id, :ws, 'KB', 'fake')"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -1949,8 +1911,10 @@ async def _seed_api_source(
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, 'KB', 'fake')"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
+                    " VALUES (:id, :ws, 'KB', 'fake')"
+                )
             ),
             {"id": kb, "ws": ws},
         )
@@ -2009,15 +1973,7 @@ async def test_an_api_source_indexes_its_records_as_key_value_lines(
     # enforces for an uploaded file.
     assert "status: open" not in joined
 
-    async with admin_engine.connect() as conn:
-        metadata = _as_json(
-            (
-                await conn.execute(
-                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord LIMIT 1"),
-                    {"kb": kb},
-                )
-            ).scalar_one()
-        )
+    metadata = _as_json(memory_chunks(kb)[0].metadata)
     assert metadata["status"] == "open"
     # id_key and uri_key ride in metadata: both are how a chunk is traced back
     # to the record it came from.
@@ -2148,8 +2104,10 @@ async def _seed_prep(
         )
         await conn.execute(
             text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile, prep)"
-                " VALUES (:id, :ws, 'KB', 'fake', CAST(:prep AS jsonb))"
+                memory_kb_sql(
+                    "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile, prep)"
+                    " VALUES (:id, :ws, 'KB', 'fake', CAST(:prep AS jsonb))"
+                )
             ),
             {"id": kb, "ws": ws, "prep": json.dumps(prep)},
         )
@@ -2201,15 +2159,7 @@ async def _ingest_prep(
 
 
 async def _chunk_metadata(admin: AsyncEngine, kb_id: str) -> dict[str, Any]:
-    async with admin.connect() as conn:
-        return _as_json(
-            (
-                await conn.execute(
-                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb ORDER BY ord LIMIT 1"),
-                    {"kb": kb_id},
-                )
-            ).scalar_one()
-        )
+    return _as_json(memory_chunks(kb_id)[0].metadata)
 
 
 async def test_redaction_removes_secrets_before_they_are_stored(
@@ -2388,9 +2338,9 @@ async def test_redaction_without_a_detector_refuses_rather_than_indexing_secrets
 ) -> None:
     """The one outcome nobody would accept if they could see it: redaction
     switched on, no detector installed, secrets indexed, success reported."""
-    configure_pgvector(engine=engine_role_engine)
     bare = PluginRegistry()
     bare.discover()
+    install_memory_store(bare)
     # Everything else installed, the detector pack absent — which is the real
     # shape of the deployment this guards, not an empty registry.
     monkeypatch.setattr(bare, "guardrails", dict)
@@ -2486,102 +2436,198 @@ async def test_code_prep_output_is_redacted_again(
     assert "[REDACTED:email]" in stored
 
 
-# -- P10.1 (D-K13) the knowledge graph, from the ingest side --------------------
+# -- knowledge-plugins A4 (ADR D1): no knowledge content rests in Tamtree ------------
 
 
-async def _seed_graph_kb(admin: AsyncEngine) -> tuple[str, str, str]:
-    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+async def test_the_original_is_deleted_once_ingest_is_terminal(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """An uploaded file is held only while an ingest might still need it: after
+    `ready` (or `error` after the last retry) the object store holds no copy,
+    and Tamtree's database holds no chunk text — the store is the only copy."""
+    ws, kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"# Handbook\n\n" + b"word " * 80)
+    kb_store = PostgresKbStore(engine_role_engine, store)
+    plan = await kb_store.prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert await store.get_bytes("REF") is not None, "held until the ingest is terminal"
+
+    await kb_store.complete_ingest(ws, doc, chunk_count=result.chunk_count)
+
+    assert await store.get_bytes("REF") is None
+    assert memory_chunks(kb), "the chunks live in the store"
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT chunk_count, token_count, metadata_keys FROM kb_documents WHERE id = :d"
+                ),
+                {"d": doc},
+            )
+        ).one()
+    assert row.chunk_count == result.chunk_count
+    assert row.token_count > 0
+    assert "title" in row.metadata_keys, "key names only, never their values"
+
+
+async def test_a_failed_ingest_drops_the_original_too(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """`fail_ingest` runs only after the workflow's last retry, so nothing will
+    read the file again; keeping it would be content resting in Tamtree."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"anything")
+    kb_store = PostgresKbStore(engine_role_engine, store)
+    await kb_store.prepare_ingest(ws, doc)
+    await kb_store.fail_ingest(ws, doc, error="boom")
+    assert await store.get_bytes("REF") is None
+
+
+# -- knowledge-plugins C3 + B6: the per-KB pipeline ----------------------------------
+
+
+class _Prefixer:
+    """A test enricher: steers what is embedded, never what is shown."""
+
+    name: ClassVar[str] = "prefixer"
+
+    async def enrich(
+        self, doc: Any, chunks: list[Any], ctx: Any, params: dict[str, Any]
+    ) -> list[Any]:
+        from tamtree_plugin_sdk.pipeline import ChunkDraft
+
+        return [
+            ChunkDraft(
+                text=c.text, embed_text=f"About {doc.title}: {c.text}", metadata=dict(c.metadata)
+            )
+            for c in chunks
+        ]
+
+
+class _BrokenParser:
+    name: ClassVar[str] = "broken"
+    mime_types: ClassVar[tuple[str, ...]] = ("*/*",)
+
+    async def parse(self, data: bytes, mime_type: str, filename: str, ctx: Any) -> list[Any]:
+        raise ConnectionError("layout service unreachable")
+
+
+async def _set_pipeline(admin: AsyncEngine, kb: str, pipeline: dict[str, Any]) -> None:
     async with admin.begin() as conn:
         await conn.execute(
-            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
-            {"id": ws, "s": f"ws-{ws[:8]}"},
+            text("UPDATE knowledge_bases SET pipeline = CAST(:p AS jsonb) WHERE id = :id"),
+            {"p": json.dumps(pipeline), "id": kb},
         )
-        await conn.execute(
-            text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, graph_enabled)"
-                " VALUES (:id, :ws, 'KB', 'fake', 40, 0, 'fixed', true)"
-            ),
-            {"id": kb, "ws": ws},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, source_config,"
-                " uri, mime_type) VALUES (:id, :ws, :kb, 'upload', CAST(:cfg AS jsonb),"
-                " 'notes.md', 'text/markdown')"
-            ),
-            {
-                "id": doc,
-                "ws": ws,
-                "kb": kb,
-                "cfg": json.dumps({"content_ref": "REF", "mime_type": "text/markdown"}),
-            },
-        )
-    return ws, kb, doc
 
 
-async def _ingest_graph(
-    engine: AsyncEngine, admin: AsyncEngine, registry: PluginRegistry, body: bytes
+async def _ingest_markdown(
+    engine_role: AsyncEngine, admin: AsyncEngine, registry: PluginRegistry
 ) -> tuple[str, str, str, Any]:
-    ws, kb, doc = await _seed_graph_kb(admin)
+    ws, kb, doc = await _seed(admin)
     store = InMemoryObjectStore()
-    await store.put_bytes("REF", body)
+    await store.put_bytes("REF", b"# Policy\n\nClaim within 30 days.")
+    plan = await PostgresKbStore(engine_role).prepare_ingest(ws, doc)
     result = await ServerIngestor(
-        engine=engine, registry=registry, object_store=store, models=FakeModels()
-    ).ingest(await PostgresKbStore(engine).prepare_ingest(ws, doc))
+        engine=engine_role, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
     return ws, kb, doc, result
 
 
-async def test_the_built_in_ingest_builds_a_graph_too(
+async def test_an_enricher_changes_what_is_embedded_not_what_is_shown(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
-    """The other half of the shared-tail claim `test_knowledge_graph.py` makes
-    from the workflow side: an uploaded document and a pipeline-written one reach
-    the same extractor, so a knowledge base cannot be half graphed."""
-    body = (" ".join(f"alpha{i}" for i in range(60))).encode()
-    _ws, kb, doc, result = await _ingest_graph(engine_role_engine, admin_engine, registry, body)
-    assert result.chunk_count > 1
+    """Batch C acceptance: contextual retrieval in miniature."""
+    from tamtree_ai.embeddings import fake_embedding
+    from tamtree_plugin_sdk.groups import GROUP_CHUNK_ENRICHERS
 
-    async with admin_engine.connect() as conn:
-        entities = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb}
-            )
-        ).scalar_one()
-        links = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_chunk_entities WHERE document_id = :d"), {"d": doc}
-            )
-        ).scalar_one()
-    assert entities > 0
-    assert links > 0
+    registry.register(GROUP_CHUNK_ENRICHERS, "prefixer", _Prefixer(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"enrichers": [{"name": "prefixer"}]})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Claim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    (chunk,) = memory_chunks(kb)
+    assert chunk.text == "Claim within 30 days.", "the stored text is the document's"
+    assert chunk.embedding == fake_embedding(
+        f"About {chunk.metadata.get('title', '')}: {chunk.text}"
+    )
+    assert chunk.embedding != fake_embedding(chunk.text)
 
 
-async def test_a_failed_extraction_warns_on_the_document_rather_than_failing_it(
+async def test_b6_a_failing_parser_falls_back_to_the_built_in_and_says_so(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
-    """By the time extraction runs the chunks are stored and searchable, so an
-    error status would be untrue. The note lands in the same `warning` field a
-    DOM selector that matched nothing writes to (P6.2), where someone wondering
-    why their graph is thin will actually look."""
-    from tamtree_ai.graph_extract import GraphExtraction
+    from tamtree_plugin_sdk.groups import GROUP_DOCUMENT_PARSERS
 
-    async def _fails(*_args: Any, **_kwargs: Any) -> GraphExtraction:
-        return GraphExtraction(warning="a model call failed")
+    registry.register(GROUP_DOCUMENT_PARSERS, "broken", _BrokenParser(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"parser": {"name": "broken"}})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"# Policy\n\nClaim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count > 0, "the built-in parsed it"
+    warning = await _warning_of(admin_engine, doc)
+    assert "parser 'broken' unavailable (ConnectionError)" in warning
 
-    body = (" ".join(f"alpha{i}" for i in range(60))).encode()
-    with patch("tamtree_ai.graph_extract.extract_graph", _fails):
-        _ws, kb, doc, result = await _ingest_graph(engine_role_engine, admin_engine, registry, body)
 
-    assert result.chunk_count > 1
-    async with admin_engine.connect() as conn:
-        warning = (
-            await conn.execute(text("SELECT warning FROM kb_documents WHERE id = :d"), {"d": doc})
-        ).scalar_one()
-        entities = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb}
-            )
-        ).scalar_one()
-    assert "knowledge graph is incomplete" in warning
-    assert entities == 0
+async def test_b6_under_fail_a_failing_parser_fails_the_document(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    from tamtree_plugin_sdk.groups import GROUP_DOCUMENT_PARSERS
+
+    registry.register(GROUP_DOCUMENT_PARSERS, "broken", _BrokenParser(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"parser": {"name": "broken"}, "on_error": "fail"})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"text")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    with pytest.raises(ConnectionError):
+        await ServerIngestor(
+            engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+        ).ingest(plan)
+
+
+async def test_an_enricher_this_instance_lacks_is_skipped_with_a_warning(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"enrichers": [{"name": "uninstalled"}]})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Claim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count == 1
+    assert "enricher 'uninstalled' is not installed" in await _warning_of(admin_engine, doc)
+
+
+def test_a_pipeline_moves_the_fingerprint_and_the_default_does_not() -> None:
+    from tamtree_server.knowledge_ingest import _config_fingerprint
+    from tamtree_server.knowledge_pipeline import parse_pipeline
+
+    plan = IngestPlan(
+        workspace_id="ws",
+        kb_id="kb",
+        document_id="d",
+        embed_profile="fake",
+        chunk_target_tokens=800,
+        chunk_overlap_pct=15,
+        source_kind="upload",
+    )
+    base = _config_fingerprint(plan)
+    assert _config_fingerprint(plan, pipeline=parse_pipeline(None)) == base
+    assert _config_fingerprint(plan, pipeline=parse_pipeline({"on_error": "fail"})) == base
+    custom = parse_pipeline({"enrichers": [{"name": "prefixer"}]})
+    assert _config_fingerprint(plan, pipeline=custom) != base

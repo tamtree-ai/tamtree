@@ -767,7 +767,8 @@ describe('AgentDetailPage', () => {
             retriever_top_k: 5,
             retriever_min_score: null,
             retriever_filters: {},
-            vector_store: 'pgvector',
+            vector_store: 'memory',
+            backing: 'vector_store',
             document_count: 0,
             chunk_count: 0,
             created_at: '',
@@ -776,7 +777,37 @@ describe('AgentDetailPage', () => {
           knowledgeBases = [...knowledgeBases, created];
           return Promise.resolve(body(created));
         }
-        if (url.includes('vector-stores')) return Promise.resolve(body({ items: [{ name: 'pgvector' }] }));
+        // ADR D1: one store and one connection, so the drawer's Create can enable.
+        if (url.includes('family=vector_stores'))
+          return Promise.resolve(
+            body({
+              items: [
+                {
+                  name: 'memory',
+                  family: 'vector_stores',
+                  tier: 'code',
+                  declared: true,
+                  capabilities: null,
+                  plugin: 'test',
+                  enabled: true,
+                  manifest: {
+                    name: 'memory',
+                    display_name: 'Team store',
+                    description: '',
+                    group_label: 'Bring your own',
+                    icon: '',
+                    badges: [],
+                    params: [],
+                    credentials: [],
+                  },
+                },
+              ],
+            }),
+          );
+        if (url.includes('/api/vector-store-connections'))
+          return Promise.resolve(
+            body({ items: [{ id: 'conn-1', name: 'Team connection', provider: 'memory' }] }),
+          );
         if (url === '/api/knowledge-bases') return Promise.resolve(body({ items: knowledgeBases }));
 
         if (method === 'POST' && url === '/api/mcp-servers') {
@@ -889,6 +920,7 @@ describe('AgentDetailPage', () => {
 
       const drawer = within(await screen.findByRole('dialog', { name: 'New knowledge base' }));
       fireEvent.change(drawer.getByLabelText('Name'), { target: { value: 'Handbook' } });
+      fireEvent.click(await drawer.findByRole('button', { name: 'Team connection' }));
       fireEvent.click(drawer.getByRole('button', { name: 'Create' }));
 
       // Drawer closes on its own; the picker (still open) now stages the new

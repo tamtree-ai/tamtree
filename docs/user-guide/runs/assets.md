@@ -31,6 +31,22 @@ To see every file separately, set **Group by** to **Files**.
 - **Sort: Largest first** puts the outputs and files that take the most space at the top.
 - Text files such as subtitles, transcripts and JSON show their first few lines on the card, and every file that is not a picture shows its type, such as **SRT** or **JSON**.
 
+## Folders
+
+Files can sit in a folder. At the top of the library, each folder shows as a tile with how many files it holds; click one to see only its files, and **All assets** to go back.
+
+The `knowledge` folder holds files uploaded while setting up a knowledge base. Each one is moved to the trash 24 hours after upload. To keep one, move it to another folder.
+
+## When a file deletes itself
+
+A file that will be deleted without anyone asking says **Deletes in …** on its card and in the table's *Deletes* column. An output shows when its first file goes. This covers:
+
+- files in the `knowledge` folder, 24 hours after upload;
+- workflow outputs, when an admin has turned on clearing out old outputs;
+- files in the trash, 30 days after they were deleted.
+
+Files with no label stay until someone deletes them.
+
 ## Deleting files
 
 Deleting moves files to the **Trash** tab. They stay there for 30 days, and you can restore them until then. After 30 days they are deleted for good.

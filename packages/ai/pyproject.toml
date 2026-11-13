@@ -31,6 +31,10 @@ ai = "tamtree_ai.nodes:AI_NODES"
 [project.entry-points."tamtree.rerankers"]
 ai = "tamtree_ai.rerankers:RERANKERS"
 
+# knowledge-plugins D3: condense, multi_query, decompose and hyde — each one chat
+# call through the pipeline context, so the platform resolves and ledgers it.
+[project.entry-points."tamtree.query_transforms"]
+ai = "tamtree_ai.query_transforms:QUERY_TRANSFORMS"
 # CE6 (D1): Tavily, the first-party provider behind the built-in `web_search`.
 [project.entry-points."tamtree.search_providers"]
 ai = "tamtree_ai.search_providers:SEARCH_PROVIDERS"

@@ -16,13 +16,20 @@ const KB_ID = '01980000-0000-7000-8000-000000000001';
 
 vi.mock('../../lib/knowledge', async () => {
   const actual = await vi.importActual<typeof import('../../lib/knowledge')>('../../lib/knowledge');
-  return { ...actual, searchKnowledgeBase: vi.fn() };
+  return {
+    ...actual,
+    searchKnowledgeBase: vi.fn(),
+    listKnowledgeBases: vi.fn(async () => ({ items: [] })),
+  };
 });
 
-const { searchKnowledgeBase } = await import('../../lib/knowledge');
+const { listKnowledgeBases, searchKnowledgeBase } = await import('../../lib/knowledge');
 const searchMock = vi.mocked(searchKnowledgeBase);
+const listMock = vi.mocked(listKnowledgeBases);
 
 const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: KB_ID,
   name: 'Handbook',
   description: '',
@@ -39,9 +46,9 @@ const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   error_document_count: 0,
   prep: {},
   vector_store_connection_id: null,
-  graph_enabled: false,
-  graph_profile: '',
-  graph_entity_count: 0,
+  backing: 'vector_store',
+  provider: null,
+  provider_config: {},
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -69,8 +76,6 @@ const chunk = (overrides: Partial<SearchChunk> = {}): SearchChunk => ({
   dense_rank: null,
   keyword_rank: null,
   is_context: false,
-  via: '',
-  via_entity: '',
   ...overrides,
 });
 
@@ -85,7 +90,6 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
     vector_store: 'pgvector',
     neighbor_radius: 0,
     reranked: false,
-    graph_expanded: false,
     degraded: null,
   },
   ...overrides,
@@ -275,7 +279,6 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 0,
           reranked: false,
-          graph_expanded: false,
           degraded: null,
         },
       }),
@@ -382,7 +385,6 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 0,
           reranked: true,
-          graph_expanded: false,
           degraded: null,
         },
       }),
@@ -423,7 +425,6 @@ describe('SearchPlayground', () => {
           vector_store: 'pgvector',
           neighbor_radius: 1,
           reranked: false,
-          graph_expanded: false,
           degraded: null,
         },
       }),
@@ -453,82 +454,80 @@ describe('SearchPlayground', () => {
     expect(await screen.findByText(/doesn.t support keyword search/i)).toBeTruthy();
   });
 
-  // -- P10.2 (D-K13): following the graph -------------------------------------
+});
 
-  it('names the entity a related piece came through, not just "context"', async () => {
-    // The reason is the whole value here. A passage from a different document
-    // labelled only "Context" is a non sequitur; "Related via Acme" is evidence.
+
+describe('SearchPlayground — the retrieval engine on show (knowledge-plugins F3)', () => {
+  const OTHER = '01980000-0000-7000-8000-000000000002';
+
+  it('searches other knowledge bases with this one and says what each contributed', async () => {
+    listMock.mockResolvedValue({
+      items: [kb(), kb({ id: OTHER, name: 'Policies' }), kb({ id: 'unbound', name: 'Draft', backing: null })],
+    });
     searchMock.mockResolvedValue(
       result({
         chunks: [
-          chunk({ id: 'hit', text: 'The refund window is 30 days.', score: 0.9 }),
-          chunk({
-            id: 'rel',
-            text: 'Acme handles all returns processing.',
-            score: 0,
-            is_context: true,
-            via: 'graph',
-            via_entity: 'Acme',
-          }),
+          chunk({ id: 'a', kb_id: KB_ID }),
+          chunk({ id: 'b', kb_id: OTHER, text: 'Returns need a receipt.' }),
         ],
-        used: { ...result().used, graph_expanded: true },
       }),
     );
     renderPlayground();
-    await runSearch();
-
-    expect(await screen.findByText('Related via Acme')).toBeInTheDocument();
-    expect(screen.getByText('Related')).toBeInTheDocument();
-    // Never ranked, so never scored — the same rule surrounding text follows.
-    expect(screen.queryByText('0% match')).toBeNull();
-    expect(screen.getByText(/followed related topics/)).toBeInTheDocument();
-  });
-
-  it('does not claim it followed the graph when it did not', async () => {
-    // The one claim this echo must never make, for the reason the re-ranked
-    // echo must not: "followed related topics" beside an unexpanded result set
-    // sends someone looking for a graph problem that does not exist.
-    searchMock.mockResolvedValue(result({}));
-    renderPlayground();
-    await runSearch();
-
-    expect(await screen.findByText(/policy\.txt/)).toBeInTheDocument();
-    expect(screen.queryByText(/followed related topics/)).toBeNull();
-  });
-
-  it('starts the toggle from whether the knowledge base has a graph', async () => {
-    // The playground's job is to show what an agent would get *before* anything
-    // is touched, which is why this mirrors how `rerank` reads its profile.
-    renderPlayground(kb({ graph_enabled: true }));
-    await runSearch();
-    expect(searchMock).toHaveBeenCalledWith(
-      KB_ID,
-      expect.objectContaining({ graph_expand: true }),
-    );
-  });
-
-  it('lets the question turn it off on a knowledge base that has one', async () => {
-    renderPlayground(kb({ graph_enabled: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
-    fireEvent.click(screen.getByLabelText('Follow related topics'));
+    // An unbound knowledge base cannot be searched, so it is not offered.
+    const policies = await screen.findByLabelText('Policies');
+    expect(screen.queryByLabelText('Draft')).not.toBeInTheDocument();
+    fireEvent.click(policies);
     await runSearch();
-    expect(searchMock).toHaveBeenCalledWith(
-      KB_ID,
-      expect.objectContaining({ graph_expand: false }),
-    );
+
+    expect(searchMock.mock.calls[0][1].also_search).toEqual([OTHER]);
+    expect(await screen.findByTestId('contributions')).toHaveTextContent('Handbook: 1 · Policies: 1');
+    expect(screen.getByText('From Policies')).toBeInTheDocument();
   });
 
-  it('takes a question handed over from the graph explorer', async () => {
-    // Seeds the box rather than controlling it: the question stays the user's
-    // to edit once it arrives.
-    const { rerender } = renderPlayground();
-    expect((screen.getByLabelText('Question') as HTMLInputElement).value).toBe('');
-
-    rerender(
-      <QueryClientProvider client={new QueryClient()}>
-        <SearchPlayground kb={kb()} prefill={{ text: 'Acme', at: 1 }} />
-      </QueryClientProvider>,
+  it('shows the questions searched, the stage trace and a named missing base', async () => {
+    listMock.mockResolvedValue({ items: [kb(), kb({ id: OTHER, name: 'Policies' })] });
+    searchMock.mockResolvedValue(
+      result({
+        used: {
+          ...result().used,
+          degraded: `source_unavailable:${OTHER}`,
+          stages: [
+            {
+              name: 'transform',
+              duration_ms: 120,
+              input_count: 1,
+              output_count: 2,
+              detail: { queries: ['refunds', 'money back'] },
+            },
+            { name: 'retrieve', duration_ms: 30, input_count: 2, output_count: 5, detail: {} },
+            { name: 'cite', duration_ms: 0, input_count: 1, output_count: 1, detail: {} },
+          ],
+        },
+      }),
     );
-    expect((screen.getByLabelText('Question') as HTMLInputElement).value).toBe('Acme');
+    renderPlayground();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    await screen.findByLabelText('Policies');
+    await runSearch();
+
+    expect(await screen.findByText('money back')).toBeInTheDocument();
+    expect(screen.getByTestId('stage-trace')).toHaveTextContent('Rewrote the question · 1 → 2');
+    expect(
+      screen.getByText('Policies was unreachable, so its results are missing.'),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('SearchPlayground — restricted bases (knowledge-plugins G2)', () => {
+  it('asks who to search as, and sends it', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ restricted: true }));
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'salaries' } });
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Search as'), { target: { value: 'alice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(searchMock).toHaveBeenCalled());
+    expect(searchMock.mock.calls[0][1].principal).toBe('alice');
   });
 });

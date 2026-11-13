@@ -18,10 +18,13 @@ Four strategies, chosen per knowledge base:
 - `auto` — `heading` for markdown and HTML, `fixed` for everything else. The
   default, and deliberately the only one most users will ever see.
 
-**Not an extension family, on purpose** (`00-OVERVIEW.md` §7). The format set is
-small and closed and mime handling is a platform concern; BC5 asks that vendors
-not be hardcoded into core, not that every seam become a plugin. A docx parser
-or an OCR step is a core task when someone wants one.
+**An extension family since knowledge-plugins ADR D2**, reversing D-K3 ("not an
+extension family, on purpose"). Layout-aware parsing and chunking strategies
+are per-KB vendor and cost choices, so parsing and chunking are now the
+`tamtree.document_parsers` and `tamtree.chunkers` families. The functions here
+stay as they were and are what the built-in members (`pipeline_builtins.py`:
+`markdown`, `html`, `pdf`, `text`; `auto`, `heading`, `fixed`, `whole`,
+`records`) call, so the default pipeline behaves exactly as before.
 
 `parse_document` and `chunk_text` in `knowledge.py` are untouched. They remain
 the degenerate path — `fixed` falls back to `chunk_text` for text with no
@@ -45,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tamtree_kernel.kb_config import CHUNK_STRATEGIES
+from tamtree_plugin_sdk.pipeline import Block as SdkBlock
 
 __all__ = [
     "MAX_RECORDS",
@@ -87,6 +91,7 @@ _MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 # behind it (the same objection that ruled out tiktoken, D-K3).
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _PDF_MIME = "application/pdf"
+_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _MARKDOWN_MIMES = ("text/markdown", "text/x-markdown")
 _HTML_MIMES = ("text/html", "application/xhtml+xml")
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -135,19 +140,13 @@ class RecordMappingError(ValueError):
     """
 
 
-@dataclass(frozen=True)
-class Block:
-    """One structural unit of a parsed document.
-
-    A block is what the *format* gives us — a markdown section, an HTML heading's
-    span, a PDF page — not what we will embed. Chunking decides that, from these.
-    `headings_path` is the enclosing heading stack outermost-first, so a piece
-    can say where in the document it came from without the reader guessing.
-    """
-
-    text: str
-    headings_path: list[str] = field(default_factory=list)
-    page: int | None = None
+# One structural unit of a parsed document: what the *format* gives us — a
+# markdown section, an HTML heading's span, a PDF page — not what we will embed.
+# Since knowledge-plugins C2 it is the plugin SDK's `Block` (ADR D2), so the
+# built-in parsers and any parser plugin hand the chunkers the same type. Same
+# `text` / `headings_path` / `page` as before; `kind`, `bbox` and `metadata` are
+# new and default, so every existing construction is unchanged.
+Block = SdkBlock
 
 
 @dataclass(frozen=True)
@@ -260,6 +259,8 @@ def parse_blocks(data: bytes, mime_type: str) -> list[Block]:
     """
     if mime_type == _PDF_MIME or mime_type.endswith("/pdf"):
         return _pdf_blocks(data)
+    if mime_type == _DOCX_MIME:
+        return _docx_blocks(data)
     text = data.decode("utf-8", errors="replace")
     if mime_type in _MARKDOWN_MIMES:
         return _markdown_blocks(text)
@@ -470,6 +471,45 @@ def _pdf_blocks(data: bytes) -> list[Block]:
 
 
 # -- chunk ---------------------------------------------------------------------
+
+
+def _docx_blocks(data: bytes) -> list[Block]:
+    """Word paragraphs under their heading trail (knowledge-plugins C3).
+
+    Headings are paragraphs styled `Heading N`; each one resets the trail at its
+    level, as a markdown heading does. Tables become one block per table, rows
+    joined by newlines and cells by ` | `, so a row's facts stay together.
+    """
+    import io
+
+    import docx
+
+    document = docx.Document(io.BytesIO(data))
+    blocks: list[Block] = []
+    path: list[str] = []
+    buffer: list[str] = []
+
+    def flush() -> None:
+        text = "\n".join(line for line in buffer if line.strip())
+        if text:
+            blocks.append(Block(text=text, headings_path=list(path)))
+        buffer.clear()
+
+    for paragraph in document.paragraphs:
+        style = paragraph.style.name if paragraph.style is not None else ""
+        if style.startswith("Heading ") and style[8:].strip().isdigit():
+            flush()
+            level = int(style[8:].strip())
+            path[level - 1 :] = [paragraph.text.strip()]
+            continue
+        buffer.append(paragraph.text)
+    flush()
+    for table in document.tables:
+        rows = [" | ".join(cell.text.strip() for cell in row.cells) for row in table.rows]
+        text = "\n".join(row for row in rows if row.strip(" |"))
+        if text:
+            blocks.append(Block(text=text, kind="table", headings_path=list(path)))
+    return blocks
 
 
 def resolve_strategy(strategy: str, mime_type: str) -> str:

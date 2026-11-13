@@ -13,7 +13,7 @@ names the distance metric the KB chose.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -185,6 +185,31 @@ class ChunkFetchable(Protocol):
         built at index time: a chunk deleted since is a stale edge, not a bad
         request. Embeddings may be omitted — these are fetched to be read.
         """
+        ...
+
+
+@runtime_checkable
+class ChunkIterable(Protocol):
+    """Optional capability: read back every chunk of a KB, or of one document (2.14.0).
+
+    knowledge-plugins A4 (ADR D1): chunk text lives only in the store, so the
+    features that need *all* of a KB's text — `full_context` (CAG) mode, which
+    hands the whole corpus to the model, and the eval golden-set helper, which
+    samples chunks to write questions about — read it from here rather than
+    from a table Tamtree no longer keeps.
+
+    Optional for the reason `NeighborSearchable` records, and with no default on
+    `VectorStoreAdapterBase` for the same reason: `isinstance` must keep telling
+    a store that can enumerate from one that inherited a shrug. A KB whose store
+    lacks it shows those two features as unavailable.
+    """
+
+    def iter_chunks(
+        self, workspace_id: str, kb_id: str, *, document_id: str | None = None
+    ) -> AsyncIterator["Chunk"]:
+        """Every chunk of the KB (or of `document_id`), with its text and
+        metadata, in `(document_id, ord)` order. Embeddings may be omitted —
+        these are read to be read. Streams, so a large KB is never held whole."""
         ...
 
 

@@ -741,6 +741,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `kb_id` | `options` | yes | — | Which knowledge base to search. |
+| `kb_ids` | `multi_options` | no | `[]` | More knowledge bases to search with this one. Their matches are merged into one ranked list, each marked with where it came from. |
 | `query` | `string` | yes | `{{ $json['query'] }}` | What to look up. Usually an expression over the input item. |
 | `mode` | `options` | no | `kb_default` |  |
 | `top_k` | `number` | no | `0` | How many matches to return. 0 uses the knowledge base's setting. |
@@ -748,7 +749,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `min_score` | `number` | no | — | Drop matches scoring below this. Leave empty to use the knowledge base's own floor. |
 | `neighbor_radius` | `options` | no | `kb_default` | Adds the pieces next to each match, so an answer split across a boundary still reads whole. |
 | `rerank` | `options` | no | `kb_default` | Reads each result against the question and reorders them. More accurate, and one extra model call per search. |
-| `graph_expand` | `options` | no | `kb_default` | Also returns pieces about things the matches mention, using the knowledge base's graph. Does nothing if it has not built one. |
+| `max_rounds` | `number` | no | `1` | 1 searches once. 2 to 5 is a deep search: after each round a model judges whether the matches answer the question and, if not, searches again for what is missing. Each extra round is another search and model call. |
 | `filters` | `json` | no | — | Only match chunks with this metadata. Merged over the knowledge base's own filters. |
 | `output` | `options` | no | `items` | Per-match items fan out to the next step; a single item keeps the matches together for one prompt. |
 
@@ -775,6 +776,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `kb_id` | `options` | yes | — | Which knowledge base to search. |
+| `kb_ids` | `multi_options` | no | `[]` | More knowledge bases to search with this one. Their passages are merged into one ranked list, each marked with where it came from. |
 | `query` | `string` | yes | — | What to search for. Expressions resolve per item, so {{ $json['question'] }} searches once for each item. |
 | `top_k` | `number` | no | `0` | How many passages to return. 0 uses the knowledge base's own setting. |
 | `mode` | `options` | no | — | How to match. Leave on the default unless you have a reason. |

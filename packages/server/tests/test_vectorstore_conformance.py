@@ -7,24 +7,23 @@ plugs in by subclassing `VectorStoreHarness` — supplying `make_adapter` and a
 require — and adding its name to the fixture's `params`.
 
 The load-bearing property is tenant isolation (§7.1): tenant B armed with tenant
-A's kb_id must retrieve nothing, through every search mode. Embeddings use a
-width outside the HNSW set (exact-scan path); the HNSW-accelerated path is
-proved separately in test_pgvector_adapter.py.
+A's kb_id must retrieve nothing, through every search mode.
+
+knowledge-plugins A6: the built-in pgvector knowledge store is gone (ADR D1);
+the suite runs against the in-memory reference store and Qdrant.
 """
 
 import uuid
 from abc import ABC, abstractmethod
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     NeighborSearchable,
     VectorStoreAdapter,
 )
-from tamtree_server.pgvector_adapter import PgVectorAdapter
+from tamtree_testkit.vectorstore import InMemoryVectorStore
 
 # G11 moved this out of `packages/server` into its own distribution. The import
 # path is the only line in this file that changed — no assertion did, which is
@@ -52,54 +51,18 @@ class VectorStoreHarness(ABC):
         return None
 
 
-async def _seed_pgvector_tenant(admin: AsyncEngine) -> tuple[str, str, str]:
-    """Superuser seed (bypasses RLS): workspace + KB + document rows so
-    kb_chunks foreign keys are satisfiable — mirrors test_pgvector_adapter.py."""
-    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    async with admin.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
-            {"id": ws, "s": f"ws-{ws[:8]}"},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, :name, 'fake')"
-            ),
-            {"id": kb, "ws": ws, "name": f"Conformance {kb[:8]}"},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
-                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
-            ),
-            {"id": doc, "ws": ws, "kb": kb},
-        )
-    return ws, kb, doc
+class MemoryHarness(VectorStoreHarness):
+    name = "memory"
 
-
-class PgVectorHarness(VectorStoreHarness):
-    name = "pgvector"
-
-    def __init__(self, admin: AsyncEngine, engine_role: AsyncEngine) -> None:
-        self._admin = admin
-        self._adapter = PgVectorAdapter(engine_role)
+    def __init__(self) -> None:
+        self._adapter = InMemoryVectorStore()
 
     def make_adapter(self) -> VectorStoreAdapter:
         return self._adapter
 
     async def make_tenant(self) -> tuple[str, str, str]:
-        return await _seed_pgvector_tenant(self._admin)
-
-    async def established_dim(self, workspace_id: str, kb_id: str) -> int | None:
-        async with self._admin.connect() as conn:
-            return int(
-                (
-                    await conn.execute(
-                        text("SELECT embed_dim FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
-                    )
-                ).scalar_one()
-            )
+        # Fresh ids are a complete tenant: isolation is by (workspace, kb).
+        return str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 
 
 class QdrantHarness(VectorStoreHarness):
@@ -125,14 +88,12 @@ class QdrantHarness(VectorStoreHarness):
         return None if size is None else int(size)
 
 
-@pytest.fixture(params=["pgvector", "qdrant"])
-def harness(
-    request: pytest.FixtureRequest, admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
-) -> VectorStoreHarness:
-    if request.param == "pgvector":
-        return PgVectorHarness(admin_engine, engine_role_engine)
+@pytest.fixture(params=["memory", "qdrant"])
+def harness(request: pytest.FixtureRequest) -> VectorStoreHarness:
+    if request.param == "memory":
+        return MemoryHarness()
     if request.param == "qdrant":
-        # Lazy lookup: a pgvector-only run (e.g. -k pgvector) never starts Qdrant.
+        # Lazy lookup: a memory-only run (e.g. -k memory) never starts Qdrant.
         url: str = request.getfixturevalue("qdrant_container")
         return QdrantHarness(url)
     raise AssertionError(f"no harness for {request.param!r}")

@@ -29,12 +29,27 @@ flowchart LR
 
 ## Create a knowledge base
 
-1. Open **Knowledge** and create a new knowledge base.
-2. Under *What's going in?*, pick where the first documents come from, such as **Upload files** or **Paste text**.
-3. Give it a *Name*, and pick the *Embedding model*: the model that turns text into a form agents can search.
-4. Click **Create knowledge base**.
+Open **Knowledge** and click **New knowledge base**. Setup has five numbered steps. Each step opens when the one before it is done; later steps stay visible but locked.
+
+1. **Name it.** Type a name and click **Save and continue**. This saves the knowledge base as a **draft**.
+2. **What is this knowledge for?** Pick the closest card, or **None of these** to choose every setting yourself.
+3. **Where should it live?** Pick a vector store connection or a knowledge provider.
+4. **What's going in?** Pick where the first documents come from, such as **Upload files** or **Paste text**, or **I'll add content later**. Uploaded files go to the `knowledge` folder in **Assets** first, and the step is done only once they are there. They are deleted 24 hours after upload, so finish within a day or upload them again. A provider that fills itself marks this step *Not needed*.
+5. **How should we prepare it?** Change the preparation stages if you want, and the *Embedding model* under *How should it work?*.
+
+Click **Finish**. The knowledge base becomes usable and its documents start indexing.
+
+### Drafts
+
+Setup saves as you go. Until you click **Finish**, the knowledge base is a draft:
+
+- It is listed on **Knowledge** with a **Draft** badge and how many steps are done. Click it to carry on where you left off.
+- Agents can't attach it, and workflows and searches can't use it.
+- Its documents are not indexed yet.
 
 To add more later, open the knowledge base and click **Add documents**. You can upload files, add from a service, add from a link (turn on *Index the whole site, not just this page* to read a whole website, with *Most pages to index* and *Use the site's sitemap*), use a folder on the server, or paste text. **Sync now** reads every source again straight away.
+
+Uploaded files always go to the `knowledge` folder in **Assets** first. Tamtree keeps no copy of a file once it is indexed, so **Re-ingest** on an uploaded document reads the file from Assets again. That works for as long as the file is there: 24 hours after upload, or longer if you move it out of the folder. After that, the document says it needs the file again; choose **Re-upload…** and pick it.
 
 Each document in the *Documents* table shows its status: *Queued*, *Processing*, *Ready* or *Failed*. Agents can only find documents that are *Ready*.
 

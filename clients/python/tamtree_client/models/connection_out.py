@@ -6,6 +6,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.connection_out_health import ConnectionOutHealth
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.connection_out_params import ConnectionOutParams
 
@@ -24,6 +27,7 @@ class ConnectionOut:
         params (ConnectionOutParams):
         provider (str):
         updated_at (datetime.datetime):
+        health (Union[Unset, ConnectionOutHealth]):  Default: ConnectionOutHealth.HEALTHY.
     """
 
     created_at: datetime.datetime
@@ -33,6 +37,7 @@ class ConnectionOut:
     params: "ConnectionOutParams"
     provider: str
     updated_at: datetime.datetime
+    health: Union[Unset, ConnectionOutHealth] = ConnectionOutHealth.HEALTHY
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +56,10 @@ class ConnectionOut:
 
         updated_at = self.updated_at.isoformat()
 
+        health: Union[Unset, str] = UNSET
+        if not isinstance(self.health, Unset):
+            health = self.health.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -64,6 +73,8 @@ class ConnectionOut:
                 "updated_at": updated_at,
             }
         )
+        if health is not UNSET:
+            field_dict["health"] = health
 
         return field_dict
 
@@ -91,6 +102,13 @@ class ConnectionOut:
 
         updated_at = isoparse(d.pop("updated_at"))
 
+        _health = d.pop("health", UNSET)
+        health: Union[Unset, ConnectionOutHealth]
+        if isinstance(_health, Unset):
+            health = UNSET
+        else:
+            health = ConnectionOutHealth(_health)
+
         connection_out = cls(
             created_at=created_at,
             credential_id=credential_id,
@@ -99,6 +117,7 @@ class ConnectionOut:
             params=params,
             provider=provider,
             updated_at=updated_at,
+            health=health,
         )
 
         connection_out.additional_properties = d

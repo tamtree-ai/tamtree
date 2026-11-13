@@ -87,6 +87,17 @@ def _manifest() -> NodeManifest:
                     "description": "Which knowledge base to search.",
                 },
                 {
+                    "name": "kb_ids",
+                    "label": "Also search",
+                    "type": "multi_options",
+                    "default": [],
+                    "load_options_method": "listKnowledgeBases",
+                    "description": (
+                        "More knowledge bases to search with this one. Their matches are"
+                        " merged into one ranked list, each marked with where it came from."
+                    ),
+                },
+                {
                     "name": "query",
                     "label": "Question",
                     "type": "string",
@@ -170,18 +181,15 @@ def _manifest() -> NodeManifest:
                     ),
                 },
                 {
-                    "name": "graph_expand",
-                    "label": "Follow related topics",
-                    "type": "options",
-                    "default": NEIGHBOR_KB_DEFAULT,
-                    "options": [
-                        {"value": NEIGHBOR_KB_DEFAULT, "label": "Use the knowledge base's setting"},
-                        {"value": "on", "label": "On"},
-                        {"value": "off", "label": "Off"},
-                    ],
+                    "name": "max_rounds",
+                    "label": "Search rounds",
+                    "type": "number",
+                    "default": 1,
                     "description": (
-                        "Also returns pieces about things the matches mention, using the"
-                        " knowledge base's graph. Does nothing if it has not built one."
+                        "1 searches once. 2 to 5 is a deep search: after each round a model"
+                        " judges whether the matches answer the question and, if not, searches"
+                        " again for what is missing. Each extra round is another search and"
+                        " model call."
                     ),
                 },
                 {
@@ -253,11 +261,15 @@ class KnowledgeSearchNode:
                     "The question is empty — check the expression resolves on this item."
                 )
 
+            # D2: the bases ticked under "Also search" join this one. A retriever
+            # is asked for several only when there are several.
+            bases = _kb_ids(kb_id, ctx.param("kb_ids", item))
             try:
                 payload = await retriever.search(
                     ctx.workspace_id,
                     kb_id,
                     query,
+                    kb_ids=bases if len(bases) > 1 else None,
                     k=_as_k(ctx.param("top_k", item)),
                     mode=_as_mode(ctx.param("mode", item)),
                     alpha=_as_float(ctx.param("alpha", item)),
@@ -265,7 +277,7 @@ class KnowledgeSearchNode:
                     threshold=_as_float(ctx.param("min_score", item)),
                     neighbor_radius=_as_radius(ctx.param("neighbor_radius", item)),
                     rerank=_as_switch(ctx.param("rerank", item)),
-                    graph_expand=_as_switch(ctx.param("graph_expand", item)),
+                    max_rounds=_as_rounds(ctx.param("max_rounds", item)),
                 )
             except LookupError as error:
                 # The service raises this for a KB outside the workspace as well
@@ -278,8 +290,18 @@ class KnowledgeSearchNode:
                     " It may have been deleted."
                 ) from error
 
+            # D5: a deep search's rounds, one line each, in the step's log.
+            rounds = [st for st in getattr(payload.used, "stages", []) if st.name == "round"]
+            if rounds:
+                ctx.report_logs([_round_line(stage.detail) for stage in rounds])
             results.extend(_shape(payload, item=item, kb_id=kb_id, query=query, ctx=ctx))
         return {"main": results}
+
+
+def _kb_ids(kb_id: str, extra: object) -> list[str]:
+    """The node's own base first, then any others it should search, once each."""
+    others = [str(entry).strip() for entry in extra] if isinstance(extra, list) else []
+    return list(dict.fromkeys([kb_id, *(entry for entry in others if entry)]))
 
 
 def _shape(
@@ -303,8 +325,12 @@ def _shape(
         "embed_profile": payload.used.embed_profile,
         "vector_store": payload.used.vector_store,
         "neighbor_radius": payload.used.neighbor_radius,
-        "graph_expanded": payload.used.graph_expanded,
     }
+    # D2: a federated search's matches each name their own base; a one-base
+    # search's items keep exactly the shape they always had.
+    federated = len(getattr(payload.used, "kb_ids", [])) > 1
+    if federated:
+        used["kb_ids"] = list(payload.used.kb_ids)
     if str(ctx.param("output", item) or "items") == "single":
         return [
             Item.model_validate(
@@ -312,7 +338,7 @@ def _shape(
                     "json": {
                         "query": query,
                         "kb_id": kb_id,
-                        "chunks": [_chunk_json(chunk) for chunk in payload.chunks],
+                        "chunks": [_chunk_json(chunk, federated) for chunk in payload.chunks],
                         "chunk_ids": list(payload.chunk_ids),
                         "used": used,
                     },
@@ -323,7 +349,12 @@ def _shape(
     return [
         Item.model_validate(
             {
-                "json": {**_chunk_json(chunk), "kb_id": kb_id, "query": query, "used": used},
+                "json": {
+                    "kb_id": kb_id,
+                    **_chunk_json(chunk, federated),
+                    "query": query,
+                    "used": used,
+                },
                 "binary": item.binary,
             }
         )
@@ -331,7 +362,7 @@ def _shape(
     ]
 
 
-def _chunk_json(chunk: Any) -> dict[str, Any]:
+def _chunk_json(chunk: Any, federated: bool = False) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "text": chunk.text,
         "score": chunk.score,
@@ -346,13 +377,9 @@ def _chunk_json(chunk: Any) -> dict[str, Any]:
     # a downstream Filter can select on it when it is there.
     if chunk.is_context:
         payload["is_context"] = True
-    # P10.2: and *why*, for one reached through the graph. The reason is the
-    # value — a passage from an unrelated document with no explanation reads as
-    # a non sequitur to a model and to a person alike. Omitted when absent, so
-    # an unexpanded search keeps the exact item shape it always had.
-    if chunk.via:
-        payload["via"] = chunk.via
-        payload["via_entity"] = chunk.via_entity
+    source = str(getattr(chunk, "kb_id", None) or "")
+    if federated and source:
+        payload["kb_id"] = source
     # Only present when a hybrid search was asked to explain itself, so omitted
     # rather than emitted as nulls that every downstream item would carry.
     if chunk.dense_rank is not None or chunk.keyword_rank is not None:
@@ -392,6 +419,32 @@ def _as_radius(value: object) -> int | None:
         return None
 
 
+def _as_rounds(value: object) -> int | None:
+    """`None` (one ordinary search) for 1, empty or unparseable; else 2..5."""
+    try:
+        rounds = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return None
+    return min(rounds, 5) if rounds > 1 else None
+
+
+def _round_line(detail: dict[str, Any]) -> str:
+    """`Round 2: searched "x", "y" — 3 new; searching again for "z"`."""
+    queries = ", ".join(f'"{q}"' for q in detail.get("queries", []))
+    line = f"Round {detail.get('round')}: searched {queries} — {detail.get('new', 0)} new"
+    follow_up = detail.get("follow_up")
+    if follow_up:
+        return line + "; searching again for " + ", ".join(f'"{q}"' for q in follow_up)
+    reason = {
+        "sufficient": "the matches answer the question",
+        "nothing_new": "nothing new was found",
+        "max_rounds": "that was the last round",
+        "budget": "the time budget ran out",
+        "judge": "the judge could not be reached",
+    }.get(str(detail.get("stop") or ""), "")
+    return f"{line}; stopped: {reason}" if reason else line
+
+
 def _as_switch(value: object) -> bool | None:
     """`None` (use the KB's setting) for the sentinel, else on/off.
 
@@ -400,9 +453,6 @@ def _as_switch(value: object) -> bool | None:
     answer, not the KB's. Anything unrecognised reads as the sentinel — the same
     posture the rest of this node takes toward a value it cannot parse.
 
-    Shared by `rerank` and, since P10.2, `graph_expand`: both are the same
-    three-valued question over the same three option values, and two identical
-    parsers is how the two would drift into disagreeing about `"On"`.
     """
     text = str(value if value is not None else "").strip().lower()
     if text == "on":

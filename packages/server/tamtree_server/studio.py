@@ -808,6 +808,11 @@ class StudioConversationGroupOut(BaseModel):
     # history picker. None when it has none kept as text (an offloaded payload,
     # or a chat from before `conversation_messages`).
     title: str | None = None
+    # The widget visitor the chat belongs to; None for a chat started in the
+    # editor (or over the API). The editor's history picker lists only those,
+    # whichever version they ran on: a published crew's test chat runs on its
+    # published version, not the draft.
+    end_user_id: str | None = None
     total_cost_usd: float
     tokens_in: int
     tokens_out: int
@@ -5051,6 +5056,7 @@ async def list_runs_grouped(
                     last_active_at=group.last_active_at,
                     latest=runs[str(group.latest_id)],
                     title=group.title,
+                    end_user_id=str(group.end_user_id) if group.end_user_id else None,
                     total_cost_usd=float(group.total_cost_usd),
                     tokens_in=int(group.tokens_in),
                     tokens_out=int(group.tokens_out),

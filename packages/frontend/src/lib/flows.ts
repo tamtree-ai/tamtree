@@ -323,6 +323,8 @@ export interface StudioConversationGroup {
   latest: StudioRun;
   /** The chat's first message, cut short: its name in the history picker. */
   title?: string | null;
+  /** The widget visitor the chat belongs to; null for an editor (or API) chat. */
+  end_user_id?: string | null;
   total_cost_usd: number;
   tokens_in: number;
   tokens_out: number;

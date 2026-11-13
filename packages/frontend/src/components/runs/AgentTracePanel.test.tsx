@@ -181,6 +181,30 @@ describe('AgentTracePanel', () => {
     expect(summary).not.toContainElement(screen.getByText('Reading the results.'));
   });
 
+  it('says a check couldn’t run, never that it found something, and hides the exception', () => {
+    // Run 01a1d2c8: no judge model configured, so moderation errored and let
+    // the reply through; the summary read "1 check acted · Inappropriate
+    // content found ×1" and the row printed the raw RuntimeError.
+    mount([
+      event({
+        event: 'guardrail',
+        seq: 1,
+        payload: {
+          action: 'allow',
+          rule: 'moderation',
+          detail:
+            'detector error (RuntimeError): no guardrail judge model configured (guardrail_model_profile)',
+        },
+      }),
+    ]);
+    const summary = screen.getByText('1 check couldn’t run').closest('details')!;
+    expect(summary).toHaveTextContent('Inappropriate content couldn’t run ×1');
+    expect(summary).not.toHaveTextContent('found');
+    expect(screen.getByText('The reply went out unchecked while this check is being fixed.')).toBeTruthy();
+    expect(screen.getByText('Not checked')).toBeTruthy();
+    expect(screen.queryByText(/RuntimeError/)).toBeNull();
+  });
+
   it('lifts a member’s check into the summary, labelled with the member', () => {
     mount([
       event({

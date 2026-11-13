@@ -43,6 +43,7 @@ class StudioConversationGroupOut:
             tokens_out (int):
             total_cost_usd (float):
             turns (int):
+            end_user_id (Union[None, Unset, str]):
             title (Union[None, Unset, str]):
     """
 
@@ -58,6 +59,7 @@ class StudioConversationGroupOut:
     tokens_out: int
     total_cost_usd: float
     turns: int
+    end_user_id: Union[None, Unset, str] = UNSET
     title: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -86,6 +88,12 @@ class StudioConversationGroupOut:
 
         turns = self.turns
 
+        end_user_id: Union[None, Unset, str]
+        if isinstance(self.end_user_id, Unset):
+            end_user_id = UNSET
+        else:
+            end_user_id = self.end_user_id
+
         title: Union[None, Unset, str]
         if isinstance(self.title, Unset):
             title = UNSET
@@ -110,6 +118,8 @@ class StudioConversationGroupOut:
                 "turns": turns,
             }
         )
+        if end_user_id is not UNSET:
+            field_dict["end_user_id"] = end_user_id
         if title is not UNSET:
             field_dict["title"] = title
 
@@ -144,6 +154,15 @@ class StudioConversationGroupOut:
 
         turns = d.pop("turns")
 
+        def _parse_end_user_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        end_user_id = _parse_end_user_id(d.pop("end_user_id", UNSET))
+
         def _parse_title(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -166,6 +185,7 @@ class StudioConversationGroupOut:
             tokens_out=tokens_out,
             total_cost_usd=total_cost_usd,
             turns=turns,
+            end_user_id=end_user_id,
             title=title,
         )
 

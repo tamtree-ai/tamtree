@@ -97,12 +97,16 @@ function Harness({
   onSelect = () => {},
   canTestRun = false,
   groupable = false,
+  liveRunId = null,
+  liveConversationIds = [],
 }: {
   pageSize?: number;
   pinnedRunId?: string | null;
   onSelect?: (runId: string) => void;
   canTestRun?: boolean;
   groupable?: boolean;
+  liveRunId?: string | null;
+  liveConversationIds?: string[];
 }) {
   const list = useRunList({ flowId: 'flow-1', groupable, pageSize, enabled: true, visible: true });
   return (
@@ -110,6 +114,8 @@ function Harness({
       flowId="flow-1"
       list={list}
       pinnedRunId={pinnedRunId}
+      liveRunId={liveRunId}
+      liveConversationIds={liveConversationIds}
       onSelect={onSelect}
       canTestRun={canTestRun}
     />
@@ -435,13 +441,11 @@ describe('RunListView — filters', () => {
   });
 });
 
-/* B6 — the list never moves under the cursor.
-
-   A schedule firing while you are reading used to be exactly the problem: the
-   editor swapped what it was showing, silently. Here the new run is *offered*,
-   which is the honest version of that substitution. */
+/* A run that starts while the list is open goes straight in. B6 used to hold
+   it behind a "1 new run" pill until clicked, which hid the run the reader had
+   just started from this editor. */
 describe('RunListView — a run that arrives while you are reading', () => {
-  it('holds it back and offers it, rather than shoving the page down', async () => {
+  it('goes straight into the list, with no pill to click', async () => {
     stubRuns([
       {
         items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', status: 'running' })],
@@ -451,7 +455,7 @@ describe('RunListView — a run that arrives while you are reading', () => {
     mount(<Harness />);
     await screen.findByText('#aaaaaa');
 
-    // A schedule fires. The poll picks it up…
+    // A run starts. The poll picks it up, and it is simply there.
     stubRuns([
       {
         items: [
@@ -461,14 +465,25 @@ describe('RunListView — a run that arrives while you are reading', () => {
         next_cursor: null,
       },
     ]);
+    expect(await screen.findByText('#cccccc', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 
-    // …and it is announced rather than inserted.
-    const offer = await screen.findByRole('status', {}, { timeout: 4000 });
-    expect(offer).toHaveTextContent('1 new run · #cccccc');
-    expect(screen.queryByText('#cccccc')).toBeNull();
-
-    fireEvent.click(offer);
-    expect(await screen.findByText('#cccccc')).toBeInTheDocument();
+  it('marks the run this editor started', async () => {
+    stubRuns([
+      {
+        items: [
+          run({ id: '01a00f00-0000-7000-8000-000000cccccc', status: 'running' }),
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' }),
+        ],
+        next_cursor: null,
+      },
+    ]);
+    mount(<Harness liveRunId="01a00f00-0000-7000-8000-000000cccccc" />);
+    const mine = (await screen.findByText('#cccccc')).closest('tr')!;
+    expect(within(mine).getByText('Your test')).toBeInTheDocument();
+    const other = screen.getByText('#aaaaaa').closest('tr')!;
+    expect(within(other).queryByText('Your test')).toBeNull();
   });
 });
 
@@ -518,6 +533,20 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     );
     return calls;
   }
+
+  it('marks the conversation open in Try it', async () => {
+    stubCrew();
+    mount(<Harness groupable liveConversationIds={[chat.conversation_id]} />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('Your test')).toBeInTheDocument();
+  });
+
+  it('marks no conversation when Try it has none open', async () => {
+    stubCrew();
+    mount(<Harness groupable />);
+    await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(screen.queryByText('Your test')).toBeNull();
+  });
 
   it('names a chat by its first message; picking it lists its runs, and a run opens', async () => {
     const calls = stubCrew();

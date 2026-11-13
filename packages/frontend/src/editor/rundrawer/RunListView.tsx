@@ -29,7 +29,7 @@
  * no single figure for (duration, steps) are not drawn as a column of dashes.
  */
 
-import { ArrowRight, ArrowUp, ChevronRight, CornerDownRight, ExternalLink } from 'lucide-react';
+import { ArrowRight, ChevronRight, CornerDownRight, ExternalLink } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -61,13 +61,13 @@ import {
   formatUsd,
   runDurationMs,
 } from '../../lib/format';
-import type { StudioConversationGroup, StudioRun, StudioRunGroupItem } from '../../lib/flows';
+import type { StudioConversationGroup, StudioRun } from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
 import { matchCountLabel, turnLabel, useConversationTurns } from '../../lib/run-grouping';
 import { cn } from '../../lib/utils';
 import { shortRunId } from '../use-editor-run';
 import { runDetailText, runRowTone } from './run-list';
-import { RunRow } from './RunRow';
+import { LiveHereBadge, RunRow } from './RunRow';
 import type { RunListController } from './useRunList';
 
 export interface RunListViewProps {
@@ -75,6 +75,12 @@ export interface RunListViewProps {
   list: RunListController;
   /** The run the editor is showing, so its row can say so. */
   pinnedRunId: string | null;
+  /** The run this editor started and is executing (a workflow's test run),
+   *  so its row can say it is the one running here. */
+  liveRunId?: string | null;
+  /** The conversations open in this editor's Try it chat (a crew's), so
+   *  their rows can say so. */
+  liveConversationIds?: readonly string[];
   onSelect: (runId: string) => void;
   /** Whether this workflow has a Run button at all. A crew has none — the
    *  backend 409s a crew test run — so telling its author to press one would
@@ -98,6 +104,8 @@ export function RunListView({
   flowId,
   list,
   pinnedRunId,
+  liveRunId = null,
+  liveConversationIds = [],
   onSelect,
   canTestRun = false,
 }: RunListViewProps) {
@@ -130,22 +138,6 @@ export function RunListView({
           count={activeCount}
           controls="editor-run-filters"
         />
-        {/* B6: a run that started while you were reading. It is *offered*, not
-            inserted — the list does not move under the cursor, and this is the
-            honest version of the substitution the editor used to perform
-            silently. `role="status"` so it is announced rather than merely
-            appearing. */}
-        {list.newer.length > 0 && (
-          <button
-            type="button"
-            role="status"
-            onClick={list.showNewer}
-            className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand-ink hover:opacity-80"
-          >
-            <ArrowUp className="h-3 w-3" aria-hidden />
-            {newerLabel(list.newer)}
-          </button>
-        )}
       </div>
 
       <FilterRow
@@ -262,6 +254,7 @@ export function RunListView({
                     key={item.run.id}
                     run={item.run}
                     pinned={item.run.id === pinnedRunId}
+                    live={item.run.id === liveRunId}
                     onSelect={onSelect}
                   />
                 ) : null,
@@ -294,6 +287,7 @@ export function RunListView({
                     key={item.run.id}
                     run={item.run}
                     pinned={item.run.id === pinnedRunId}
+                    live={item.run.id === liveRunId}
                     onSelect={onSelect}
                   />
                 ) : (
@@ -301,6 +295,7 @@ export function RunListView({
                     <ConversationRow
                       group={item.conversation}
                       expanded={expanded.has(item.conversation.conversation_id)}
+                      live={liveConversationIds.includes(item.conversation.conversation_id)}
                       onToggle={() => toggleExpanded(item.conversation.conversation_id)}
                       matchCount={matchCountLabel(item.conversation, {
                         status: filters.status,
@@ -349,14 +344,6 @@ export function RunListView({
 }
 
 /** B6's offer, for a run or a chat that rose above the anchor. */
-function newerLabel(newer: StudioRunGroupItem[]): string {
-  if (newer.length > 1) return `${newer.length} new runs`;
-  const [item] = newer;
-  return item.kind === 'run'
-    ? `1 new run · #${shortRunId(item.run.id)}`
-    : `1 chat updated · #${shortRunId(item.conversation.latest.id)}`;
-}
-
 /** A chat's name: its first message, as the Test panel's history list shows
  *  it. A chat with none kept as text still needs something to be called. */
 export function conversationName(group: StudioConversationGroup): string {
@@ -373,11 +360,13 @@ export function conversationName(group: StudioConversationGroup): string {
 function ConversationRow({
   group,
   expanded,
+  live,
   onToggle,
   matchCount,
 }: {
   group: StudioConversationGroup;
   expanded: boolean;
+  live: boolean;
   onToggle: () => void;
   matchCount: string | null;
 }) {
@@ -415,6 +404,7 @@ function ConversationRow({
           <span title={name} className="truncate font-semibold text-ink">
             {name}
           </span>
+          {live && <LiveHereBadge />}
         </span>
       </Td>
       <Td numeric className="text-ink-2">
@@ -464,11 +454,13 @@ function ConversationRow({
 function CrewRunRow({
   run,
   pinned,
+  live = false,
   onSelect,
   turnRow = false,
 }: {
   run: StudioRun;
   pinned: boolean;
+  live?: boolean;
   onSelect: (runId: string) => void;
   turnRow?: boolean;
 }) {
@@ -499,6 +491,7 @@ function CrewRunRow({
           {turnRow && <CornerDownRight className="h-3 w-3 shrink-0 text-ink-3" aria-hidden />}
           {turn && <span>{turn}</span>}
           <span className="font-mono">#{shortRunId(run.id)}</span>
+          {live && <LiveHereBadge />}
         </span>
       </Td>
       <Td numeric className="text-ink-3">

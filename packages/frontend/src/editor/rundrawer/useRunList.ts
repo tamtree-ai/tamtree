@@ -34,7 +34,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { RUN_WINDOW_DEFAULT_DAYS } from '../../components/runs/run-filters';
 import {
@@ -123,14 +123,6 @@ export interface RunListController {
   prev: () => void;
   next: () => void;
   filters: RunListFilterState;
-  /**
-   * B6: runs that have appeared since this page was adopted, held back rather
-   * than inserted. Empty unless you are on the first page — every other page
-   * is fixed by its cursor and cannot move.
-   */
-  newer: StudioRunGroupItem[];
-  /** Let the held-back runs in. */
-  showNewer: () => void;
   /** A4: whether the rows are conversations — always, for a crew. */
   grouped: boolean;
 }
@@ -228,29 +220,11 @@ export function useRunList({
     if (visible) void refetchRef.current();
   }, [visible]);
 
-  /* B6 — the anchor. The newest run this reader has agreed to see. Anything
-     above it in a fresh first page is held back and offered, so a schedule
-     firing mid-read cannot push the row under the pointer down by one.
-     Deeper pages need none of this: a cursor fixes its window by definition. */
-  const onFirstPage = pager.cursor === undefined;
-  const [anchorId, setAnchorId] = useState<string | null>(null);
-  const anchorAt =
-    onFirstPage && anchorId ? fetched.findIndex((item) => runListItemKey(item) === anchorId) : 0;
-  /* An anchor that is no longer on the page — paged past, purged, or filtered
-     out — cannot hold anything back, so the fresh page is adopted whole. */
-  const holding = anchorAt > 0;
-  const newer = useMemo(() => (holding ? fetched.slice(0, anchorAt) : []), [holding, fetched, anchorAt]);
-  const items = holding ? fetched.slice(anchorAt) : fetched;
-
-  /* Whenever the list becomes the thing on screen again — the drawer opens,
-     or the reader comes back from a run — the newest run is what they asked
-     to see. Otherwise their own test run would greet them as "1 new run". */
-  useEffect(() => {
-    if (!enabled) setAnchorId(null);
-  }, [enabled]);
-  useEffect(() => {
-    if (enabled && anchorId === null && fetched.length > 0) setAnchorId(runListItemKey(fetched[0]));
-  }, [enabled, anchorId, fetched]);
+  /* New runs go straight into the list. B6 used to hold anything newer than
+     the first page the reader saw behind a "1 new run" pill, so a row could
+     not move under the pointer; in practice it hid the run the reader had
+     just started from this editor until they clicked for it. */
+  const items = fetched;
 
   const next = useCallback(() => pager.next(runs.data?.next_cursor), [pager, runs.data]);
 
@@ -282,8 +256,6 @@ export function useRunList({
         setParams({ [SINCE_PARAM]: value === String(RUN_WINDOW_DEFAULT_DAYS) ? null : value }),
       clear: () => setParams({ [STATUS_PARAM]: null, [TRUST_PARAM]: null, [SINCE_PARAM]: null }),
     },
-    newer,
-    showNewer: () => setAnchorId(fetched[0] ? runListItemKey(fetched[0]) : null),
     grouped,
   };
 }

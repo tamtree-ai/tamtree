@@ -9520,6 +9520,8 @@ export interface components {
         StudioConversationGroupOut: {
             /** Conversation Id */
             conversation_id: string;
+            /** End User Id */
+            end_user_id?: string | null;
             /** Failed Turns */
             failed_turns: number;
             /**

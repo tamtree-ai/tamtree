@@ -322,6 +322,7 @@ async def test_grouped_list_folds_each_chat_into_one_row(
     assert (chat_a["turns"], chat_a["matching_turns"], chat_a["failed_turns"]) == (3, 3, 1)
     assert chat_a["latest"]["id"] == s["a"][2]
     assert chat_a["latest"]["turn"] == 3
+    assert chat_a["end_user_id"] is None  # an editor chat, not a widget visitor's
     assert chat_a["total_cost_usd"] == pytest.approx(1.0)
     assert (chat_a["tokens_in"], chat_a["tokens_out"]) == (31, 7)
     assert datetime.fromisoformat(chat_a["first_at"]) == BASE + timedelta(minutes=2)

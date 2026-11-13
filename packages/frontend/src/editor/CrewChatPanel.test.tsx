@@ -533,7 +533,9 @@ describe('CrewChatPanel history picker', () => {
                 failed_turns: 1,
                 first_at: '2026-11-09T10:00:00Z',
                 last_active_at: '2026-11-09T10:05:00Z',
-                latest: run('run-2', 'failed'),
+                // Run on the published version: an editor chat all the same.
+                latest: run('run-2', 'failed', 1),
+                end_user_id: null,
                 total_cost_usd: 0,
                 tokens_in: 0,
                 tokens_out: 0,
@@ -552,6 +554,7 @@ describe('CrewChatPanel history picker', () => {
                 first_at: '2026-11-09T09:00:00Z',
                 last_active_at: '2026-11-09T09:01:00Z',
                 latest: run('run-v', 'succeeded', 4),
+                end_user_id: 'visitor-1',
                 total_cost_usd: 0,
                 tokens_in: 0,
                 tokens_out: 0,

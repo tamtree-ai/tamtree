@@ -45,6 +45,7 @@ import {
   actionOutcome,
   actionTone,
   detectorCopy,
+  detectorErrorSentence,
   eventHeadline,
   getJudgeProfile,
   listGuardrailEvents,
@@ -384,9 +385,7 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
             (RuntimeError): …") and must never reach the UI verbatim (U2). */}
         {event.detector_error ? (
           <p className="mt-0.5 break-words text-sm text-ink-3">
-            {event.action === 'block'
-              ? 'The reply was held back while this check is being fixed.'
-              : 'The reply went out unchecked while this check is being fixed.'}
+            {detectorErrorSentence(event.action)}
           </p>
         ) : (
           event.detail && <p className="mt-0.5 break-words text-sm text-ink-3">{event.detail}</p>

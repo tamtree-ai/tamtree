@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
-import { CrewRunBody, crewPartStatus, workSummary } from './CrewRunBody';
+import { CrewRunBody, crewAnswer, crewPartStatus, workSummary } from './CrewRunBody';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -202,5 +202,46 @@ describe('a member’s part (crew-trace-readable)', () => {
     mount('failed', [delegate, ...call(2, 'a', 200)]);
     const pane = screen.getByTestId('crew-run-part');
     expect(within(pane).getByText('Fact Checker didn’t hand anything back to the lead.')).toBeInTheDocument();
+  });
+});
+
+describe('the lead’s answer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads the answer off the run output, text or structured', () => {
+    expect(crewAnswer({ output_ref: 'x', ports: { main: [{ json: { answer: 'Hi!' } }] } })).toBe('Hi!');
+    expect(crewAnswer({ output_ref: 'x', ports: { main: [{ json: { answer: { n: 1 } } }] } })).toBe(
+      '```json\n{\n  "n": 1\n}\n```',
+    );
+    expect(crewAnswer({ output_ref: null, ports: {} })).toBeNull();
+    expect(crewAnswer(undefined)).toBeNull();
+  });
+
+  it('ends the whole conversation on it when the lead answered without delegating', async () => {
+    // The incident: "Hello", a check, and the reply missing from the pane.
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const body = String(input).includes(`/api/runs/${RUN_ID}/output`)
+        ? { output_ref: 'ref', ports: { main: [{ json: { answer: 'Hello! How can I help?' } }] } }
+        : {};
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount('succeeded', [
+      event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Hello' } }),
+    ]);
+    const answer = await screen.findByLabelText('The lead’s answer');
+    expect(within(answer).getByText('Hello! How can I help?')).toBeTruthy();
+  });
+
+  it('does not ask for an answer before the run has one', () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}'));
+    vi.stubGlobal('fetch', fetchMock);
+    mount('running');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/output'))).toBe(false);
   });
 });

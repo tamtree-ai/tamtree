@@ -238,7 +238,7 @@ import type { AgentDrift } from '../lib/flows';
 
 const NO_DRIFT: readonly AgentDrift[] = [];
 import { ComposerChatPanel } from './ComposerChatPanel';
-import { CrewChatPanel } from './CrewChatPanel';
+import { CrewChatPanel, type CrewChatLive } from './CrewChatPanel';
 import { EASE_STANDARD } from './easing';
 import {
   FLOAT_INSET_CLASS,
@@ -454,6 +454,8 @@ export interface EditorChatDockProps {
   /** Crew editor: the dock carries a **Configure | Try it** strip, Try it being
    *  the crew chat. A pipeline has only the Composer and no strip. */
   showCrewChat: boolean;
+  /** What the Try it chat is running, for the run list's marker. */
+  onCrewChatLive?: (live: CrewChatLive) => void;
   /** §20.3: the Composer holds the dock. Off by default so non-canvas callers
    *  (and the crew-chat-only tests) get the Try it panel alone. */
   showComposer?: boolean;
@@ -515,6 +517,9 @@ export interface EditorChatDockProps {
 }
 
 export interface EditorSidePanelProps {
+  /** What the member workbench's test chat is running, for the run list's
+   *  marker. */
+  onMemberChatLive?: (live: CrewChatLive) => void;
   /** Step Workbench 4.2: the draft as edited, for Test step. */
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
@@ -970,6 +975,7 @@ const CREW_PANEL_TABS = [
  */
 export function EditorChatDock({
   showCrewChat,
+  onCrewChatLive,
   showComposer,
   flowType = 'pipeline',
   flowId,
@@ -1055,6 +1061,7 @@ export function EditorChatDock({
       focusSignal={crewFocusSignal}
       testMember={testMember}
       publishedVersion={publishedVersion}
+      onLiveChange={onCrewChatLive}
     />
   );
 
@@ -1184,6 +1191,7 @@ export function EditorChatDock({
  * a look at the canvas — and the canvas takes the width back on the way out.
  */
 export function EditorSidePanel({
+  onMemberChatLive,
   overlayHost,
   inboundSources,
   showCrewChat,
@@ -1481,6 +1489,7 @@ export function EditorSidePanel({
                     focusSignal={memberChatFocus}
                     testMember={selectedMember.data.member.name || 'this member'}
                     publishedVersion={publishedVersion}
+                    onLiveChange={onMemberChatLive}
                   />
                 )
               }
@@ -6633,6 +6642,40 @@ function FlowCanvasInner({
      could disagree about which view is showing, and the back button walks a
      derived one for free. It also keeps the build-and-test loop exactly as it
      was — pressing Run pins the new run (A2), so the drawer lands on it. */
+  /* What this editor is executing, for the run list's marker: the Try it
+     chat's conversation (and the member workbench's), and a turn as soon as
+     it starts — the list is refetched then, rather than on its idle poll, so
+     the run is in the list without waiting. */
+  const [dockChatId, setDockChatId] = useState<string | null>(null);
+  const [memberChatId, setMemberChatId] = useState<string | null>(null);
+  const liveConversationIds = useMemo(
+    () => [dockChatId, memberChatId].filter((id): id is string => id !== null),
+    [dockChatId, memberChatId],
+  );
+  const refreshRunList = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: ['editor-runs', flowId] }),
+    [queryClient, flowId],
+  );
+  const onDockChatLive = useCallback(
+    (chat: CrewChatLive) => {
+      setDockChatId(chat.conversationId);
+      if (chat.runId) refreshRunList();
+    },
+    [refreshRunList],
+  );
+  const onMemberChatLive = useCallback(
+    (chat: CrewChatLive) => {
+      setMemberChatId(chat.conversationId);
+      if (chat.runId) refreshRunList();
+    },
+    [refreshRunList],
+  );
+  // A workflow's own test run: refreshed the moment it starts, likewise.
+  const sessionRunId = run?.runId ?? null;
+  useEffect(() => {
+    if (sessionRunId) refreshRunList();
+  }, [sessionRunId, refreshRunList]);
+
   const runList = useRunList({
     flowId,
     // A4: a crew's runs are chat turns, so its list groups them by conversation.
@@ -6904,6 +6947,8 @@ function FlowCanvasInner({
           flowId={flowId}
           list={runList}
           pinnedRunId={pinnedRunId}
+          liveRunId={sessionRunId}
+          liveConversationIds={liveConversationIds}
           canTestRun={Boolean(onTestRun)}
           onSelect={(runId) => editorRun.pin(runId)}
         />
@@ -6977,6 +7022,7 @@ function FlowCanvasInner({
           you are describing — the canvas and the step panel are both to its
           right and neither displaces it. */}
       <EditorChatDock
+        onCrewChatLive={onDockChatLive}
         showCrewChat={crewChatOffered}
         /* A viewed run is not a draft: there is nothing for the Composer to
            change (V2). */
@@ -7609,6 +7655,7 @@ function FlowCanvasInner({
       >
       <AgentDriftContext.Provider value={agentDrift}>
       <EditorSidePanel
+        onMemberChatLive={onMemberChatLive}
         overlayHost={overlayHost}
         inboundSources={inboundSources}
         showCrewChat={showCrewChat}

@@ -20695,6 +20695,17 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
           "failed_turns": {
             "title": "Failed Turns",
             "type": "integer"

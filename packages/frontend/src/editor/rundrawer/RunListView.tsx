@@ -65,6 +65,7 @@ import type { StudioConversationGroup, StudioRun } from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
 import { matchCountLabel, turnLabel, useConversationTurns } from '../../lib/run-grouping';
 import { cn } from '../../lib/utils';
+import { conversationName } from '../chat/history';
 import { shortRunId } from '../use-editor-run';
 import { runDetailText, runRowTone } from './run-list';
 import { LiveHereBadge, RunRow } from './RunRow';
@@ -344,12 +345,6 @@ export function RunListView({
 }
 
 /** B6's offer, for a run or a chat that rose above the anchor. */
-/** A chat's name: its first message, as the Test panel's history list shows
- *  it. A chat with none kept as text still needs something to be called. */
-export function conversationName(group: StudioConversationGroup): string {
-  return group.title?.trim() || 'Untitled chat';
-}
-
 /**
  * A whole chat as one row of the crew's list (A4). The status is the
  * **latest** turn's. Picking the row shows its runs underneath: a

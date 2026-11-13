@@ -57,6 +57,13 @@ export function editorChats(items: readonly StudioRunGroupItem[]): StudioConvers
   );
 }
 
+/** A chat's name: its first message, as the Test panel's history list shows
+ *  it. A chat with none kept as text still needs something to be called, and
+ *  the run drawer's Conversations list calls it the same. */
+export function conversationName(group: StudioConversationGroup): string {
+  return group.title?.trim() || 'Untitled chat';
+}
+
 /** The picker's search: the chat's name, case-insensitive, all words. */
 export function matchesChat(chat: StudioConversationGroup, query: string): boolean {
   const name = (chat.title ?? '').toLowerCase();

@@ -155,6 +155,15 @@ describe('formatRunCost', () => {
     );
     expect(runCostNote(basis())).toBeUndefined();
   });
+
+  it('never says nothing reported usage over a run that spent tokens', () => {
+    // Crew usage rows before c5c7ed11 had no cost_source, so no metered step.
+    expect(runCostNote(basis({ meteredSteps: 0, tokens: 1200 }))).toBe(
+      'This run used tokens, but what they cost was not recorded',
+    );
+    expect(runCostNote(basis({ meteredSteps: 0, tokens: 0 }))).toBe('Nothing in this run reports usage');
+    expect(runCostNote(basis({ meteredSteps: 0 }))).toBe('Nothing in this run reports usage');
+  });
 });
 
 describe('compactAge', () => {

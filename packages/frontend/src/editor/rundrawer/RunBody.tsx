@@ -194,6 +194,7 @@ export function RunBody({
         loading={Boolean(traceLoading)}
         runStatus={tree.context.runStatus}
         expanded={expanded}
+        steps={tree.steps}
       />,
     );
   }

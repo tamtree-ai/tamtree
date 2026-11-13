@@ -33,7 +33,7 @@ import { shortRunId } from '../use-editor-run';
  *  alone. */
 export function LiveHereBadge() {
   return (
-    <Badge tone="live" className="shrink-0 px-1 py-0 text-[10px]">
+    <Badge tone="live" className="shrink-0 px-1 py-0 text-xs">
       Your test
     </Badge>
   );

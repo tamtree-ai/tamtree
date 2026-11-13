@@ -132,6 +132,9 @@ export interface RunCostBasis {
   pinnedSteps: number;
   /** Steps whose calls nothing could price. */
   unpricedSteps: number;
+  /** The run's tokens, when known. A run written before its usage rows
+   *  carried a `cost_source` has no metered step and still spent these. */
+  tokens?: number;
 }
 
 /**
@@ -161,7 +164,13 @@ export function runCostNote(basis: RunCostBasis): string | undefined {
     const steps = basis.unpricedSteps === 1 ? '1 step' : `${basis.unpricedSteps} steps`;
     notes.push(`${steps} made calls that could not be priced`);
   }
-  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) notes.push('Nothing in this run reports usage');
+  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) {
+    notes.push(
+      (basis.tokens ?? 0) > 0
+        ? 'This run used tokens, but what they cost was not recorded'
+        : 'Nothing in this run reports usage',
+    );
+  }
   return notes.length ? notes.join(' · ') : undefined;
 }
 

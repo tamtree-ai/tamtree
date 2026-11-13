@@ -427,3 +427,54 @@ describe('useRunTree — nodeStates', () => {
     expect(result.current.nodeStates.has('enrich.inner')).toBe(false);
   });
 });
+
+describe('useRunTree — a crew run’s tiles (B4)', () => {
+  /* A crew run writes only bookkeeping rows, none with the lead's or a
+     member's id, so the tiles take their state from the crew facts. */
+  it('does not leave a finished crew run’s lead and asked member idle', async () => {
+    getRunSteps.mockResolvedValue({
+      items: [step('crew-usage:0', { node_type: 'crew.usage' })],
+    });
+    const crewFacts = new Map([
+      ['lead', 'succeeded' as const],
+      ['member:lead:0', 'succeeded' as const],
+    ]);
+    const { result } = renderHook(
+      () =>
+        useRunTree({
+          runId: 'run-1',
+          live: null,
+          canvasNodeIds: ['lead'],
+          selectedId: null,
+          onSelectStep: vi.fn(),
+          finished: true,
+          crewFacts,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(result.current.graph.nodes.lead).toBe('succeeded');
+    expect(result.current.graph.nodes['member:lead:0']).toBe('succeeded');
+    // A member nobody asked stays out of the graph, and reads idle.
+    expect(result.current.graph.nodes['member:lead:1']).toBeUndefined();
+  });
+
+  it('lets a step row win over a crew fact for the same tile', async () => {
+    getRunSteps.mockResolvedValue({ items: [step('lead', { status: 'failed' })] });
+    const { result } = renderHook(
+      () =>
+        useRunTree({
+          runId: 'run-1',
+          live: null,
+          canvasNodeIds: ['lead'],
+          selectedId: null,
+          onSelectStep: vi.fn(),
+          finished: true,
+          crewFacts: new Map([['lead', 'succeeded' as const]]),
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(result.current.graph.nodes.lead).toBe('failed');
+  });
+});

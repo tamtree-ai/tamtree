@@ -334,6 +334,9 @@ export interface MemberNodeData {
   member: SyntheticMemberNode;
   /** LA2: this member's lint issue, set by the canvas (`crewAgentLint`). */
   lintMessage?: string;
+  /** B4: what the pinned run did with this member, from the run graph (a
+   *  member's state comes from its delegations: it has no step row). */
+  runState?: TileRunState;
   [key: string]: unknown;
 }
 

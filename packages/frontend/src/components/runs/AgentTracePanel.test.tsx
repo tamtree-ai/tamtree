@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut, StepOut } from '../../lib/flows';
-import { AgentTracePanel, eventsForStep, hasAgentTrace } from './AgentTracePanel';
+import { AgentTracePanel, eventsForStep, hasAgentTrace, resolvedModel } from './AgentTracePanel';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -43,7 +43,10 @@ const event = (overrides: Partial<RunEventOut> & { event: string }): RunEventOut
   ...overrides,
 });
 
-function mount(events: RunEventOut[], props: Partial<{ stepId: string | null; loading: boolean }> = {}) {
+function mount(
+  events: RunEventOut[],
+  props: Partial<{ stepId: string | null; loading: boolean; steps: StepOut[] }> = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -53,6 +56,7 @@ function mount(events: RunEventOut[], props: Partial<{ stepId: string | null; lo
           stepId={props.stepId === undefined ? step().node_id : props.stepId}
           events={events}
           loading={props.loading ?? false}
+          steps={props.steps}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -510,5 +514,56 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
     // The whole text is in the page either way.
     expect(screen.getByText(thought.trim(), { exact: false })).toBeInTheDocument();
+  });
+});
+
+describe('resolvedModel (B7)', () => {
+  const usage = (node_id: string, model: string) =>
+    step({ node_id, node_type: 'crew.usage', model });
+
+  it('takes the lead’s model from its own usage rows only', () => {
+    const steps = [usage('crew-usage:0', 'minimax/minimax-m3'), usage('crew-usage:0:Fact Checker', 'gpt-4o')];
+    expect(resolvedModel(steps, null)).toBe('minimax/minimax-m3');
+  });
+
+  it('takes a member’s model from either key shape', () => {
+    expect(resolvedModel([usage('crew-usage:0:Fact Checker', 'gpt-4o')], 'Fact Checker')).toBe('gpt-4o');
+    expect(
+      resolvedModel([usage('crew-usage:m:1:2:3:Fact Checker', 'gpt-4o')], 'Fact Checker'),
+    ).toBe('gpt-4o');
+  });
+
+  it('matches a member whose name has a colon in it', () => {
+    expect(resolvedModel([usage('crew-usage:m:1:2:3:Ops: EU', 'gpt-4o')], 'Ops: EU')).toBe('gpt-4o');
+  });
+
+  it('gives nothing when no row matches, or the rows disagree', () => {
+    expect(resolvedModel([usage('crew-usage:0', 'm1')], 'Fact Checker')).toBeNull();
+    expect(resolvedModel([step({ node_id: 'crew-usage:0', model: 'm1' })], null)).toBeNull();
+    expect(resolvedModel([usage('crew-usage:0', 'm1'), usage('crew-usage:1', 'm2')], null)).toBeNull();
+  });
+});
+
+describe('a model call names the model that ran (B7)', () => {
+  const call = event({
+    event: 'llm_call',
+    seq: 1,
+    step_id: 'crew',
+    payload: { model: 'Open router New', provider: 'tamtree-litellm', payload_ref: null },
+  });
+
+  it('shows the resolved model first and the profile after it', () => {
+    mount([call], {
+      stepId: null,
+      steps: [step({ node_id: 'crew-usage:0', node_type: 'crew.usage', model: 'minimax/minimax-m3' })],
+    });
+    expect(screen.getByText('minimax/minimax-m3')).toBeTruthy();
+    expect(screen.getByText(/· Open router New/)).toBeTruthy();
+  });
+
+  it('shows the profile alone when nothing resolves', () => {
+    mount([call], { stepId: null });
+    expect(screen.getByText('Open router New')).toBeTruthy();
+    expect(screen.queryByText(/·/)).toBeNull();
   });
 });

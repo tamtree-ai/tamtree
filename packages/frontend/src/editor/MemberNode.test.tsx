@@ -11,6 +11,7 @@ function renderMember(
   member: Partial<SyntheticMemberNode>,
   selected = false,
   lintMessage?: string,
+  runState?: MemberCanvasNode['data']['runState'],
 ) {
   const full: SyntheticMemberNode = {
     id: 'member:agent_1:0',
@@ -28,7 +29,7 @@ function renderMember(
     id: full.id,
     type: MEMBER_NODE_TYPE,
     position: full.position,
-    data: { member: full, ...(lintMessage ? { lintMessage } : {}) },
+    data: { member: full, ...(lintMessage ? { lintMessage } : {}), ...(runState ? { runState } : {}) },
   };
   return render(
     <ReactFlowProvider>
@@ -62,6 +63,16 @@ describe('MemberNode', () => {
     expect(
       screen.getByRole('alert', { name: 'Writer needs an agent — pick one or create one' }),
     ).toBeInTheDocument();
+  });
+
+  it('carries a step tile’s run mark once the run asked this member (B4)', () => {
+    renderMember({ name: 'Fact Checker' }, false, undefined, 'succeeded');
+    expect(screen.getByRole('status', { name: 'Done' })).toBeInTheDocument();
+  });
+
+  it('carries no run mark in build mode', () => {
+    renderMember({ name: 'Fact Checker' });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('has no lint mark when the canvas gives it none', () => {

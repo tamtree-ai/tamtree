@@ -35,14 +35,14 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Check, Loader2, ShieldCheck, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Disclosure } from '../ui/disclosure';
 import { ExpandableText } from '../ui/expandable-text';
 import { IconChip } from '../ui/icon-chip';
 import { LogBlock } from '../ui/log-block';
-import { getRunEventPayload, type RunEventOut } from '../../lib/flows';
+import { getRunEventPayload, type RunEventOut, type StepOut } from '../../lib/flows';
 import {
   actionOutcome,
   actionTone,
@@ -466,7 +466,38 @@ function CaptureOffNote() {
   );
 }
 
+/**
+ * The model that actually answered, as the run's usage rows record it.
+ *
+ * An `llm_call` event names the model **profile** and the gateway it went
+ * through ("Open router New", `tamtree-litellm`), not the model the provider
+ * ran. A crew's `crew.usage` rows carry that one. The lead's rows are
+ * `crew-usage:<n>`; a member's end in `:<member>`, before step mode
+ * (`crew-usage:<n>:<member>`) and in it (`crew-usage:m:…:<member>`), as
+ * `runstore.largest_output_tokens` reads them. Several different models for one
+ * agent is no single answer, so it is none.
+ */
+export function resolvedModel(steps: readonly StepOut[], member: string | null): string | null {
+  const models = new Set<string>();
+  for (const step of steps) {
+    const id = step.node_id;
+    if (step.node_type !== 'crew.usage' || !step.model || !id) continue;
+    const mine =
+      member === null
+        ? /^crew-usage:[0-9]+$/.test(id)
+        : id.startsWith('crew-usage:') && id.endsWith(`:${member}`);
+    if (mine) models.add(step.model);
+  }
+  return models.size === 1 ? [...models][0] : null;
+}
+
+/** The run's step rows, for rows deep in the trace that read them (the model
+ *  a call resolved to). Empty where a surface has none to give. */
+const RunStepsContext = createContext<readonly StepOut[]>([]);
+export const RunStepsProvider = RunStepsContext.Provider;
+
 function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
+  const steps = useContext(RunStepsContext);
   const [open, setOpen] = useState(false);
   const payload = event.payload as {
     model?: string;
@@ -482,12 +513,22 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
     enabled: open,
   });
   const tokens = (payload.tokens_in ?? 0) + (payload.tokens_out ?? 0);
+  // The model that ran first, the profile it was asked for after it; one name
+  // when they agree or nothing resolves.
+  const ran = resolvedModel(steps, event.member);
+  const resolved = ran && payload.model && ran !== payload.model ? ran : null;
 
   return (
     <div className="rounded border border-line-2 bg-surface-2 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
         <span className="font-semibold text-ink">Model call</span>
-        {payload.model && <span className="font-mono text-xs">{payload.model}</span>}
+        {resolved ? (
+          <span>
+            <span className="font-mono text-xs">{resolved}</span> · {payload.model}
+          </span>
+        ) : (
+          payload.model && <span className="font-mono text-xs">{payload.model}</span>
+        )}
         {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
         {payload.cost_usd != null && payload.cost_usd > 0 && (
           <span className="tabular-nums">{formatUsd(payload.cost_usd)}</span>
@@ -795,9 +836,29 @@ interface Props {
   loading: boolean;
   /** Standalone, rather than nested inside a step inspector. */
   standalone?: boolean;
+  /** The run's step rows, when the surface has them: a model call names the
+   *  model that ran from them, not only the profile it asked for. A surface
+   *  that already provides them (`RunStepsProvider`) can leave this out. */
+  steps?: readonly StepOut[];
 }
 
-export function AgentTracePanel({ runId, stepId, events, loading, standalone = false }: Props) {
+export function AgentTracePanel({ steps, ...props }: Props) {
+  return steps ? (
+    <RunStepsProvider value={steps}>
+      <TracePanelBody {...props} />
+    </RunStepsProvider>
+  ) : (
+    <TracePanelBody {...props} />
+  );
+}
+
+function TracePanelBody({
+  runId,
+  stepId,
+  events,
+  loading,
+  standalone = false,
+}: Omit<Props, 'steps'>) {
   const mine = eventsForStep(events, stepId);
   // Capture-off does not produce empty `llm_call` rows — OB-T2 emits the event
   // only when capture is on — so the absence of model calls is silent unless we

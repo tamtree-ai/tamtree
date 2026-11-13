@@ -611,12 +611,14 @@ function attachCitations(messages: ChatItem[], citations: AnswerCitation[]): Cha
   return messages;
 }
 
+/** Close every still-streaming answer, not just a trailing one: a `guardrail`
+ *  badge lands after the answer and before `run_complete`, so the answer is no
+ *  longer last when the turn ends and its caret would otherwise blink forever. */
 function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
-  const last = messages[messages.length - 1];
-  if (last?.type === 'assistant' && last.streaming) {
-    return [...messages.slice(0, -1), { ...last, streaming: false }];
-  }
-  return messages;
+  if (!messages.some((item) => item.type === 'assistant' && item.streaming)) return messages;
+  return messages.map((item) =>
+    item.type === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+  );
 }
 
 /** CW7: replace the most recent assistant answer with a retracted placeholder

@@ -2223,26 +2223,28 @@ async def _admit_chat_run(
     trigger. Shared by a turn that starts now and one queued behind the
     running turn: both are new runs, so both pass the same gates. Returns the
     run id and the version it is pinned to."""
-    # B4-5/R2-F-005: an unpublished crew has no `active_version_id` to pin a
-    # run to. Studio's Test chat gets the same escape hatch the pipeline
-    # editor's draft test-run already has (§6.2) — snapshot the draft into the
-    # object store and run it under the `flow_version = 0` sentinel
-    # `CrewActivities._definition` already knows how to read
+    # B4-5/R2-F-005: Studio's Try-it chat runs the *draft*, as the pipeline
+    # editor's test-run does (§6.2) — published or not. The builder is testing
+    # what the editor shows; running the published snapshot instead made every
+    # edit after the first publish invisible to Try-it (an unpinned draft agent
+    # follows its latest version, the published one stays pinned to the old).
+    # The draft is snapshotted into the object store and run under the
+    # `flow_version = 0` sentinel `CrewActivities._definition` already reads
     # (packages/engine/tamtree_engine/activities/crew.py). Scoped to
     # `surface == "studio"` only: a `/v1` API-key caller or a widget visitor
-    # must still target a published crew — untested draft behaviour must never
+    # always targets the published crew — untested draft behaviour must never
     # run in response to traffic the builder isn't watching.
     version = row.version
     draft_snapshot = None
-    if version is None:
-        if surface != "studio":
-            raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
-        if not row.draft_definition:
-            raise ApiError(409, "conflict", f"flow {row.flow_id} has no draft definition")
+    if surface == "studio" and row.draft_definition:
         if deps.object_store is None:
             raise ApiError(500, "internal", "object store is unavailable")
         version = 0
         draft_snapshot = row.draft_definition
+    elif version is None:
+        if surface != "studio":
+            raise ApiError(409, "conflict", f"flow {row.flow_id} has no published version")
+        raise ApiError(409, "conflict", f"flow {row.flow_id} has no draft definition")
     # P4.9: a new run is gated; input to a live workflow rides on (the
     # kill-switch cancels in-flight). O5: a queued turn is checked here, when
     # it is queued, so the caller hears 402 now rather than a silent cancel.

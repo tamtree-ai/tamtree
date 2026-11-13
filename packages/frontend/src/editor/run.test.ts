@@ -332,6 +332,18 @@ describe('applyRunEvent', () => {
       action: 'redacted',
     });
   });
+
+  it('closes the answer caret when a guardrail badge lands after it', () => {
+    // The badge comes after the answer and before run_complete, so the answer
+    // is no longer the last item when the turn ends; it must still finalize.
+    const progress = play([
+      { event: 'token', step_id: 'crew', delta: 'Hello!' },
+      { event: 'guardrail', rule: 'moderation', action: 'allow', detail: null, seq: 2 },
+      { event: 'run_complete', status: 'succeeded', seq: 3 },
+    ]);
+    const answer = progress.messages.find((item) => item.type === 'assistant');
+    expect(answer).toMatchObject({ content: 'Hello!', streaming: false });
+  });
 });
 
 describe('applyRunEvent — transcript order survives out-of-order delivery (issues-manual #5)', () => {

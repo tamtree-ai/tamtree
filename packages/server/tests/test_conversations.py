@@ -650,6 +650,95 @@ async def test_studio_test_chat_falls_back_to_the_draft_when_unpublished(
         assert runner.calls[0]["resume_value"] == "hello"
 
 
+async def test_studio_test_chat_runs_the_draft_even_once_published(
+    temporal_env: WorkflowEnvironment,
+    registry: PluginRegistry,
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    """Try-it tests what the editor shows. Once a crew was published, studio's
+    chat used to run the published snapshot, so every later draft edit (an
+    unpinned lead following its agent's newer version, say) was invisible to
+    it. A studio turn runs the draft (`flow_version = 0`) whether or not a
+    published version exists; `/v1` and widget traffic keep the published one."""
+    runner = AnswerImmediatelyRunner()
+    app, worker_ctx = _stack(
+        temporal_env,
+        registry,
+        engine_role_engine,
+        str(uuid.uuid4()),  # overridden per-request by the session
+        runner,
+        auth=AuthDeps(db=app_engine, jwt_secret="conv-draft-chat-test-secret-0123456789ab"),
+    )
+    async with (
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api,
+        create_worker(temporal_env.client, worker_ctx, TQ_CREW),
+    ):
+        register = await api.post(
+            "/api/auth/register",
+            json={
+                "name": "Draft Chat Tester",
+                "email": f"draft-chat-pub-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+
+        created = await api.post(
+            "/api/flows",
+            json={"name": "Published crew", "flow_type": "crew", "definition": CREW_DEFINITION},
+            headers=CSRF,
+        )
+        assert created.status_code == 201, created.text
+        flow_id = created.json()["id"]
+        # Seed the published version directly: Publish validates the lead
+        # agent, which this fixture's `agent_id` doesn't name in a fresh workspace.
+        workspace_id = (await api.get("/api/auth/me")).json()["workspace_id"]
+        async with engine_role_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            version_id = str(uuid.uuid4())
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition)"
+                    " VALUES (:id, :ws, :flow, 1, CAST(:definition AS jsonb))"
+                ),
+                {
+                    "id": version_id,
+                    "ws": workspace_id,
+                    "flow": flow_id,
+                    "definition": json.dumps(CREW_DEFINITION),
+                },
+            )
+            await conn.execute(
+                text("UPDATE flows SET active_version_id = :v WHERE id = :id"),
+                {"v": version_id, "id": flow_id},
+            )
+        edited = json.loads(json.dumps(CREW_DEFINITION))
+        edited["nodes"][0]["note"] = "edited after publish"
+        updated = await api.put(f"/api/flows/{flow_id}", json={"definition": edited}, headers=CSRF)
+        assert updated.status_code == 200, updated.text
+
+        conversation = await api.post("/api/conversations", json={"flow_id": flow_id}, headers=CSRF)
+        assert conversation.status_code == 201, conversation.text
+        conversation_id = conversation.json()["id"]
+
+        response = await api.post(
+            f"/api/conversations/{conversation_id}/message",
+            json={"content": "hello"},
+            headers=CSRF,
+        )
+        assert response.status_code == 202, response.text
+        run_id = response.json()["run_id"]
+        workflow_id = f"conv-{conversation_id}-{run_id}"
+
+        await temporal_env.client.get_workflow_handle(workflow_id).result()
+        run = (await api.get(f"/api/runs/{run_id}")).json()
+        assert run["flow_version"] == 0  # the draft, not published version 1
+
+
 async def test_v1_conversation_still_requires_a_published_crew(
     temporal_env: WorkflowEnvironment,
     registry: PluginRegistry,

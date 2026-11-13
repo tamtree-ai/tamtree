@@ -76,6 +76,15 @@ export interface CrewChatPanelProps {
   /** R2-F-004: 0 or undefined means never published — the badge read this
    *  rather than hardcoding "Draft" regardless of publish state. */
   publishedVersion?: number;
+  /** What this panel is running: its open conversation and the turn in
+   *  flight, so the run list can mark that conversation as the one in Try it
+   *  and show a new turn as soon as it starts. Called with nulls on unmount. */
+  onLiveChange?: (live: CrewChatLive) => void;
+}
+
+export interface CrewChatLive {
+  conversationId: string | null;
+  runId: string | null;
 }
 
 function optimisticUserMessage(content: string, seq: number): ChatItem {
@@ -105,6 +114,7 @@ export function CrewChatPanel({
   focusSignal,
   testMember,
   publishedVersion,
+  onLiveChange,
 }: CrewChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [progress, setProgress] = useState<RunProgress | null>(null);
@@ -122,6 +132,13 @@ export function CrewChatPanel({
   activeRunIdRef.current = activeRunId;
   const asCustomerRef = useRef(false);
   asCustomerRef.current = asCustomer;
+
+  const onLiveChangeRef = useRef(onLiveChange);
+  onLiveChangeRef.current = onLiveChange;
+  useEffect(() => {
+    onLiveChangeRef.current?.({ conversationId, runId: activeRunId });
+  }, [conversationId, activeRunId]);
+  useEffect(() => () => onLiveChangeRef.current?.({ conversationId: null, runId: null }), []);
 
   // Created lazily on the first message so the channel toggle below is honoured
   // (a thread's trusted/untrusted channel is fixed at creation).

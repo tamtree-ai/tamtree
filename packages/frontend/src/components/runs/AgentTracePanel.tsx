@@ -535,7 +535,11 @@ function TranscriptMessage({
           <p>
             Called <span className="font-mono text-ink">{call.name}</span>
           </p>
-          {call.args && <ExpandableText className="mt-1 font-mono" text={call.args} />}
+          {call.args && (
+            // Pretty-printed, a two-field object is already five lines: six
+            // keeps a short call whole (F-T6-3).
+            <ExpandableText className="mt-1 font-mono" lines={6} text={call.args} />
+          )}
         </div>
       ))}
     </div>
@@ -725,8 +729,10 @@ function ArgumentsBlock({ text }: { text: string }) {
   return (
     <div className="mb-2 mt-1">
       <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Asked with</p>
+      {/* Pretty-printed, so six lines: a short object reads whole (F-T6-3). */}
       <ExpandableText
         className="font-mono text-xs text-ink-2"
+        lines={6}
         text={readToolResult(text).body}
       />
     </div>

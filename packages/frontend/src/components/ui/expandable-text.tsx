@@ -17,8 +17,10 @@ import { cn } from '../../lib/utils';
 const LONG_CHARS = 280;
 const LONG_LINES = 4;
 
-export function isLongText(text: string): boolean {
-  return text.length > LONG_CHARS || text.split('\n').length > LONG_LINES;
+/** `maxLines` is the clamp's own line count: a text that fits in what the
+ *  clamp would show is not long, so it gets no clamp and no button. */
+export function isLongText(text: string, maxLines: number = LONG_LINES): boolean {
+  return text.length > LONG_CHARS || text.split('\n').length > maxLines;
 }
 
 export function ExpandableText({
@@ -38,7 +40,7 @@ export function ExpandableText({
   note?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const long = isLongText(text);
+  const long = isLongText(text, lines);
   const clamp = { 2: 'line-clamp-2', 4: 'line-clamp-4', 6: 'line-clamp-6' }[lines];
   return (
     <div className={className}>

@@ -580,6 +580,26 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     expect(screen.getAllByText('Asked with')).toHaveLength(2);
   });
 
+  it('shows a short nested argument object whole, with no Show more (F-T6-3)', () => {
+    mount([
+      event({
+        event: 'act',
+        seq: 1,
+        payload: {
+          act_type: 'tool',
+          target: 'web_fetch',
+          call_id: 'c1',
+          arguments: '{"input": {"url": "https://example.com"}}',
+        },
+      }),
+      fetchResult(2, 'c1', '{"status": 200}'),
+    ]);
+    const row = screen.getByText('web_fetch').closest('details')!;
+    expect(row.textContent).toContain('"url": "https://example.com"');
+    expect(row.querySelector('.line-clamp-4, .line-clamp-6')).toBeNull();
+    expect(row.textContent).not.toContain('Show more');
+  });
+
   it('reads as before when capture kept no arguments', () => {
     mount([fetchAct(1, 'c1'), fetchResult(2, 'c1', '{"output": {"status": 200}}')]);
     expect(screen.queryByText('Asked with')).toBeNull();

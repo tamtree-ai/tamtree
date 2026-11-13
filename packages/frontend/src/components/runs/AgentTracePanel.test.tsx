@@ -294,6 +294,51 @@ describe('AgentTracePanel', () => {
     expect(String(fetched?.[0])).toContain(`/api/runs/${RUN_ID}/events/1/payload`);
   });
 
+  it('draws the tool calls a turn made, not a blank reply (T6a)', async () => {
+    const call = (id: string, name: string, args: string) => ({
+      id,
+      type: 'function',
+      function: { name, arguments: args },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              seq: 1,
+              model: 'm',
+              provider: 'p',
+              truncated: false,
+              messages: [
+                { role: 'user', content: 'weather in Colombo?' },
+                {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [call('c1', 'geocode', '{"city": "Colombo"}')],
+                },
+                { role: 'tool', tool_call_id: 'c1', content: '{"lat": 6.9}' },
+              ],
+              completion: {
+                role: 'assistant',
+                content: '',
+                tool_calls: [call('c2', 'forecast', '{"lat": 6.9}')],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    mount([event({ event: 'llm_call', seq: 1, payload: { payload_ref: 'k' } })]);
+    fireEvent.click(screen.getByText('View prompt & response'));
+
+    expect(await screen.findByText('geocode')).toBeTruthy();
+    expect(screen.getByText('forecast')).toBeTruthy();
+    expect(screen.getByText(/"city": "Colombo"/)).toBeTruthy();
+    // The tool result names the call it answered.
+    expect(screen.getByText(/· geocode/)).toBeTruthy();
+  });
+
   it('says a transcript was shortened when it was', async () => {
     vi.stubGlobal(
       'fetch',

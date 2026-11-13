@@ -820,7 +820,14 @@ class CrewEventEmitter:
     ) -> None:
         """OB-T2: one captured model call. Priced at the lead's rate like every
         other crew token (P4.9). Only reached when capture is on, so the event
-        type never appears in a default-configured workspace."""
+        type never appears in a default-configured workspace.
+
+        Conversation debugging T6a: a call made inside a delegation is that
+        member's — the lead's `task` call in process, or a member's step in
+        step mode both set it — so the trace can name it and find its model."""
+        if member is None:
+            delegation = current_delegation()
+            member = delegation.member if delegation is not None else None
         cost = Decimal(0)
         if self._rates is not None and (call.tokens_in or call.tokens_out):
             cost = step_cost_usd(

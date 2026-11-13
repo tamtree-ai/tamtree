@@ -12,16 +12,19 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from tamtree_ai.events import (
     CAPTURE_MAX_BYTES,
     CapturedLlmCall,
     CrewEventEmitter,
+    Delegation,
     capture_enabled,
     capture_llm_call,
     capture_payload,
     reset_capture_sink,
+    reset_delegation,
     set_capture_sink,
+    set_delegation,
 )
 from tamtree_ai.providers import ScriptedToolModel
 from tamtree_kernel.events import RunEvent, run_event_adapter
@@ -161,6 +164,65 @@ async def test_emitter_publishes_a_priced_llm_call_event() -> None:
     assert event.payload_ref == "ws/w/runs/r/llm/0-0.json"
     # 10 in @ 1/1k + 5 out @ 2/1k
     assert event.cost_usd == 0.02
+
+
+async def _captured(model: ScriptedToolModel, messages: list) -> CapturedLlmCall:
+    captured: list[CapturedLlmCall] = []
+
+    async def sink(call: CapturedLlmCall) -> None:
+        captured.append(call)
+
+    token = set_capture_sink(sink)
+    try:
+        await model._agenerate(messages)
+    finally:
+        reset_capture_sink(token)
+    assert len(captured) == 1
+    return captured[0]
+
+
+async def test_a_reply_that_calls_a_tool_keeps_its_tool_calls() -> None:
+    """T6a: a turn that only called tools stored as blank — the calls are what
+    the model said."""
+    model = ScriptedToolModel(tool_name="lookup", tool_args={"city": "Colombo"})
+    call = await _captured(model, [HumanMessage(content="weather?")])
+
+    (tool_call,) = call.completion["tool_calls"]
+    assert tool_call["type"] == "function"
+    assert tool_call["function"]["name"] == "lookup"
+    assert json.loads(tool_call["function"]["arguments"]) == {"city": "Colombo"}
+    assert tool_call["id"]
+
+
+async def test_a_text_reply_stores_no_tool_calls_key() -> None:
+    model = ScriptedToolModel(tool_name="lookup", tool_args={}, final_text="Sunny.")
+    first = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "c1"}])
+    call = await _captured(
+        model,
+        [HumanMessage(content="weather?"), first, ToolMessage(content="ok", tool_call_id="c1")],
+    )
+
+    assert "tool_calls" not in call.completion
+    assert call.completion["content"] == "Sunny."
+
+
+async def test_a_call_inside_a_delegation_is_the_members() -> None:
+    """Decision 6: every `llm_call` read `member: null`, so the trace showed
+    the lead's model for a member's call. The delegation is set around a
+    lead's `task` call and for a member's step in step mode alike."""
+    sink = RecordingSink()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=sink)
+
+    await emitter.on_llm_call(_call(), payload_ref=None)
+    token = set_delegation(Delegation(delegation_id="call-1", member="Fact Checker"))
+    try:
+        await emitter.on_llm_call(_call(), payload_ref=None)
+    finally:
+        reset_delegation(token)
+
+    lead, member = sink.events
+    assert lead.member is None
+    assert member.member == "Fact Checker"
 
 
 def test_llm_call_is_additive_to_the_frozen_event_union() -> None:

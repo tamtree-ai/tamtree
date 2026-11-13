@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
-import { groupChecks, pairToolCalls, readToolResult, shortUrl, unescapeJson } from './trace-shape';
+import {
+  groupChecks,
+  pairToolCalls,
+  readToolResult,
+  shortUrl,
+  toolCallsOf,
+  unescapeJson,
+} from './trace-shape';
 
 const event = (seq: number, kind: string, payload: Record<string, unknown>, member: string | null = null) =>
   ({ seq, event: kind, member, iteration: 1, step_id: 'crew', created_at: '', payload }) as RunEventOut;
@@ -77,5 +84,31 @@ describe('groupChecks', () => {
       event(seq, 'guardrail', { rule, action: 'redact' }, member);
     const groups = groupChecks([check(1, 'pii', 'a'), check(2, 'pii', 'b'), check(3, 'pii', 'a')]);
     expect(groups.map((group) => group.map((item) => item.seq))).toEqual([[1, 3], [2]]);
+  });
+});
+
+describe('toolCallsOf (T6a)', () => {
+  it('reads each call’s name and lays its arguments out', () => {
+    const calls = toolCallsOf({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'geocode', arguments: '{"city":"Colombo"}' } }],
+    });
+    expect(calls).toEqual([{ id: 'c1', name: 'geocode', args: '{\n  "city": "Colombo"\n}' }]);
+  });
+
+  it('reads arguments that arrive parsed, and leaves empty ones out', () => {
+    const calls = toolCallsOf({
+      tool_calls: [
+        { id: 'a', function: { name: 'one', arguments: { n: 1 } } },
+        { id: 'b', function: { name: 'two', arguments: '{}' } },
+      ],
+    });
+    expect(calls.map((call) => call.args)).toEqual(['{\n  "n": 1\n}', '']);
+  });
+
+  it('is nothing for a message without calls, or a call without a name', () => {
+    expect(toolCallsOf({ role: 'user', content: 'hi' })).toEqual([]);
+    expect(toolCallsOf({ tool_calls: [{ id: 'x', function: {} }, null] })).toEqual([]);
   });
 });

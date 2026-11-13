@@ -65,6 +65,7 @@ import {
   readToolResult,
   shortUrl,
   splitChecks,
+  toolCallsOf,
   type ToolCall,
 } from './trace-shape';
 
@@ -496,6 +497,51 @@ export function resolvedModel(steps: readonly StepOut[], member: string | null):
 const RunStepsContext = createContext<readonly StepOut[]>([]);
 export const RunStepsProvider = RunStepsContext.Provider;
 
+/** One message of a captured model call: its text, then each tool call it
+ *  made (T6a — a turn that only called tools used to read blank). A tool
+ *  result is labelled with the tool it answered when the call is in the body. */
+function TranscriptMessage({
+  label,
+  message,
+  toolNames,
+}: {
+  label: string;
+  message: Record<string, unknown>;
+  toolNames: ReadonlyMap<string, string>;
+}) {
+  const calls = toolCallsOf(message);
+  const content = message.content;
+  const text =
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content) && content.length === 0
+        ? ''
+        : JSON.stringify(content ?? '', null, 2);
+  const answered =
+    typeof message.tool_call_id === 'string' ? toolNames.get(message.tool_call_id) : undefined;
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
+        {label}
+        {answered && <span className="font-mono normal-case tracking-normal"> · {answered}</span>}
+      </p>
+      {(text || calls.length === 0) && (
+        <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-surface px-2 py-1 font-mono text-xs text-ink-2">
+          {text}
+        </pre>
+      )}
+      {calls.map((call, index) => (
+        <div key={call.id ?? index} className="mt-1 rounded bg-surface px-2 py-1 text-xs text-ink-2">
+          <p>
+            Called <span className="font-mono text-ink">{call.name}</span>
+          </p>
+          {call.args && <ExpandableText className="mt-1 font-mono" text={call.args} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
   const steps = useContext(RunStepsContext);
   const [open, setOpen] = useState(false);
@@ -517,6 +563,12 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
   // when they agree or nothing resolves.
   const ran = resolvedModel(steps, event.member);
   const resolved = ran && payload.model && ran !== payload.model ? ran : null;
+  // A tool message names its call by id only; the call is earlier in the body.
+  const toolNames = new Map(
+    (body.data?.messages ?? [])
+      .flatMap((message) => toolCallsOf(message))
+      .flatMap((call) => (call.id ? [[call.id, call.name] as const] : [])),
+  );
 
   return (
     <div className="rounded border border-line-2 bg-surface-2 px-3 py-2">
@@ -562,27 +614,18 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
                     </p>
                   )}
                   {body.data.messages.map((message, index) => (
-                    <div key={index}>
-                      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-                        {String(message.role ?? 'message')}
-                      </p>
-                      <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-surface px-2 py-1 font-mono text-xs text-ink-2">
-                        {typeof message.content === 'string'
-                          ? message.content
-                          : JSON.stringify(message.content, null, 2)}
-                      </pre>
-                    </div>
+                    <TranscriptMessage
+                      key={index}
+                      label={String(message.role ?? 'message')}
+                      message={message}
+                      toolNames={toolNames}
+                    />
                   ))}
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-                      Reply
-                    </p>
-                    <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-surface px-2 py-1 font-mono text-xs text-ink-2">
-                      {typeof body.data.completion.content === 'string'
-                        ? body.data.completion.content
-                        : JSON.stringify(body.data.completion, null, 2)}
-                    </pre>
-                  </div>
+                  <TranscriptMessage
+                    label="Reply"
+                    message={body.data.completion}
+                    toolNames={toolNames}
+                  />
                 </div>
               )}
             </div>

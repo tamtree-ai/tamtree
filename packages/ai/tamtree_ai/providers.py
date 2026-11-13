@@ -103,10 +103,17 @@ async def _capture(
     # a plain dict at runtime, so every captured call and every `llm_call`
     # event reported 0/0 tokens no matter what the model billed.
     tokens_in, tokens_out = usage_from_message(reply)
+    completion: dict[str, Any] = {"role": "assistant", "content": reply.content}
+    if reply.tool_calls:
+        # Conversation debugging T6a: the calls the model asked for, in the
+        # same OpenAI shape the history's earlier turns already carry —
+        # without them a turn that only called tools stored as blank.
+        converted = convert_to_openai_messages([reply])[0]
+        completion["tool_calls"] = converted.get("tool_calls", [])
     await capture_llm_call(
         CapturedLlmCall(
             messages=convert_to_openai_messages(messages),
-            completion={"role": "assistant", "content": reply.content},
+            completion=completion,
             model=model,
             provider=provider,
             tokens_in=tokens_in,

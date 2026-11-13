@@ -56,7 +56,9 @@ class MemberEventSink(Protocol):
 
     async def on_member_think(self, member: str, summary: str) -> None: ...
 
-    async def on_member_act(self, member: str, tool: str, call_id: str | None) -> None: ...
+    async def on_member_act(
+        self, member: str, tool: str, call_id: str | None, args: Any = None
+    ) -> None: ...
 
     async def on_member_reflect(self, member: str, reflection: str) -> None: ...
 
@@ -122,7 +124,9 @@ class MemberEventMiddleware(AgentMiddleware[Any, Any, Any]):
                     reflection = call.get("args", {}).get("reflection")
                     await self._sink.on_member_reflect(self._member, str(reflection or ""))
                     continue
-                await self._sink.on_member_act(self._member, str(call.get("name", "")), call_id)
+                await self._sink.on_member_act(
+                    self._member, str(call.get("name", "")), call_id, call.get("args")
+                )
         return response
 
     async def awrap_tool_call(

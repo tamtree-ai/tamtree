@@ -267,6 +267,11 @@ def _event(event: Any) -> dict[str, Any]:
     raw: dict[str, Any] = event.model_dump(mode="json")
     for volatile in ("seq", "ts", "at", "event_id", "id"):  # L12
         raw.pop(volatile, None)
+    # Additive since the recording (conversation debugging T6b), and set only
+    # with capture on, which no scenario turns on: unset, they are absent.
+    for later in ("arguments", "result_ref"):
+        if raw.get(later) is None:
+            raw.pop(later, None)
     return raw
 
 

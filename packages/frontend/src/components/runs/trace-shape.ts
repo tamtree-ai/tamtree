@@ -170,3 +170,34 @@ export function groupChecks(checks: readonly RunEventOut[]): RunEventOut[][] {
   }
   return [...groups.values()];
 }
+
+/** One tool call in a captured model call's body: the OpenAI message shape
+ *  (`tool_calls: [{id, type, function: {name, arguments}}]`). */
+export interface TranscriptToolCall {
+  id: string | null;
+  name: string;
+  /** The arguments laid out for reading; empty when the model sent none. */
+  args: string;
+}
+
+/**
+ * The tool calls on one transcript message (conversation debugging T6a).
+ * Without them an assistant turn that only called tools read as blank in
+ * "View prompt & response". `arguments` is a JSON string in this shape; a body
+ * from another source may carry it parsed, so both are read.
+ */
+export function toolCallsOf(message: Record<string, unknown>): TranscriptToolCall[] {
+  const calls = message.tool_calls;
+  if (!Array.isArray(calls)) return [];
+  return calls.flatMap((call): TranscriptToolCall[] => {
+    if (!call || typeof call !== 'object') return [];
+    const record = call as Record<string, unknown>;
+    const fn = (record.function ?? {}) as Record<string, unknown>;
+    const name = typeof fn.name === 'string' ? fn.name : '';
+    if (!name) return [];
+    const raw = fn.arguments;
+    const text = typeof raw === 'string' ? raw : raw == null ? '' : JSON.stringify(raw);
+    const args = text && text !== '{}' ? readToolResult(text).body : '';
+    return [{ id: typeof record.id === 'string' ? record.id : null, name, args }];
+  });
+}

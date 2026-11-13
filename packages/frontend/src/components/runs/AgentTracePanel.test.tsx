@@ -294,6 +294,51 @@ describe('AgentTracePanel', () => {
     expect(String(fetched?.[0])).toContain(`/api/runs/${RUN_ID}/events/1/payload`);
   });
 
+  it('draws the tool calls a turn made, not a blank reply (T6a)', async () => {
+    const call = (id: string, name: string, args: string) => ({
+      id,
+      type: 'function',
+      function: { name, arguments: args },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              seq: 1,
+              model: 'm',
+              provider: 'p',
+              truncated: false,
+              messages: [
+                { role: 'user', content: 'weather in Colombo?' },
+                {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [call('c1', 'geocode', '{"city": "Colombo"}')],
+                },
+                { role: 'tool', tool_call_id: 'c1', content: '{"lat": 6.9}' },
+              ],
+              completion: {
+                role: 'assistant',
+                content: '',
+                tool_calls: [call('c2', 'forecast', '{"lat": 6.9}')],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    mount([event({ event: 'llm_call', seq: 1, payload: { payload_ref: 'k' } })]);
+    fireEvent.click(screen.getByText('View prompt & response'));
+
+    expect(await screen.findByText('geocode')).toBeTruthy();
+    expect(screen.getByText('forecast')).toBeTruthy();
+    expect(screen.getByText(/"city": "Colombo"/)).toBeTruthy();
+    // The tool result names the call it answered.
+    expect(screen.getByText(/· geocode/)).toBeTruthy();
+  });
+
   it('says a transcript was shortened when it was', async () => {
     vi.stubGlobal(
       'fetch',
@@ -503,6 +548,63 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     const long = `{"output": {"url": "https://example.com", "text": "${'x'.repeat(520)}`.slice(0, 499) + '…';
     mount([fetchAct(1, 'c1'), fetchResult(2, 'c1', long)]);
     expect(screen.getByText(/Cut at 500 characters when it was recorded/)).toBeInTheDocument();
+  });
+
+  it('shows what a tool was asked, when capture kept it (T6b)', () => {
+    mount([
+      event({
+        event: 'act',
+        seq: 1,
+        member: 'Fact Checker',
+        payload: { act_type: 'tool', target: 'web_fetch', call_id: 'c1', arguments: '{"url":"https://example.com"}' },
+      }),
+      fetchResult(2, 'c1', '{"output": {"status": 200}}'),
+      // An act with no result yet still reads as a call, with what it was asked.
+      event({ event: 'act', seq: 3, payload: { act_type: 'tool', target: 'lookup', arguments: '{"q":"x"}' } }),
+    ]);
+    const row = screen.getByText('web_fetch').closest('details')!;
+    expect(row).toHaveTextContent('Asked with');
+    expect(row.textContent).toContain('"url": "https://example.com"');
+    expect(screen.getAllByText('Asked with')).toHaveLength(2);
+  });
+
+  it('reads as before when capture kept no arguments', () => {
+    mount([fetchAct(1, 'c1'), fetchResult(2, 'c1', '{"output": {"status": 200}}')]);
+    expect(screen.queryByText('Asked with')).toBeNull();
+  });
+
+  it('offers the whole of a cut result when the worker kept it (T6b)', async () => {
+    const whole = 'x'.repeat(1200) + 'THE END';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes('/payload')
+          ? new Response(
+              JSON.stringify({
+                seq: 2,
+                model: '',
+                provider: '',
+                truncated: false,
+                messages: [{ role: 'tool', tool_call_id: 'c1', content: whole }],
+                completion: {},
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            )
+          : new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      ),
+    );
+    mount([
+      fetchAct(1, 'c1'),
+      event({
+        event: 'observe',
+        seq: 2,
+        member: 'Fact Checker',
+        payload: { summary: 'x'.repeat(499) + '…', call_id: 'c1', delegation_id: 'd', result_ref: 'k' },
+      }),
+    ]);
+    expect(screen.queryByText(/the rest wasn’t kept/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(await screen.findByText(/THE END/)).toBeInTheDocument();
   });
 
   it('clamps long reasoning with Show more instead of cutting it', () => {

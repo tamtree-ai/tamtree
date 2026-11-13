@@ -957,7 +957,9 @@ export interface paths {
          *     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
          *     behind the studio's capture setting, and the object key that points at
          *     one (`payload_ref`) is stripped here rather than handed to a client that
-         *     has no route to resolve it.
+         *     has no route to resolve it. The same goes for what capture adds to the tool
+         *     rows (conversation debugging T6b): a tool call's `arguments` follow the
+         *     prompt rule, and a whole result's `result_ref` is another such key.
          */
         get: operations["get_run_events_v1_runs__run_id__events_get"];
         put?: never;

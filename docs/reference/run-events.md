@@ -13,8 +13,8 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
 | `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash`, `dry_run` |
 | `think` | `ThinkEvent` | `iteration`, `summary`, `member`, `delegation_id` |
-| `act` | `ActEvent` | `iteration`, `act_type`, `target`, `member`, `delegation_id`, `call_id` |
-| `observe` | `ObserveEvent` | `iteration`, `summary`, `member`, `delegation_id`, `call_id` |
+| `act` | `ActEvent` | `iteration`, `act_type`, `target`, `member`, `delegation_id`, `call_id`, `arguments` |
+| `observe` | `ObserveEvent` | `iteration`, `summary`, `member`, `delegation_id`, `call_id`, `result_ref` |
 | `awaiting_human` | `AwaitingHumanEvent` | `kind`, `prompt`, `payload` |
 | `human_message` | `HumanMessageEvent` | `content`, `message_id` |
 | `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id`, `member`, `delegation_id`, `direction` |
@@ -95,6 +95,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `member` | `str \| None` | no |
 | `delegation_id` | `str \| None` | no |
 | `call_id` | `str \| None` | no |
+| `arguments` | `str \| None` | no |
 
 ### `observe`
 
@@ -105,6 +106,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `member` | `str \| None` | no |
 | `delegation_id` | `str \| None` | no |
 | `call_id` | `str \| None` | no |
+| `result_ref` | `str \| None` | no |
 
 ### `awaiting_human`
 

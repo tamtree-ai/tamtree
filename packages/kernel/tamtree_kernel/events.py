@@ -156,6 +156,11 @@ class ActEvent(_Base):
     member: str | None = None
     delegation_id: str | None = None
     call_id: str | None = None
+    # Additive (conversation debugging T6b): what the tool was asked, as JSON
+    # text cut at 4,000 characters. Set only when the workspace captures model
+    # calls — the same rule as prompts — so `None` with capture off, and from a
+    # worker that predates it.
+    arguments: str | None = None
 
 
 class ObserveEvent(_Base):
@@ -167,6 +172,10 @@ class ObserveEvent(_Base):
     member: str | None = None
     delegation_id: str | None = None
     call_id: str | None = None
+    # Additive (conversation debugging T6b): the object-store key of the whole
+    # result when `summary` had to be cut. Set only with capture on; served by
+    # the event's payload endpoint and reclaimed by the retention sweep.
+    result_ref: str | None = None
 
 
 class AwaitingHumanEvent(_Base):

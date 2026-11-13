@@ -97,7 +97,9 @@ def sync_detailed(
     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
     behind the studio's capture setting, and the object key that points at
     one (`payload_ref`) is stripped here rather than handed to a client that
-    has no route to resolve it.
+    has no route to resolve it. The same goes for what capture adds to the tool
+    rows (conversation debugging T6b): a tool call's `arguments` follow the
+    prompt rule, and a whole result's `result_ref` is another such key.
 
     Args:
         run_id (str):
@@ -149,7 +151,9 @@ def sync(
     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
     behind the studio's capture setting, and the object key that points at
     one (`payload_ref`) is stripped here rather than handed to a client that
-    has no route to resolve it.
+    has no route to resolve it. The same goes for what capture adds to the tool
+    rows (conversation debugging T6b): a tool call's `arguments` follow the
+    prompt rule, and a whole result's `result_ref` is another such key.
 
     Args:
         run_id (str):
@@ -196,7 +200,9 @@ async def asyncio_detailed(
     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
     behind the studio's capture setting, and the object key that points at
     one (`payload_ref`) is stripped here rather than handed to a client that
-    has no route to resolve it.
+    has no route to resolve it. The same goes for what capture adds to the tool
+    rows (conversation debugging T6b): a tool call's `arguments` follow the
+    prompt rule, and a whole result's `result_ref` is another such key.
 
     Args:
         run_id (str):
@@ -246,7 +252,9 @@ async def asyncio(
     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
     behind the studio's capture setting, and the object key that points at
     one (`payload_ref`) is stripped here rather than handed to a client that
-    has no route to resolve it.
+    has no route to resolve it. The same goes for what capture adds to the tool
+    rows (conversation debugging T6b): a tool call's `arguments` follow the
+    prompt rule, and a whole result's `result_ref` is another such key.
 
     Args:
         run_id (str):

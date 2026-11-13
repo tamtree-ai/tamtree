@@ -916,9 +916,10 @@ class CrewEventEmitter:
 
         Conversation debugging T6a: a call made inside a delegation is that
         member's — the lead's `task` call in process, or a member's step in
-        step mode both set it — so the trace can name it and find its model."""
+        step mode both set it — so the trace can name it and find its model,
+        and group it under its delegation."""
+        delegation = current_delegation()
         if member is None:
-            delegation = current_delegation()
             member = delegation.member if delegation is not None else None
         cost = Decimal(0)
         if self._rates is not None and (call.tokens_in or call.tokens_out):
@@ -943,6 +944,9 @@ class CrewEventEmitter:
                 cost_usd=float(cost),
                 duration_ms=call.duration_ms,
                 payload_ref=payload_ref,
+                # F-T6-2: so the trace draws it inside the delegation, beside
+                # the member's tool calls.
+                delegation_id=delegation.delegation_id if delegation is not None else None,
             )
         )
 

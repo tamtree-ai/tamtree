@@ -294,6 +294,9 @@ class LlmCallEvent(_Base):
     cost_usd: float
     duration_ms: int
     payload_ref: str | None = None
+    # Conversation debugging F-T6-2: the lead's `task` call a member's model
+    # call ran inside, as on its think/act/observe events.
+    delegation_id: str | None = None
 
 
 class FlowEditEvent(_Base):

@@ -447,6 +447,18 @@ describe('AgentTracePanel', () => {
       expect(group).not.toContainElement(screen.getByText('Found it.'));
     });
 
+    it('nests the member’s model calls with its tool calls (F-T6-2)', () => {
+      const call = event({
+        event: 'llm_call',
+        seq: 2,
+        member: 'researcher',
+        payload: { model: 'member-model', delegation_id: 'call-task' },
+      });
+      mount([delegate, call, ...inner.map((e) => ({ ...e, seq: e.seq + 1 })), { ...result, seq: 5 }]);
+      const group = screen.getByText('3 steps').closest('details');
+      expect(group).toContainElement(screen.getByText('member-model'));
+    });
+
     it('says the member is working while the delegation is open', () => {
       mount([delegate, ...inner]);
       expect(screen.getByText('Working…')).toBeInTheDocument();
@@ -566,6 +578,26 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     expect(row).toHaveTextContent('Asked with');
     expect(row.textContent).toContain('"url": "https://example.com"');
     expect(screen.getAllByText('Asked with')).toHaveLength(2);
+  });
+
+  it('shows a short nested argument object whole, with no Show more (F-T6-3)', () => {
+    mount([
+      event({
+        event: 'act',
+        seq: 1,
+        payload: {
+          act_type: 'tool',
+          target: 'web_fetch',
+          call_id: 'c1',
+          arguments: '{"input": {"url": "https://example.com"}}',
+        },
+      }),
+      fetchResult(2, 'c1', '{"status": 200}'),
+    ]);
+    const row = screen.getByText('web_fetch').closest('details')!;
+    expect(row.textContent).toContain('"url": "https://example.com"');
+    expect(row.querySelector('.line-clamp-4, .line-clamp-6')).toBeNull();
+    expect(row.textContent).not.toContain('Show more');
   });
 
   it('reads as before when capture kept no arguments', () => {

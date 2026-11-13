@@ -49,6 +49,7 @@ import {
 } from './node-label';
 import { MemberIcon } from './node-icons';
 import { LintBadge } from './TamtreeNode';
+import { badgeFor } from './tile-status-badge';
 import {
   LABEL_COLLAPSE_ZOOM,
   MEMBER_TILE,
@@ -102,7 +103,10 @@ export const MemberNode = memo(function MemberNode({
   const zoom = useStore((store) => store.transform[2]);
   const collapsed = zoom < LABEL_COLLAPSE_ZOOM;
   const counter = useCanvasCounterScale();
-  const state = tileState('idle', Boolean(selected));
+  /* B4: a member has no step row, so its run state is the graph's verdict
+     from its delegations, handed down by the canvas. */
+  const runState = data.runState ?? 'idle';
+  const state = tileState(runState, Boolean(selected));
   const counts = capabilityLine(toolCount, skillCount);
   /* One line under the name, chosen by precedence rather than stacked: what
      this member is *for* beats what it is carrying, and a member with both
@@ -161,6 +165,9 @@ export const MemberNode = memo(function MemberNode({
         style={{ borderRadius: TILE_RADIUS, ...tileStyle(tile) }}
       >
         <MemberIcon size={ICON_SIZE} />
+        {/* The same corner mark a step's tile carries, once the run says
+            something about this member; none in build mode. */}
+        {runState !== 'idle' && badgeFor(runState)}
         {/* LA2: a member with no agent (`crewAgentLint`). */}
         {data.lintMessage && <LintBadge message={data.lintMessage} />}
       </div>

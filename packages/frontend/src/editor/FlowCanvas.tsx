@@ -5540,13 +5540,16 @@ function FlowCanvasInner({
         /* LA2: a member's own issue (`crewAgentLint`). The stamping effect
            only reaches `nodes` state, which a member is never in. */
         const lintMessage = lintByNode.get(node.id);
+        /* B4: and the run's verdict on it, which the stamping effect cannot
+           reach for the same reason. Absent, it reads idle, as before. */
+        const runState = runGraphState.nodes[node.id];
         const shown = {
           ...node,
           selected: node.id === selectedId,
           ...(dims ? { measured: dims } : {}),
         };
-        return lintMessage && node.type === MEMBER_NODE_TYPE
-          ? { ...shown, data: { ...node.data, lintMessage } }
+        return (lintMessage || runState) && node.type === MEMBER_NODE_TYPE
+          ? { ...shown, data: { ...node.data, lintMessage, runState } }
           : shown;
       }),
     ];
@@ -5558,6 +5561,7 @@ function FlowCanvasInner({
     selectedIds,
     memberDims,
     lintByNode,
+    runGraphState,
     liveChildPositions,
     subflowGraph,
     docRegistry,

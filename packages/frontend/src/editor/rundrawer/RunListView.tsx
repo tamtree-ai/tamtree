@@ -404,7 +404,7 @@ function ConversationRow({
           <span title={name} className="truncate font-semibold text-ink">
             {name}
           </span>
-          {live && <LiveHereBadge label="In Try it" />}
+          {live && <LiveHereBadge />}
         </span>
       </Td>
       <Td numeric className="text-ink-2">
@@ -491,7 +491,7 @@ function CrewRunRow({
           {turnRow && <CornerDownRight className="h-3 w-3 shrink-0 text-ink-3" aria-hidden />}
           {turn && <span>{turn}</span>}
           <span className="font-mono">#{shortRunId(run.id)}</span>
-          {live && <LiveHereBadge label="Started here" />}
+          {live && <LiveHereBadge />}
         </span>
       </Td>
       <Td numeric className="text-ink-3">

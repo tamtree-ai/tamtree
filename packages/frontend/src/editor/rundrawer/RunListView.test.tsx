@@ -481,9 +481,9 @@ describe('RunListView — a run that arrives while you are reading', () => {
     ]);
     mount(<Harness liveRunId="01a00f00-0000-7000-8000-000000cccccc" />);
     const mine = (await screen.findByText('#cccccc')).closest('tr')!;
-    expect(within(mine).getByText('Started here')).toBeInTheDocument();
+    expect(within(mine).getByText('Your test')).toBeInTheDocument();
     const other = screen.getByText('#aaaaaa').closest('tr')!;
-    expect(within(other).queryByText('Started here')).toBeNull();
+    expect(within(other).queryByText('Your test')).toBeNull();
   });
 });
 
@@ -538,14 +538,14 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     stubCrew();
     mount(<Harness groupable liveConversationIds={[chat.conversation_id]} />);
     const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
-    expect(within(row).getByText('In Try it')).toBeInTheDocument();
+    expect(within(row).getByText('Your test')).toBeInTheDocument();
   });
 
   it('marks no conversation when Try it has none open', async () => {
     stubCrew();
     mount(<Harness groupable />);
     await screen.findByRole('row', { name: /Conversation: Market entry/ });
-    expect(screen.queryByText('In Try it')).toBeNull();
+    expect(screen.queryByText('Your test')).toBeNull();
   });
 
   it('names a chat by its first message; picking it lists its runs, and a run opens', async () => {

@@ -27,13 +27,14 @@ import { cn } from '../../lib/utils';
 import { runDetailText, runRowTone } from './run-list';
 import { shortRunId } from '../use-editor-run';
 
-/** Marks the row of what this editor is executing right now (its test run,
- *  or the chat open in Try it), so the list says which row is the one on
- *  screen. Tone and word together, never tone alone. */
-export function LiveHereBadge({ label }: { label: string }) {
+/** Marks the row of what this editor is executing: a workflow's test run
+ *  started here, or a crew's conversation open in Try it. One term for both,
+ *  since both are the author's own test. Tone and word together, never tone
+ *  alone. */
+export function LiveHereBadge() {
   return (
     <Badge tone="live" className="shrink-0 px-1 py-0 text-[10px]">
-      {label}
+      Your test
     </Badge>
   );
 }
@@ -43,7 +44,7 @@ export interface RunRowProps {
   /** The run the editor is currently showing. Its row is tinted, so coming
    *  back to the list from a run says where you were. */
   pinned: boolean;
-  /** The run this editor started and is executing: marked "Started here". */
+  /** The run this editor started and is executing: marked "Your test". */
   live?: boolean;
   onSelect: (runId: string) => void;
   /** A4: one turn of an expanded chat — indented under its conversation row
@@ -84,7 +85,7 @@ export function RunRow({ run, pinned, live = false, onSelect, turnRow = false }:
           {turnRow && <CornerDownRight className="h-3 w-3 shrink-0 text-ink-3" aria-hidden />}
           {turn && <span>{turn}</span>}
           <span className="font-mono">#{shortRunId(run.id)}</span>
-          {live && <LiveHereBadge label="Started here" />}
+          {live && <LiveHereBadge />}
         </span>
       </Td>
       {/* A3: which definition ran. The canvas above is the draft, so a row that

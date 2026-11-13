@@ -471,15 +471,19 @@ class PgTraceStore:
                 )
                 # OB-T2: the bodies live in the object store; collect their keys
                 # before the referencing rows go away. A no-op until capture
-                # writes its first `llm_call` row.
+                # writes its first `llm_call` row. Conversation debugging T6b:
+                # an `observe` row's whole tool result (`result_ref`) too.
                 payload_refs = [
                     str(row.payload_ref)
                     for row in (
                         await conn.execute(
                             text(
-                                "SELECT payload->>'payload_ref' AS payload_ref FROM run_events"
+                                "SELECT COALESCE(payload->>'payload_ref', payload->>'result_ref')"
+                                " AS payload_ref FROM run_events"
                                 " WHERE workspace_id = :ws AND created_at < :cutoff"
-                                " AND event = 'llm_call' AND payload->>'payload_ref' IS NOT NULL"
+                                " AND event IN ('llm_call', 'observe')"
+                                " AND COALESCE(payload->>'payload_ref', payload->>'result_ref')"
+                                " IS NOT NULL"
                                 " LIMIT :limit"
                             ),
                             {

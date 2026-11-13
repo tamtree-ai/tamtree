@@ -1798,6 +1798,10 @@ async def get_run_output(run_id: str, deps: DepsDep) -> RunOutputOut:
     return await read_run_output(deps, run_id)
 
 
+# Capture-only trace fields `/v1` never returns (see `get_run_events`).
+_V1_HIDDEN_FIELDS = frozenset({"payload_ref", "arguments", "result_ref"})
+
+
 @router.get("/runs/{run_id}/events", dependencies=[scope("read:runs")])
 async def get_run_events(
     run_id: str,
@@ -1816,7 +1820,9 @@ async def get_run_events(
     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
     behind the studio's capture setting, and the object key that points at
     one (`payload_ref`) is stripped here rather than handed to a client that
-    has no route to resolve it."""
+    has no route to resolve it. The same goes for what capture adds to the tool
+    rows (conversation debugging T6b): a tool call's `arguments` follow the
+    prompt rule, and a whole result's `result_ref` is another such key."""
     if cursor is not None:
         try:
             after_seq = int(cursor)
@@ -1825,7 +1831,9 @@ async def get_run_events(
     events = await read_run_events(deps, run_id, after_seq=after_seq, types=types, limit=limit)
     items = [
         event.model_copy(
-            update={"payload": {k: v for k, v in event.payload.items() if k != "payload_ref"}}
+            update={
+                "payload": {k: v for k, v in event.payload.items() if k not in _V1_HIDDEN_FIELDS}
+            }
         )
         for event in events
     ]

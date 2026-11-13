@@ -212,7 +212,7 @@ export function CrewRunBody({
                   <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
                 ))}
                 {selected.result ? (
-                  <ReturnedBlock event={selected.result} />
+                  <ReturnedBlock event={selected.result} runId={runId} />
                 ) : (
                   <p className="text-sm text-ink-3">
                     {isRunInFlight(runStatus)

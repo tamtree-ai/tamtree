@@ -5214,7 +5214,9 @@ async def get_run_events(
 async def get_run_event_payload(
     run_id: str, seq: int, ctx: WorkspaceDep, deps: DepsDep
 ) -> RunEventPayloadOut:
-    """OB-T2: the captured prompt and response behind one `llm_call` event.
+    """OB-T2: the captured prompt and response behind one `llm_call` event —
+    or, T6b, the whole tool result behind an `observe` event whose summary was
+    cut.
 
     Addressed by `(run_id, seq)` — never by a client-supplied object key. The
     stored event row is what resolves the key, so a caller cannot walk out of
@@ -5247,7 +5249,10 @@ async def get_run_event_payload(
     if row is None:
         raise ApiError(404, "not_found", f"run {run_id} has no trace event {seq}")
     payload = row.payload if isinstance(row.payload, dict) else {}
-    ref = payload.get("payload_ref")
+    # Conversation debugging T6b: an `observe` row's whole tool result, when
+    # its summary was cut, is served here too — as one `tool` message.
+    result_ref = payload.get("result_ref")
+    ref = payload.get("payload_ref") or result_ref
     if not isinstance(ref, str) or not ref:
         raise ApiError(404, "not_found", f"trace event {seq} captured no payload")
     body = await deps.object_store.get_bytes(ref)
@@ -5256,6 +5261,21 @@ async def get_run_event_payload(
         # is still inside its own window — a gap, not an error.
         raise ApiError(404, "not_found", "the captured payload is no longer stored")
     document = json.loads(body)
+    if ref == result_ref:
+        return RunEventPayloadOut(
+            seq=seq,
+            model="",
+            provider="",
+            truncated=bool(document.get("truncated", False)),
+            messages=[
+                {
+                    "role": "tool",
+                    "tool_call_id": payload.get("call_id"),
+                    "content": document.get("content", ""),
+                }
+            ],
+            completion={},
+        )
     return RunEventPayloadOut(
         seq=seq,
         model=str(payload.get("model") or ""),

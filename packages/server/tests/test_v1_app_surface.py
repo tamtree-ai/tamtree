@@ -298,6 +298,29 @@ async def test_events_never_expose_a_captured_payload_pointer(
     assert twin.status_code == 404, twin.text
 
 
+async def test_events_never_expose_what_capture_adds_to_tool_rows(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    """Conversation debugging T6b: a tool call's arguments follow the prompt
+    rule, and a whole result's key is another object key `/v1` cannot resolve."""
+    studio, workspace_id = tenant
+    trace: list[tuple[str, dict[str, Any]]] = [
+        ("act", {"act_type": "tool", "target": "lookup", "arguments": '{"q": "secret"}'}),
+        ("observe", {"summary": "ok", "result_ref": "ws/secret/tools/0-c.json"}),
+    ]
+    run_id = await _seed_run(admin_engine, workspace_id, events=trace)
+    headers = await _headers(studio, "read:runs")
+
+    response = await v1.get(f"/v1/runs/{run_id}/events", headers=headers)
+    assert response.status_code == 200, response.text
+    assert "arguments" not in response.text
+    assert "result_ref" not in response.text
+    act = next(item for item in response.json()["items"] if item["event"] == "act")
+    assert act["payload"]["target"] == "lookup"
+
+
 async def test_events_page_by_cursor(
     v1: httpx.AsyncClient,
     tenant: tuple[httpx.AsyncClient, str],

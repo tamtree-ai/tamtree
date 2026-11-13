@@ -1006,3 +1006,105 @@ async def test_retention_reclaims_the_captured_bodies_it_deletes(
 
     assert await store.get_bytes(expired) is None
     assert await store.get_bytes(kept) is not None
+
+
+# -- conversation debugging T6b: a tool result kept whole --------------------
+
+
+async def _seed_observe(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    run_id: str,
+    *,
+    seq: int,
+    result_ref: str | None,
+    days_ago: int = 0,
+) -> None:
+    when = datetime.now(UTC) - timedelta(days=days_ago)
+    if days_ago:
+        await _ensure_partition(admin_engine, when)
+    event = {
+        "event": "observe",
+        "run_id": run_id,
+        "seq": seq,
+        "iteration": 1,
+        "summary": "x" * 499 + "…",
+        "call_id": "call-1",
+        "result_ref": result_ref,
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, iteration,"
+                " payload, created_at)"
+                " VALUES (:ws, :run, :seq, 'observe', 1, CAST(:payload AS jsonb), :created_at)"
+            ),
+            {
+                "ws": workspace_id,
+                "run": run_id,
+                "seq": seq,
+                "payload": json.dumps(event),
+                "created_at": when,
+            },
+        )
+
+
+async def test_payload_route_serves_a_whole_tool_result_as_one_tool_message(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient, ws_app: FastAPI
+) -> None:
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    ref = f"ws/{workspace_id}/runs/{run_id}/tools/0-call-1.json"
+    whole = "x" * 2000
+    await ws_app.state.v1.object_store.put_bytes(
+        ref, json.dumps({"content": whole, "truncated": False}).encode()
+    )
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=ref)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["messages"] == [{"role": "tool", "tool_call_id": "call-1", "content": whole}]
+    assert body["completion"] == {}
+    assert body["truncated"] is False
+
+
+async def test_payload_route_is_404_for_a_result_that_was_not_kept(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient
+) -> None:
+    """Capture off, or the write failed: the summary is all there is."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=None)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+    assert resp.status_code == 404, resp.text
+
+
+async def test_retention_reclaims_the_whole_tool_results_it_deletes(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    api: httpx.AsyncClient,
+) -> None:
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    store = InMemoryObjectStore()
+    expired = f"ws/{workspace_id}/runs/{run_id}/tools/0-a.json"
+    kept = f"ws/{workspace_id}/runs/{run_id}/tools/0-b.json"
+    expired_call = f"ws/{workspace_id}/runs/{run_id}/llm/0-0.json"
+    for key in (expired, kept, expired_call):
+        await store.put_bytes(key, b'{"content": ""}')
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=expired, days_ago=40)
+    await _seed_llm_call(
+        admin_engine, workspace_id, run_id, seq=2, payload_ref=expired_call, days_ago=40
+    )
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=3, result_ref=kept)
+
+    await PgTraceStore(engine_role_engine, store).purge_expired_events(
+        now=datetime.now(UTC), max_deletes_per_workspace=1000
+    )
+
+    assert await store.get_bytes(expired) is None
+    assert await store.get_bytes(expired_call) is None
+    assert await store.get_bytes(kept) is not None

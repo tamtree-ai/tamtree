@@ -134,11 +134,14 @@ from tamtree_ai.events import (
     reset_capture_sink,
     reset_delegation,
     reset_provider_retries,
+    reset_result_writer,
     reset_token_sink,
+    result_payload,
     set_activity_hook,
     set_capture_sink,
     set_delegation,
     set_provider_retries,
+    set_result_writer,
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key, crew_member_fs_key
@@ -2737,6 +2740,32 @@ class CrewSegmentRunner:
 
         return sink
 
+    def _result_writer(
+        self, run: _SegmentRun, segment_seq: int
+    ) -> Callable[[str | None, str], Awaitable[str | None]]:
+        """Conversation debugging T6b: write a tool result whose trace
+        summary was cut, whole, beside the captured model calls — under the
+        run's prefix, so the GDPR erase sweep covers it, and keyed on the tool
+        call id, so an activity retry overwrites rather than orphans. A write
+        failure returns `None` and the `observe` event still goes out."""
+        unnamed = 0
+
+        async def write(call_id: str | None, text: str) -> str | None:
+            nonlocal unnamed
+            name = re.sub(r"[^A-Za-z0-9_-]", "_", call_id or "")
+            if not name:
+                name = f"n{unnamed}"
+                unnamed += 1
+            key = f"ws/{run.workspace_id}/runs/{run.run_id}/tools/{segment_seq}-{name}.json"
+            try:
+                await self._store.put_bytes(key, result_payload(text))
+            except Exception:
+                _log.warning("tool result write failed; emitting the result without it")
+                return None
+            return key
+
+        return write
+
     async def _persist_tool_calls(self, run: _SegmentRun, recorder: SimulatedToolRuntime) -> None:
         """P7.4: merge this segment's recorded tool calls into the run's
         `toolcalls.json`. Deduped by the deterministic §17.6 idempotency key,
@@ -3281,6 +3310,11 @@ class CrewSegmentRunner:
             if seg.capture_prompts
             else None
         )
+        result_token = (
+            set_result_writer(self._result_writer(run, seg.segment_seq))
+            if seg.capture_prompts
+            else None
+        )
 
         def beat() -> None:
             # A3: every beat carries the usage so far. Temporal keeps the last
@@ -3361,6 +3395,8 @@ class CrewSegmentRunner:
                 reset_provider_limiter(limiter_token)
                 if capture_token is not None:
                     reset_capture_sink(capture_token)
+                if result_token is not None:
+                    reset_result_writer(result_token)
                 # Closes the graph stream now, not when the generator is
                 # collected (see `_stream_steps`).
                 await steps.aclose()

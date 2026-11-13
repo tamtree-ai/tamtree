@@ -37,6 +37,7 @@ from tamtree_kernel.pricing import step_cost_usd
 from tamtree_ai.progress import SegmentProgress
 
 __all__ = [
+    "ARGUMENTS_MAX",
     "CAPTURE_MAX_BYTES",
     "MEMBER_EVENT_CAP",
     "CapturedLlmCall",
@@ -44,16 +45,22 @@ __all__ = [
     "Delegation",
     "EventSink",
     "MemberUsage",
+    "ResultWriter",
+    "act_arguments",
     "capture_llm_call",
     "capture_payload",
     "current_delegation",
     "fresh_updates",
     "map_stream_chunk",
+    "observe_fields",
     "reset_capture_sink",
     "reset_delegation",
+    "reset_result_writer",
     "reset_token_sink",
+    "result_payload",
     "set_capture_sink",
     "set_delegation",
+    "set_result_writer",
     "set_token_sink",
     "usage_from_message",
 ]
@@ -226,6 +233,64 @@ async def capture_llm_call(call: CapturedLlmCall) -> None:
         await sink(call)
 
 
+# -- Conversation debugging T6b: tool arguments and whole results ---------------
+#
+# With capture on, the trace's own rows say what a tool was asked and what it
+# returned in full. Arguments ride inline on the `act` event (cut at
+# `ARGUMENTS_MAX`); a result whose summary was cut is written whole beside the
+# captured model calls, and its key rides on the `observe` event. Both follow
+# the capture setting: with it off, nothing here runs.
+
+ARGUMENTS_MAX = 4000
+
+# `(call_id, whole result text)` → the object-store key it was written to, or
+# `None` when the write failed (observability: the event still goes out).
+ResultWriter = Callable[[str | None, str], Awaitable[str | None]]
+_result_writer: ContextVar[ResultWriter | None] = ContextVar("crew_result_writer", default=None)
+
+
+def set_result_writer(writer: ResultWriter | None) -> Token[ResultWriter | None]:
+    return _result_writer.set(writer)
+
+
+def reset_result_writer(token: Token[ResultWriter | None]) -> None:
+    _result_writer.reset(token)
+
+
+def act_arguments(args: Any) -> str | None:
+    """A tool call's arguments as JSON text for its `act` event, or `None` with
+    capture off or when the call took none."""
+    if not capture_enabled() or not args:
+        return None
+    text = args if isinstance(args, str) else json.dumps(args, default=str, ensure_ascii=False)
+    if len(text) <= ARGUMENTS_MAX:
+        return text
+    return text[: ARGUMENTS_MAX - 1] + "…"
+
+
+async def observe_fields(content: Any, call_id: str | None) -> tuple[str, str | None]:
+    """An `observe` event's summary, and the key of the whole result when the
+    summary had to be cut and capture is on."""
+    text = content if isinstance(content, str) else json.dumps(content, default=str)
+    if len(text) <= _OBSERVE_MAX:
+        return text, None
+    summary = text[: _OBSERVE_MAX - 1] + "…"
+    writer = _result_writer.get()
+    if writer is None or not capture_enabled():
+        return summary, None
+    return summary, await writer(call_id, text)
+
+
+def result_payload(text: str) -> bytes:
+    """The stored body of a whole tool result: `{"content", "truncated"}`,
+    capped at `CAPTURE_MAX_BYTES` like a model call, always valid JSON."""
+    encoded = text.encode()
+    truncated = len(encoded) > CAPTURE_MAX_BYTES
+    if truncated:
+        text = encoded[:CAPTURE_MAX_BYTES].decode("utf-8", "ignore") + "…"
+    return json.dumps({"content": text, "truncated": truncated}).encode()
+
+
 def capture_payload(call: CapturedLlmCall) -> tuple[str, bool]:
     """The stored body as JSON, plus whether it had to be truncated. Truncation
     replaces the message bodies rather than cutting the JSON mid-string, so the
@@ -241,15 +306,34 @@ def capture_payload(call: CapturedLlmCall) -> tuple[str, bool]:
     if len(encoded.encode()) <= CAPTURE_MAX_BYTES:
         return encoded, False
     document["truncated"] = True
-    document["messages"] = [
-        {"role": message.get("role", ""), "content": _truncate_content(message.get("content"))}
-        for message in call.messages
-    ]
-    document["completion"] = {
-        "role": call.completion.get("role", "assistant"),
-        "content": _truncate_content(call.completion.get("content")),
-    }
+    document["messages"] = [_truncated_message(message) for message in call.messages]
+    document["completion"] = _truncated_message({"role": "assistant", **call.completion})
     return json.dumps(document, default=str), True
+
+
+def _truncated_message(message: dict[str, Any]) -> dict[str, Any]:
+    """A message's head, keeping what pairs it (T6a): the calls a turn made
+    and the call a tool result answered, with each call's arguments cut."""
+    out: dict[str, Any] = {
+        "role": message.get("role", ""),
+        "content": _truncate_content(message.get("content")),
+    }
+    if isinstance(message.get("tool_call_id"), str):
+        out["tool_call_id"] = message["tool_call_id"]
+    calls = message.get("tool_calls")
+    if isinstance(calls, list):
+        out["tool_calls"] = [
+            {
+                **call,
+                "function": {
+                    **call.get("function", {}),
+                    "arguments": _truncate_content(call.get("function", {}).get("arguments", "")),
+                },
+            }
+            for call in calls
+            if isinstance(call, dict)
+        ]
+    return out
 
 
 def _truncate_content(content: Any) -> str:
@@ -605,6 +689,7 @@ class CrewEventEmitter:
                     act_type=act_type,
                     target=target,
                     call_id=_call_id(call),
+                    arguments=act_arguments(call.get("args")),
                 )
             )
 
@@ -629,15 +714,17 @@ class CrewEventEmitter:
                     delegation_id=call_id,
                 )
             )
+        summary, result_ref = await observe_fields(message.content, call_id)
         await self._publish(
             ObserveEvent(
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
                 iteration=self._iteration_base + self._iteration,
-                summary=_observe_summary(message.content),
+                summary=summary,
                 member=member,
                 call_id=call_id,
+                result_ref=result_ref,
             )
         )
 
@@ -741,7 +828,9 @@ class CrewEventEmitter:
             )
         )
 
-    async def on_member_act(self, member: str, tool: str, call_id: str | None) -> None:
+    async def on_member_act(
+        self, member: str, tool: str, call_id: str | None, args: Any = None
+    ) -> None:
         delegation = _delegation.get()
         if not self._admit_member_event(delegation, member):
             return
@@ -756,6 +845,7 @@ class CrewEventEmitter:
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
                 call_id=call_id,
+                arguments=act_arguments(args),
             )
         )
 
@@ -763,16 +853,18 @@ class CrewEventEmitter:
         delegation = _delegation.get()
         if not self._admit_member_event(delegation, member):
             return
+        summary, result_ref = await observe_fields(content, call_id)
         await self._publish(
             ObserveEvent(
                 run_id=self._run_id,
                 seq=0,
                 ts=_now(),
                 iteration=self._iteration_base + self._iteration,
-                summary=_observe_summary(content),
+                summary=summary,
                 member=member,
                 delegation_id=delegation.delegation_id if delegation is not None else None,
                 call_id=call_id,
+                result_ref=result_ref,
             )
         )
 

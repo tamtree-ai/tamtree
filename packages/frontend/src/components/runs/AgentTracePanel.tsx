@@ -228,7 +228,7 @@ export function pairItems(items: readonly TraceItem[]): TraceItem[] {
 export function TraceItemRow({ runId, item }: { runId: string; item: TraceItem }) {
   if (item.kind === 'delegation') return <DelegationRow runId={runId} item={item} />;
   if (item.kind === 'guardrails') return <GuardrailGroupRow events={item.events} />;
-  if (item.kind === 'tool') return <ToolCallRow call={item.call} />;
+  if (item.kind === 'tool') return <ToolCallRow runId={runId} call={item.call} />;
   return <TraceRow runId={runId} event={item.event} />;
 }
 
@@ -663,11 +663,15 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   if (event.event === 'act') {
     const kind = event.payload.act_type === 'delegate' ? 'Asked' : 'Used';
     const target = String(event.payload.target ?? '');
+    const args = argumentsOf(event);
     return (
-      <p className="text-sm text-ink-2">
-        {label}
-        {kind} <span className="font-mono text-xs text-ink">{target}</span>
-      </p>
+      <div className="text-sm text-ink-2">
+        <p>
+          {label}
+          {kind} <span className="font-mono text-xs text-ink">{target}</span>
+        </p>
+        {args && <ArgumentsBlock text={args} />}
+      </div>
     );
   }
 
@@ -676,12 +680,14 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
     // its own) reads as what it is; anything else is a result without its call.
     const returned = Boolean(member) && !stringField(event, 'delegation_id');
     return returned ? (
-      <ReturnedBlock event={event} />
+      <ReturnedBlock event={event} runId={runId} />
     ) : (
       <ResultText
         className="border-l-2 border-line-2 pl-2 text-sm text-ink-3"
         prefix={label}
         summary={summaryOf(event) || 'Got a result back.'}
+        runId={runId}
+        event={event}
       />
     );
   }
@@ -708,12 +714,75 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   return null;
 }
 
-/** Why a result ends where it does, when the worker cut it. */
-function CutNote() {
+/** What a tool call was asked (T6b): set only when the workspace captures
+ *  model calls, so with capture off the row reads exactly as before. */
+function argumentsOf(act: RunEventOut): string | null {
+  const value = act.payload.arguments;
+  return typeof value === 'string' && value ? value : null;
+}
+
+function ArgumentsBlock({ text }: { text: string }) {
   return (
-    <p className="mt-1 text-xs text-ink-3">
-      Cut at 500 characters when it was recorded — the rest wasn’t kept.
-    </p>
+    <div className="mb-2 mt-1">
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Asked with</p>
+      <ExpandableText
+        className="font-mono text-xs text-ink-2"
+        text={readToolResult(text).body}
+      />
+    </div>
+  );
+}
+
+/**
+ * Why a result ends where it does, when the worker cut it. With capture on the
+ * worker also kept the whole result (T6b, `result_ref`): then the note offers
+ * it, fetched only when asked, as the prompt view is.
+ */
+function CutNote({ runId, event }: { runId?: string; event?: RunEventOut | null }) {
+  const [open, setOpen] = useState(false);
+  const kept = Boolean(runId && event && stringField(event, 'result_ref'));
+  const whole = useQuery({
+    queryKey: ['run-event-payload', runId, event?.seq],
+    queryFn: () => getRunEventPayload(runId ?? '', event?.seq ?? 0),
+    enabled: open && kept,
+  });
+  if (!kept) {
+    return (
+      <p className="mt-1 text-xs text-ink-3">
+        Cut at 500 characters when it was recorded — the rest wasn’t kept.
+      </p>
+    );
+  }
+  const content = whole.data?.messages[0]?.content;
+  return (
+    <div className="mt-1 text-xs text-ink-3">
+      {!open && (
+        <p>
+          Cut at 500 characters in the trace.{' '}
+          <button
+            type="button"
+            className="font-semibold text-brand hover:underline"
+            onClick={() => setOpen(true)}
+          >
+            Show all
+          </button>
+        </p>
+      )}
+      {open && whole.isPending && <p>Loading…</p>}
+      {open && whole.isError && (
+        <p>The whole result is no longer stored — trace retention may have removed it.</p>
+      )}
+      {open && whole.data && (
+        <>
+          {whole.data.truncated && (
+            <p className="mb-1">This result was too long to store in full and has been shortened.</p>
+          )}
+          <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
+            {readToolResult(typeof content === 'string' ? content : JSON.stringify(content ?? '')).body}
+          </LogBlock>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -722,10 +791,15 @@ export function ResultText({
   summary,
   prefix,
   className,
+  runId,
+  event,
 }: {
   summary: string;
   prefix?: ReactNode;
   className?: string;
+  /** With the result's event: offers the whole result when the worker kept it. */
+  runId?: string;
+  event?: RunEventOut;
 }) {
   const view = readToolResult(summary);
   return (
@@ -733,7 +807,7 @@ export function ResultText({
       className={className}
       prefix={prefix}
       text={view.body}
-      note={view.cut ? <CutNote /> : undefined}
+      note={view.cut ? <CutNote runId={runId} event={event} /> : undefined}
     />
   );
 }
@@ -753,8 +827,9 @@ const OUTCOME: Record<
  * result names), how it went, and — opened — the result as text. Closed by
  * default: forty fetches are forty lines, not forty paragraphs.
  */
-export function ToolCallRow({ call }: { call: ToolCall }) {
+export function ToolCallRow({ call, runId }: { call: ToolCall; runId?: string }) {
   const tool = String(call.act.payload.target ?? '');
+  const args = argumentsOf(call.act);
   const view = call.result ? readToolResult(summaryOf(call.result)) : null;
   const outcome = view ? view.outcome : 'pending';
   const { icon: Icon, tone, label } = OUTCOME[outcome];
@@ -784,6 +859,7 @@ export function ToolCallRow({ call }: { call: ToolCall }) {
         )
       }
     >
+      {args && <ArgumentsBlock text={args} />}
       {view ? (
         <>
           {view.title && view.url && <p className="mb-1 text-sm font-medium text-ink">{view.title}</p>}
@@ -800,7 +876,7 @@ export function ToolCallRow({ call }: { call: ToolCall }) {
           <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
             {view.body}
           </LogBlock>
-          {view.cut && <CutNote />}
+          {view.cut && <CutNote runId={runId} event={call.result} />}
         </>
       ) : (
         <p className="text-sm text-ink-3">No result was recorded for this call.</p>
@@ -811,13 +887,18 @@ export function ToolCallRow({ call }: { call: ToolCall }) {
 
 /** What a member handed back to the lead — the point of the delegation, so it
  *  reads as an answer, not as one more trace line. */
-export function ReturnedBlock({ event }: { event: RunEventOut }) {
+export function ReturnedBlock({ event, runId }: { event: RunEventOut; runId?: string }) {
   return (
     <section className="rounded border border-line bg-surface px-3 py-2.5">
       <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-3">
         {event.member ? `${event.member} returned` : 'Returned'}
       </p>
-      <ResultText className="text-sm text-ink-2" summary={summaryOf(event)} />
+      <ResultText
+        className="text-sm text-ink-2"
+        summary={summaryOf(event)}
+        runId={runId}
+        event={event}
+      />
     </section>
   );
 }

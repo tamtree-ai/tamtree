@@ -27875,7 +27875,7 @@
     },
     "/v1/runs/{run_id}/events": {
       "get": {
-        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
+        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it. The same goes for what capture adds to the tool\nrows (conversation debugging T6b): a tool call's `arguments` follow the\nprompt rule, and a whole result's `result_ref` is another such key.",
         "operationId": "get_run_events_v1_runs__run_id__events_get",
         "parameters": [
           {

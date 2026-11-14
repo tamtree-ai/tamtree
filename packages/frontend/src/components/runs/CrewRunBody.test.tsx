@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
-import { CrewRunBody, crewAnswer, crewPartStatus, workSummary, type CrewFocus } from './CrewRunBody';
+import {
+  CrewRunBody,
+  crewAnswer,
+  crewPartStatus,
+  linkedStep,
+  workSummary,
+  type CrewFocus,
+} from './CrewRunBody';
 import { turnTree } from './step-tree';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
@@ -76,6 +83,17 @@ function mount(
     </QueryClientProvider>,
   );
 }
+
+describe('linkedStep (F6)', () => {
+  it('takes the page’s own turn, or another only where a conversation is read', () => {
+    expect(linkedStep('a', null, '?run=a&step=4')).toEqual({ runId: 'a', stepId: '4' });
+    expect(linkedStep('a', null, '?run=b&step=4')).toBeNull();
+    expect(linkedStep('a', 'conv', '?run=b&step=4')).toEqual({ runId: 'b', stepId: '4' });
+    // A step without its turn is ambiguous: ignored.
+    expect(linkedStep('a', 'conv', '?step=4')).toBeNull();
+    expect(linkedStep('a', 'conv', '?run=a')).toBeNull();
+  });
+});
 
 describe('isConversationRun', () => {
   it('is a run with a trace and no steps, or with crew events whatever its rows', () => {
@@ -414,6 +432,36 @@ describe('the whole conversation (F1 + F2)', () => {
     expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBe('Fact Checker');
     fireEvent.click(within(turn).getByRole('option', { name: /^Reply|It is Moby-Dick/ }));
     expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBeNull();
+  });
+
+  it('opens on a step a link names in another turn of the conversation (run page)', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const seq = turnTree(FIRST_EVENTS).nodes.find((node) => node.kind === 'tool')!.id;
+    // The run page's URL names its own run in the path; `?run=` the linked turn.
+    window.history.replaceState(null, '', `/runs/${RUN_ID}?run=${FIRST_ID}&step=${seq}`);
+    try {
+      mount('succeeded', OPEN_EVENTS, 'conv-1');
+      const turn = await screen.findByRole('region', { name: 'Turn 1' });
+      const option = await within(turn).findByRole('option', { name: /web_fetch/ });
+      expect(option).toHaveAttribute('aria-selected', 'true');
+      expect(within(screen.getByTestId('step-inspector')).getByText('Asked with')).toBeTruthy();
+      expect(screen.getAllByRole('option', { selected: true })).toHaveLength(1);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('opens on the default step when the linked turn is not in the conversation', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    window.history.replaceState(null, '', `/runs/${RUN_ID}?run=elsewhere&step=3`);
+    try {
+      mount('succeeded', OPEN_EVENTS, 'conv-1');
+      await screen.findByRole('region', { name: 'Turn 1' });
+      const opened = within(screen.getAllByTestId('transcript-turn')[1]);
+      expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('says why a failed turn failed, in place of a reply', async () => {

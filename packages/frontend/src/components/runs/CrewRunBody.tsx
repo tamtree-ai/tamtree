@@ -133,6 +133,24 @@ interface Picked {
   stepId: string;
 }
 
+/** F6: the step a copied link (`?run=<turn>&step=<id>`) opens on. The page's
+ *  own turn, or, where the pane reads a whole conversation, another turn of it
+ *  (the run page's URL names its own run in the path, so `?run=` can differ).
+ *  A `step` without its turn is ignored: step ids are seqs, so it would land on
+ *  an unrelated step of whichever turn is open. */
+export function linkedStep(
+  runId: string,
+  conversationId: string | null,
+  search: string = window.location.search,
+): Picked | null {
+  const params = new URLSearchParams(search);
+  const step = params.get('step');
+  const run = params.get('run');
+  if (!step || !run) return null;
+  if (run !== runId && conversationId === null) return null;
+  return { runId: run, stepId: step };
+}
+
 export function CrewRunBody({
   runId,
   events,
@@ -164,19 +182,28 @@ export function CrewRunBody({
   const ownTree = useMemo(() => turnTree(events ?? []), [events]);
   // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
   // once: picking another step afterwards doesn't rewrite the URL.
-  const [picked, setPicked] = useState<Picked | null>(() => {
-    // Only for the turn the link names: step ids are seqs, so a stale `step`
-    // would land on an unrelated step of another turn.
-    const params = new URLSearchParams(window.location.search);
-    const step = params.get('step');
-    return step && params.get('run') === runId ? { runId, stepId: step } : null;
-  });
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([runId]));
-  const chosen = picked ?? { runId, stepId: openingStep(ownTree.nodes, runStatus) };
+  const [picked, setPicked] = useState<Picked | null>(() => linkedStep(runId, conversationId));
+  const [opened, setOpened] = useState<ReadonlySet<string>>(
+    () => new Set([runId, ...(picked ? [picked.runId] : [])]),
+  );
+  // A link naming a turn this conversation doesn't have (or no longer lists)
+  // opens on the default step rather than on nothing.
+  const lost =
+    picked !== null &&
+    picked.runId !== runId &&
+    turns.data !== undefined &&
+    !rows.some((row) => row.id === picked.runId);
+  const chosen =
+    picked && !lost ? picked : { runId, stepId: openingStep(ownTree.nodes, runStatus) };
 
   // The inspector's turn: the open one, or another the reader picked a step of
-  // (its events are in the cache already: its tree was drawn from them).
-  const chosenRow = rows.find((row) => row.id === chosen.runId) ?? { id: runId, status: runStatus };
+  // (its events are in the cache already: its tree was drawn from them). A
+  // linked turn read before the list arrives is fetched on its own and taken
+  // as in flight until the list says otherwise.
+  const chosenRow = rows.find((row) => row.id === chosen.runId) ?? {
+    id: chosen.runId,
+    status: chosen.runId === runId ? runStatus : 'queued',
+  };
   const other = useTurnEvents(
     chosenRow,
     chosen.runId === runId ? events : undefined,

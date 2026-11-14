@@ -70,6 +70,9 @@ async function openFlow(page: Page) {
 
   await page.goto('/flows');
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // A name of its own: the dialog's default stops numbering itself at 50,
+  // and a dev workspace collects "New pipeline N" drafts from every run.
+  await page.fill('#new-workflow-name', `phase0 code surfaces ${Date.now()}`);
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];

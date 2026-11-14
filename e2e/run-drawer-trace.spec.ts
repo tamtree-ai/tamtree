@@ -58,8 +58,23 @@ async function busyRun(page: Page): Promise<{ id: string; flow_id: string }> {
   const busy = runs
     .filter((r) => r.status === 'succeeded' && (r.step_count ?? 0) > 2)
     .sort((a, b) => (b.step_count ?? 0) - (a.step_count ?? 0));
-  expect(busy[0], 'the dev DB holds no succeeded run with steps').toBeTruthy();
-  return busy[0];
+  /* The busiest run the editor can draw whose steps include a **top-level**
+     row, which `withAgentStep` needs. The busiest of all can be one whose every row sits
+     inside a loop pass or a sub-flow, and which run that is depends on whatever
+     the dev DB has collected. */
+  for (const run of busy.slice(0, 40)) {
+    const steps = await page.request.get(`/api/runs/${run.id}/steps`);
+    if (!steps.ok()) continue;
+    const items = ((await steps.json()) as { items: Array<{ node_id?: unknown }> }).items;
+    if (!items.some((item) => typeof item.node_id === 'string' && !/[.:]/.test(item.node_id))) {
+      continue;
+    }
+    // And one the editor can draw: a run whose workflow is no longer kept opens
+    // on "This run can't be drawn", with no tree.
+    const definition = await page.request.get(`/api/runs/${run.id}/definition`);
+    if (definition.ok()) return run;
+  }
+  throw new Error('the dev DB holds no succeeded run with a top-level step');
 }
 
 /**

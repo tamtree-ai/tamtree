@@ -53,14 +53,21 @@ function openTab(name: string) {
   fireEvent.click(tab);
 }
 
-function mount(events: RunEventOut[], pick: string) {
+function mount(events: RunEventOut[], pick: string, onSelect?: (stepId: string) => void) {
   const tree = turnTree(events);
   const node = tree.nodes.find((each) => each.id === pick)!;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <StepInspector runId={RUN_ID} runStatus="succeeded" node={node} tree={tree} answer={null} />
+        <StepInspector
+          runId={RUN_ID}
+          runStatus="succeeded"
+          node={node}
+          tree={tree}
+          answer={null}
+          onSelect={onSelect}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -187,5 +194,29 @@ describe('the inspector’s tools (F6)', () => {
     const timeline = screen.getByTestId('turn-timeline');
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(1);
     expect(within(timeline).getByText('And 1 shorter step, each under 1% of the turn.')).toBeTruthy();
+  });
+
+  it('nests a member’s steps, picks a step from its bar and says what no step covers (L4)', () => {
+    const onSelect = vi.fn();
+    mount(
+      [
+        event({ event: 'human_message', seq: 1, step_id: null, created_at: '2026-11-14T10:00:00Z', payload: { content: 'Go' } }),
+        event({ event: 'llm_call', seq: 2, created_at: '2026-11-14T10:00:12Z', payload: { duration_ms: 2000 } }),
+        event({ event: 'act', seq: 3, created_at: '2026-11-14T10:00:12Z', payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'k' } }),
+        event({ event: 'llm_call', seq: 4, member: 'Fact Checker', created_at: '2026-11-14T10:00:16Z', payload: { delegation_id: 'k', duration_ms: 3000 } }),
+        event({ event: 'observe', seq: 5, member: 'Fact Checker', created_at: '2026-11-14T10:00:20Z', payload: { summary: 'Moby-Dick.', call_id: 'k' } }),
+      ],
+      'turn',
+      onSelect,
+    );
+    openTab('Metadata');
+    const timeline = screen.getByTestId('turn-timeline');
+    const bars = within(timeline).getAllByTestId('turn-timeline-bar');
+    expect(bars).toHaveLength(3);
+    expect(bars[2].className).toContain('pl-4');
+    fireEvent.click(within(timeline).getByRole('button', { name: /Model call · Fact Checker/ }));
+    expect(onSelect).toHaveBeenCalledWith('4');
+    // 10 of the turn's 20 seconds pass before the lead's first call starts.
+    expect(within(timeline).getByTestId('turn-timeline-idle').textContent).toMatch(/\(50%\) of the turn/);
   });
 });

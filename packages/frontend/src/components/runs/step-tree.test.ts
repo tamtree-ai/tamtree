@@ -8,6 +8,7 @@ import {
   stepPath,
   stepSpan,
   stepTitle,
+  idleShare,
   turnReply,
   turnStrip,
   turnTimeline,
@@ -206,13 +207,41 @@ describe('where the time went (F6)', () => {
     });
   });
 
-  it('lays the lead’s own steps on the turn, leaving a member’s inside its bar', () => {
+  it('lays the lead’s steps on the turn, and a member’s after the delegation it sits in (L4)', () => {
     const bars = turnTimeline(turnTree(TIMED));
-    expect(bars.map((bar) => [bar.label, bar.offset, bar.width, bar.ms])).toEqual([
-      ['Model call · lead', 0, 0.25, 2000],
-      ['Asked Fact Checker', 0.25, 0.5, 4000],
-      ['Model call · lead', 0.75, 0.25, 2000],
+    expect(bars.map((bar) => [bar.label, bar.depth, bar.offset, bar.width, bar.ms])).toEqual([
+      ['Model call · lead', 1, 0, 0.25, 2000],
+      ['Asked Fact Checker', 1, 0.25, 0.5, 4000],
+      ['Model call · Fact Checker', 2, 0.25, 0.375, 3000],
+      ['Model call · lead', 1, 0.75, 0.25, 2000],
     ]);
+    expect(bars.every((bar) => !bar.open)).toBe(true);
+    expect(bars.map((bar) => bar.kind)).toEqual(['call', 'delegation', 'call', 'call']);
+  });
+
+  it('runs a step nothing answered to the turn’s last event (L4)', () => {
+    const bars = turnTimeline(
+      turnTree([
+        event({ event: 'human_message', seq: 1, step_id: null, created_at: '2026-11-14T10:00:00Z', payload: { content: 'Go' } }),
+        event({ event: 'act', seq: 2, created_at: '2026-11-14T10:00:02Z', payload: { act_type: 'tool', target: 'web_fetch', call_id: 'c1' } }),
+        event({ event: 'think', seq: 3, created_at: '2026-11-14T10:00:10Z', payload: { summary: 'Still waiting.' } }),
+      ]),
+    );
+    expect(bars).toEqual([
+      expect.objectContaining({ label: 'web_fetch', open: true, offset: 0.2, width: 0.8, ms: 8000 }),
+    ]);
+  });
+
+  it('says how much of the turn no lead step covers (L4)', () => {
+    // Lead: 0–0.25, 0.25–0.75, 0.75–1 → all of it. The member's bar doesn't count.
+    expect(idleShare(turnTimeline(turnTree(TIMED)))).toBeCloseTo(0);
+    const gaps = [
+      { depth: 1, offset: 0.1, width: 0.2 },
+      { depth: 1, offset: 0.2, width: 0.2 },
+      { depth: 2, offset: 0.5, width: 0.4 },
+      { depth: 1, offset: 0.6, width: 0.1 },
+    ].map((bar, index) => ({ id: String(index), label: '', kind: 'call' as const, ms: 0, open: false, ...bar }));
+    expect(idleShare(gaps as Parameters<typeof idleShare>[0])).toBeCloseTo(0.6);
   });
 
   it('is empty when no step says how long it took', () => {

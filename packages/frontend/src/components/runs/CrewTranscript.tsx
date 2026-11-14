@@ -50,7 +50,8 @@ import { cn } from '../../lib/utils';
 /** A finished turn's events and output do not change: read once. */
 const SETTLED_MS = 5 * 60_000;
 
-const KIND_ICON: Record<StepKind, LucideIcon> = {
+/** Each step kind's icon, in the tree and (L4) the turn's timing view. */
+export const KIND_ICON: Record<StepKind, LucideIcon> = {
   turn: MessageSquare,
   call: Sparkles,
   tool: Wrench,

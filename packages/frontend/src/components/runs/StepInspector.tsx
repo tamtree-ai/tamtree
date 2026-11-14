@@ -50,10 +50,12 @@ import {
   stepDuration,
   stepPath,
   stepTitle,
+  idleShare,
   turnTimeline,
   type StepNode,
   type TurnTree,
 } from './step-tree';
+import { KIND_ICON } from './CrewTranscript';
 import { toolCallsOf } from './trace-shape';
 
 type Tab = 'input' | 'output' | 'prompt' | 'raw' | 'metadata';
@@ -364,12 +366,14 @@ function TurnInspector({
   answer,
   runId,
   runStatus,
+  onSelect,
 }: {
   tab: Tab;
   tree: TurnTree;
   answer: string | null;
   runId: string;
   runStatus: string;
+  onSelect?: (stepId: string) => void;
 }) {
   if (tab === 'input') {
     const asked = tree.asked ? String(tree.asked.payload.content ?? '') : '';
@@ -422,38 +426,73 @@ function TurnInspector({
           ['Tokens', tokens > 0 ? `${formatTokens(tokens)} (model calls kept in the trace)` : null],
         ]}
       />
-      <TimeWent tree={tree} />
+      <TimeWent tree={tree} onSelect={onSelect} />
     </div>
   );
 }
 
-/** F6: the lead's steps drawn on the turn's span — each one's start and
- *  duration, nothing more (the full timing view is L4). */
-function TimeWent({ tree }: { tree: TurnTree }) {
+/** F6, L4: the turn's steps drawn on its span: the lead's, and each member's
+ *  under the delegation it sits in, with the tree's icons. A bar picks its step
+ *  in the tree. A step nothing answered is drawn to the turn's end, faded. */
+function TimeWent({ tree, onSelect }: { tree: TurnTree; onSelect?: (stepId: string) => void }) {
   const all = turnTimeline(tree);
   if (all.length === 0) return null;
   // A long turn has hundreds of quick steps (an `ls`, a `glob`); the question
   // is where the time went, so only steps worth a sliver of the turn are drawn.
   const bars = all.filter((bar) => bar.width >= TIMELINE_MIN_SHARE);
   const left = all.length - bars.length;
+  const idle = idleShare(all);
+  const turnMs = all[0].width > 0 ? all[0].ms / all[0].width : 0;
   return (
     <div data-testid="turn-timeline">
       <p className="mb-1.5 text-xs font-semibold text-ink-3">Where the time went</p>
-      <ul className="space-y-1.5">
-        {bars.map((bar) => (
-          <li key={bar.id} className="text-xs text-ink-2">
-            <div className="flex justify-between gap-2">
-              <span className="truncate">{bar.label}</span>
-              <span className="shrink-0 tabular-nums text-ink-3">{formatDuration(bar.ms)}</span>
-            </div>
-            <div className="relative mt-0.5 h-1.5 rounded-full bg-surface-2">
-              <span
-                className="absolute inset-y-0 min-w-[2px] rounded-full bg-brand"
-                style={{ left: `${bar.offset * 100}%`, width: `${bar.width * 100}%` }}
-              />
-            </div>
-          </li>
-        ))}
+      <ul className="space-y-0.5">
+        {bars.map((bar) => {
+          const Icon = KIND_ICON[bar.kind];
+          const row = (
+            <>
+              <div className="flex justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-ink-3" aria-hidden />
+                  <span className="truncate">{bar.label}</span>
+                </span>
+                <span className="shrink-0 tabular-nums text-ink-3">
+                  {bar.open ? `${formatDuration(bar.ms)}+, no answer` : formatDuration(bar.ms)}
+                </span>
+              </div>
+              <div className="relative mt-0.5 h-1.5 rounded-full bg-surface-2">
+                <span
+                  className={cn(
+                    'absolute inset-y-0 min-w-[2px] rounded-full',
+                    bar.depth === 2 ? 'bg-brand/60' : 'bg-brand',
+                    bar.open && 'opacity-40',
+                  )}
+                  style={{ left: `${bar.offset * 100}%`, width: `${bar.width * 100}%` }}
+                />
+              </div>
+            </>
+          );
+          return (
+            <li
+              key={bar.id}
+              className={cn('text-xs text-ink-2', bar.depth === 2 && 'pl-4')}
+              data-testid="turn-timeline-bar"
+            >
+              {onSelect ? (
+                <button
+                  type="button"
+                  className="block w-full rounded px-1 py-1 text-left hover:bg-nested focus-visible:outline-2 focus-visible:outline-focus"
+                  title={`Show ${bar.label}`}
+                  onClick={() => onSelect(bar.id)}
+                >
+                  {row}
+                </button>
+              ) : (
+                <div className="px-1 py-1">{row}</div>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {left > 0 && (
         <p className="mt-1.5 text-xs text-ink-3">
@@ -462,9 +501,18 @@ function TimeWent({ tree }: { tree: TurnTree }) {
             : `And ${left} shorter ${left === 1 ? 'step' : 'steps'}, each under 1% of the turn.`}
         </p>
       )}
+      {idle >= TIMELINE_IDLE_NOTE && turnMs > 0 && (
+        <p className="mt-1.5 text-xs text-ink-3" data-testid="turn-timeline-idle">
+          {formatDuration(idle * turnMs)} ({Math.round(idle * 100)}%) of the turn is between the
+          lead’s steps: waiting to start, or work no event records.
+        </p>
+      )}
     </div>
   );
 }
+
+/** At or above this share of the turn outside every lead step, say so. */
+const TIMELINE_IDLE_NOTE = 0.05;
 
 /** Below this share of the turn a step is not drawn in "Where the time went". */
 const TIMELINE_MIN_SHARE = 0.01;
@@ -611,9 +659,11 @@ export interface StepInspectorProps {
   node: StepNode;
   tree: TurnTree;
   answer: string | null;
+  /** L4: picks another step of this turn (the timing view's bars). */
+  onSelect?: (stepId: string) => void;
 }
 
-export function StepInspector({ runId, runStatus, node, tree, answer }: StepInspectorProps) {
+export function StepInspector({ runId, runStatus, node, tree, answer, onSelect }: StepInspectorProps) {
   const tabs = tabsFor(node);
   const [picked, setPicked] = useState<Tab>(tabs[0]);
   // The tab stays across steps (compare two calls' prompts); a step without it
@@ -626,7 +676,16 @@ export function StepInspector({ runId, runStatus, node, tree, answer }: StepInsp
 
   let body: ReactNode;
   if (node.kind === 'turn') {
-    body = <TurnInspector tab={tab} tree={tree} answer={answer} runId={runId} runStatus={runStatus} />;
+    body = (
+      <TurnInspector
+        tab={tab}
+        tree={tree}
+        answer={answer}
+        runId={runId}
+        runStatus={runStatus}
+        onSelect={onSelect}
+      />
+    );
   } else if (node.kind === 'call') {
     body = <CallInspector tab={tab} runId={runId} node={node} nodes={tree.nodes} />;
   } else if (node.kind === 'tool') {

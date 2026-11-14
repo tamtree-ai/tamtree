@@ -47,7 +47,7 @@ import {
   SPLIT_TREE_DOCKED_PX,
   SPLIT_TREE_EXPANDED_W,
 } from './runtree/workspace-layout';
-import { openingStep, turnTree, type StepNode } from './step-tree';
+import { numberedTree, openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { downloadText } from '../../lib/download';
 import { parseRunFailure } from '../../lib/run-errors';
@@ -192,7 +192,10 @@ export function CrewRunBody({
         : `Whole conversation · ${rows.length} turns` +
           (ownTurn !== null ? ` · this run is turn ${ownTurn}` : '');
 
-  const ownTree = useMemo(() => turnTree(events ?? []), [events]);
+  const ownTree = useMemo(
+    () => numberedTree(turnTree(events ?? []), transcript ? ownTurn : null),
+    [events, transcript, ownTurn],
+  );
   // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
   // once: picking another step afterwards doesn't rewrite the URL.
   const [picked, setPicked] = useState<Picked | null>(() => linkedStep(runId, conversationId));
@@ -222,9 +225,12 @@ export function CrewRunBody({
     chosen.runId === runId ? events : undefined,
     chosen.runId !== runId,
   );
+  const chosenIndex = rows.findIndex((row) => row.id === chosen.runId);
+  const chosenTurn = rows[chosenIndex]?.turn ?? (listed && chosenIndex >= 0 ? chosenIndex + 1 : null);
   const tree = useMemo(
-    () => (chosen.runId === runId ? ownTree : turnTree(other.events ?? [])),
-    [chosen.runId, runId, ownTree, other.events],
+    () =>
+      chosen.runId === runId ? ownTree : numberedTree(turnTree(other.events ?? []), chosenTurn),
+    [chosen.runId, runId, ownTree, other.events, chosenTurn],
   );
   const status = chosen.runId === runId ? runStatus : chosenRow.status;
   // `runs.output_ref` is written on success only. The run page's own query

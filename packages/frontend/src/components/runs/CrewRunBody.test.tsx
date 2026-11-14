@@ -396,7 +396,7 @@ describe('the whole conversation (F1 + F2)', () => {
     const opened = within(turns[1]);
     expect(opened.getByTestId('turn-strip')).toHaveAttribute('aria-expanded', 'true');
     expect(opened.getByRole('listbox', { name: 'Steps of turn 2' })).toBeTruthy();
-    expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+    expect(opened.getByRole('option', { name: /^Turn 2/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('downloads the whole conversation as Markdown (L5)', async () => {
@@ -490,7 +490,7 @@ describe('the whole conversation (F1 + F2)', () => {
       mount('succeeded', OPEN_EVENTS, 'conv-1');
       await screen.findByRole('region', { name: 'Turn 1' });
       const opened = within(screen.getAllByTestId('transcript-turn')[1]);
-      expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+      expect(opened.getByRole('option', { name: /^Turn 2/ })).toHaveAttribute('aria-selected', 'true');
     } finally {
       window.history.replaceState(null, '', '/');
     }
@@ -527,7 +527,7 @@ describe('the whole conversation (F1 + F2)', () => {
     );
     expect(await screen.findByText('Turn 2 of 2 · its steps')).toBeTruthy();
     expect(screen.queryAllByTestId('transcript-turn')).toHaveLength(0);
-    expect(screen.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: /^Turn 2/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('the conversation panel picks the open turn and opens another’s run', async () => {

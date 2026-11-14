@@ -18,6 +18,7 @@ import {
   ChevronRight,
   CircleDot,
   MessageSquare,
+  MessagesSquare,
   Quote,
   Sparkles,
   Wrench,
@@ -35,13 +36,13 @@ import {
   STEP_ROW_ASIDE,
   STEP_ROW_MARK_PX,
   STEP_ROW_SELECTED,
-  PaneStrip,
   stepRowName,
 } from './StepRow';
 import { RunStatusBadge } from './RunStatusBadge';
 import { TurnRating } from './TurnRating';
 import {
   callTokens,
+  numberedTree,
   stepDuration,
   stepTitle,
   turnReply,
@@ -374,7 +375,7 @@ export function TurnSection({
 }) {
   const { ref, inView } = useInView<HTMLElement>('200px');
   const { events, loading } = useTurnEvents(run, given, inView || open);
-  const tree = useMemo(() => turnTree(events ?? []), [events]);
+  const tree = useMemo(() => numberedTree(turnTree(events ?? []), number), [events, number]);
   const said = turnReply(tree);
   // A run from before B1 stored no reply in its trace; its output has it.
   const output = useQuery({
@@ -499,25 +500,44 @@ export function ConversationPanel({
 }) {
   const { rows, listed } = useConversationTurns(conversationId, runId, runStatus);
   const known = conversationId === null || listed;
+  const ownIndex = rows.findIndex((row) => row.id === runId);
+  const ownTurn = rows[ownIndex]?.turn ?? (known ? ownIndex + 1 : null);
   return (
     <aside
-      aria-label="Conversation"
+      aria-label={conversationId === null ? 'Crew run' : 'Conversation'}
       data-testid="run-conversation"
       className="flex h-full min-h-0 flex-col border-r border-line bg-surface"
     >
-      <PaneStrip
-        caption={
-          rows.length === 1
-            ? 'Conversation · 1 turn'
-            : `Conversation · ${rows.length} turns. Pick a turn to see its run.`
-        }
-      />
+      {/* The Composer's header, in the conversation's own hue: a mark, a name,
+          and a status line. Teal, so it is never read as the Composer's violet
+          or as the brand orange that marks the picked turn below. */}
+      <div className="flex items-center gap-2 border-b border-line bg-gradient-to-b from-dry-run-soft to-transparent px-3 py-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-dry-run shadow-sm">
+          <MessagesSquare className="h-[17px] w-[17px] text-white" strokeWidth={2.25} aria-hidden />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
+          {/* A crew runs as a chat, or once, as a workflow's agent step or off
+              a trigger: that one is a single turn and no conversation. */}
+          <span className="truncate text-sm font-extrabold text-ink">
+            {conversationId === null ? 'Crew run' : 'Conversation'}
+          </span>
+          <span className="truncate text-xs font-bold text-dry-run-ink">
+            {conversationId === null
+              ? 'Ran once, not as a chat'
+              : rows.length === 1
+              ? '1 turn'
+              : ownTurn !== null
+                ? `Turn ${ownTurn} of ${rows.length} open · pick a turn to see its run`
+                : `${rows.length} turns · pick a turn to see its run`}
+          </span>
+        </div>
+      </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {rows.map((row, index) => (
           <TurnSection
             key={row.id}
             run={row}
-            number={row.turn ?? (known ? index + 1 : null)}
+            number={conversationId === null ? null : (row.turn ?? (known ? index + 1 : null))}
             events={row.id === runId ? events : undefined}
             current={row.id === runId}
             onOpen={() => {

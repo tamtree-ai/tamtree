@@ -149,7 +149,15 @@ export function CrewRunBody({
   const transcript = conversationId !== null;
 
   const ownTree = useMemo(() => turnTree(events ?? []), [events]);
-  const [picked, setPicked] = useState<Picked | null>(null);
+  // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
+  // once: picking another step afterwards doesn't rewrite the URL.
+  const [picked, setPicked] = useState<Picked | null>(() => {
+    // Only for the turn the link names: step ids are seqs, so a stale `step`
+    // would land on an unrelated step of another turn.
+    const params = new URLSearchParams(window.location.search);
+    const step = params.get('step');
+    return step && params.get('run') === runId ? { runId, stepId: step } : null;
+  });
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([runId]));
   const chosen = picked ?? { runId, stepId: openingStep(ownTree.nodes, runStatus) };
 

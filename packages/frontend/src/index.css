@@ -1466,3 +1466,13 @@ button[role='combobox']:focus-visible,
   color: var(--brand-ink);
   text-decoration: underline;
 }
+
+/* F6: Find in this step (StepInspector). Drawn with the CSS Custom Highlight
+   API, so the tab's own markup is never rewritten to wrap the matches. */
+::highlight(step-find) {
+  background-color: var(--brand-soft-2);
+}
+::highlight(step-find-current) {
+  background-color: var(--brand);
+  color: #fff;
+}

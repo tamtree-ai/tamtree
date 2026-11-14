@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut, RunEventPayload } from '../../lib/flows';
-import { firstNewMessage, StepInspector, tabsFor } from './StepInspector';
+import { findRanges, firstNewMessage, StepInspector, stepLink, tabsFor } from './StepInspector';
 import { turnTree } from './step-tree';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000b';
@@ -128,5 +128,48 @@ describe('StepInspector on a model call', () => {
     expect(within(screen.getByTestId('step-inspector')).getByText(/Prompt capture is off/)).toBeTruthy();
     openTab('Metadata');
     expect(screen.getByText('Open router New')).toBeTruthy();
+  });
+});
+
+describe('the inspector’s tools (F6)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('links to the step through the turn’s run, keeping the rest of the URL', () => {
+    const link = new URL(
+      stepLink('https://app.test/flows/f1/edit?run=old&node=lead&mode=view', RUN_ID, '7'),
+    );
+    expect(link.pathname).toBe('/flows/f1/edit');
+    expect(link.searchParams.get('run')).toBe(RUN_ID);
+    expect(link.searchParams.get('step')).toBe('7');
+    expect(link.searchParams.get('mode')).toBe('view');
+    expect(link.searchParams.has('node')).toBe(false);
+  });
+
+  it('finds every match in the step, ignoring case', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<p>Moby-Dick is a novel.</p><p>A <b>moby</b> whale, MOBY.</p>';
+    expect(findRanges(root, 'moby').map((range) => range.toString())).toEqual(['Moby', 'moby', 'MOBY']);
+    expect(findRanges(root, '')).toEqual([]);
+  });
+
+  it('counts matches in the open tab and copies its text', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    mount(
+      [
+        event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which novel? Which one?' } }),
+      ],
+      'turn',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find in this step' }), {
+      target: { value: 'which' },
+    });
+    expect(await screen.findByText('1 of 2')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find in this step' }), { key: 'Enter' });
+    expect(await screen.findByText('2 of 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith('Which novel? Which one?');
   });
 });

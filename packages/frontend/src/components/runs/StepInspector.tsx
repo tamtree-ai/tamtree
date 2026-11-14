@@ -14,9 +14,13 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronUp, Link2, Search, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 
+import { Button } from '../ui/button';
+import { CopyButton } from '../ui/copy-button';
 import { Disclosure } from '../ui/disclosure';
+import { Input } from '../ui/input';
 import { ExpandableText } from '../ui/expandable-text';
 import { LogBlock } from '../ui/log-block';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -45,6 +49,7 @@ import {
   stepDuration,
   stepPath,
   stepTitle,
+  turnTimeline,
   type StepNode,
   type TurnTree,
 } from './step-tree';
@@ -396,18 +401,185 @@ function TurnInspector({
     ),
   ];
   return (
-    <Facts
-      rows={[
-        ['Run', <span className="font-mono text-xs">{runId}</span>],
-        ['Status', runStatus],
-        ['Started', tree.asked ? formatTimestamp(eventTime(tree.asked)) : null],
-        ['Members asked', members.join(', ') || 'none'],
-        ['Tools used', tools.join(', ') || 'none'],
-        ['Model calls', calls.length > 0 ? String(calls.length) : null],
-        ['Tokens', tokens > 0 ? `${formatTokens(tokens)} (model calls kept in the trace)` : null],
-      ]}
-    />
+    <div className="space-y-4">
+      <Facts
+        rows={[
+          ['Run', <span className="font-mono text-xs">{runId}</span>],
+          ['Status', runStatus],
+          ['Started', tree.asked ? formatTimestamp(eventTime(tree.asked)) : null],
+          ['Members asked', members.join(', ') || 'none'],
+          ['Tools used', tools.join(', ') || 'none'],
+          ['Model calls', calls.length > 0 ? String(calls.length) : null],
+          ['Tokens', tokens > 0 ? `${formatTokens(tokens)} (model calls kept in the trace)` : null],
+        ]}
+      />
+      <TimeWent tree={tree} />
+    </div>
   );
+}
+
+/** F6: the lead's steps drawn on the turn's span — each one's start and
+ *  duration, nothing more (the full timing view is L4). */
+function TimeWent({ tree }: { tree: TurnTree }) {
+  const bars = turnTimeline(tree);
+  if (bars.length === 0) return null;
+  return (
+    <div data-testid="turn-timeline">
+      <p className="mb-1.5 text-xs font-semibold text-ink-3">Where the time went</p>
+      <ul className="space-y-1.5">
+        {bars.map((bar) => (
+          <li key={bar.id} className="text-xs text-ink-2">
+            <div className="flex justify-between gap-2">
+              <span className="truncate">{bar.label}</span>
+              <span className="shrink-0 tabular-nums text-ink-3">{formatDuration(bar.ms)}</span>
+            </div>
+            <div className="relative mt-0.5 h-1.5 rounded-full bg-surface-2">
+              <span
+                className="absolute inset-y-0 min-w-[2px] rounded-full bg-brand"
+                style={{ left: `${bar.offset * 100}%`, width: `${bar.width * 100}%` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const FIND = 'step-find';
+const FIND_CURRENT = 'step-find-current';
+
+/** Every case-insensitive match of `query` in `root`'s text. A match split
+ *  across two elements (a word half in bold) is not found. */
+export function findRanges(root: Node, query: string): Range[] {
+  const needle = query.toLocaleLowerCase();
+  if (!needle) return [];
+  const ranges: Range[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const hay = (text.nodeValue ?? '').toLocaleLowerCase();
+    for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + needle.length);
+      ranges.push(range);
+    }
+  }
+  return ranges;
+}
+
+/** The highlight registry, where the browser has one (jsdom doesn't). */
+function highlights(): HighlightRegistry | null {
+  return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined'
+    ? CSS.highlights
+    : null;
+}
+
+/**
+ * F6: Find in this step. Matches are counted in the open tab and marked with
+ * the CSS Highlight API, so the tab's markup is left alone; Enter and
+ * Shift+Enter step through them. The tab's content can arrive after the query
+ * (a model call's body loads), so it is searched again when it changes.
+ */
+function FindBar({
+  root,
+  onClose,
+}: {
+  root: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [ranges, setRanges] = useState<Range[]>([]);
+  const [current, setCurrent] = useState(0);
+
+  useEffect(() => {
+    if (!root) return;
+    const search = () => {
+      setRanges(findRanges(root, query));
+      setCurrent(0);
+    };
+    search();
+    if (!query) return;
+    const watch = new MutationObserver(search);
+    watch.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => watch.disconnect();
+  }, [root, query]);
+
+  useEffect(() => {
+    const registry = highlights();
+    const at = ranges[current];
+    if (registry) {
+      registry.set(FIND, new Highlight(...ranges));
+      if (at) registry.set(FIND_CURRENT, new Highlight(at));
+      else registry.delete(FIND_CURRENT);
+    }
+    at?.startContainer.parentElement?.scrollIntoView?.({ block: 'nearest' });
+    return () => {
+      registry?.delete(FIND);
+      registry?.delete(FIND_CURRENT);
+    };
+  }, [ranges, current]);
+
+  const step = (by: number) =>
+    setCurrent((was) => (ranges.length === 0 ? 0 : (was + by + ranges.length) % ranges.length));
+
+  return (
+    <div className="mt-2 flex items-center gap-1.5 px-1" role="search">
+      <Input
+        autoFocus
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            step(event.shiftKey ? -1 : 1);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            onClose();
+          }
+        }}
+        placeholder="Find in this step"
+        aria-label="Find in this step"
+        className="h-8 flex-1 text-sm"
+      />
+      <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-3" aria-live="polite">
+        {query ? (ranges.length ? `${current + 1} of ${ranges.length}` : 'No matches') : ''}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Previous match"
+        disabled={ranges.length === 0}
+        icon={<ChevronUp className="h-4 w-4" aria-hidden />}
+        onClick={() => step(-1)}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Next match"
+        disabled={ranges.length === 0}
+        icon={<ChevronDown className="h-4 w-4" aria-hidden />}
+        onClick={() => step(1)}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Close find"
+        icon={<X className="h-4 w-4" aria-hidden />}
+        onClick={onClose}
+      />
+    </div>
+  );
+}
+
+/** The editor URL that opens this turn's drawer on this step: `?run=` is the
+ *  turn and `?step=` the step, which `CrewRunBody` picks on open. */
+export function stepLink(href: string, runId: string, stepId: string): string {
+  const url = new URL(href);
+  url.searchParams.set('run', runId);
+  url.searchParams.set('step', stepId);
+  url.searchParams.delete('node');
+  return url.toString();
 }
 
 export interface StepInspectorProps {
@@ -424,6 +596,10 @@ export function StepInspector({ runId, runStatus, node, tree, answer }: StepInsp
   // The tab stays across steps (compare two calls' prompts); a step without it
   // shows its first.
   const tab = tabs.includes(picked) ? picked : tabs[0];
+  const [finding, setFinding] = useState(false);
+  // State rather than a ref: the find bar searches the element, and has to be
+  // handed it on the render that mounts it.
+  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
 
   let body: ReactNode;
   if (node.kind === 'turn') {
@@ -458,15 +634,46 @@ export function StepInspector({ runId, runStatus, node, tree, answer }: StepInsp
         <p className="text-xs text-ink-3">{stepPath(node)}</p>
       </div>
       <Tabs value={tab} onValueChange={(value) => setPicked(value as Tab)} className="mt-2">
-        <TabsList variant="underline">
-          {tabs.map((each) => (
-            <TabsTrigger key={each} value={each} className="px-2.5 py-1.5">
-              {TAB_LABEL[each]}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <div className="flex items-end justify-between gap-2">
+          <TabsList variant="underline">
+            {tabs.map((each) => (
+              <TabsTrigger key={each} value={each} className="px-2.5 py-1.5">
+                {TAB_LABEL[each]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {/* F6: the step's tools, at the right of its tabs. */}
+          <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
+            <CopyButton
+              label="Copy"
+              title="Copy this tab"
+              value={() => {
+                return (contentEl?.innerText || contentEl?.textContent || '').trim();
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Find in this step"
+              aria-pressed={finding}
+              icon={<Search className="h-4 w-4" aria-hidden />}
+              onClick={() => setFinding((was) => !was)}
+            >
+              Find
+            </Button>
+            <CopyButton
+              label="Link"
+              title="Copy a link to this step"
+              icon={<Link2 className="h-4 w-4" aria-hidden />}
+              value={() => stepLink(window.location.href, runId, node.id)}
+            />
+          </div>
+        </div>
+        {finding && <FindBar root={contentEl} onClose={() => setFinding(false)} />}
         <TabsContent value={tab} className="px-1 pt-3">
-          {body}
+          <div ref={setContentEl}>
+            {body}
+          </div>
         </TabsContent>
       </Tabs>
     </section>

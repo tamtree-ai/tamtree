@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
 import { CrewRunBody, crewAnswer, crewPartStatus, workSummary, type CrewFocus } from './CrewRunBody';
+import { turnTree } from './step-tree';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -133,6 +134,23 @@ describe('CrewRunBody (F3: step tree and inspector)', () => {
     const inspector = screen.getByTestId('step-inspector');
     expect(within(inspector).getByRole('tab', { name: 'Input' })).toBeTruthy();
     expect(within(inspector).queryByRole('tab', { name: 'Prompt' })).toBeNull();
+  });
+
+  it('opens on the step a copied link names, for that turn only (F6)', () => {
+    const checker = () => screen.getByRole('option', { name: /Asked fact_checker/ });
+    const seq = turnTree(EVENTS).nodes.find((node) => node.member === 'fact_checker')!.id;
+    window.history.replaceState(null, '', `/flows/f/edit?run=${RUN_ID}&step=${seq}`);
+    try {
+      mount('succeeded');
+      expect(checker()).toHaveAttribute('aria-selected', 'true');
+      cleanup();
+      // A stale step from another turn's link is ignored.
+      window.history.replaceState(null, '', `/flows/f/edit?run=another&step=${seq}`);
+      mount('succeeded');
+      expect(checker()).toHaveAttribute('aria-selected', 'false');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('opens a failed run on the delegation that never came back', () => {

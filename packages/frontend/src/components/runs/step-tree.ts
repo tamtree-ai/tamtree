@@ -197,6 +197,62 @@ export function callTokens(node: StepNode): number {
   return n(payload.tokens_in) + n(payload.tokens_out);
 }
 
+/** F6: when a step ran, in epoch ms, or `null` when its events don't say. A
+ *  model call's event is stamped as the call returns, so it started
+ *  `duration_ms` earlier; a tool or a delegation runs from its act to the
+ *  event that answered it. */
+export function stepSpan(node: StepNode): { start: number; end: number } | null {
+  const at = (event: RunEventOut | null | undefined) => {
+    const ms = event ? Date.parse(eventTime(event)) : NaN;
+    return Number.isFinite(ms) ? ms : null;
+  };
+  const took = stepDuration(node);
+  if (took === null) return null;
+  if (node.kind === 'call') {
+    const end = at(node.event);
+    return end === null ? null : { start: end - took, end };
+  }
+  const start = at(node.kind === 'tool' ? node.call?.act : node.delegation?.act);
+  return start === null ? null : { start, end: start + took };
+}
+
+/** F6: one bar of a turn's "where the time went", as fractions of the turn. */
+export interface TimelineBar {
+  id: string;
+  label: string;
+  /** Where the bar starts and how long it is, each 0–1 of the turn. */
+  offset: number;
+  width: number;
+  ms: number;
+}
+
+/**
+ * The lead's own steps (its model calls, its tools, the members it asked) laid
+ * out on the turn's span: from the person's message, or the first step when
+ * that wasn't stored, to the last step's end. A member's own steps sit inside
+ * its delegation's bar, so they are left out. Empty when nothing has a span.
+ */
+export function turnTimeline(tree: TurnTree): TimelineBar[] {
+  const spans = tree.nodes.flatMap((node) => {
+    if (node.depth !== 1) return [];
+    const span = stepSpan(node);
+    return span ? [{ node, ...span }] : [];
+  });
+  if (spans.length === 0) return [];
+  const asked = tree.asked ? Date.parse(eventTime(tree.asked)) : NaN;
+  const first = Math.min(...spans.map((span) => span.start));
+  const from = Number.isFinite(asked) ? Math.min(asked, first) : first;
+  const to = Math.max(...spans.map((span) => span.end));
+  const total = Math.max(to - from, 1);
+  return spans.map(({ node, start, end }) => ({
+    id: node.id,
+    label: stepTitle(node),
+    offset: (start - from) / total,
+    width: (end - start) / total,
+    ms: end - start,
+  }));
+}
+
 /** A step's name, as the tree and the inspector's heading both say it. */
 export function stepTitle(node: StepNode): string {
   const who = node.member ?? 'lead';

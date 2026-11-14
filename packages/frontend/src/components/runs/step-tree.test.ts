@@ -6,9 +6,11 @@ import {
   previousCall,
   stepDuration,
   stepPath,
+  stepSpan,
   stepTitle,
   turnReply,
   turnStrip,
+  turnTimeline,
   turnTree,
 } from './step-tree';
 
@@ -164,5 +166,56 @@ describe('a turn’s strip and reply (F2)', () => {
   it('is the lead’s last said, or nothing on a run from before it was stored', () => {
     expect(turnReply(turnTree(EVENTS))).toBe('It is Moby-Dick.');
     expect(turnReply(turnTree(EVENTS.slice(0, 10)))).toBeNull();
+  });
+});
+
+describe('where the time went (F6)', () => {
+  // Asked at :00; the lead's call returns at :02 after 2 s; Fact Checker is
+  // asked at :02 and returns at :06; the lead's last call returns at :08 after 2 s.
+  const TIMED: RunEventOut[] = [
+    event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which novel?' } }),
+    event({ event: 'llm_call', seq: 2, created_at: '2026-11-14T10:00:02Z', payload: { duration_ms: 2000 } }),
+    event({
+      event: 'act',
+      seq: 3,
+      created_at: '2026-11-14T10:00:02Z',
+      payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'task-1' },
+    }),
+    event({
+      event: 'llm_call',
+      seq: 4,
+      member: 'Fact Checker',
+      created_at: '2026-11-14T10:00:05Z',
+      payload: { delegation_id: 'task-1', duration_ms: 3000 },
+    }),
+    event({
+      event: 'observe',
+      seq: 5,
+      member: 'Fact Checker',
+      created_at: '2026-11-14T10:00:06Z',
+      payload: { summary: 'Moby-Dick.', call_id: 'task-1' },
+    }),
+    event({ event: 'llm_call', seq: 6, created_at: '2026-11-14T10:00:08Z', payload: { duration_ms: 2000 } }),
+  ];
+
+  it('starts a model call its duration before it was stamped', () => {
+    const call = turnTree(TIMED).nodes[1];
+    expect(stepSpan(call)).toEqual({
+      start: Date.parse('2026-11-14T10:00:00Z'),
+      end: Date.parse('2026-11-14T10:00:02Z'),
+    });
+  });
+
+  it('lays the lead’s own steps on the turn, leaving a member’s inside its bar', () => {
+    const bars = turnTimeline(turnTree(TIMED));
+    expect(bars.map((bar) => [bar.label, bar.offset, bar.width, bar.ms])).toEqual([
+      ['Model call · lead', 0, 0.25, 2000],
+      ['Asked Fact Checker', 0.25, 0.5, 4000],
+      ['Model call · lead', 0.75, 0.25, 2000],
+    ]);
+  });
+
+  it('is empty when no step says how long it took', () => {
+    expect(turnTimeline(turnTree([event({ event: 'llm_call', seq: 2 })]))).toEqual([]);
   });
 });

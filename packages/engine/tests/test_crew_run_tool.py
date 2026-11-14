@@ -8,7 +8,7 @@ retry class (O14), a failure that is the lead's to handle (R2), a big result
 travelling as a ref, and a finished tool not run again when the next segment
 fails."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -78,7 +78,11 @@ class FailsOnceRunner(ScriptedRunner):
         self.failed = False
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         if len(self.calls) == self.fail_at and not self.failed:
             self.failed = True
@@ -235,10 +239,13 @@ async def test_a_big_result_travels_as_a_ref(env: WorkflowEnvironment) -> None:
     ctx = _ctx(runner, tools)
     await _execute(env.client, ctx, "run-tool-big")
 
-    answer = runner.calls[1]["resume_value"]["int-a"]
+    resumed = runner.calls[1]["resume_value"]
+    assert resumed is not None
+    answer = resumed["int-a"]
     assert set(answer) == {"ok", "output_ref"}
     assert ctx.object_store is not None
     stored = await ctx.object_store.get_json(answer["output_ref"])
+    assert stored is not None
     assert stored["output"] == {"page": big}
 
 

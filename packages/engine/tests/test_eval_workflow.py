@@ -9,7 +9,7 @@ through the injected runs client with `simulate=True`, per-case fail-closed
 behavior, and the plan-failure path marking the eval run failed."""
 
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, ClassVar
 
 import pytest
@@ -87,7 +87,11 @@ class AnswerRunner:
         self.calls: list[dict[str, Any]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)

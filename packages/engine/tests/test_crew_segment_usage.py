@@ -7,7 +7,7 @@ now heartbeats its usage rows so far; these tests pin the activity's three
 ways of ledgering them, each under the dying attempt's own number."""
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
@@ -71,7 +71,11 @@ class ScriptedRunner:
         self.error = error
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         for rows in self.beats:
             heartbeat({"usage_steps": rows})
@@ -175,7 +179,11 @@ class SeeingRunner(ScriptedRunner):
         self.seen: list[dict[str, Any]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[..., None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         self.seen.append(segment)
         return await super().run_segment(segment, heartbeat=heartbeat)

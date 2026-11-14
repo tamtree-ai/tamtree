@@ -800,7 +800,7 @@ async def test_a_member_step_whose_worker_dies_is_run_again_and_nothing_else_is(
     assert await _step_attempts(env.client, "wf-run-member-dies:m:1:a") == [1, 2]
     assert await _step_attempts(env.client, "wf-run-member-dies:m:1:b") == [1, 1]
     assert await _step_attempts(env.client, "wf-run-member-dies") == [1, 1]
-    assert sorted(tools.keys) == [
+    assert sorted(map(str, tools.keys)) == [
         "run:m:1:a:1:tool-a",
         "run:m:1:b:1:tool-b",
     ]  # each tool once

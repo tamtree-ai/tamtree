@@ -8,7 +8,7 @@ file proves is the Temporal shape: every gate's eval run is executed, a gate
 whose eval run *raises* never aborts the workflow (finalize still decides,
 fail-closed), and the finalize verdict flows back."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -45,7 +45,11 @@ WS = "11111111-1111-1111-1111-111111111111"
 
 class AnswerRunner:
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         return {"kind": "final_answer", "turns_used": 1, "answer": "done"}

@@ -195,6 +195,9 @@ _AI_ROOT_KIND = "ai_root"
 # the contract, not the function).
 _DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
 _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+# H1: at most this many earlier messages a crew test case replays (the last
+# ones). A case saved from turn 30 still opens on a bounded prompt.
+_HISTORY_CAP = 40
 # P4.10 nesting: a nested child shares the parent's run row, so its trigger
 # payload cannot use the parent's `trigger.json`. Mirrors
 # `tamtree_engine.stores.nested_trigger_input_key` — duplicated rather than
@@ -2840,6 +2843,37 @@ class CrewSegmentRunner:
                 return json.dumps(payload)
         return "Begin the task."
 
+    async def _trigger_history(self, run: _SegmentRun) -> list[dict[str, str]]:
+        """H1 (conversation-debugging L2): the earlier turns a crew test case
+        replays, as `[{role, content}]` under the trigger payload's `history`.
+
+        Read only on a run-scoped synthetic thread (`conversation_id ==
+        run_id`: an eval case's child run), never on a real chat or a webhook
+        whose payload happens to carry a `history` key — those already have a
+        thread, or never asked for one. Roles other than `user`/`assistant`,
+        and empty contents, are dropped; only the last `_HISTORY_CAP` turns
+        are kept."""
+        if run.step_prefix or run.conversation_id != run.run_id:
+            return []
+        doc = await self._store.get_json(
+            _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+        )
+        main = doc.get("main") if isinstance(doc, dict) else None
+        first = main[0] if isinstance(main, list) and main else None
+        payload = first.get("json") if isinstance(first, dict) else None
+        raw = payload.get("history") if isinstance(payload, dict) else None
+        if not isinstance(raw, list):
+            return []
+        turns = [
+            {"role": str(turn["role"]), "content": turn["content"]}
+            for turn in raw
+            if isinstance(turn, dict)
+            and turn.get("role") in ("user", "assistant")
+            and isinstance(turn.get("content"), str)
+            and turn["content"]
+        ]
+        return turns[-_HISTORY_CAP:]
+
     @staticmethod
     def _pending_interrupts(state: Any) -> list[Any]:
         """Every interrupt still waiting on the thread (Phase H S1). The lead
@@ -3219,14 +3253,27 @@ class CrewSegmentRunner:
                 opener = ""
             # An image-only turn keeps an empty opener (just the image blocks);
             # a truly empty non-chat opener still falls back to the trigger doc.
+            from_trigger = not opener and not attachments
             text_ = opener or ("" if attachments else await self._initial_message(run))
+            # H1 (conversation-debugging L2): a case saved from a later turn
+            # replays the turns before it, from the trigger doc, ahead of
+            # its message.
+            history = await self._trigger_history(run) if from_trigger else []
             input_ = {
                 "messages": [
+                    *(
+                        {
+                            "role": turn["role"],
+                            "content": turn["content"],
+                            "id": f"{message_id}:h{i}",
+                        }
+                        for i, turn in enumerate(history)
+                    ),
                     {
                         "role": "user",
                         "content": await self._user_content(text_, attachments),
                         "id": message_id,
-                    }
+                    },
                 ]
             }
         elif seg.resume_value is not None and not _is_chat_turn(seg.resume_value):

@@ -453,6 +453,87 @@ def _case_input_from_doc(doc: Any) -> dict[str, Any]:
     return {}
 
 
+#: L2: at most this many earlier turns a crew case carries (the last ones).
+_CASE_HISTORY_TURNS = 20
+
+
+def _answer_of(doc: Any) -> str | None:
+    """A crew run's final answer from its output doc (`main[0].json.answer`)."""
+    main = doc.get("main") if isinstance(doc, dict) else None
+    first = main[0] if isinstance(main, list) and main else None
+    payload = first.get("json") if isinstance(first, dict) else None
+    answer = payload.get("answer") if isinstance(payload, dict) else None
+    return answer if isinstance(answer, str) and answer else None
+
+
+async def _crew_turn_input(
+    conn: AsyncConnection, deps: V1Deps, run_id: str, conversation_id: str
+) -> dict[str, Any] | None:
+    """conversation-debugging L2: a crew chat turn as a test case's input —
+    `{"message": what the person said, "history": [{role, content}, ...]}`,
+    the history being each earlier turn's message and the lead's reply. The
+    case runs on a fresh synthetic thread, where the harness replays the
+    history ahead of the message (H1).
+
+    A turn's message is its first `human_message` event (a message sent
+    mid-turn is not replayed); its reply is the run's answer, else the lead's
+    last `said`. None when the turn's own message wasn't recorded, so the
+    caller falls back to the run's trigger doc."""
+    newest_first = (
+        await conn.execute(
+            text(
+                "SELECT id, output_ref FROM runs WHERE conversation_id = :c"
+                " AND (created_at, id) <= (SELECT created_at, id FROM runs WHERE id = :run)"
+                " ORDER BY created_at DESC, id DESC LIMIT :n"
+            ),
+            {"c": conversation_id, "run": run_id, "n": _CASE_HISTORY_TURNS + 1},
+        )
+    ).all()
+    turns = list(reversed(newest_first))
+    ids = [str(turn.id) for turn in turns]
+    events = (
+        await conn.execute(
+            text(
+                "SELECT run_id, event, payload FROM run_events"
+                " WHERE run_id = ANY(CAST(:ids AS uuid[]))"
+                " AND (event = 'human_message' OR (event = 'think' AND member IS NULL"
+                " AND payload->>'said' = 'true'))"
+                " ORDER BY run_id, seq"
+            ),
+            {"ids": ids},
+        )
+    ).all()
+    asked: dict[str, str] = {}
+    said: dict[str, str] = {}
+    for row in events:
+        payload = _as_json(row.payload, {})
+        key = str(row.run_id)
+        if row.event == "human_message":
+            content = payload.get("content")
+            if key not in asked and isinstance(content, str) and content:
+                asked[key] = content
+        else:
+            summary = payload.get("summary")
+            if isinstance(summary, str) and summary:
+                said[key] = summary
+    if run_id not in asked:
+        return None
+    history: list[dict[str, str]] = []
+    for turn, key in zip(turns[:-1], ids[:-1], strict=True):
+        reply = None
+        if turn.output_ref and deps.object_store is not None:
+            reply = _answer_of(await deps.object_store.get_json(turn.output_ref))
+        reply = reply or said.get(key)
+        if key in asked:
+            history.append({"role": "user", "content": asked[key]})
+        if reply:
+            history.append({"role": "assistant", "content": reply})
+    case_input: dict[str, Any] = {"message": asked[run_id]}
+    if history:
+        case_input["history"] = history
+    return case_input
+
+
 def _longest_text(doc: Any) -> str:
     """The rendered answer of an output document: its longest string leaf
     (mirrors `_document_texts` in the guardrails activity)."""
@@ -792,7 +873,10 @@ async def seed_case_from_run(
         await _require_suite(conn, suite_id)
         run = (
             await conn.execute(
-                text("SELECT input_ref, output_ref FROM runs WHERE id = :run_id"),
+                text(
+                    "SELECT r.input_ref, r.output_ref, r.conversation_id, f.flow_type"
+                    " FROM runs r JOIN flows f ON f.id = r.flow_id WHERE r.id = :run_id"
+                ),
                 {"run_id": run_id},
             )
         ).first()
@@ -801,7 +885,16 @@ async def seed_case_from_run(
 
         case_input: dict[str, Any] = {}
         input_read = False
-        if run.input_ref and deps.object_store is not None:
+        # conversation-debugging L2: a crew's chat turn is its message and the
+        # turns before it (H1 replays them), not the run's trigger doc.
+        crew_turn = (
+            await _crew_turn_input(conn, deps, run_id, str(run.conversation_id))
+            if run.flow_type == "crew" and run.conversation_id is not None
+            else None
+        )
+        if crew_turn is not None:
+            case_input, input_read = crew_turn, True
+        elif run.input_ref and deps.object_store is not None:
             doc = await deps.object_store.get_json(run.input_ref)
             if doc is not None:
                 input_read = True
@@ -1598,12 +1691,17 @@ async def create_flow_case_from_run(
     flow_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
 ) -> SeededEvalCaseOut:
     """5.2 Save as test case from a run open in the editor (or the run
-    drawer), into the flow's own suite. Always a workflow case: a missing
-    `scope` is the whole flow."""
-    if body.scope is None:
-        body = body.model_copy(update={"scope": {"kind": "flow"}})
+    drawer), into the flow's own suite. A workflow case, a missing `scope`
+    being the whole flow — except a crew's (conversation-debugging L2): a
+    crew has no steps to scope, so its case is a turn's message, the turns
+    before it and a check on the reply."""
     async with _tx(deps, ctx.workspace_id) as conn:
         suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+        flow_type = (
+            await conn.execute(text("SELECT flow_type FROM flows WHERE id = :id"), {"id": flow_id})
+        ).scalar()
+    if body.scope is None and flow_type != "crew":
+        body = body.model_copy(update={"scope": {"kind": "flow"}})
     return await seed_case_from_run(suite_id, run_id, body, ctx, deps)
 
 

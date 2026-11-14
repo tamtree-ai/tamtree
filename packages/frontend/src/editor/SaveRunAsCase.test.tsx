@@ -14,7 +14,7 @@ vi.mock('../lib/evals', async (importActual) => ({
   updateEvalCase: (...args: unknown[]) => updateEvalCase(...args),
 }));
 
-const { SaveRunAsCase, stubNote } = await import('./SaveRunAsCase');
+const { SaveRunAsCase, crewCaseSummary, stubNote } = await import('./SaveRunAsCase');
 
 const SAVED = {
   id: 'c9',
@@ -87,6 +87,62 @@ describe('SaveRunAsCase (R5)', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Skip checks' }));
     expect(updateEvalCase).not.toHaveBeenCalled();
+  });
+});
+
+describe('SaveRunAsCase for a crew turn (conversation-debugging L2)', () => {
+  const CREW_SAVED = {
+    ...SAVED,
+    name: 'Turn #000042',
+    input: {
+      message: 'Who wrote it?',
+      history: [
+        { role: 'user', content: 'Which novel has a white whale?' },
+        { role: 'assistant', content: 'Moby-Dick.' },
+      ],
+    },
+    assertions: [{ type: 'judge', rubric: 'At least as well as the reference.', threshold: 3.5 }],
+    fixture: null,
+    suggested_checks: [],
+  };
+
+  beforeEach(() => {
+    saveFlowCaseFromRun.mockReset().mockResolvedValue(CREW_SAVED);
+    updateEvalCase.mockReset().mockResolvedValue(CREW_SAVED);
+  });
+
+  it('saves the turn, says what it replays and checks, and closes on Done', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SaveRunAsCase flowId="f1" runId="run-000042" crew />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('save-run-as-case'));
+    const dialog = await screen.findByRole('dialog', { name: 'Save this turn as a test case' });
+    expect(within(dialog).getByText(/after replaying the conversation’s earlier turns/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save test case' }));
+    await waitFor(() =>
+      expect(saveFlowCaseFromRun).toHaveBeenCalledWith('f1', 'run-000042', {
+        name: expect.stringMatching(/^Turn #/),
+        suggest_checks: true,
+      }),
+    );
+    expect((await screen.findByTestId('crew-case-summary')).textContent).toBe(
+      'It replays the 2 earlier messages of this conversation, then asks this turn’s message, and a judge checks the reply against this turn’s. Change the check on the test case.',
+    );
+    expect(screen.queryByTestId('suggested-checks')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(updateEvalCase).not.toHaveBeenCalled();
+  });
+
+  it('says a first turn opens a new conversation', () => {
+    expect(crewCaseSummary({ ...CREW_SAVED, input: { message: 'Hi' } } as unknown as SeededCase)).toMatch(
+      /^It asks this turn’s message on a new conversation/,
+    );
   });
 });
 

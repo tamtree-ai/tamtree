@@ -48,8 +48,26 @@ function ranConfig(saved: SeededCase): Record<string, Record<string, unknown>> {
   return saved.config_ran ?? saved.fixture?.overrides ?? {};
 }
 
+/** L2: what a saved crew turn case replays and checks, in a sentence. */
+export function crewCaseSummary(saved: SeededCase): string {
+  const history = Array.isArray(saved.input.history) ? saved.input.history.length : 0;
+  const replays =
+    history === 0
+      ? 'It asks this turn’s message on a new conversation'
+      : `It replays the ${history} earlier ${history === 1 ? 'message' : 'messages'} of this conversation, then asks this turn’s message`;
+  return `${replays}, and a judge checks the reply against this turn’s. Change the check on the test case.`;
+}
+
 /** The drawer header's entry point: a button and its dialog. */
-export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string }) {
+export function SaveRunAsCase({
+  flowId,
+  runId,
+  crew = false,
+}: {
+  flowId: string;
+  runId: string;
+  crew?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -62,7 +80,13 @@ export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string
         <FlaskConical className="h-3.5 w-3.5" aria-hidden />
         Save as test case
       </button>
-      <SaveRunAsCaseDialog flowId={flowId} runId={runId} open={open} onClose={() => setOpen(false)} />
+      <SaveRunAsCaseDialog
+        flowId={flowId}
+        runId={runId}
+        open={open}
+        onClose={() => setOpen(false)}
+        crew={crew}
+      />
     </>
   );
 }
@@ -76,11 +100,16 @@ export function SaveRunAsCaseDialog({
   runId,
   open,
   onClose,
+  crew = false,
 }: {
   flowId: string;
   runId: string;
   open: boolean;
   onClose: () => void;
+  /** conversation-debugging L2: a crew's case is one turn — its message, the
+   *  turns before it replayed, and a judge on the reply — not a workflow case
+   *  with pinned steps, so there are no fields to pick and no settings to keep. */
+  crew?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
@@ -94,7 +123,7 @@ export function SaveRunAsCaseDialog({
   const save = useMutation({
     mutationFn: () =>
       saveFlowCaseFromRun(flowId, runId, {
-        name: name.trim() || `Run #${shortRunId(runId)}`,
+        name: name.trim() || `${crew ? 'Turn' : 'Run'} #${shortRunId(runId)}`,
         suggest_checks: true,
       }),
     onSuccess: async (result) => {
@@ -144,14 +173,30 @@ export function SaveRunAsCaseDialog({
     <Modal
       isOpen={open}
       onClose={close}
-      title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
+      title={
+        saved ? `Saved “${saved.name}”` : crew ? 'Save this turn as a test case' : 'Save this run as a test case'
+      }
       description={
-        saved
-          ? 'The test case is saved. Choose what it checks when it reruns this run’s input, and any step settings it should keep as its own.'
-          : 'The case reruns the whole workflow with this run’s input and pins every step’s output as it ran, with the settings that made it. A step you unpin later runs with the workflow’s settings.'
+        crew
+          ? saved
+            ? 'The test case is saved.'
+            : 'The case asks the crew this turn’s message, after replaying the conversation’s earlier turns, and a judge checks the new reply against this turn’s reply. Tools that change things are simulated when it runs.'
+          : saved
+            ? 'The test case is saved. Choose what it checks when it reruns this run’s input, and any step settings it should keep as its own.'
+            : 'The case reruns the whole workflow with this run’s input and pins every step’s output as it ran, with the settings that made it. A step you unpin later runs with the workflow’s settings.'
       }
       footer={
-        saved ? (
+        saved && crew ? (
+          <div className="flex items-center justify-end gap-2">
+            <Link
+              to={`/evals/${saved.suite_id}`}
+              className="mr-auto text-sm font-medium text-ink-2 hover:underline"
+            >
+              Open the workflow’s tests
+            </Link>
+            <Button onClick={close}>Done</Button>
+          </div>
+        ) : saved ? (
           <div className="flex items-center justify-end gap-2">
             <Link
               to={`/evals/${saved.suite_id}`}
@@ -195,7 +240,11 @@ export function SaveRunAsCaseDialog({
           {stubNote(saved)}
         </p>
       )}
-      {saved ? (
+      {saved && crew ? (
+        <p className="text-sm text-ink-2" data-testid="crew-case-summary">
+          {crewCaseSummary(saved)}
+        </p>
+      ) : saved ? (
         saved.suggested_checks.length === 0 ? (
           <p className="text-sm text-ink-3">
             The run’s output has no fields to check. Add checks on the test case.

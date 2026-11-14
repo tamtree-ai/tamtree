@@ -801,3 +801,108 @@ async def test_a_case_result_names_the_version_it_ran_on(
     (case,) = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()["own"]["cases"]
     assert case["last"]["passed"] is True
     assert case["last"]["flow_version"] == 2
+
+
+# -- conversation-debugging L2: a crew's test case is a turn -------------------
+
+
+async def test_a_crew_turn_is_saved_as_its_message_and_the_turns_before_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """Turn 3 of a chat: the case asks turn 3's message after replaying turns
+    1 and 2 (each one's message and the lead's reply: the run's answer, else
+    its last `said`), and its judge reads turn 3's reply. No fixture."""
+    flow = await _flow(api, "Book club crew")
+    async with admin_engine.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text(
+                        "UPDATE flows SET flow_type = 'crew' WHERE id = :id RETURNING workspace_id"
+                    ),
+                    {"id": flow["id"]},
+                )
+            ).scalar_one()
+        )
+        conversation = str(uuid7())
+        await conn.execute(
+            text("INSERT INTO conversations (id, workspace_id, flow_id) VALUES (:id, :ws, :f)"),
+            {"id": conversation, "ws": ws, "f": flow["id"]},
+        )
+        turns = []
+        for n, (asked, answer, said) in enumerate(
+            [
+                ("Which novel has a white whale?", "Moby-Dick.", None),
+                ("Who is the captain?", None, "Ahab."),
+                ("Who wrote it?", "Herman Melville.", None),
+            ],
+            start=1,
+        ):
+            run_id = str(uuid7())
+            output_ref = None
+            if answer is not None:
+                output_ref = f"ws/{ws}/runs/{run_id}/output.json"
+                await object_store.put_json(output_ref, {"main": [{"json": {"answer": answer}}]})
+            await conn.execute(
+                text(
+                    "INSERT INTO runs (id, workspace_id, flow_id, conversation_id, status,"
+                    " trigger_type, output_ref, created_at)"
+                    " VALUES (:id, :ws, :f, :c, 'succeeded', 'chat', :out,"
+                    " now() - make_interval(mins => 10 - :n))"
+                ),
+                {
+                    "id": run_id,
+                    "ws": ws,
+                    "f": flow["id"],
+                    "c": conversation,
+                    "out": output_ref,
+                    "n": n,
+                },
+            )
+            events = [("human_message", None, {"content": asked})]
+            events.append(("think", None, {"said": True, "summary": said or answer}))
+            events.append(("think", "Fact Checker", {"said": True, "summary": "A member's."}))
+            for seq, (event, member, payload) in enumerate(events, start=1):
+                await conn.execute(
+                    text(
+                        "INSERT INTO run_events (workspace_id, run_id, seq, event, member, payload)"
+                        " VALUES (:ws, :run, :seq, :event, :member, CAST(:payload AS jsonb))"
+                    ),
+                    {
+                        "ws": ws,
+                        "run": run_id,
+                        "seq": seq,
+                        "event": event,
+                        "member": member,
+                        "payload": json.dumps(payload),
+                    },
+                )
+            turns.append(run_id)
+
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{turns[2]}",
+        json={"suggest_checks": True},
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    case = saved.json()
+    assert case["fixture"] is None
+    assert case["input"] == {
+        "message": "Who wrote it?",
+        "history": [
+            {"role": "user", "content": "Which novel has a white whale?"},
+            {"role": "assistant", "content": "Moby-Dick."},
+            {"role": "user", "content": "Who is the captain?"},
+            {"role": "assistant", "content": "Ahab."},
+        ],
+    }
+    [judge] = case["assertions"]
+    assert judge["type"] == "judge"
+    assert "Herman Melville." in judge["rubric"]
+
+    # Turn 1 has no turns before it: just its message.
+    first = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{turns[0]}", json={}, headers=CSRF
+    )
+    assert first.status_code == 201, first.text
+    assert first.json()["input"] == {"message": "Which novel has a white whale?"}

@@ -1342,3 +1342,22 @@ export const explainStep = (
     method: 'POST',
     body,
   });
+
+/** conversation-debugging L1: one crew turn tried on the draft. */
+export interface TurnTry {
+  id: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
+/** L1: re-run a finished crew turn on the draft (its message, the turns before
+ *  it replayed), simulated. The new run is scratch work no list shows. */
+export const tryTurnOnDraft = (runId: string) =>
+  api<{ run_id: string; replay_of_run_id: string }>(`/api/runs/${runId}/try-on-draft`, {
+    method: 'POST',
+  });
+
+/** L1: the turn's tries on the draft, newest first. */
+export const listTurnTries = (runId: string) =>
+  api<{ items: TurnTry[] }>(`/api/runs/${runId}/tries`);

@@ -85,6 +85,7 @@ from tamtree_server.resume_route import resume_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
+from tamtree_server.turn_try_api import turn_try_router
 from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.v1_authoring import authoring_v1_router
@@ -587,6 +588,7 @@ def create_app(
         studio_routers.append(feedback_router)  # feedback list surface (P7.6)
     if feedback_runs_router is not None:
         studio_routers.append(feedback_runs_router)  # a builder's thumb on a turn (L3)
+    studio_routers.append(turn_try_router)  # try a crew turn on the draft (L1)
     if templates_router is not None:
         studio_routers.append(templates_router)  # template export/import + gallery (P9.4)
     for router in studio_routers:

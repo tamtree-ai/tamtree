@@ -10798,6 +10798,32 @@ export interface components {
             /** Run Id */
             run_id: string;
         };
+        /** TurnTry */
+        TurnTry: {
+            /** Completed At */
+            completed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
+        /** TurnTryOut */
+        TurnTryOut: {
+            /** Replay Of Run Id */
+            replay_of_run_id: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /** TurnTryPage */
+        TurnTryPage: {
+            /** Items */
+            items: components["schemas"]["TurnTry"][];
+        };
         /**
          * UnpricedModel
          * @description T15: a `(provider, model)` pair that spent tokens nothing could price.

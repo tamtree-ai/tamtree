@@ -9531,6 +9531,11 @@ export interface components {
              * Format: date-time
              */
             first_at: string;
+            /**
+             * Flagged Turns
+             * @default 0
+             */
+            flagged_turns: number;
             /** Flow Id */
             flow_id: string;
             /** Flow Name */
@@ -9540,6 +9545,8 @@ export interface components {
              * Format: date-time
              */
             last_active_at: string;
+            /** Last Reply */
+            last_reply?: string | null;
             latest: components["schemas"]["StudioRunOut"];
             /** Matching Turns */
             matching_turns: number;

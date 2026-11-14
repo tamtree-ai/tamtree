@@ -468,6 +468,88 @@ async def test_grouped_list_rejects_a_bad_cursor(api: httpx.AsyncClient) -> None
 # -- A7: the conversation view -------------------------------------------------
 
 
+async def _said(
+    conn: AsyncConnection, ws: str, run_id: str, seq: int, text_: str, member: str | None = None
+) -> None:
+    """B1's `said` think: what an agent said, as the trace stores it."""
+    await conn.execute(
+        text(
+            "INSERT INTO run_events (workspace_id, run_id, seq, event, member, payload)"
+            " VALUES (:ws, :run, :seq, 'think', :member, CAST(:payload AS jsonb))"
+        ),
+        {
+            "ws": ws,
+            "run": run_id,
+            "seq": seq,
+            "member": member,
+            "payload": json.dumps(
+                {"event": "think", "run_id": run_id, "seq": seq, "said": True, "summary": text_}
+            ),
+        },
+    )
+
+
+async def test_a_chat_row_carries_its_last_reply_and_its_flagged_turns(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """F5: the reply is the lead's last `said` in the latest turn — not a
+    member's, not a plain thought, not an earlier turn's — cut to 120
+    characters. A turn the guardrails acted on counts as flagged."""
+    s = await _seeded(api, admin_engine)
+    a1, _, a3 = s["a"]
+    reply = "Order 42 shipped yesterday, and the refund went through as well. " * 3
+    async with admin_engine.begin() as conn:
+        await _said(conn, s["ws"], a1, 1, "An earlier turn's reply.")
+        await _said(conn, s["ws"], a3, 1, "Thinking it over.")
+        await _said(conn, s["ws"], a3, 2, reply)
+        await _said(conn, s["ws"], a3, 3, "A member's narration.", member="Fact Checker")
+        await Seed(conn, s["ws"]).event(a3, 4, "think", summary="A thought, not said.")
+
+    page = (await api.get("/api/runs/grouped")).json()
+    rows = {
+        item["conversation"]["conversation_id"]: item["conversation"]
+        for item in page["items"]
+        if item["kind"] == "conversation"
+    }
+    assert rows[s["chat_a"]]["last_reply"] == reply[:120]
+    assert rows[s["chat_b"]]["last_reply"] is None  # nothing said
+    assert (rows[s["chat_a"]]["flagged_turns"], rows[s["chat_b"]]["flagged_turns"]) == (0, 1)
+
+
+async def test_q_searches_what_was_said_in_a_chat(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """F5: `q` finds a chat by a person's message or by any turn's reply, in
+    any case. `%` is a character, not a wildcard. Runs outside a chat have
+    nothing said in them, so a search leaves them out."""
+    s = await _seeded(api, admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO conversation_messages"
+                " (id, workspace_id, conversation_id, seq, kind, payload)"
+                " VALUES (:id, :ws, :c, 1, 'message', CAST(:payload AS jsonb))"
+            ),
+            {
+                "id": str(uuid7()),
+                "ws": s["ws"],
+                "c": s["chat_b"],
+                "payload": json.dumps({"content": "Where is the Kraken invoice?"}),
+            },
+        )
+        await _said(conn, s["ws"], s["a"][0], 1, "Refunds take 5% longer on Fridays.")
+
+    async def found(q: str) -> list[str]:
+        return _keys((await api.get("/api/runs/grouped", params={"q": q})).json())
+
+    assert await found("kraken") == [s["chat_b"]]  # the person's message
+    assert await found("FRIDAYS") == [s["chat_a"]]  # an earlier turn's reply
+    assert await found("5%") == [s["chat_a"]]
+    assert await found("5% longer on Fri%") == []  # the second % is literal too
+    assert await found("nothing like this") == []
+    assert len(await found("  ")) == len(_keys((await api.get("/api/runs/grouped")).json()))
+
+
 async def _chat(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, store: InMemoryObjectStore
 ) -> dict[str, Any]:

@@ -52,6 +52,8 @@ import { MOVING_STATUSES } from './run-list';
 export const STATUS_PARAM = 'runStatus';
 export const TRUST_PARAM = 'runTrust';
 export const SINCE_PARAM = 'runSince';
+/** F5: what to search a crew's conversations for. */
+export const SEARCH_PARAM = 'runQ';
 
 /** Matches `/runs`: fast enough that a run you started looks live, slow enough
  *  that a drawer left open all afternoon is not a poll storm. React Query does
@@ -79,12 +81,15 @@ export interface RunListFilterState {
   /** Days ago, or `null` for "any time". Defaults to 30 — the resting window,
    *  which is why a chip does not light up for it. */
   since: number | null;
+  /** F5: the search over what was said in a crew's chats; `''` for none. */
+  query: string;
   /** Whether anything is narrowing the list, which decides which empty state
    *  is the truthful one. */
   active: boolean;
   setStatus: (value: string) => void;
   setTrust: (value: string) => void;
   setSince: (value: string) => void;
+  setQuery: (value: string) => void;
   clear: () => void;
 }
 
@@ -143,14 +148,17 @@ export function useRunList({
   const sinceParam = params.get(SINCE_PARAM);
   const since =
     sinceParam === null ? RUN_WINDOW_DEFAULT_DAYS : sinceParam === '' ? null : Number(sinceParam);
-  const filtersActive = Boolean(status) || Boolean(trust) || since !== RUN_WINDOW_DEFAULT_DAYS;
+  // Only a crew's list searches: the flat list has no chats to search in.
+  const query = grouped ? (params.get(SEARCH_PARAM) ?? '').trim() : '';
+  const filtersActive =
+    Boolean(status) || Boolean(trust) || since !== RUN_WINDOW_DEFAULT_DAYS || Boolean(query);
 
   /* Page size and filters are both minted into the cursors on the stack, so
      changing either invalidates every one of them. Resetting is the only
      honest response — `reset` is `useCallback`-stable precisely so it can sit
      in a dependency array without firing every render. */
   const { reset } = pager;
-  useEffect(() => reset(), [pageSize, flowId, status, trust, since, grouped, reset]);
+  useEffect(() => reset(), [pageSize, flowId, status, trust, since, query, grouped, reset]);
 
   const runs = useQuery({
     queryKey: [
@@ -161,6 +169,7 @@ export function useRunList({
       status,
       trust,
       since,
+      query,
       pager.cursor ?? null,
     ],
     queryFn: async (): Promise<StudioRunGroupPage> => {
@@ -172,7 +181,7 @@ export function useRunList({
         trustStatus: trust || undefined,
         since: since ?? undefined,
       };
-      if (grouped) return listRunsGrouped(filters);
+      if (grouped) return listRunsGrouped({ ...filters, q: query || undefined });
       const page = await listRuns(filters);
       return {
         items: page.items.map((run) => ({ kind: 'run' as const, run })),
@@ -248,13 +257,22 @@ export function useRunList({
       status,
       trust,
       since,
+      query,
       active: filtersActive,
       setStatus: (value) => setParam(STATUS_PARAM, value || null),
       setTrust: (value) => setParam(TRUST_PARAM, value || null),
       // "" is a real choice here — "any time" — so it is written, not dropped.
       setSince: (value) =>
         setParams({ [SINCE_PARAM]: value === String(RUN_WINDOW_DEFAULT_DAYS) ? null : value }),
-      clear: () => setParams({ [STATUS_PARAM]: null, [TRUST_PARAM]: null, [SINCE_PARAM]: null }),
+      // Typing is not navigating: each keystroke replaces the entry.
+      setQuery: (value) => setParams({ [SEARCH_PARAM]: value.trim() || null }, { replace: true }),
+      clear: () =>
+        setParams({
+          [STATUS_PARAM]: null,
+          [TRUST_PARAM]: null,
+          [SINCE_PARAM]: null,
+          [SEARCH_PARAM]: null,
+        }),
     },
     grouped,
   };

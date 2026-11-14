@@ -30,7 +30,7 @@
  */
 
 import { ArrowRight, ChevronRight, CornerDownRight, ExternalLink } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
@@ -45,6 +45,7 @@ import {
   FilterButton,
   FilterChip,
   FilterRow,
+  Input,
   Pager,
   Table,
   TableSkeleton,
@@ -56,6 +57,7 @@ import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
 import {
   formatDuration,
+  formatTokens,
   formatRunVersion,
   formatTimestamp,
   formatUsd,
@@ -97,9 +99,13 @@ export interface RunListViewProps {
   canTestRun?: boolean;
 }
 
-/** Both tables are nine columns wide: the run table's, and the crew's
- *  conversation table's (A4). */
+/** The run table is nine columns wide; the crew's conversation table (A4)
+ *  ten, with Tokens (F5). */
 const COLUMNS = 9;
+const CREW_COLUMNS = 10;
+
+/** How long typing settles before the search is asked (F5). */
+const SEARCH_DEBOUNCE_MS = 300;
 
 export function RunListView({
   flowId,
@@ -124,6 +130,16 @@ export function RunListView({
     (filters.status ? 1 : 0) +
     (filters.trust ? 1 : 0) +
     (filters.since !== RUN_WINDOW_DEFAULT_DAYS ? 1 : 0);
+  /* F5: the box answers each keystroke; the list is asked once typing
+     settles. Reset from the URL when it changes underneath (Clear, Back). */
+  const [search, setSearch] = useState(filters.query);
+  useEffect(() => setSearch(filters.query), [filters.query]);
+  const { setQuery } = filters;
+  useEffect(() => {
+    if (search.trim() === filters.query) return;
+    const timer = window.setTimeout(() => setQuery(search), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search, filters.query, setQuery]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -139,6 +155,16 @@ export function RunListView({
           count={activeCount}
           controls="editor-run-filters"
         />
+        {list.grouped && (
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search what was said"
+            aria-label="Search conversations"
+            className="h-[22px] max-w-[16rem] flex-1 px-2 text-xs"
+          />
+        )}
       </div>
 
       <FilterRow
@@ -200,7 +226,14 @@ export function RunListView({
           </p>
         )}
 
-        {list.loading && <TableSkeleton dense className="m-2.5" rows={5} columns={COLUMNS} />}
+        {list.loading && (
+          <TableSkeleton
+            dense
+            className="m-2.5"
+            rows={5}
+            columns={list.grouped ? CREW_COLUMNS : COLUMNS}
+          />
+        )}
 
         {!list.loading &&
           list.items.length === 0 &&
@@ -274,6 +307,7 @@ export function RunListView({
                 <Th>Version</Th>
                 <Th>Last active</Th>
                 <Th numeric>Cost</Th>
+                <Th numeric>Tokens</Th>
                 <Th>Started by</Th>
                 <Th>Detail</Th>
                 <Th aria-label="Open" />
@@ -368,6 +402,8 @@ function ConversationRow({
   const latest = group.latest;
   const name = conversationName(group);
   const failure = latest.status === 'failed' ? parseRunFailure(latest.error) : null;
+  // Under a filter, why the chat is listed (O1); otherwise what went wrong in it.
+  const detail = matchCount ?? conversationDetail(group);
   return (
     <Tr
       interactive
@@ -401,6 +437,13 @@ function ConversationRow({
           </span>
           {live && <LiveHereBadge />}
         </span>
+        {/* F5: the chat is named by its first message; what the crew last
+            said is the other half of "which chat was this". */}
+        {group.last_reply && (
+          <span title={group.last_reply} className="block truncate pl-5 text-ink-3">
+            {group.last_reply}
+          </span>
+        )}
       </Td>
       <Td numeric className="text-ink-2">
         {group.turns}
@@ -414,15 +457,15 @@ function ConversationRow({
       <Td numeric className="whitespace-nowrap text-ink-2">
         {formatUsd(group.total_cost_usd)}
       </Td>
+      <Td numeric className="whitespace-nowrap text-ink-2">
+        {formatTokens(group.tokens_in + group.tokens_out)}
+      </Td>
       <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
-      <Td className="max-w-0">
-        {/* Under a filter, why the chat is listed (O1); otherwise whether any
-            turn before the latest broke — the latest's status cannot say. */}
-        <span className="block truncate text-ink-3">
-          {matchCount ??
-            (group.failed_turns > 0
-              ? `${group.failed_turns} of ${group.turns} turns failed`
-              : null)}
+      {/* Room for "1 failed · 1 flagged": the conversation cell takes what is
+          left, and a count cut to "1 fla…" says nothing. */}
+      <Td className="min-w-[8.5rem] max-w-0">
+        <span title={detail ?? undefined} className="block truncate text-ink-3">
+          {detail}
         </span>
       </Td>
       <Td numeric className="w-6" onClick={(event) => event.stopPropagation()}>
@@ -439,6 +482,16 @@ function ConversationRow({
       </Td>
     </Tr>
   );
+}
+
+/** Whether any turn broke or was flagged by the guardrails — the latest's
+ *  status cannot say. Counts only: the Turns column beside it is the "of". */
+export function conversationDetail(group: StudioConversationGroup): string | null {
+  const parts = [
+    group.failed_turns > 0 ? `${group.failed_turns} failed` : null,
+    (group.flagged_turns ?? 0) > 0 ? `${group.flagged_turns} flagged` : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 /**
@@ -499,6 +552,9 @@ function CrewRunRow({
       <Td numeric className="whitespace-nowrap text-ink-3">
         {formatUsd(run.total_cost_usd)}
       </Td>
+      <Td numeric className="whitespace-nowrap text-ink-3">
+        {formatTokens(run.tokens_in + run.tokens_out)}
+      </Td>
       <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
       <Td className="max-w-0">
         <span
@@ -545,7 +601,7 @@ function ConversationTurns({
     <>
       {note && (
         <Tr>
-          <Td colSpan={COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
+          <Td colSpan={CREW_COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
             <span className="pl-5">{note}</span>
           </Td>
         </Tr>

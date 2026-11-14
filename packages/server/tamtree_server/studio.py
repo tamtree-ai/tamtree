@@ -816,6 +816,13 @@ class StudioConversationGroupOut(BaseModel):
     total_cost_usd: float
     tokens_in: int
     tokens_out: int
+    # Conversation debugging F5. Turns the guardrails acted on (any trust
+    # status above `clean`), beside `failed_turns`.
+    flagged_turns: int = 0
+    # What the lead last said to the person in the latest turn (B1's `said`
+    # think), cut to 120 characters. None while that turn is still going, when
+    # it ended without a reply, or for a run from before B1.
+    last_reply: str | None = None
 
 
 class StudioRunGroupItem(BaseModel):
@@ -4912,12 +4919,14 @@ async def _conversation_rollups(
         await conn.execute(
             text(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
-                " c.end_user_id, agg.*, first_message.title"
+                " c.end_user_id, agg.*, first_message.title, last_said.last_reply"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
                 f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
                 " count(*) FILTER (WHERE r.status = 'failed') AS failed_turns,"
+                " count(*) FILTER (WHERE r.trust_status <> 'clean') AS flagged_turns,"
                 " min(r.created_at) AS first_at,"
+                " max(r.created_at) AS latest_at,"
                 " COALESCE(sum(r.total_cost_usd), 0) AS total_cost_usd,"
                 " COALESCE(sum(r.tokens_in), 0) AS tokens_in,"
                 " COALESCE(sum(r.tokens_out), 0) AS tokens_out,"
@@ -4930,6 +4939,15 @@ async def _conversation_rollups(
                 " FROM conversation_messages m WHERE m.conversation_id = c.id"
                 " AND m.kind = 'message' AND COALESCE(m.payload->>'content', '') <> ''"
                 " ORDER BY m.seq LIMIT 1) first_message ON true"
+                # F5: the latest turn's last reply (B1's `said` think, the lead's
+                # own). A run's events are written at or after the run, which is
+                # the floor that prunes run_events' partitions.
+                " LEFT JOIN LATERAL (SELECT left(e.payload->>'summary', 120) AS last_reply"
+                " FROM run_events e WHERE e.workspace_id = c.workspace_id"
+                " AND e.run_id = agg.latest_id AND e.created_at >= agg.latest_at"
+                " AND e.event = 'think' AND e.member IS NULL"
+                " AND e.payload->>'said' = 'true'"
+                " ORDER BY e.seq DESC LIMIT 1) last_said ON true"
                 " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
                 " AND agg.turns > 0"
             ),
@@ -4950,6 +4968,7 @@ async def list_runs_grouped(
     until: int | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
+    q: str | None = None,
 ) -> StudioRunGroupPage:
     """The executions list with each conversation's turns folded into one row
     (chat run grouping A2). A separate route rather than a `group=` flag on
@@ -4975,6 +4994,14 @@ async def list_runs_grouped(
     Totals, the turn counts and `latest` are computed only for the page's
     conversations, each a pass over its runs on
     `runs_workspace_conversation_idx`.
+
+    **`q` searches what was said (conversation debugging F5).** A
+    conversation is listed when a person's message in it, or a reply the lead
+    gave in any of its turns, contains `q` (case-insensitive; `%` and `_` are
+    literal). A run outside any conversation has neither, so it is left out
+    while searching. No index serves the match: each candidate conversation's
+    messages and its runs' `said` events are scanned, which the other filters
+    (`since` above all) keep small.
     """
     limit = max(1, min(limit, MAX_PAGE_LIMIT))
     after = _decode_group_cursor(cursor) if cursor is not None else None
@@ -4992,6 +5019,21 @@ async def list_runs_grouped(
         # The EXISTS already narrows to the flow; this lets the planner skip a
         # conversation of another flow without probing its runs.
         conversation_where.append("c.flow_id = :flow_id")
+    needle = (q or "").strip()
+    if needle:
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params["q"] = f"%{escaped}%"
+        run_where.append("false")
+        conversation_where.append(
+            "(EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id"
+            " AND m.kind = 'message' AND m.payload->>'content' ILIKE :q)"
+            " OR EXISTS (SELECT 1 FROM runs rq JOIN run_events e"
+            " ON e.workspace_id = rq.workspace_id AND e.run_id = rq.id"
+            " AND e.created_at >= rq.created_at"
+            " WHERE rq.workspace_id = c.workspace_id AND rq.conversation_id = c.id"
+            " AND e.event = 'think' AND e.member IS NULL AND e.payload->>'said' = 'true'"
+            " AND e.payload->>'summary' ILIKE :q))"
+        )
     if after is not None:
         params |= {"c_ts": after[0], "c_id": after[2]}
         run_where.append(_stream_after("run", "r.created_at", "r.id", after))
@@ -5060,6 +5102,8 @@ async def list_runs_grouped(
                     total_cost_usd=float(group.total_cost_usd),
                     tokens_in=int(group.tokens_in),
                     tokens_out=int(group.tokens_out),
+                    flagged_turns=int(group.flagged_turns),
+                    last_reply=group.last_reply,
                 ),
             )
         )

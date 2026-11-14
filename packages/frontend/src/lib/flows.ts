@@ -328,6 +328,11 @@ export interface StudioConversationGroup {
   total_cost_usd: number;
   tokens_in: number;
   tokens_out: number;
+  /** F5: turns the guardrails acted on (trust status above `clean`). */
+  flagged_turns?: number;
+  /** F5: what the lead last said in the latest turn, cut short; null while
+   *  it runs, when it ended without a reply, or for a run from before B1. */
+  last_reply?: string | null;
 }
 
 export type StudioRunGroupItem =
@@ -996,10 +1001,17 @@ export const getConversation = (id: string, beforeTurn?: number) =>
   );
 
 /** A2: the same list with each conversation folded into one row. The same
- *  filters; a conversation is listed when any of its turns matches. */
-export const listRunsGrouped = (
-  options: RunListFilters & { cursor?: string; limit?: number } = {},
-) => api<StudioRunGroupPage>(`/api/runs/grouped${runListQuery(options)}`);
+ *  filters; a conversation is listed when any of its turns matches. `q` (F5)
+ *  searches what was said — a person's message or a reply — and leaves runs
+ *  outside a chat out. */
+export const listRunsGrouped = ({
+  q,
+  ...options
+}: RunListFilters & { cursor?: string; limit?: number; q?: string } = {}) => {
+  const query = runListQuery(options);
+  const search = q?.trim() ? `${query ? '&' : '?'}q=${encodeURIComponent(q.trim())}` : '';
+  return api<StudioRunGroupPage>(`/api/runs/grouped${query}${search}`);
+};
 
 export const getRun = (id: string) => api<StudioRun>(`/api/runs/${id}`);
 

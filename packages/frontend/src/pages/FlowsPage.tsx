@@ -258,14 +258,40 @@ export async function createStarterFlow({
   manifests: Map<string, NodeManifest>;
 }): Promise<StudioFlow> {
   const definition = starterDefinitionFor(kind, manifests);
-  for (let n = 1; ; n += 1) {
+  /* The next free number is read from the workspace's own names rather than
+     found by trying 2, 3, 4… one POST at a time: that walk gave up at 50, and a
+     workspace with fifty "New pipeline N" drafts could not create from the
+     default at all. A few tries remain for a name taken between the read and
+     the POST. */
+  const refused: string[] = [];
+  let candidate = name;
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      return await createFlow(n === 1 ? name : `${name} ${n}`, definition, kind);
+      return await createFlow(candidate, definition, kind);
     } catch (error) {
       const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
-      if (!isDefault || !taken || n >= 50) throw error;
+      if (!isDefault || !taken || attempt >= 4) throw error;
+      refused.push(candidate);
+      const listed = await api<{ items: { name: string }[] }>('/api/flows').catch(() => ({
+        items: [],
+      }));
+      candidate = nextFreeName(name, [...listed.items.map((flow) => flow.name), ...refused]);
     }
   }
+}
+
+/** `New pipeline 51` when the workspace has `New pipeline` and `New pipeline 2`
+ *  … `New pipeline 50`: one past the highest number already used with this
+ *  base. Gaps are not refilled, so the newest draft is always the highest. */
+export function nextFreeName(base: string, names: readonly string[]): string {
+  let highest = 1;
+  for (const name of names) {
+    if (name === base) continue;
+    if (!name.startsWith(`${base} `)) continue;
+    const suffix = name.slice(base.length + 1);
+    if (/^\d+$/.test(suffix)) highest = Math.max(highest, Number(suffix));
+  }
+  return `${base} ${highest + 1}`;
 }
 
 /** Plain-language copy for an export refusal — 422 `secret_material_found`

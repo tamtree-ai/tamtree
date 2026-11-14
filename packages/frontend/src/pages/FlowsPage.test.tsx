@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeManifest, PortSpec } from '../editor/types';
 import {
   crewStarterDefinition,
+  nextFreeName,
   pipelineStarterDefinition,
   starterDefinitionFor,
 } from './FlowsPage';
@@ -65,6 +66,32 @@ function stubFlowsApi(taken: string[] = []) {
     if (url.endsWith('/api/node-types')) {
       return Promise.resolve(
         new Response(JSON.stringify({ items: [...manifests.values()] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
+    if (url.endsWith('/api/flows') && (!init?.method || init.method === 'GET')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: taken.map((name, index) => ({
+              id: `flow-${index}`,
+              name,
+              flow_type: 'pipeline',
+              definition: { flow_type: 'pipeline', nodes: [], connections: [] },
+              published_version: 0,
+              is_active: false,
+              publish_status: 'idle',
+              folder_id: null,
+              description: null,
+              tags: [],
+              created_at: '2026-07-07T10:00:00',
+              updated_at: '2026-07-07T10:00:00',
+            })),
+            next_cursor: null,
+          }),
+          {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -396,6 +423,21 @@ describe('FlowsPage create dialog', () => {
   });
 });
 
+describe('nextFreeName', () => {
+  it('goes one past the highest number used with this base', () => {
+    expect(nextFreeName('New pipeline', ['New pipeline'])).toBe('New pipeline 2');
+    expect(nextFreeName('New pipeline', ['New pipeline', 'New pipeline 7', 'New pipeline 3'])).toBe(
+      'New pipeline 8',
+    );
+  });
+
+  it('ignores names that only start the same way', () => {
+    expect(
+      nextFreeName('New pipeline', ['New pipeline', 'New pipeline 9 copy', 'New pipelines 40']),
+    ).toBe('New pipeline 2');
+  });
+});
+
 describe('FlowsPage default name already taken', () => {
   async function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -421,8 +463,19 @@ describe('FlowsPage default name already taken', () => {
     const fetchMock = stubFlowsApi(['New pipeline', 'New pipeline 2']);
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    // One refusal, then the next free number read from the workspace's names.
     await vi.waitFor(() =>
-      expect(postedNames(fetchMock)).toEqual(['New pipeline', 'New pipeline 2', 'New pipeline 3']),
+      expect(postedNames(fetchMock)).toEqual(['New pipeline', 'New pipeline 3']),
+    );
+  });
+
+  it('keeps numbering past fifty drafts of the default', async () => {
+    const taken = ['New pipeline', ...Array.from({ length: 59 }, (_, i) => `New pipeline ${i + 2}`)];
+    const fetchMock = stubFlowsApi(taken);
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    await vi.waitFor(() =>
+      expect(postedNames(fetchMock)).toEqual(['New pipeline', 'New pipeline 61']),
     );
   });
 

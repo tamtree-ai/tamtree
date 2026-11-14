@@ -28,6 +28,8 @@ import type { EdgeRun, EdgeRunState, RunGraph, TileRunState } from '../../../edi
 import { TILE_SIZE } from '../../../editor/tiles';
 import type { Connection, FlowDefinition, NodeManifest, PortSpec } from '../../../editor/types';
 import { statusWord, type RunOverallStatus } from '../runtree/run-detail';
+import { delegateEdgeId } from '../../../editor/members-projection';
+import type { CrewMapOverlay } from './crew-map';
 
 /** One card on the map: everything drawing it needs and nothing about React
  *  Flow, so the rules below can be tested without a renderer. */
@@ -70,6 +72,8 @@ export interface RunMapCard {
    */
   inPorts: PortSpec[];
   outPorts: PortSpec[];
+  /** K1: set on a crew member's tile, which is not a node of the definition. */
+  member?: { asked: number };
 }
 
 export interface RunMapLink {
@@ -116,7 +120,12 @@ export interface RunMapInput {
   durations?: ReadonlyMap<string, number>;
   manifestOf?: (type: string) => NodeManifest | undefined;
   nameOf: (nodeId: string) => string;
+  /** K1: a crew's members, drawn beside its lead. See `crew-map.ts`. */
+  crew?: CrewMapOverlay | null;
 }
+
+/** A crew member as a port: one way in, from the lead. */
+const MAIN_PORT: PortSpec = { name: 'main', type: 'main', required: false };
 
 /** The same id `convert.ts` gives an edge, so a lookup in `graph.edges` finds
  *  the verdict the canvas painted from. Duplicated deliberately rather than
@@ -188,8 +197,11 @@ export function runMapCards(input: RunMapInput): RunMapCard[] {
     slot(connection.from_node).out.push(connection.from_port);
     slot(connection.to_node).in.push(connection.to_port);
   }
+  // The lead's lines to its members leave from `main`, and React Flow drops an
+  // edge whose handle the node does not draw.
+  if (input.crew?.members.length) slot(input.crew.leadId).out.push('main');
 
-  return input.definition.nodes.map((node) => {
+  const steps = input.definition.nodes.map((node) => {
     const manifest = input.manifestOf?.(node.type);
     const used = inUse.get(node.id) ?? { in: [], out: [] };
     return {
@@ -205,6 +217,18 @@ export function runMapCards(input: RunMapInput): RunMapCard[] {
     position: { x: node.position[0] * MAP_X_SCALE, y: node.position[1] },
     };
   });
+  const members = (input.crew?.members ?? []).map((member) => ({
+    id: member.id,
+    name: member.name,
+    type: 'crew_member',
+    state: input.graph.nodes[member.id] ?? 'idle',
+    durationMs: member.durationMs,
+    member: { asked: member.asked },
+    inPorts: [MAIN_PORT],
+    outPorts: [],
+    position: { x: member.position.x * MAP_X_SCALE, y: member.position.y },
+  }));
+  return [...steps, ...members];
 }
 
 /**
@@ -241,7 +265,7 @@ export function mapContentHeight(cards: readonly RunMapCard[]): number {
 }
 
 export function runMapLinks(input: RunMapInput): RunMapLink[] {
-  return input.definition.connections.map((connection) => {
+  const links = input.definition.connections.map((connection) => {
     const id = linkId(connection);
     const edge: EdgeRun = input.graph.edges[id] ?? { state: 'idle' };
     return {
@@ -255,6 +279,24 @@ export function runMapLinks(input: RunMapInput): RunMapLink[] {
       count: edge.count,
     };
   });
+  const crew = input.crew;
+  if (!crew) return links;
+  /* K1: the lead's line to each member says how often it was asked. Not a
+     count of items, so it rides as the line's label rather than `count`. */
+  const delegations = crew.members.map((member, index): RunMapLink => {
+    const state: EdgeRunState =
+      input.graph.nodes[member.id] === 'running' ? 'hot' : member.asked > 0 ? 'done' : 'idle';
+    return {
+      id: delegateEdgeId(crew.leadId, index),
+      source: crew.leadId,
+      target: member.id,
+      port: member.asked > 0 ? `asked ${member.asked}×` : undefined,
+      sourcePort: 'main',
+      targetPort: 'main',
+      state,
+    };
+  });
+  return [...links, ...delegations];
 }
 
 /**

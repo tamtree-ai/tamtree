@@ -48,9 +48,12 @@ import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../compon
 import { RunProgressTrack } from '../components/runs/RunProgressTrack';
 import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { RunTimeline } from '../components/runs/RunTimeline';
+import { CrewTimeline, crewTimelineSpan, RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
+import { crewMapOverlay } from '../components/runs/runmap/crew-map';
+import { turnStrip, turnTimeline, turnTree } from '../components/runs/step-tree';
+import { readCrewLayout } from '../editor/editor-prefs';
 import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
@@ -680,12 +683,40 @@ export function RunDetailPage() {
   const [crewFocus, setCrewFocus] = useState<(CrewFocus & { page: string }) | null>(null);
   const pageFocus = crewFocus && crewFocus.page === id ? crewFocus : null;
   const focusedTurn = pageFocus && pageFocus.runId !== id ? pageFocus : null;
+  /* The events the crew surfaces read (the map's tiles and members, the Timing
+     view): the picked turn's when the pane has picked another turn, this run's
+     otherwise. One choice, so the three cannot read different turns. */
+  const crewEvents = focusedTurn ? focusedTurn.events : traceQuery.data?.items;
+  const crewTurnId = focusedTurn ? focusedTurn.runId : id;
   const crewFacts = useMemo(
     () =>
-      focusedTurn
-        ? crewDefinitionStates(ranDefinition, focusedTurn.events, focusedTurn.status)
-        : crewDefinitionStates(ranDefinition, traceQuery.data?.items, runRecord?.status),
-    [ranDefinition, traceQuery.data, runRecord?.status, focusedTurn],
+      crewDefinitionStates(
+        ranDefinition,
+        crewEvents,
+        focusedTurn ? focusedTurn.status : runRecord?.status,
+      ),
+    [ranDefinition, crewEvents, focusedTurn, runRecord?.status],
+  );
+  /* K1: a crew's members, drawn beside the lead where the editor draws them
+     (including where this browser's author dragged them). */
+  const crewFlowId = runRecord?.flow_id;
+  const crewOverlay = useMemo(
+    () =>
+      crewFlowId ? crewMapOverlay(ranDefinition, crewEvents, readCrewLayout(crewFlowId)) : null,
+    [ranDefinition, crewEvents, crewFlowId],
+  );
+  /* K2: the crew's steps on the turn's span, from the same step tree. */
+  const crewTree = useMemo(() => turnTree(crewEvents ?? []), [crewEvents]);
+  const crewBars = useMemo(() => turnTimeline(crewTree), [crewTree]);
+  /* A step the map or the timing view asks the crew pane to open. Tied to the
+     page it was asked on, like `crewFocus`, so another run's pane never opens
+     on it. */
+  const [crewAsk, setCrewAsk] = useState<{ runId: string; stepId: string; page: string } | null>(
+    null,
+  );
+  const crewOpen = useMemo(
+    () => (crewAsk && crewAsk.page === id ? { runId: crewAsk.runId, stepId: crewAsk.stepId } : null),
+    [crewAsk, id],
   );
   /* The lit tile, until the reader clicks one on the map themselves. `undefined`
      when the picked step is the whole turn's: no one agent did it. */
@@ -698,12 +729,10 @@ export function RunDetailPage() {
         setCrewLit(undefined);
         return;
       }
-      // The map draws the definition's own nodes, and a crew's members live
-      // inside its lead there (the editor's canvas projects them as tiles).
-      // A member with no tile of its own lights the lead it works for.
-      const tile = crewTileId(ranDefinition, focus.agent);
-      const drawn = ranDefinition?.nodes.some((node) => node.id === tile);
-      setCrewLit(drawn ? tile : crewTileId(ranDefinition, null));
+      // K1: the map draws the members, so the one who did the step is lit. A
+      // member renamed or removed since the run has no tile, and lights the
+      // lead it worked for.
+      setCrewLit(crewTileId(ranDefinition, focus.agent) ?? crewTileId(ranDefinition, null));
     },
     [id, ranDefinition],
   );
@@ -859,9 +888,30 @@ export function RunDetailPage() {
   const showingMap = canMap && mapView === 'map';
   /* What the legend has to explain: the state of every tile actually on the
      map, which is the executed version's nodes seen through the run graph. */
-  const mapStates = (ranDefinition?.nodes ?? []).map(
-    (node) => tree.graph.nodes[node.id] ?? 'idle',
-  );
+  const mapStates = [
+    ...(ranDefinition?.nodes ?? []).map((node) => tree.graph.nodes[node.id] ?? 'idle'),
+    ...(crewOverlay?.members ?? []).map((member) => tree.graph.nodes[member.id] ?? 'idle'),
+  ];
+  const crewMap = crewRun && Boolean(crewOverlay);
+  /* K1: a member's tile opens the first time the lead asked it, in the turn
+     the map is showing. A member nobody asked has nothing to open. */
+  const selectOnMap = (nodeId: string) => {
+    const member = crewOverlay?.members.find((each) => each.id === nodeId);
+    if (!member) {
+      setCrewLit(undefined);
+      selectByNodeId(nodeId);
+      return;
+    }
+    setCrewLit(nodeId);
+    const asked = crewTree.nodes.find(
+      (node) => node.kind === 'delegation' && node.member === member.name,
+    );
+    if (asked && crewTurnId && id) setCrewAsk({ runId: crewTurnId, stepId: asked.id, page: id });
+  };
+  const selectBar = (stepId: string) => {
+    if (crewTurnId && id) setCrewAsk({ runId: crewTurnId, stepId, page: id });
+  };
+  const crewSpan = crewTimelineSpan(crewBars);
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -988,6 +1038,13 @@ export function RunDetailPage() {
     usage,
     waitingStepId: pending?.nodeId ?? null,
     waitingItems: pending?.itemsCount ?? null,
+    /* K3: this page's run, so `traceEvents`, not the turn the pane picked. */
+    crew: crewRun
+      ? {
+          asked: turnStrip(turnTree(traceEvents)).members,
+          total: crewOverlay?.members.length ?? 0,
+        }
+      : null,
   };
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);
@@ -1287,8 +1344,12 @@ export function RunDetailPage() {
              section is `page`, which draws both. */
           description={
             showingMap
-              ? 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
-              : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
+              ? crewMap
+                ? 'The crew as the editor draws it. A member with a tick was asked in this turn, and the label on its line says how many times — click one to read what it did, below.'
+                : 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
+              : crewRun
+                ? 'Each bar is one thing the crew did — a model call, a tool, a member asked — drawn to scale against the turn.'
+                : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
           }
           /* §4.2's legend, as small print under the picture rather than as a row
              taken out of it. Only the states this run actually put on the map —
@@ -1343,12 +1404,17 @@ export function RunDetailPage() {
                 durations={stepDurations(tree.root)}
                 manifestOf={(type) => manifests.get(type)}
                 nameOf={humaniseNodeId}
+                crew={crewRun ? crewOverlay : null}
                 runFinished={terminal}
                 selectedId={crewRun && crewLit ? crewLit : (tree.focused?.path ?? null)}
-                onSelect={(nodeId) => {
-                  setCrewLit(undefined);
-                  selectByNodeId(nodeId);
-                }}
+                onSelect={selectOnMap}
+              />
+            ) : crewRun ? (
+              <CrewTimeline
+                className="bg-surface"
+                bars={crewBars}
+                selectedId={crewOpen && crewOpen.runId === crewTurnId ? crewOpen.stepId : null}
+                onSelect={selectBar}
               />
             ) : (
               <RunTimeline
@@ -1368,7 +1434,14 @@ export function RunDetailPage() {
                 the same strip whichever view is showing. */}
             <RunMapFoot>
               {showingMap ? (
-                <RunMapLegend states={mapStates} runFinished={terminal} />
+                <RunMapLegend states={mapStates} runFinished={terminal} crew={crewMap} />
+              ) : crewRun ? (
+                <span>
+                  Gaps are time nobody spent working.
+                  {/* The turn's span, off its bars: a picked turn is not this
+                      run, and the run's wall clock would be another turn's. */}
+                  {crewSpan > 0 && ` The turn took ${formatDuration(crewSpan)} in all.`}
+                </span>
               ) : (
                 <span>
                   Gaps are time nobody spent working. The run took{' '}
@@ -1435,6 +1508,7 @@ export function RunDetailPage() {
               expanded={workspaceExpanded}
               steps={steps}
               onFocus={onCrewFocus}
+              openStep={crewOpen}
               actions={(picked) => <CrewStepActions key={`${picked.runId}:${picked.node.id}`} {...picked} />}
             />
           </div>

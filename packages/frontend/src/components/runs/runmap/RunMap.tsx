@@ -94,7 +94,7 @@ const MAP_MAX_H = 460;
 export function RunMap({ runFinished, selectedId, onSelect, className, ...input }: RunMapProps) {
   const cards = useMemo(
     () => runMapCards(input),
-    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf],
+    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, input.crew],
   );
 
   const height = Math.round(
@@ -156,8 +156,8 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
           portLabel: link.port,
         } satisfies DataEdgeData,
       })),
-    // Likewise — and `runMapLinks` reads only these two.
-    [input.definition, input.graph],
+    // Likewise — and `runMapLinks` reads only these three.
+    [input.definition, input.graph, input.crew],
   );
 
   return (

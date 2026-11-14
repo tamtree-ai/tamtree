@@ -42,7 +42,7 @@ import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTransc
 import { StepInspector } from './StepInspector';
 import { PaneStrip } from './StepRow';
 import { conversationMarkdown, type TranscriptTurn } from './transcript';
-import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
+import { SPLIT_CONVERSATION_DOCKED_W, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { downloadText } from '../../lib/download';
@@ -74,6 +74,10 @@ export interface CrewRunBodyProps {
   /** What the host can do with the picked step, drawn under the inspector:
    *  the run page's "Suggest a fix". The drawer passes none. */
   actions?: (picked: CrewPicked) => ReactNode;
+  /** K1/K2: a step the host wants picked, from the run map or the timing view.
+   *  A new object each request, so asking for the same step twice re-picks it
+   *  after the reader has moved off it. */
+  openStep?: { runId: string; stepId: string } | null;
 }
 
 /** The picked step as a host's `actions` sees it. */
@@ -168,6 +172,7 @@ export function CrewRunBody({
   conversationId = null,
   onFocus,
   actions,
+  openStep = null,
 }: CrewRunBodyProps) {
   const turns = useQuery({
     queryKey: ['conversation-turns', conversationId],
@@ -240,6 +245,12 @@ export function CrewRunBody({
     report.current?.({ runId: chosen.runId, status, events: focusEvents, agent });
   }, [chosen.runId, status, focusEvents, agent]);
 
+  useEffect(() => {
+    if (!openStep) return;
+    setPicked({ runId: openStep.runId, stepId: openStep.stepId });
+    setOpened((was) => (was.has(openStep.runId) ? was : new Set([...was, openStep.runId])));
+  }, [openStep]);
+
   const toggle = (id: string) =>
     setOpened((was) => {
       const next = new Set(was);
@@ -311,7 +322,7 @@ export function CrewRunBody({
       <div className="flex h-full min-h-0" data-testid="crew-run-body">
         <div
           className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
-          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
+          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_CONVERSATION_DOCKED_W }}
         >
           <PaneStrip
             caption={

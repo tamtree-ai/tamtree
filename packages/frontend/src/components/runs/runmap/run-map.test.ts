@@ -162,6 +162,64 @@ describe('runMapLinks', () => {
   });
 });
 
+describe('a crew overlay (K1)', () => {
+  const member = (index: number, name: string, y: number, asked: number, durationMs?: number) => ({
+    id: `member:agent_1:${index}`,
+    name,
+    position: { x: 220, y },
+    asked,
+    durationMs,
+  });
+  const crewInput = (graph: RunGraph): RunMapInput => ({
+    definition: { nodes: [node('agent_1', 0)], connections: [] },
+    graph,
+    nameOf: () => 'Lead',
+    crew: {
+      leadId: 'agent_1',
+      members: [
+        member(0, 'Researcher', -60, 2, 3200),
+        member(1, 'Writer', 60, 0),
+        member(2, 'Editor', 180, 1),
+      ],
+    },
+  });
+  const graph: RunGraph = {
+    nodes: { agent_1: 'succeeded', 'member:agent_1:0': 'succeeded', 'member:agent_1:2': 'running' },
+    edges: {},
+  };
+
+  it('draws a card per member after the definition’s, and gives the lead a way out', () => {
+    const cards = runMapCards(crewInput(graph));
+    expect(cards.map((card) => card.id)).toEqual([
+      'agent_1',
+      'member:agent_1:0',
+      'member:agent_1:1',
+      'member:agent_1:2',
+    ]);
+    expect(cards[0].outPorts.map((port) => port.name)).toEqual(['main']);
+    expect(cards[1]).toEqual(
+      expect.objectContaining({
+        name: 'Researcher',
+        state: 'succeeded',
+        durationMs: 3200,
+        member: { asked: 2 },
+        position: { x: 220 * MAP_X_SCALE, y: -60 },
+      }),
+    );
+    expect(cards[2].state).toBe('idle');
+  });
+
+  it('labels each line with how often the lead asked, in three states', () => {
+    const links = runMapLinks(crewInput(graph));
+    expect(links.map((link) => [link.id, link.target, link.port, link.state])).toEqual([
+      ['delegate:agent_1:0', 'member:agent_1:0', 'asked 2×', 'done'],
+      ['delegate:agent_1:1', 'member:agent_1:1', undefined, 'idle'],
+      ['delegate:agent_1:2', 'member:agent_1:2', 'asked 1×', 'hot'],
+    ]);
+    expect(links.every((link) => link.sourcePort === 'main' && link.count === undefined)).toBe(true);
+  });
+});
+
 describe('cardStateWord', () => {
   it('uses the run’s own words, so the map and the badge cannot drift', () => {
     expect(cardStateWord('succeeded', true)).toBe('Done');

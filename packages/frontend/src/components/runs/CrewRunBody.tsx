@@ -1,6 +1,13 @@
 /**
- * C4 — a crew run in the editor's run panel: **parts left, one part's story
- * right.**
+ * C4, reshaped by F3 (conversation-debugging Phase 1): a crew run in the
+ * editor's run panel: **the turn's step tree left, the picked step right**, in
+ * an inspector with Input / Output / Prompt / Raw / Metadata tabs
+ * (`02-phase1-design.md`). Before F3 the left pane listed parts (the whole
+ * conversation, then one per delegation) and the right pane was that part's
+ * whole story; the tree lists every step, so the cause of a bad reply is one
+ * click away rather than one scroll through the story.
+ *
+ * The history below is C4's, kept for why a crew run has a panel at all.
  *
  * A crew run records no steps, so the drawer's tree had nothing to list: it said
  * "No steps have been recorded yet" over a run that had plainly done a great
@@ -15,7 +22,7 @@
  * and the run page cannot tell a crew's story two ways.
  *
  * A failed run opens on the delegation that never came back, because that is
- * where it stopped; anything else opens on the whole conversation.
+ * where it stopped; anything else opens on the turn.
  *
  * The whole conversation ends on the lead's answer. The trace is events only,
  * and the answer is not an event: it is the run's output, so it is read from
@@ -24,22 +31,33 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowRightLeft,
+  Brain,
+  CircleDot,
+  MessageSquare,
+  Quote,
+  Sparkles,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 
-import {
-  AgentTracePanel,
-  ChecksSummary,
-  crewParts,
-  itemKey,
-  ReturnedBlock,
-  RunStepsProvider,
-  TraceItemRow,
-  type CrewPart,
-} from './AgentTracePanel';
+import { RunStepsProvider, toolOutcomeOf, type CrewPart } from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
+import { StepInspector } from './StepInspector';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
-import { AssistantBubble } from '../../editor/chat/ChatBubbles';
+import {
+  callTokens,
+  openingStep,
+  stepDuration,
+  stepTitle,
+  turnTree,
+  type StepKind,
+  type StepNode,
+} from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
+import { formatDuration, formatTokens } from '../../lib/format';
 import { getRunOutput, type RunEventOut, type RunOutput, type StepOut } from '../../lib/flows';
 import { cn } from '../../lib/utils';
 
@@ -63,14 +81,6 @@ export function crewPartStatus(part: CrewPart, runStatus: string): string {
   if (!part.open) return 'succeeded';
   if (isRunInFlight(runStatus)) return 'running';
   return runStatus === 'cancelled' ? 'cancelled' : 'failed';
-}
-
-function partDescription(part: CrewPart, status: string): string {
-  if (part.member === null) return 'Everything the lead did, in order';
-  if (status === 'running') return 'Working…';
-  if (status === 'failed') return 'Didn’t finish';
-  if (status === 'cancelled') return 'Stopped';
-  return workSummary(part);
 }
 
 /** What a member's work came to, in the words a reader scans for: how many
@@ -99,6 +109,69 @@ export function crewAnswer(output: RunOutput | undefined): string | null {
   return `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
 }
 
+const KIND_ICON: Record<StepKind, LucideIcon> = {
+  turn: MessageSquare,
+  call: Sparkles,
+  tool: Wrench,
+  delegation: ArrowRightLeft,
+  said: Quote,
+  think: Brain,
+  other: CircleDot,
+};
+
+/** What a tree row says at its right: a model call's tokens and time, a tool's
+ *  outcome and time, a delegation's step count, or the turn's status. */
+function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
+  const took = stepDuration(node);
+  const time = took !== null ? formatDuration(took) : null;
+  if (node.kind === 'turn') return <RunStatusBadge status={runStatus} dense />;
+  if (node.kind === 'call') {
+    const tokens = callTokens(node);
+    return (
+      <span className="text-xs tabular-nums text-ink-3">
+        {[tokens > 0 ? formatTokens(tokens) : null, time].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
+  if (node.kind === 'tool' && node.call) {
+    const { icon: Icon, tone, label } = toolOutcomeOf(node.call);
+    return (
+      <span className={cn('flex items-center gap-1 text-xs tabular-nums', tone)}>
+        <Icon aria-hidden className="size-3" />
+        {label && <span>{label}</span>}
+        {time && <span className="text-ink-3">{time}</span>}
+      </span>
+    );
+  }
+  if (node.kind === 'delegation' && node.delegation) {
+    const status = node.delegation.open
+      ? isRunInFlight(runStatus)
+        ? 'Working…'
+        : 'Didn’t finish'
+      : `${node.delegation.stepCount} ${node.delegation.stepCount === 1 ? 'step' : 'steps'}`;
+    return (
+      <span
+        className={cn(
+          'text-xs tabular-nums',
+          node.delegation.open && !isRunInFlight(runStatus) ? 'text-danger-ink' : 'text-ink-3',
+        )}
+      >
+        {[status, time].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
+  return null;
+}
+
+/** A reply or a thought is named by what it says, cut to the row. */
+function rowText(node: StepNode): string {
+  if (node.kind === 'said' || node.kind === 'think') {
+    const summary = node.event?.payload.summary;
+    if (typeof summary === 'string' && summary) return summary;
+  }
+  return stepTitle(node);
+}
+
 export function CrewRunBody({
   runId,
   events,
@@ -107,7 +180,7 @@ export function CrewRunBody({
   expanded,
   steps = NO_STEPS,
 }: CrewRunBodyProps) {
-  const parts = useMemo(() => crewParts(events ?? []), [events]);
+  const tree = useMemo(() => turnTree(events ?? []), [events]);
   // `runs.output_ref` is written on success only. The run page's own query
   // key, so the two share one fetch.
   const output = useQuery({
@@ -116,20 +189,18 @@ export function CrewRunBody({
     enabled: runStatus === 'succeeded',
   });
   const answer = crewAnswer(output.data);
-  const opening =
-    runStatus === 'failed'
-      ? ([...parts].reverse().find((part) => part.open)?.id ?? 'whole')
-      : 'whole';
   const [picked, setPicked] = useState<string | null>(null);
-  const selected = parts.find((part) => part.id === (picked ?? opening)) ?? parts[0];
+  const selected =
+    tree.nodes.find((node) => node.id === (picked ?? openingStep(tree.nodes, runStatus))) ??
+    tree.nodes[0];
   const listRef = useRef<HTMLDivElement>(null);
 
   const move = (delta: number) => {
-    const index = parts.findIndex((part) => part.id === selected.id);
-    const next = parts[Math.min(parts.length - 1, Math.max(0, index + delta))];
+    const index = tree.nodes.indexOf(selected);
+    const next = tree.nodes[Math.min(tree.nodes.length - 1, Math.max(0, index + delta))];
     setPicked(next.id);
     listRef.current
-      ?.querySelector<HTMLElement>(`[data-part-id="${next.id}"]`)
+      ?.querySelector<HTMLElement>(`[data-step-id="${next.id}"]`)
       ?.focus({ preventScroll: false });
   };
 
@@ -146,8 +217,8 @@ export function CrewRunBody({
           <div
             ref={listRef}
             role="listbox"
-            aria-label="Parts of this run"
-            className="min-h-0 flex-1 overflow-auto"
+            aria-label="Steps of this turn"
+            className="min-h-0 flex-1 overflow-auto py-1"
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
@@ -158,71 +229,56 @@ export function CrewRunBody({
               }
             }}
           >
-            {parts.map((part) => {
-              const status = crewPartStatus(part, runStatus);
-              const chosen = part.id === selected.id;
+            {loading && tree.nodes.length === 1 && (
+              <p className="px-3 py-2 text-sm text-ink-3">Loading…</p>
+            )}
+            {tree.nodes.map((node) => {
+              const chosen = node.id === selected.id;
+              const Icon = KIND_ICON[node.kind];
               return (
                 <div
-                  key={part.id}
-                  data-part-id={part.id}
+                  key={node.id}
+                  data-step-id={node.id}
                   role="option"
                   aria-selected={chosen}
                   tabIndex={chosen ? 0 : -1}
-                  onClick={() => setPicked(part.id)}
+                  onClick={() => setPicked(node.id)}
                   className={cn(
-                    'flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
-                    part.member === null ? 'pl-3' : 'pl-7',
+                    'flex cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm',
+                    node.depth === 0 ? 'pl-3' : node.depth === 1 ? 'pl-6' : 'pl-10',
                     'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                     chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
                   )}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className={cn('block truncate text-sm text-ink', chosen && 'font-bold')}>
-                      {part.member === null ? 'The whole conversation' : `Asked ${part.member}`}
-                    </span>
-                    <span className="block truncate text-xs text-ink-3">
-                      {partDescription(part, status)}
-                    </span>
+                  <Icon aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+                  <span
+                    className={cn(
+                      'min-w-0 flex-1 truncate',
+                      node.kind === 'tool' ? 'font-mono text-xs text-ink' : 'text-ink',
+                      node.kind === 'think' && 'text-ink-2',
+                      chosen && 'font-semibold',
+                    )}
+                  >
+                    {rowText(node)}
                   </span>
-                  {(part.member === null || status !== 'succeeded') && (
-                    <RunStatusBadge status={status} dense />
-                  )}
+                  <StepAside node={node} runStatus={runStatus} />
                 </div>
               );
             })}
+            {!loading && tree.nodes.length === 1 && (
+              <p className="px-3 py-2 text-sm text-ink-3">No agent trace was recorded for this run.</p>
+            )}
           </div>
         </div>
         <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
-          {selected.member === null ? (
-            <>
-              <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
-              {answer !== null && (
-                <div className="mt-2 flex flex-col" aria-label="The lead’s answer">
-                  <AssistantBubble content={answer} />
-                </div>
-              )}
-            </>
-          ) : (
-            <section>
-              <p className="text-sm font-semibold text-ink">What {selected.member} did</p>
-              <p className="text-xs text-ink-3">{workSummary(selected)}</p>
-              <div className="mt-2 space-y-2">
-                <ChecksSummary checks={selected.checks} />
-                {selected.items.map((item) => (
-                  <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
-                ))}
-                {selected.result ? (
-                  <ReturnedBlock event={selected.result} runId={runId} />
-                ) : (
-                  <p className="text-sm text-ink-3">
-                    {isRunInFlight(runStatus)
-                      ? `${selected.member} is still working.`
-                      : `${selected.member} didn’t hand anything back to the lead.`}
-                  </p>
-                )}
-              </div>
-            </section>
-          )}
+          <StepInspector
+            key={runId}
+            runId={runId}
+            runStatus={runStatus}
+            node={selected}
+            tree={tree}
+            answer={answer}
+          />
         </div>
       </div>
     </RunStepsProvider>

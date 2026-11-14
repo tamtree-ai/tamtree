@@ -455,7 +455,7 @@ function GuardrailGroupRow({ events }: { events: RunEventOut[] }) {
  * body could not be written, and — the common case — under a trace with no
  * model calls at all, because capture-off means the event is never emitted.
  */
-function CaptureOffNote() {
+export function CaptureOffNote() {
   return (
     <p className="text-sm text-ink-3">
       Prompt capture is off for this workspace — turn it on in{' '}
@@ -496,11 +496,12 @@ export function resolvedModel(steps: readonly StepOut[], member: string | null):
  *  a call resolved to). Empty where a surface has none to give. */
 const RunStepsContext = createContext<readonly StepOut[]>([]);
 export const RunStepsProvider = RunStepsContext.Provider;
+export const useRunSteps = () => useContext(RunStepsContext);
 
 /** One message of a captured model call: its text, then each tool call it
  *  made (T6a — a turn that only called tools used to read blank). A tool
  *  result is labelled with the tool it answered when the call is in the body. */
-function TranscriptMessage({
+export function TranscriptMessage({
   label,
   message,
   toolNames,
@@ -644,7 +645,7 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
   );
 }
 
-function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
+export function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
   const member = event.member;
   const label = member && (
     <span className="mr-1.5 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-2">
@@ -728,12 +729,12 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
 /** What a tool call was asked (T6b): set only when the workspace captures
  *  model calls, so with capture off the row reads exactly as before. */
-function argumentsOf(act: RunEventOut): string | null {
+export function argumentsOf(act: RunEventOut): string | null {
   const value = act.payload.arguments;
   return typeof value === 'string' && value ? value : null;
 }
 
-function ArgumentsBlock({ text }: { text: string }) {
+export function ArgumentsBlock({ text }: { text: string }) {
   return (
     <div className="mb-2 mt-1">
       <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Asked with</p>
@@ -836,6 +837,13 @@ const OUTCOME: Record<
   pending: { icon: Loader2, tone: 'text-ink-3', label: 'No result' },
 };
 
+/** How a tool call went, as the row draws it: icon, tone and a word when it
+ *  is not plain success. */
+export function toolOutcomeOf(call: ToolCall) {
+  const view = call.result ? readToolResult(summaryOf(call.result)) : null;
+  return OUTCOME[view ? view.outcome : 'pending'];
+}
+
 /**
  * One tool call, one row: what it reached for (the address or title its
  * result names), how it went, and — opened — the result as text. Closed by
@@ -874,28 +882,34 @@ export function ToolCallRow({ call, runId }: { call: ToolCall; runId?: string })
       }
     >
       {args && <ArgumentsBlock text={args} />}
-      {view ? (
-        <>
-          {view.title && view.url && <p className="mb-1 text-sm font-medium text-ink">{view.title}</p>}
-          {view.url && (
-            <a
-              href={view.url}
-              target="_blank"
-              rel="noreferrer"
-              className="mb-2 block truncate text-xs text-brand hover:underline"
-            >
-              {view.url}
-            </a>
-          )}
-          <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
-            {view.body}
-          </LogBlock>
-          {view.cut && <CutNote runId={runId} event={call.result} />}
-        </>
-      ) : (
-        <p className="text-sm text-ink-3">No result was recorded for this call.</p>
-      )}
+      <ToolResultBody call={call} runId={runId} />
     </Disclosure>
+  );
+}
+
+/** What a tool call returned, as text: the page it names, the body, and the
+ *  whole result when the trace cut it. Shared by the row and the inspector. */
+export function ToolResultBody({ call, runId }: { call: ToolCall; runId?: string }) {
+  const view = call.result ? readToolResult(summaryOf(call.result)) : null;
+  if (!view) return <p className="text-sm text-ink-3">No result was recorded for this call.</p>;
+  return (
+    <>
+      {view.title && view.url && <p className="mb-1 text-sm font-medium text-ink">{view.title}</p>}
+      {view.url && (
+        <a
+          href={view.url}
+          target="_blank"
+          rel="noreferrer"
+          className="mb-2 block truncate text-xs text-brand hover:underline"
+        >
+          {view.url}
+        </a>
+      )}
+      <LogBlock wrap className="max-h-96 overflow-auto px-3 py-2 text-xs">
+        {view.body}
+      </LogBlock>
+      {view.cut && <CutNote runId={runId} event={call.result} />}
+    </>
   );
 }
 

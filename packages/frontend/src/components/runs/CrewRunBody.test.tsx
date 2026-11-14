@@ -99,16 +99,28 @@ describe('crewParts', () => {
   });
 });
 
-describe('CrewRunBody', () => {
-  it('says the run worked as a conversation, never that no steps were recorded', () => {
+/* Radix Tabs activate on mousedown, which fireEvent.click never sends. */
+function openTab(name: string) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
+describe('CrewRunBody (F3: step tree and inspector)', () => {
+  it('says the run worked as a conversation, and lists every step of the turn', () => {
     mount('succeeded');
     expect(screen.getByText('This run worked as one conversation, not as steps.')).toBeTruthy();
     expect(screen.queryByText(/No steps have been recorded/)).toBeNull();
-    expect(screen.getByRole('option', { name: /The whole conversation/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(within(screen.getByTestId('crew-run-part')).getByText('Split the market work.')).toBeTruthy();
+    expect(screen.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+    const tree = screen.getByRole('listbox', { name: 'Steps of this turn' });
+    expect(within(tree).getByText('Split the market work.')).toBeTruthy();
+    expect(within(tree).getByText('Asked researcher')).toBeTruthy();
+    expect(within(tree).getAllByText('web_fetch')).toHaveLength(2);
+    // The researcher's answer is the delegation's output, not a row of its own.
+    expect(within(tree).queryByText('TAM is 4.2B.')).toBeNull();
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByRole('tab', { name: 'Input' })).toBeTruthy();
+    expect(within(inspector).queryByRole('tab', { name: 'Prompt' })).toBeNull();
   });
 
   it('opens a failed run on the delegation that never came back', () => {
@@ -116,24 +128,28 @@ describe('CrewRunBody', () => {
     const checker = screen.getByRole('option', { name: /Asked fact_checker/ });
     expect(checker).toHaveAttribute('aria-selected', 'true');
     expect(within(checker).getByText('Didn’t finish')).toBeTruthy();
-    const part = screen.getByTestId('crew-run-part');
-    expect(within(part).getByText('What fact_checker did')).toBeTruthy();
-    expect(within(part).getByText('web_fetch')).toBeTruthy();
+    openTab('Output');
+    expect(
+      within(screen.getByTestId('step-inspector')).getByText(
+        'fact_checker didn’t hand anything back to the lead.',
+      ),
+    ).toBeTruthy();
   });
 
-  it('shows one member’s story when its delegation is picked, and moves with the arrows', () => {
+  it('shows a delegation’s answer as its output, and moves with the arrows', () => {
     mount('succeeded');
     fireEvent.click(screen.getByRole('option', { name: /Asked researcher/ }));
-    const part = screen.getByTestId('crew-run-part');
-    expect(within(part).getByText('What researcher did')).toBeTruthy();
-    expect(within(part).getByText(/TAM is 4.2B./)).toBeTruthy();
-    expect(within(part).queryByText('Split the market work.')).toBeNull();
+    openTab('Output');
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByText('researcher returned')).toBeTruthy();
+    expect(within(inspector).getByText(/TAM is 4.2B./)).toBeTruthy();
 
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /Asked fact_checker/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    const [first] = screen.getAllByRole('option', { name: /web_fetch/ });
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    // A tool has no prompt; Output carries over.
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Prompt' })).toBeNull();
   });
 });
 
@@ -187,19 +203,26 @@ describe('a member’s part (crew-trace-readable)', () => {
     expect(workSummary(part)).toBe('Answered without tools');
   });
 
-  it('reads as checks, then the work, then what it returned', () => {
-    mount('succeeded', [delegate, ...call(2, 'a', 200), check, returned]);
-    fireEvent.click(screen.getByRole('option', { name: /Asked Fact Checker/ }));
-    const pane = screen.getByTestId('crew-run-part');
-    expect(within(pane).getByText('1 tool call')).toBeInTheDocument();
-    expect(within(pane).getByText('1 check acted')).toBeInTheDocument();
-    expect(within(pane).getByText('example.com/a')).toBeInTheDocument();
-    expect(within(pane).getByText('Fact Checker returned')).toBeInTheDocument();
-    expect(within(pane).getByText('Four of five claims hold.')).toBeInTheDocument();
+  it('reads a tool’s arguments and result, and the turn’s checks', () => {
+    const withArgs = call(2, 'a', 200);
+    withArgs[0] = { ...withArgs[0], payload: { ...withArgs[0].payload, arguments: '{"url": "https://example.com/a"}' } };
+    mount('succeeded', [delegate, ...withArgs, check, returned]);
+    openTab('Output');
+    expect(within(screen.getByTestId('step-inspector')).getByText('1 check acted')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: /web_fetch/ }));
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getAllByText(/example.com\/a/).length).toBeGreaterThan(0);
+    openTab('Input');
+    expect(within(inspector).getByText('Asked with')).toBeInTheDocument();
+    openTab('Metadata');
+    expect(within(inspector).getByText('Called by')).toBeInTheDocument();
+    expect(within(inspector).getByText('Fact Checker')).toBeInTheDocument();
   });
 
   it('says plainly when a member never handed anything back', () => {
     mount('failed', [delegate, ...call(2, 'a', 200)]);
+    openTab('Output');
     const pane = screen.getByTestId('crew-run-part');
     expect(within(pane).getByText('Fact Checker didn’t hand anything back to the lead.')).toBeInTheDocument();
   });
@@ -217,7 +240,7 @@ describe('the lead’s answer', () => {
     expect(crewAnswer(undefined)).toBeNull();
   });
 
-  it('ends the whole conversation on it when the lead answered without delegating', async () => {
+  it('is the turn’s output when the lead answered without delegating', async () => {
     // The incident: "Hello", a check, and the reply missing from the pane.
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const body = String(input).includes(`/api/runs/${RUN_ID}/output`)
@@ -234,6 +257,9 @@ describe('the lead’s answer', () => {
     mount('succeeded', [
       event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Hello' } }),
     ]);
+    // The turn opens on what was asked; its output is the answer.
+    expect(within(screen.getByTestId('step-inspector')).getByText('Hello')).toBeTruthy();
+    openTab('Output');
     const answer = await screen.findByLabelText('The lead’s answer');
     expect(within(answer).getByText('Hello! How can I help?')).toBeTruthy();
   });

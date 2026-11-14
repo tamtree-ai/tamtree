@@ -91,6 +91,13 @@ export const WORKSPACE_EXPANDED_H = 'calc(100vh - 150px)';
  *  readable". */
 export const SPLIT_TREE_DOCKED_PX = 366;
 
+/** A crew run's left pane is not a tree: it is the conversation itself — chat
+ *  bubbles, each turn's step strip and its steps. At 366px that wraps every
+ *  line and leaves the inspector beside it mostly empty, so docked it takes
+ *  half the drawer instead: never narrower than the tree, never so wide the
+ *  inspector loses its ~390px field record on an ordinary screen. */
+export const SPLIT_CONVERSATION_DOCKED_W = 'clamp(366px, 50%, 560px)';
+
 /** Expanded, the drawer's tree takes a share instead — the overlay is the whole
  *  workspace, so a fixed 366px would leave the list a gutter beside it. */
 export const SPLIT_TREE_EXPANDED_W = '56%';

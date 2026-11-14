@@ -42,7 +42,7 @@ import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTransc
 import { StepInspector } from './StepInspector';
 import { PaneStrip } from './StepRow';
 import { conversationMarkdown, type TranscriptTurn } from './transcript';
-import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
+import { SPLIT_CONVERSATION_DOCKED_W, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { downloadText } from '../../lib/download';
@@ -311,7 +311,7 @@ export function CrewRunBody({
       <div className="flex h-full min-h-0" data-testid="crew-run-body">
         <div
           className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
-          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
+          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_CONVERSATION_DOCKED_W }}
         >
           <PaneStrip
             caption={

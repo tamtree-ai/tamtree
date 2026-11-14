@@ -368,6 +368,8 @@ interface ThinkPayload extends WirePayloadBase {
   summary: string;
   member?: string | null;
   delegation_id?: string | null;
+  /** B1: text the lead said, stored for the trace. Chat already has it as tokens. */
+  said?: boolean | null;
 }
 interface ActPayload extends WirePayloadBase {
   event: 'act';
@@ -871,6 +873,9 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
         messages: appendToken(progress.messages, data.delta),
       };
     case 'think':
+      // B1: the lead's own text, stored so the trace can show it. It reached
+      // chat as `token` deltas already; appending it would say it twice.
+      if (data.said) return progress;
       return {
         ...progress,
         chatStatus: 'running',

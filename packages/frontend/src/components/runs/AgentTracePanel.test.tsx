@@ -600,6 +600,16 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     expect(row.textContent).not.toContain('Show more');
   });
 
+  it('ends on the lead’s reply, drawn as what it said rather than a thought (B1)', () => {
+    mount([
+      event({ event: 'think', seq: 1, payload: { iteration: 1, summary: 'It is Moby-Dick.', said: true } }),
+      event({ event: 'think', seq: 2, payload: { iteration: 1, summary: 'weighing it' } }),
+    ]);
+    const said = screen.getByText('It is Moby-Dick.');
+    expect(said.closest('div')).toHaveClass('text-ink');
+    expect(screen.getByText('weighing it').closest('div')).toHaveClass('bg-surface-2');
+  });
+
   it('reads as before when capture kept no arguments', () => {
     mount([fetchAct(1, 'c1'), fetchResult(2, 'c1', '{"output": {"status": 200}}')]);
     expect(screen.queryByText('Asked with')).toBeNull();

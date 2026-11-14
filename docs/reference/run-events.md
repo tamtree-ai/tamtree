@@ -12,7 +12,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `token` | `TokenEvent` | `step_id`, `delta`, `member` |
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
 | `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash`, `dry_run` |
-| `think` | `ThinkEvent` | `iteration`, `summary`, `member`, `delegation_id` |
+| `think` | `ThinkEvent` | `iteration`, `summary`, `member`, `delegation_id`, `said` |
 | `act` | `ActEvent` | `iteration`, `act_type`, `target`, `member`, `delegation_id`, `call_id`, `arguments` |
 | `observe` | `ObserveEvent` | `iteration`, `summary`, `member`, `delegation_id`, `call_id`, `result_ref` |
 | `awaiting_human` | `AwaitingHumanEvent` | `kind`, `prompt`, `payload` |
@@ -84,6 +84,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `summary` | `str` | yes |
 | `member` | `str \| None` | no |
 | `delegation_id` | `str \| None` | no |
+| `said` | `bool \| None` | no |
 
 ### `act`
 

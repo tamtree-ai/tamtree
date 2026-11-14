@@ -4899,6 +4899,49 @@ async def test_a_looping_member_is_capped_with_one_marker(
     assert marker.member == "looper"
 
 
+async def test_the_lead_s_own_text_is_stored_as_said() -> None:
+    """B1: the lead's text reached chat only as token deltas, which are never
+    stored, so the trace ended on its last model call with no reply. Its
+    narration and its reply are now stored as `think` events marked `said`,
+    narration before the call it leads into; reasoning blocks are not."""
+    from tamtree_ai.events import CrewEventEmitter
+    from tamtree_kernel.events import ActEvent, ThinkEvent
+
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    await emitter.on_ai_message(
+        AIMessage(
+            content="I'll ask the checker.",
+            tool_calls=[{"name": "task", "args": {"subagent_type": "checker"}, "id": "call-task"}],
+        )
+    )
+    await emitter.on_tool_message(ToolMessage(content="Moby-Dick", tool_call_id="call-task"))
+    await emitter.on_ai_message(
+        AIMessage(
+            content=[
+                {"type": "reasoning", "reasoning": "the checker said so"},
+                {"type": "text", "text": "It is Moby-Dick."},
+            ]
+        )
+    )
+    await emitter.on_ai_message(AIMessage(content="", tool_calls=[]))
+
+    said = [e for e in recorder.lifecycle if isinstance(e, ThinkEvent) and e.said]
+    assert [e.summary for e in said] == ["I'll ask the checker.", "It is Moby-Dick."]
+    assert all(e.member is None for e in said)
+    kinds = [type(e).__name__ for e in recorder.lifecycle if isinstance(e, ThinkEvent | ActEvent)]
+    assert kinds[:2] == ["ThinkEvent", "ActEvent"]
+
+
+async def test_a_long_reply_is_cut_for_the_trace() -> None:
+    from tamtree_ai.events import ARGUMENTS_MAX, said_text
+
+    assert said_text("  hi  ") == "hi"
+    long = said_text("x" * (ARGUMENTS_MAX + 10))
+    assert len(long) == ARGUMENTS_MAX and long.endswith("…")
+    assert said_text(None) == ""
+
+
 # -- CE13: the per-run cost cap -------------------------------------------------
 
 
@@ -5455,7 +5498,8 @@ async def test_the_nudge_follows_the_fifth_data_call_and_stops_after_a_reflectio
     # C1: one think event with the reflection, and no act/observe pair for it.
     from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
 
-    thinks = [e for e in events.lifecycle if isinstance(e, ThinkEvent)]
+    # The lead's own text (B1, `said`) is not a reflection.
+    thinks = [e for e in events.lifecycle if isinstance(e, ThinkEvent) and not e.said]
     assert [e.summary for e in thinks] == ["Five lookups agree; enough to answer."]
     acts = [e.target for e in events.lifecycle if isinstance(e, ActEvent)]
     assert acts == ["lookup"] * 5

@@ -2207,7 +2207,10 @@ def _render_event(name: str, data: "dict[str, Any]") -> str | None:
         node = data.get("node_id") or data.get("node_type") or "?"
         return f"→ step {node} [{data.get('node_type', '?')}]"
     if name == "think":
-        return f"  think: {data.get('summary', '')}"
+        # B1: the lead's own text (its reply included), which the CLI otherwise
+        # never shows: it drops the token deltas that carry it live.
+        verb = "said" if data.get("said") else "think"
+        return f"  {verb}: {data.get('summary', '')}"
     if name == "act":
         verb = "delegate" if data.get("act_type") == "delegate" else "tool"
         return f"  act: {verb} → {data.get('target', '')}"

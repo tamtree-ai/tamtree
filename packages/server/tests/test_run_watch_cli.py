@@ -20,6 +20,7 @@ _RUN_ID = "0192a000-0000-7000-8000-000000000001"
 
 def test_render_think_act_observe() -> None:
     assert _render_event("think", {"summary": "plan it"}) == "  think: plan it"
+    assert _render_event("think", {"summary": "Done.", "said": True}) == "  said: Done."
     assert _render_event("act", {"act_type": "tool", "target": "slack"}) == "  act: tool → slack"
     assert (
         _render_event("act", {"act_type": "delegate", "target": "researcher"})

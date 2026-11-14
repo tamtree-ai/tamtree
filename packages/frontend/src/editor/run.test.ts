@@ -134,6 +134,15 @@ describe('applyRunEvent', () => {
     expect(progress.messages.map((item) => item.type)).toEqual(['think', 'act', 'observe']);
   });
 
+  it('does not say the lead’s text twice: a said think is the trace’s copy (B1)', () => {
+    const progress = play([
+      { event: 'token', step_id: 'crew', delta: 'It is Moby-Dick.' },
+      { event: 'think', iteration: 2, summary: 'It is Moby-Dick.', said: true },
+    ]);
+    expect(progress.messages.map((item) => item.type)).toEqual(['assistant']);
+    expect(progress.messages[0]).toMatchObject({ content: 'It is Moby-Dick.' });
+  });
+
   it('parks on awaiting_human with approval payload', () => {
     const progress = play([
       {

@@ -654,6 +654,14 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
   if (event.event === 'llm_call') return <LlmCallRow runId={runId} event={event} />;
 
+  if (event.event === 'think' && event.payload.said === true) {
+    // B1: what the agent said, its reply included, reads as speech, not as a
+    // thought: without it the trace ended on a model call.
+    return (
+      <ExpandableText className="px-1 text-sm text-ink" prefix={label} text={summaryOf(event)} />
+    );
+  }
+
   if (event.event === 'think') {
     return (
       <ExpandableText

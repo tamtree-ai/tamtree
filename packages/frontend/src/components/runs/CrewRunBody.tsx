@@ -31,7 +31,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Skeleton } from '../ui/skeleton';
 
@@ -39,7 +39,7 @@ import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
 import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
-import { openingStep, turnTree } from './step-tree';
+import { openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import {
   getRunOutput,
@@ -64,6 +64,16 @@ export interface CrewRunBodyProps {
   /** F4: told which turn and step is picked, so the canvas can show that
    *  turn's tiles and light the agent that did the step. */
   onFocus?: (focus: CrewFocus) => void;
+  /** What the host can do with the picked step, drawn under the inspector:
+   *  the run page's "Suggest a fix". The drawer passes none. */
+  actions?: (picked: CrewPicked) => ReactNode;
+}
+
+/** The picked step as a host's `actions` sees it. */
+export interface CrewPicked {
+  runId: string;
+  status: string;
+  node: StepNode;
 }
 
 /** What the canvas follows (F4): a turn, its trace, and who did the picked
@@ -132,6 +142,7 @@ export function CrewRunBody({
   steps = NO_STEPS,
   conversationId = null,
   onFocus,
+  actions,
 }: CrewRunBodyProps) {
   const turns = useQuery({
     queryKey: ['conversation-turns', conversationId],
@@ -265,6 +276,7 @@ export function CrewRunBody({
             tree={tree}
             answer={answer}
           />
+          {actions?.({ runId: chosen.runId, status, node })}
         </div>
       </div>
     </RunStepsProvider>

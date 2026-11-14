@@ -32,6 +32,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, isConversationRun } from '../components/runs/AgentTracePanel';
+import { CrewRunBody, type CrewPicked } from '../components/runs/CrewRunBody';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
@@ -82,6 +83,7 @@ import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
 import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
+import { WORKSPACE_EXPANDED_H, WORKSPACE_RESTING_H } from '../components/runs/runtree/workspace-layout';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
 import type { RunGraphEdge } from '../editor/run-graph';
@@ -360,6 +362,36 @@ function SuggestFixDialog({
  * changes no workflow), **Suggest a fix goes** — but only once the editor can
  * receive it, since removing it here first would simply lose the feature.
  */
+/** Where a "suggest a fix" on a crew step lands: a member's step (or the
+ *  delegation that asked it) targets that member's instructions, the lead's
+ *  and the turn's target the crew's. The crew's twin of `proposalTarget`, off
+ *  the step tree rather than a step row. */
+export function crewProposalTarget(node: CrewPicked['node']): {
+  body: Omit<CreateProposalBody, 'run_id' | 'proposed_value' | 'rationale'>;
+  label: string;
+} {
+  const member = node.depth === 2 || node.kind === 'delegation' ? node.member : null;
+  if (member) return { body: { member_name: member }, label: `${member}’s instructions` };
+  return { body: {}, label: 'the crew’s instructions' };
+}
+
+/** The crew pane's one page-only action: suggest a fix to whoever did the
+ *  picked step, once its turn has finished. No "Add to eval suite": a crew
+ *  has no test case yet (`FlowEditorPage`, Phase 2 L2). */
+function CrewStepActions({ runId, status, node }: CrewPicked) {
+  const [open, setOpen] = useState(false);
+  if (status !== 'succeeded' && status !== 'failed') return null;
+  const target = crewProposalTarget(node);
+  return (
+    <div data-testid="crew-step-actions" className="mt-3 border-t border-line pt-3">
+      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+        Suggest a fix
+      </Button>
+      {open && <SuggestFixDialog runId={runId} target={target} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
 function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   const [action, setAction] = useState<'case' | 'fix' | null>(null);
   const fixTarget = proposalTarget(step);
@@ -743,6 +775,9 @@ export function RunDetailPage() {
   const steps = stepsQuery.data?.items ?? [];
   const usage = runUsage(run, steps);
   const traceEvents = traceQuery.data?.items ?? [];
+  const crewRun = ranDefinition
+    ? ranDefinition.flow_type === 'crew'
+    : steps.length === 0 && isConversationRun(steps.length, traceEvents);
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
   const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
@@ -1318,7 +1353,59 @@ export function RunDetailPage() {
           now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), but their
           Agent view shows only their own model calls, so a run with crew
           events (`step_id: "crew"`) gets the transcript whatever its rows. */}
-      {isConversationRun(steps.length, traceEvents) && (
+      {/* Phase 1 (decision 3, question 2): a **crew** reads here as it does in
+          the editor's drawer — the whole conversation, each turn opening into
+          its step tree, and the picked step in an inspector — in place of the
+          transcript and the bookkeeping rows ("Step by step") it had. One
+          component on both surfaces, so the two cannot tell a crew's story
+          two ways. The definition says it is a crew; until it loads (or if
+          the version is gone) a stepless run with events is one. */}
+      {crewRun ? (
+        <Section
+          icon={Bot}
+          title="What the agent did"
+          description={
+            run.conversation_id
+              ? 'Every turn of this conversation. Open a turn to see its steps, and pick a step to read what it was given and what it did.'
+              : 'Pick a step on the left to read what it was given and what it did.'
+          }
+          frame={false}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={workspaceExpanded}
+              onClick={() => setWorkspaceExpanded((open) => !open)}
+              icon={
+                workspaceExpanded ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden />
+                )
+              }
+            >
+              {workspaceExpanded ? 'Shrink' : 'Expand'}
+            </Button>
+          }
+        >
+          <div
+            className="overflow-hidden rounded border border-line bg-surface"
+            style={{ height: workspaceExpanded ? WORKSPACE_EXPANDED_H : WORKSPACE_RESTING_H }}
+          >
+            <CrewRunBody
+              key={run.id}
+              runId={run.id}
+              conversationId={run.conversation_id ?? null}
+              events={traceEvents}
+              loading={traceQuery.isLoading}
+              runStatus={run.status}
+              expanded={workspaceExpanded}
+              steps={steps}
+              actions={(picked) => <CrewStepActions key={`${picked.runId}:${picked.node.id}`} {...picked} />}
+            />
+          </div>
+        </Section>
+      ) : isConversationRun(steps.length, traceEvents) && (
         <Section
           icon={Bot}
           title="What the agent did"
@@ -1350,7 +1437,7 @@ export function RunDetailPage() {
           empty workspace saying "no steps recorded" would read as a failure of
           the page rather than the shape of the run), and a genuinely empty
           one. */}
-      {steps.length === 0 ? (
+      {crewRun ? null : steps.length === 0 ? (
         <Section icon={ListTree} title="Step by step">
           <p className="px-5 py-5 text-sm text-ink-3">
             {!terminal

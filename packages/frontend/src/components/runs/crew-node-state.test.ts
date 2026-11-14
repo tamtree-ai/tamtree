@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
-import { crewDefinitionStates, crewNodeStates } from './crew-node-state';
+import { crewDefinitionStates, crewNodeStates, crewTileId } from './crew-node-state';
 
 const event = (overrides: Partial<RunEventOut> & { event: string }): RunEventOut => ({
   seq: 1,
@@ -89,6 +89,15 @@ describe('crewDefinitionStates', () => {
     expect(map.get('lead')).toBe('succeeded');
     expect(map.get('member:lead:1')).toBe('succeeded');
     expect(map.has('member:lead:0')).toBe(false);
+  });
+
+  it('finds the tile of the agent that did a step (F4)', () => {
+    const crew = { flow_type: 'crew', nodes: [lead] } as never;
+    expect(crewTileId(crew, null)).toBe('lead');
+    expect(crewTileId(crew, 'Fact Checker')).toBe('member:lead:1');
+    // Renamed or removed since the run: no tile to light.
+    expect(crewTileId(crew, 'Summarizer')).toBeNull();
+    expect(crewTileId({ flow_type: 'pipeline', nodes: [lead] } as never, null)).toBeNull();
   });
 
   it('is empty for a pipeline', () => {

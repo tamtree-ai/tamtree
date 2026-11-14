@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
-import { CrewRunBody, crewAnswer, crewPartStatus, workSummary } from './CrewRunBody';
+import { CrewRunBody, crewAnswer, crewPartStatus, workSummary, type CrewFocus } from './CrewRunBody';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -53,7 +53,12 @@ const EVENTS: RunEventOut[] = [
   }),
 ];
 
-function mount(runStatus: string, events: RunEventOut[] = EVENTS, conversationId: string | null = null) {
+function mount(
+  runStatus: string,
+  events: RunEventOut[] = EVENTS,
+  conversationId: string | null = null,
+  onFocus?: (focus: CrewFocus) => void,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -64,6 +69,7 @@ function mount(runStatus: string, events: RunEventOut[] = EVENTS, conversationId
           loading={false}
           runStatus={runStatus}
           conversationId={conversationId}
+          onFocus={onFocus}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -368,6 +374,28 @@ describe('the whole conversation (F1 + F2)', () => {
     expect(within(inspector).getByText('Asked with')).toBeTruthy();
     // One step picked across the conversation.
     expect(screen.getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('tells the canvas which turn is picked and who did the step (F4)', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const onFocus = vi.fn();
+    mount('succeeded', OPEN_EVENTS, 'conv-1', onFocus);
+    // Opening on the turn: the pinned run, and no agent to light.
+    expect(onFocus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ runId: RUN_ID, status: 'succeeded', agent: undefined }),
+    );
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    await within(turn).findByText('It is Moby-Dick.');
+    fireEvent.click(within(turn).getByTestId('turn-strip'));
+    fireEvent.click(within(turn).getByRole('option', { name: /web_fetch/ }));
+    const last = onFocus.mock.lastCall?.[0] as CrewFocus;
+    expect(last.runId).toBe(FIRST_ID);
+    expect(last.agent).toBe('Fact Checker');
+    expect(last.events?.map((each) => each.seq)).toEqual(FIRST_EVENTS.map((each) => each.seq));
+    fireEvent.click(within(turn).getByRole('option', { name: /Asked Fact Checker/ }));
+    expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBe('Fact Checker');
+    fireEvent.click(within(turn).getByRole('option', { name: /^Reply|It is Moby-Dick/ }));
+    expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBeNull();
   });
 
   it('says why a failed turn failed, in place of a reply', async () => {

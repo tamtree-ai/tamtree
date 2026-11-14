@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { SegmentedTabs } from '../../components/ui';
 import type { Connection, PinnedItem } from '../types';
 import type { RunEventOut } from '../../lib/flows';
-import { CrewRunBody } from '../../components/runs/CrewRunBody';
+import { CrewRunBody, type CrewFocus } from '../../components/runs/CrewRunBody';
 import { RunBannerStrip } from '../../components/runs/runtree/RunBannerStrip';
 import { RunDetail } from '../../components/runs/runtree/RunDetail';
 import { RunTimeline } from '../../components/runs/RunTimeline';
@@ -96,6 +96,8 @@ export interface RunBodyProps {
   /** F1: the conversation the run is a turn of, so a crew's pane reads the
    *  whole of it. */
   conversationId?: string | null;
+  /** F4: the crew pane's picked turn and step, for the canvas. */
+  onCrewFocus?: (focus: CrewFocus) => void;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -115,6 +117,7 @@ export function RunBody({
   manifestOf,
   conversation,
   conversationId,
+  onCrewFocus,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -196,6 +199,7 @@ export function RunBody({
         key={runId}
         runId={runId}
         conversationId={conversationId ?? null}
+        onFocus={onCrewFocus}
         events={traceEvents}
         loading={Boolean(traceLoading)}
         runStatus={tree.context.runStatus}

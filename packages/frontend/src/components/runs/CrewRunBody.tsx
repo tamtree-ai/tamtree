@@ -31,7 +31,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
 import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
@@ -59,6 +59,19 @@ export interface CrewRunBodyProps {
   /** F1: the conversation this run is a turn of. With one, the left pane is
    *  the whole conversation; without (an older run), this turn alone. */
   conversationId?: string | null;
+  /** F4: told which turn and step is picked, so the canvas can show that
+   *  turn's tiles and light the agent that did the step. */
+  onFocus?: (focus: CrewFocus) => void;
+}
+
+/** What the canvas follows (F4): a turn, its trace, and who did the picked
+ *  step: a member's name, `null` for the lead, or `undefined` for a step that
+ *  is the whole turn's. */
+export interface CrewFocus {
+  runId: string;
+  status: string;
+  events: readonly RunEventOut[] | undefined;
+  agent: string | null | undefined;
 }
 
 /** How many turns the transcript reads. A conversation longer than this shows
@@ -116,6 +129,7 @@ export function CrewRunBody({
   expanded,
   steps = NO_STEPS,
   conversationId = null,
+  onFocus,
 }: CrewRunBodyProps) {
   const turns = useQuery({
     queryKey: ['conversation-turns', conversationId],
@@ -161,6 +175,15 @@ export function CrewRunBody({
   });
   const answer = crewAnswer(output.data);
   const node = tree.nodes.find((each) => each.id === chosen.stepId) ?? tree.nodes[0];
+  const focusEvents = chosen.runId === runId ? events : other.events;
+  const agent = node.kind === 'turn' ? undefined : node.member;
+  // Reported when the focus changes, not when the callback does: the canvas's
+  // handler is remade whenever its nodes are, and selecting a tile remakes them.
+  const report = useRef(onFocus);
+  report.current = onFocus;
+  useEffect(() => {
+    report.current?.({ runId: chosen.runId, status, events: focusEvents, agent });
+  }, [chosen.runId, status, focusEvents, agent]);
 
   const toggle = (id: string) =>
     setOpened((was) => {

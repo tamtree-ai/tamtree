@@ -276,7 +276,8 @@ import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
-import { crewDefinitionStates } from '../components/runs/crew-node-state';
+import { crewDefinitionStates, crewTileId } from '../components/runs/crew-node-state';
+import type { CrewFocus } from '../components/runs/CrewRunBody';
 import { type RunDrawerMode, drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
@@ -2288,7 +2289,10 @@ function FlowCanvasInner({
      with the other tile callbacks — precisely because those two are callers. A
      `useCallback` deps array is read at render time, so a panel opener declared
      below them could not be one. */
-  const openNodePanel = useCallback(
+  /* Selects any tile, a projected one (a child step, a crew member) as well as
+     a real one, and opens nothing: `openNodePanel` below is this plus the
+     panel, and F4's crew focus is this alone. */
+  const selectAnyNode = useCallback(
     (nodeId: string) => {
       /* A projected child step selects differently, and used to be refused
          outright here — "its own panel arrives with the multi-document work".
@@ -2329,9 +2333,15 @@ function FlowCanvasInner({
       } else {
         selectNodeById(nodeId);
       }
-      setInspectorReopen((n) => n + 1);
     },
     [selectNodeById, setNodes],
+  );
+  const openNodePanel = useCallback(
+    (nodeId: string) => {
+      selectAnyNode(nodeId);
+      setInspectorReopen((n) => n + 1);
+    },
+    [selectAnyNode],
   );
 
   /* The panel's "go to this step". A crew member lives only in the display
@@ -3415,12 +3425,36 @@ function FlowCanvasInner({
       })),
     [edges],
   );
+  /* F4: the turn the crew pane has picked a step of, when it is not the
+     pinned run itself: the tiles then show that turn. Tied to the pinned run
+     it was picked under, so moving to another run drops it. */
+  const [crewFocus, setCrewFocus] = useState<(CrewFocus & { pinned: string }) | null>(null);
+  const focusedTurn =
+    crewFocus && crewFocus.pinned === pinnedRunId && crewFocus.runId !== pinnedRunId
+      ? crewFocus
+      : null;
   /* B4: a crew run records no step row for its lead or members, so their
      tiles take their state from the run's status and its delegations. */
   const crewFacts = useMemo(
     () =>
-      pinnedRunId ? crewDefinitionStates(definition, runEvents.data?.items, pinnedStatus) : undefined,
-    [pinnedRunId, definition, runEvents.data, pinnedStatus],
+      !pinnedRunId
+        ? undefined
+        : focusedTurn
+          ? crewDefinitionStates(definition, focusedTurn.events, focusedTurn.status)
+          : crewDefinitionStates(definition, runEvents.data?.items, pinnedStatus),
+    [pinnedRunId, definition, runEvents.data, pinnedStatus, focusedTurn],
+  );
+  /* F4: and the agent that did the picked step is lit, with the canvas's own
+     selection (which no longer opens a panel by itself). */
+  const onCrewFocus = useCallback(
+    (focus: CrewFocus) => {
+      if (!pinnedRunId) return;
+      setCrewFocus({ ...focus, pinned: pinnedRunId });
+      if (focus.agent === undefined) return;
+      const tile = crewTileId(definition, focus.agent);
+      if (tile && tile !== selectedId) selectAnyNode(tile);
+    },
+    [pinnedRunId, definition, selectAnyNode, selectedId],
   );
   const runTree = useRunTree({
     runId: pinnedRunId,
@@ -6934,6 +6968,7 @@ function FlowCanvasInner({
           conversation={isCrew}
           /* F1: and the conversation it is a turn of, read whole. */
           conversationId={pinnedRun.data?.conversation_id ?? null}
+          onCrewFocus={onCrewFocus}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
              which version ran, what triggered it, where the time went and the

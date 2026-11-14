@@ -516,6 +516,45 @@ async def test_a_chat_row_carries_its_last_reply_and_its_flagged_turns(
     assert (rows[s["chat_a"]]["flagged_turns"], rows[s["chat_b"]]["flagged_turns"]) == (0, 1)
 
 
+async def test_a_chat_row_counts_each_turns_newest_thumb(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """L3: per turn, its newest rating from either source; 4-5 is up, 1-2 down,
+    3 neither. A turn rated down then up counts up."""
+    s = await _seeded(api, admin_engine)
+    a1, a2, a3 = s["a"]
+    async with admin_engine.begin() as conn:
+        for run_id, rating, source, minutes in [
+            (a1, 1, "studio", 1),
+            (a1, 5, "studio", 2),
+            (a2, 2, "end_user", 1),
+            (a3, 3, "end_user", 1),
+        ]:
+            await conn.execute(
+                text(
+                    "INSERT INTO feedback (workspace_id, run_id, rating, source, created_at)"
+                    " VALUES (:ws, :run, :rating, :source,"
+                    " now() - make_interval(mins => 10 - :minutes))"
+                ),
+                {
+                    "ws": s["ws"],
+                    "run": run_id,
+                    "rating": rating,
+                    "source": source,
+                    "minutes": minutes,
+                },
+            )
+
+    page = (await api.get("/api/runs/grouped")).json()
+    rows = {
+        item["conversation"]["conversation_id"]: item["conversation"]
+        for item in page["items"]
+        if item["kind"] == "conversation"
+    }
+    assert (rows[s["chat_a"]]["rated_up"], rows[s["chat_a"]]["rated_down"]) == (1, 1)
+    assert (rows[s["chat_b"]]["rated_up"], rows[s["chat_b"]]["rated_down"]) == (0, 0)
+
+
 async def test_q_searches_what_was_said_in_a_chat(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

@@ -485,11 +485,15 @@ function ConversationRow({
 }
 
 /** Whether any turn broke or was flagged by the guardrails — the latest's
- *  status cannot say. Counts only: the Turns column beside it is the "of". */
+ *  status cannot say — and (L3) how its turns were rated. Counts only: the
+ *  Turns column beside it is the "of". */
 export function conversationDetail(group: StudioConversationGroup): string | null {
   const parts = [
     group.failed_turns > 0 ? `${group.failed_turns} failed` : null,
     (group.flagged_turns ?? 0) > 0 ? `${group.flagged_turns} flagged` : null,
+    // L3: each turn's newest thumb, a builder's or an end user's.
+    (group.rated_up ?? 0) > 0 ? `${group.rated_up} 👍` : null,
+    (group.rated_down ?? 0) > 0 ? `${group.rated_down} 👎` : null,
   ].filter((part) => part !== null);
   return parts.length > 0 ? parts.join(' · ') : null;
 }

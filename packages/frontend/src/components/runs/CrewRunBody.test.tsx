@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
@@ -396,6 +396,37 @@ describe('the whole conversation (F1 + F2)', () => {
     expect(opened.getByTestId('turn-strip')).toHaveAttribute('aria-expanded', 'true');
     expect(opened.getByRole('listbox', { name: 'Steps of turn 2' })).toBeTruthy();
     expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('downloads the whole conversation as Markdown (L5)', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const blobs: Blob[] = [];
+    // jsdom has no object URLs; set them for this test and take them away after.
+    const had = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:transcript';
+    });
+    URL.revokeObjectURL = vi.fn();
+    onTestFinished(() => {
+      URL.createObjectURL = had.create;
+      URL.revokeObjectURL = had.revoke;
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    await screen.findByRole('region', { name: 'Turn 1' });
+    const button = screen.getByTestId('download-transcript');
+    await vi.waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(blobs).toHaveLength(1));
+    const md = await blobs[0].text();
+    expect(md).toContain('# Conversation conv-1');
+    expect(md.indexOf('> Which novel?')).toBeLessThan(md.indexOf('> Which chapter?'));
+    expect(md).toContain('> It is Moby-Dick.');
+    expect(md).toContain('> Chapter 112.');
+    expect(md).toContain('asked Fact Checker · tools web_fetch');
+    expect(click).toHaveBeenCalledTimes(1);
+    click.mockRestore();
   });
 
   it('opens another turn and inspects one of its steps', async () => {

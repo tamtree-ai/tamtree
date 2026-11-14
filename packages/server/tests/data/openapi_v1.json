@@ -8311,6 +8311,17 @@
       },
       "FeedbackListOut": {
         "properties": {
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
           "comment": {
             "title": "Comment",
             "type": "string"
@@ -8346,6 +8357,15 @@
               }
             ],
             "title": "Seeded Case Id"
+          },
+          "source": {
+            "default": "end_user",
+            "enum": [
+              "end_user",
+              "studio"
+            ],
+            "title": "Source",
+            "type": "string"
           }
         },
         "required": [
@@ -20749,6 +20769,16 @@
           },
           "matching_turns": {
             "title": "Matching Turns",
+            "type": "integer"
+          },
+          "rated_down": {
+            "default": 0,
+            "title": "Rated Down",
+            "type": "integer"
+          },
+          "rated_up": {
+            "default": 0,
+            "title": "Rated Up",
             "type": "integer"
           },
           "title": {

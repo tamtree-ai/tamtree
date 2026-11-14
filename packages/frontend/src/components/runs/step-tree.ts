@@ -216,41 +216,107 @@ export function stepSpan(node: StepNode): { start: number; end: number } | null 
   return start === null ? null : { start, end: start + took };
 }
 
-/** F6: one bar of a turn's "where the time went", as fractions of the turn. */
+/** F6, L4: one bar of a turn's "where the time went", as fractions of the turn. */
 export interface TimelineBar {
   id: string;
   label: string;
+  kind: StepKind;
+  /** 1 for the lead's steps, 2 for a member's (drawn inside its delegation). */
+  depth: 1 | 2;
   /** Where the bar starts and how long it is, each 0–1 of the turn. */
   offset: number;
   width: number;
   ms: number;
+  /** L4: a tool or a delegation nothing answered: drawn to the turn's last
+   *  event, since it was out at least that long. */
+  open: boolean;
+}
+
+/** Every time a turn's events say anything happened, in epoch ms. */
+function eventTimes(tree: TurnTree): number[] {
+  const events = tree.nodes.flatMap((node) => [
+    node.event,
+    node.call?.act,
+    node.call?.result,
+    node.delegation?.act,
+    node.delegation?.result,
+  ]);
+  return [tree.asked, ...events].flatMap((event) => {
+    const ms = event ? Date.parse(eventTime(event)) : NaN;
+    return Number.isFinite(ms) ? [ms] : [];
+  });
+}
+
+/** When an unanswered tool or delegation was started, or `null`. */
+function openStart(node: StepNode): number | null {
+  const act =
+    node.kind === 'tool' && node.call && !node.call.result
+      ? node.call.act
+      : node.kind === 'delegation' && node.delegation && !node.delegation.result
+        ? node.delegation.act
+        : null;
+  const ms = act ? Date.parse(eventTime(act)) : NaN;
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
- * The lead's own steps (its model calls, its tools, the members it asked) laid
- * out on the turn's span: from the person's message, or the first step when
- * that wasn't stored, to the last step's end. A member's own steps sit inside
- * its delegation's bar, so they are left out. Empty when nothing has a span.
+ * The turn's steps laid out on its span: from the person's message, or the
+ * first step when that wasn't stored, to the last thing that happened. The
+ * lead's steps (its model calls, its tools, the members it asked) and, L4,
+ * each member's own steps after the delegation they sit inside, in the tree's
+ * order. A step nothing answered runs to the turn's end. Empty when nothing
+ * has a span.
  */
 export function turnTimeline(tree: TurnTree): TimelineBar[] {
   const spans = tree.nodes.flatMap((node) => {
-    if (node.depth !== 1) return [];
+    if (node.depth === 0) return [];
     const span = stepSpan(node);
-    return span ? [{ node, ...span }] : [];
+    if (span) return [{ node, depth: node.depth, ...span, open: false }];
+    const start = openStart(node);
+    return start === null ? [] : [{ node, depth: node.depth, start, end: start, open: true }];
   });
   if (spans.length === 0) return [];
-  const asked = tree.asked ? Date.parse(eventTime(tree.asked)) : NaN;
+  const times = eventTimes(tree);
   const first = Math.min(...spans.map((span) => span.start));
+  const asked = tree.asked ? Date.parse(eventTime(tree.asked)) : NaN;
   const from = Number.isFinite(asked) ? Math.min(asked, first) : first;
-  const to = Math.max(...spans.map((span) => span.end));
+  const to = Math.max(...spans.map((span) => span.end), ...times);
   const total = Math.max(to - from, 1);
-  return spans.map(({ node, start, end }) => ({
-    id: node.id,
-    label: stepTitle(node),
-    offset: (start - from) / total,
-    width: (end - start) / total,
-    ms: end - start,
-  }));
+  return spans.map(({ node, depth, start, end, open }) => {
+    const stop = open ? to : end;
+    return {
+      id: node.id,
+      label: stepTitle(node),
+      kind: node.kind,
+      depth,
+      offset: (start - from) / total,
+      width: (stop - start) / total,
+      ms: stop - start,
+      open,
+    };
+  });
+}
+
+/** L4: the share of the turn (0–1) no step of the lead's covers: waiting
+ *  before the first step, between steps, and after the last. */
+export function idleShare(bars: readonly TimelineBar[]): number {
+  const lead = bars
+    .filter((bar) => bar.depth === 1)
+    .map((bar) => [bar.offset, bar.offset + bar.width] as const)
+    .sort((a, b) => a[0] - b[0]);
+  if (lead.length === 0) return 0;
+  let covered = 0;
+  let [from, to] = lead[0];
+  for (const [start, end] of lead.slice(1)) {
+    if (start > to) {
+      covered += to - from;
+      [from, to] = [start, end];
+    } else {
+      to = Math.max(to, end);
+    }
+  }
+  covered += to - from;
+  return Math.max(0, 1 - covered);
 }
 
 /** A step's name, as the tree and the inspector's heading both say it. */

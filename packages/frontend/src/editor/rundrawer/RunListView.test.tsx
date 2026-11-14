@@ -549,6 +549,13 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     expect(within(row).getByText('9.2k')).toBeInTheDocument();
   });
 
+  it('counts the turns rated up and down beside the failed ones (L3)', async () => {
+    stubCrew({ ...chat, rated_up: 3, rated_down: 1 });
+    mount(<Harness groupable />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('1 failed · 3 👍 · 1 👎')).toBeInTheDocument();
+  });
+
   it('searches what was said once typing settles, and keeps it in the URL (F5)', async () => {
     const calls = stubCrew();
     let search = '';

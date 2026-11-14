@@ -4534,6 +4534,8 @@ export interface components {
         };
         /** FeedbackListOut */
         FeedbackListOut: {
+            /** Author User Id */
+            author_user_id?: string | null;
             /** Comment */
             comment: string;
             /**
@@ -4551,6 +4553,12 @@ export interface components {
             run_id: string;
             /** Seeded Case Id */
             seeded_case_id: string | null;
+            /**
+             * Source
+             * @default end_user
+             * @enum {string}
+             */
+            source: "end_user" | "studio";
         };
         /** FeedbackOut */
         FeedbackOut: {
@@ -9550,6 +9558,16 @@ export interface components {
             latest: components["schemas"]["StudioRunOut"];
             /** Matching Turns */
             matching_turns: number;
+            /**
+             * Rated Down
+             * @default 0
+             */
+            rated_down: number;
+            /**
+             * Rated Up
+             * @default 0
+             */
+            rated_up: number;
             /** Title */
             title?: string | null;
             /** Tokens In */

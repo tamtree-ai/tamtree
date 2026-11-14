@@ -30,18 +30,24 @@
  * delegating (a "hello") otherwise showed the question and nothing after it.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
 
 import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
 import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
+import { conversationMarkdown, type TranscriptTurn } from './transcript';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
+import { downloadText } from '../../lib/download';
+import { parseRunFailure } from '../../lib/run-errors';
 import {
+  getRunEvents,
   getRunOutput,
   listRuns,
   type RunEventOut,
@@ -242,6 +248,63 @@ export function CrewRunBody({
     });
   const pick = (turn: string) => (stepId: string) => setPicked({ runId: turn, stepId });
 
+  // L5: every turn's events (and, for a turn whose trace has no reply, its
+  // output), through the keys the transcript reads them under, so a turn
+  // already on screen costs nothing.
+  const client = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const download = async () => {
+    if (conversationId === null) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const built: TranscriptTurn[] = [];
+      for (const [index, row] of rows.entries()) {
+        const turnEvents =
+          row.id === runId && events
+            ? events
+            : (
+                await client.fetchQuery({
+                  queryKey: ['run-events', row.id],
+                  queryFn: () => getRunEvents(row.id),
+                })
+              ).items;
+        const turn = turnTree(turnEvents);
+        const output =
+          row.status === 'succeeded'
+            ? await client.fetchQuery({
+                queryKey: ['run-output', row.id],
+                queryFn: () => getRunOutput(row.id),
+              })
+            : undefined;
+        built.push({
+          id: row.id,
+          number: row.turn ?? index + 1,
+          status: row.status,
+          createdAt: row.created_at,
+          tree: turn,
+          answer: crewAnswer(output),
+          failure:
+            row.status === 'failed' ? (parseRunFailure(row.error)?.message ?? 'This turn failed.') : null,
+          tookMs:
+            row.started_at && row.completed_at
+              ? Date.parse(row.completed_at) - Date.parse(row.started_at)
+              : null,
+          tokens: (row.tokens_in ?? 0) + (row.tokens_out ?? 0),
+        });
+      }
+      downloadText(
+        `conversation-${conversationId.slice(-8)}.md`,
+        conversationMarkdown(conversationId, built),
+      );
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <RunStepsProvider value={steps}>
       <div className="flex h-full min-h-0" data-testid="crew-run-body">
@@ -249,11 +312,31 @@ export function CrewRunBody({
           className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
           style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
         >
-          <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-3">
-            {transcript
-              ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
-              : 'This run worked as one conversation, not as steps.'}
-          </p>
+          <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5">
+            <p className="min-w-0 flex-1 py-0.5 text-xs text-ink-3">
+              {transcript
+                ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
+                : 'This run worked as one conversation, not as steps.'}
+            </p>
+            {transcript && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Download this conversation as Markdown"
+                icon={<Download className="h-4 w-4" aria-hidden />}
+                disabled={saving || turns.data === undefined}
+                onClick={() => void download()}
+                data-testid="download-transcript"
+              >
+                Download
+              </Button>
+            )}
+          </div>
+          {saveError && (
+            <p role="alert" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-danger-ink">
+              Couldn’t download the conversation: {saveError}
+            </p>
+          )}
           <div className="min-h-0 flex-1 overflow-auto" data-testid="crew-run-steps">
             {transcript ? (
               rows.map((row, index) => (
@@ -302,6 +385,7 @@ export function CrewRunBody({
             node={node}
             tree={tree}
             answer={answer}
+            onSelect={pick(chosen.runId)}
           />
           {actions?.({ runId: chosen.runId, status, node })}
         </div>

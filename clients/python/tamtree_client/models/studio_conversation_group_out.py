@@ -46,6 +46,8 @@ class StudioConversationGroupOut:
             end_user_id (Union[None, Unset, str]):
             flagged_turns (Union[Unset, int]):  Default: 0.
             last_reply (Union[None, Unset, str]):
+            rated_down (Union[Unset, int]):  Default: 0.
+            rated_up (Union[Unset, int]):  Default: 0.
             title (Union[None, Unset, str]):
     """
 
@@ -64,6 +66,8 @@ class StudioConversationGroupOut:
     end_user_id: Union[None, Unset, str] = UNSET
     flagged_turns: Union[Unset, int] = 0
     last_reply: Union[None, Unset, str] = UNSET
+    rated_down: Union[Unset, int] = 0
+    rated_up: Union[Unset, int] = 0
     title: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -106,6 +110,10 @@ class StudioConversationGroupOut:
         else:
             last_reply = self.last_reply
 
+        rated_down = self.rated_down
+
+        rated_up = self.rated_up
+
         title: Union[None, Unset, str]
         if isinstance(self.title, Unset):
             title = UNSET
@@ -136,6 +144,10 @@ class StudioConversationGroupOut:
             field_dict["flagged_turns"] = flagged_turns
         if last_reply is not UNSET:
             field_dict["last_reply"] = last_reply
+        if rated_down is not UNSET:
+            field_dict["rated_down"] = rated_down
+        if rated_up is not UNSET:
+            field_dict["rated_up"] = rated_up
         if title is not UNSET:
             field_dict["title"] = title
 
@@ -190,6 +202,10 @@ class StudioConversationGroupOut:
 
         last_reply = _parse_last_reply(d.pop("last_reply", UNSET))
 
+        rated_down = d.pop("rated_down", UNSET)
+
+        rated_up = d.pop("rated_up", UNSET)
+
         def _parse_title(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -215,6 +231,8 @@ class StudioConversationGroupOut:
             end_user_id=end_user_id,
             flagged_turns=flagged_turns,
             last_reply=last_reply,
+            rated_down=rated_down,
+            rated_up=rated_up,
             title=title,
         )
 

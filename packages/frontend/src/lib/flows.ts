@@ -333,6 +333,9 @@ export interface StudioConversationGroup {
   /** F5: what the lead last said in the latest turn, cut short; null while
    *  it runs, when it ended without a reply, or for a run from before B1. */
   last_reply?: string | null;
+  /** L3: turns whose newest rating (either source) is a thumb up / down. */
+  rated_up?: number;
+  rated_down?: number;
 }
 
 export type StudioRunGroupItem =

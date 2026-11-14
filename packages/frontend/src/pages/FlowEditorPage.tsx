@@ -1686,11 +1686,11 @@ export function FlowEditorPage() {
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
   /* W1: a test case is saved from what a run produced, so from a finished
-     run only — and not for a crew, which has no whole-flow test cases. The
-     run chip's menu offers it whether the run is viewed or edited on. */
+     run only. A crew's (conversation-debugging L2) is the turn: its message,
+     the turns before it, and a judge on the reply. The run chip's menu offers
+     it whether the run is viewed or edited on. */
   const canSaveRunAsCase =
     Boolean(editorRun.runId) &&
-    flow!.flow_type !== 'crew' &&
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
 
@@ -2371,7 +2371,7 @@ export function FlowEditorPage() {
             definition={canvasDefinition}
             readOnly={readOnlyView || lockedOut}
             /* W1: viewing a run, the header carries Save as test case. */
-            saveRunAsCase={!readOnlyView && flow!.flow_type !== 'crew'}
+            saveRunAsCase={!readOnlyView}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because
@@ -2563,6 +2563,7 @@ export function FlowEditorPage() {
           runId={editorRun.runId as string}
           open={savingRunAsCase}
           onClose={() => setSavingRunAsCase(false)}
+          crew={flow!.flow_type === 'crew'}
         />
       )}
       {savingPanelRun && (
@@ -2571,6 +2572,7 @@ export function FlowEditorPage() {
           runId={savingPanelRun}
           open
           onClose={() => setSavingPanelRun(null)}
+          crew={flow!.flow_type === 'crew'}
         />
       )}
       {historyOpen && (

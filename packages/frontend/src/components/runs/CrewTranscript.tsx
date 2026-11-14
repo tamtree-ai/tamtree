@@ -29,6 +29,7 @@ import { Skeleton } from '../ui/skeleton';
 
 import { toolOutcomeOf } from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
+import { TurnRating } from './TurnRating';
 import {
   callTokens,
   stepDuration,
@@ -50,7 +51,8 @@ import { cn } from '../../lib/utils';
 /** A finished turn's events and output do not change: read once. */
 const SETTLED_MS = 5 * 60_000;
 
-const KIND_ICON: Record<StepKind, LucideIcon> = {
+/** Each step kind's icon, in the tree and (L4) the turn's timing view. */
+export const KIND_ICON: Record<StepKind, LucideIcon> = {
   turn: MessageSquare,
   call: Sparkles,
   tool: Wrench,
@@ -360,6 +362,7 @@ export function TurnSection({
       ) : isRunInFlight(run.status) ? (
         <p className="mt-1.5 text-sm text-ink-3">The crew is still working…</p>
       ) : null}
+      {!isRunInFlight(run.status) && (reply !== null || failure) && <TurnRating runId={run.id} />}
       <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
       {open && (
         <div className="mt-1 border-l-2 border-line-2">

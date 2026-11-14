@@ -269,7 +269,8 @@ def _event(event: Any) -> dict[str, Any]:
         raw.pop(volatile, None)
     # Additive since the recording (conversation debugging T6b), and set only
     # with capture on, which no scenario turns on: unset, they are absent.
-    for later in ("arguments", "result_ref"):
+    # `said` (B1) likewise: unset on every event the recording has.
+    for later in ("arguments", "result_ref", "said"):
         if raw.get(later) is None:
             raw.pop(later, None)
     return raw
@@ -315,6 +316,11 @@ async def _observe(name: str, drive: Drive) -> dict[str, Any]:
     for event in events.lifecycle:
         if event.event == "usage":
             continue  # per segment by design (C1); the rows carry the spend
+        if getattr(event, "said", None):
+            # Conversation debugging B1, since the recording: the lead's own
+            # text, stored for the trace. Both paths emit it from the shared
+            # `on_ai_message`, so it can't tell them apart.
+            continue
         member = getattr(event, "member", None) or "lead"
         by_member.setdefault(member, []).append(_event(event))
     by_member = {member: _results_as_a_set(events) for member, events in by_member.items()}

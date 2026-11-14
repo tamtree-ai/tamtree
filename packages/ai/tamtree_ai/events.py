@@ -268,6 +268,27 @@ def act_arguments(args: Any) -> str | None:
     return text[: ARGUMENTS_MAX - 1] + "…"
 
 
+def said_text(content: Any) -> str:
+    """What the lead said in one reply, for its `think` event (B1): the
+    content's text, or the text blocks of a content list. Reasoning blocks are
+    not what it said. Cut at `ARGUMENTS_MAX`; the whole reply is the run's
+    output."""
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        parts = [
+            block if isinstance(block, str) else str(block.get("text") or "")
+            for block in content
+            if isinstance(block, str) or (isinstance(block, dict) and block.get("type") == "text")
+        ]
+        text = "".join(parts).strip()
+    else:
+        text = ""
+    if len(text) <= ARGUMENTS_MAX:
+        return text
+    return text[: ARGUMENTS_MAX - 1] + "…"
+
+
 async def observe_fields(content: Any, call_id: str | None) -> tuple[str, str | None]:
     """An `observe` event's summary, and the key of the whole result when the
     summary had to be cut and capture is on."""
@@ -642,6 +663,21 @@ class CrewEventEmitter:
             self._tokens_in += tokens_in
             self._tokens_out += tokens_out
             await self._publish(self._usage_event())
+        said = said_text(content)
+        if said:
+            # B1: tokens are never stored, so without this the trace ended on
+            # the lead's last model call and its reply was nowhere in it. A
+            # member's narration is stored the same way (`on_member_think`).
+            await self._publish(
+                ThinkEvent(
+                    run_id=self._run_id,
+                    seq=0,
+                    ts=_now(),
+                    iteration=self._iteration_base + self._iteration,
+                    summary=said,
+                    said=True,
+                )
+            )
         for call in message.tool_calls or []:
             name = str(call.get("name", ""))
             if name == _WRITE_TODOS:

@@ -146,6 +146,10 @@ class ThinkEvent(_Base):
     # CW5: attributed member (`None` = the lead). Additive.
     member: str | None = None
     delegation_id: str | None = None
+    # B1: `True` when `summary` is text the lead said (its narration, and its
+    # reply), not reasoning. The trace draws it; chat skips it, because the same
+    # text already reached chat as `token` deltas. Additive; `None` otherwise.
+    said: bool | None = None
 
 
 class ActEvent(_Base):

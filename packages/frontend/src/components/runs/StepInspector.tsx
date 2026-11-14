@@ -18,6 +18,7 @@ import { ChevronDown, ChevronUp, Link2, Search, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { Button } from '../ui/button';
+import { Skeleton } from '../ui/skeleton';
 import { CopyButton } from '../ui/copy-button';
 import { Disclosure } from '../ui/disclosure';
 import { Input } from '../ui/input';
@@ -202,7 +203,15 @@ function CallInspector({
     return <RawJson value={body.data ? { event, body: body.data } : { event }} />;
   }
   if (!kept) return <CaptureOffNote />;
-  if (body.isPending) return <Quiet>Loading…</Quiet>;
+  if (body.isPending) {
+    return (
+      <div className="space-y-2" aria-busy="true">
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    );
+  }
   if (body.isError || !body.data) {
     return <Quiet>That call is no longer stored — trace retention may have removed it.</Quiet>;
   }

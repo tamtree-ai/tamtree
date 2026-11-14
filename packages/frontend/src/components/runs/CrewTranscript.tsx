@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 
+import { Skeleton } from '../ui/skeleton';
+
 import { toolOutcomeOf } from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
 import {
@@ -270,7 +272,7 @@ function Strip({
           )}
         </>
       ) : (
-        <span>Loading…</span>
+        <Skeleton className="h-3 w-24" />
       )}
       {run.status === 'failed' && <span className="font-semibold text-danger-ink">Failed</span>}
       {took !== null && took >= 0 && <span className="tabular-nums">{formatDuration(took)}</span>}
@@ -362,7 +364,9 @@ export function TurnSection({
       {open && (
         <div className="mt-1 border-l-2 border-line-2">
           {loading ? (
-            <p className="px-3 py-1.5 text-sm text-ink-3">Loading…</p>
+            <div className="px-3 py-1.5" aria-busy="true">
+              <Skeleton className="h-4 w-2/3" />
+            </div>
           ) : (
             <StepList
               nodes={tree.nodes}

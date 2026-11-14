@@ -33,6 +33,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { Skeleton } from '../ui/skeleton';
+
 import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
 import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
@@ -233,7 +235,10 @@ export function CrewRunBody({
             ) : (
               <div className="py-1">
                 {loading && ownTree.nodes.length === 1 && (
-                  <p className="px-3 py-2 text-sm text-ink-3">Loading…</p>
+                  <div className="space-y-2 px-3 py-2" aria-busy="true">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-4 w-1/2" />
+                  </div>
                 )}
                 <StepList
                   nodes={ownTree.nodes}

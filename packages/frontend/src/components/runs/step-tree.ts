@@ -162,6 +162,14 @@ export function openingStep(nodes: readonly StepNode[], runStatus: string): stri
   return open?.id ?? 'turn';
 }
 
+/** When an event happened: its own `ts`, which the worker stamps as it
+ *  happens. `created_at` is when the row was written, and a segment's events
+ *  are written together, so a tool's act and result can share one. */
+export function eventTime(event: RunEventOut): string {
+  const ts = event.payload.ts;
+  return typeof ts === 'string' && ts ? ts : event.created_at;
+}
+
 /** A step's duration in ms, when its events say: a model call's own, a tool's
  *  act-to-result, a delegation's ask-to-return. */
 export function stepDuration(node: StepNode): number | null {
@@ -171,7 +179,7 @@ export function stepDuration(node: StepNode): number | null {
   }
   const span = (from: RunEventOut, to: RunEventOut | null | undefined) => {
     if (!to) return null;
-    const ms = Date.parse(to.created_at) - Date.parse(from.created_at);
+    const ms = Date.parse(eventTime(to)) - Date.parse(eventTime(from));
     return Number.isFinite(ms) && ms >= 0 ? ms : null;
   };
   if (node.kind === 'tool' && node.call) return span(node.call.act, node.call.result);

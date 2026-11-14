@@ -40,6 +40,7 @@ import {
 } from './AgentTracePanel';
 import {
   callTokens,
+  eventTime,
   previousCall,
   stepDuration,
   stepPath,
@@ -186,7 +187,7 @@ function CallInspector({
             `${formatTokens(payload.tokens_in ?? 0)} in · ${formatTokens(payload.tokens_out ?? 0)} out`,
           ],
           ['Cost', payload.cost_usd ? formatUsd(payload.cost_usd) : null],
-          ['Started', formatTimestamp(event.created_at)],
+          ['Started', formatTimestamp(eventTime(event))],
           ['Took', payload.duration_ms != null ? formatDuration(payload.duration_ms) : null],
         ]}
       />
@@ -293,7 +294,7 @@ function ToolInspector({ tab, runId, node }: { tab: Tab; runId: string; node: St
         ['Tool', <span className="font-mono text-xs">{String(call.act.payload.target ?? '')}</span>],
         ['Called by', call.act.member ?? 'lead'],
         ['Outcome', call.result ? (outcome.label ?? 'Done') : 'No result'],
-        ['Started', formatTimestamp(call.act.created_at)],
+        ['Started', formatTimestamp(eventTime(call.act))],
         ['Took', took !== null ? formatDuration(took) : null],
       ]}
     />
@@ -336,7 +337,7 @@ function DelegationInspector({
       rows={[
         ['Member', member],
         ['Steps', String(delegation.stepCount)],
-        ['Started', formatTimestamp(delegation.act.created_at)],
+        ['Started', formatTimestamp(eventTime(delegation.act))],
         ['Took', took !== null ? formatDuration(took) : null],
       ]}
     />
@@ -399,7 +400,7 @@ function TurnInspector({
       rows={[
         ['Run', <span className="font-mono text-xs">{runId}</span>],
         ['Status', runStatus],
-        ['Started', tree.asked ? formatTimestamp(tree.asked.created_at) : null],
+        ['Started', tree.asked ? formatTimestamp(eventTime(tree.asked)) : null],
         ['Members asked', members.join(', ') || 'none'],
         ['Tools used', tools.join(', ') || 'none'],
         ['Model calls', calls.length > 0 ? String(calls.length) : null],
@@ -438,7 +439,7 @@ export function StepInspector({ runId, runStatus, node, tree, answer }: StepInsp
       <Facts
         rows={[
           ['Agent', node.member ?? 'lead'],
-          ['At', node.event ? formatTimestamp(node.event.created_at) : null],
+          ['At', node.event ? formatTimestamp(eventTime(node.event)) : null],
         ]}
       />
     );

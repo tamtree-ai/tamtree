@@ -117,6 +117,12 @@ describe('step helpers', () => {
     expect(openingStep(nodes, 'failed')).toBe('turn');
   });
 
+  it('times by the event’s own ts, not by when its row was written', () => {
+    const act = event({ event: 'act', seq: 1, payload: { act_type: 'tool', target: 'x', call_id: 'k', ts: '2026-11-14T10:00:01Z' } });
+    const result = event({ event: 'observe', seq: 2, payload: { call_id: 'k', ts: '2026-11-14T10:00:03.500Z' } });
+    expect(stepDuration(turnTree([act, result]).nodes[1])).toBe(2500);
+  });
+
   it('times a call by its own duration, a tool and a delegation by their events', () => {
     expect(stepDuration(nodes[1])).toBe(2200);
     expect(stepDuration(nodes[4])).toBe(1400);

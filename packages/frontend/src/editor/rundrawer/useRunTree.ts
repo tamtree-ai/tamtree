@@ -38,6 +38,7 @@ import { parseStepFailure } from '../../lib/run-errors';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
 import type { RunStatus } from '../types';
+import { linkedStepId } from '../../components/runs/InspectorShell';
 import type {
   DetailContext,
   DetailView,
@@ -607,6 +608,22 @@ export function useRunTree({
     setView('output');
   }, [failureKey, failurePath, expandTo]);
 
+  /* Run-view consistency: a copied step link (`?run=<run>&step=<row id>`, the
+     inspector's Link) opens on that row, as it does for a crew. After the
+     failure reveal so the link wins, and once per run: picking another row
+     afterwards doesn't rewrite the URL, and must not be pulled back to it. */
+  const linkedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!root || !runId || linkedFor.current === runId) return;
+    linkedFor.current = runId;
+    const stepId = linkedStepId(runId);
+    if (!stepId) return;
+    const found = findRow(root, stepId);
+    if (!found) return;
+    expandTo(found.id);
+    setFocusPath(found.id);
+  }, [root, runId, expandTo]);
+
   /**
    * E3 — jump to the failure, on demand rather than on arrival.
    *
@@ -751,4 +768,15 @@ function isWithin(
     current = parents.get(current)?.id ?? null;
   }
   return false;
+}
+
+/** The row with this id, anywhere in the tree (a linked step may sit inside a
+ *  collapsed sub-flow or loop). */
+function findRow(node: RunNode, id: string): RunNode | null {
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = findRow(child, id);
+    if (found) return found;
+  }
+  return null;
 }

@@ -1438,7 +1438,7 @@ describe('the workflow that ran', () => {
 
     const tree = await screen.findByRole('tree', { name: 'Execution tree' });
     fireEvent.click(within(tree).getByText('Greet'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Input' }));
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Input' }), { button: 0 });
 
     // Both halves in the reader's words: §4.3 names the source too, so the
     // sentence does not read `Greet received 1 item from start.` under a header

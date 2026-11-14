@@ -377,7 +377,7 @@ export function CrewRunBody({
             )}
           </div>
         </div>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
+        <div className="min-h-0 min-w-0 flex-1" data-testid="crew-run-part">
           <StepInspector
             key={chosen.runId}
             runId={chosen.runId}
@@ -387,8 +387,14 @@ export function CrewRunBody({
             answer={answer}
             onSelect={pick(chosen.runId)}
             canTry={transcript}
+            footer={
+              actions ? (
+                <div className="shrink-0 px-3 pb-3">
+                  {actions({ runId: chosen.runId, status, node })}
+                </div>
+              ) : undefined
+            }
           />
-          {actions?.({ runId: chosen.runId, status, node })}
         </div>
       </div>
     </RunStepsProvider>

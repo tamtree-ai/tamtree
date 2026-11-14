@@ -243,3 +243,40 @@ describe('runHeroTiles — the four states', () => {
     expect(tiles[3]).toMatchObject({ value: 'No spend', tone: 'muted' });
   });
 });
+
+describe('runHeroTiles on a crew (K3)', () => {
+  const third = (crew: RunHeroInput['crew']) => runHeroTiles(input({ crew }))[2];
+
+  it('says which members the lead asked, in place of items a crew never moves', () => {
+    expect(third({ asked: ['Market Researcher'], total: 7 })).toEqual({
+      label: 'Members asked',
+      value: '1 of 7',
+      detail: 'Market Researcher',
+    });
+  });
+
+  it('names two and counts the rest', () => {
+    expect(third({ asked: ['A', 'B', 'C', 'D'], total: 5 }).detail).toBe('A, B +2 more');
+    expect(third({ asked: ['A', 'B'], total: 5 }).detail).toBe('A, B');
+  });
+
+  it('says so when the lead answered alone', () => {
+    expect(third({ asked: [], total: 3 })).toEqual({
+      label: 'Members asked',
+      value: '0 of 3',
+      detail: 'the lead answered alone',
+      tone: 'muted',
+    });
+  });
+
+  it('leaves a workflow’s tile as it was', () => {
+    expect(third(null).label).toBe('Items produced');
+  });
+
+  it('keeps the waiting tile on a parked crew', () => {
+    const tiles = runHeroTiles(
+      input({ status: 'awaiting_human', crew: { asked: ['A'], total: 2 } }),
+    );
+    expect(tiles[2].label).toBe('Items held');
+  });
+});

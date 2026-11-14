@@ -74,6 +74,15 @@ export interface RunHeroInput {
    *  is holding — the run record cannot say either. */
   waitingStepId?: string | null;
   waitingItems?: number | null;
+  /** K3: on a crew run, the members the lead asked (by name, first ask first)
+   *  and how many it has. A crew moves no items, so this takes the third tile. */
+  crew?: { asked: readonly string[]; total: number } | null;
+}
+
+/** K3: the asked members as a tile's detail line: two names, then a count. */
+function askedNames(asked: readonly string[]): string {
+  if (asked.length <= 2) return asked.join(', ');
+  return `${asked.slice(0, 2).join(', ')} +${asked.length - 2} more`;
 }
 
 /** The run's top-level rows: one per step of the workflow, in execution order.
@@ -340,6 +349,14 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
            tile carrying the amber, and a strip with two coloured numbers in it
            has no emphasis left to spend on the one that matters. */
       };
+    }
+    if (input.crew) {
+      const { asked, total } = input.crew;
+      const value = `${asked.length} of ${total}`;
+      if (asked.length === 0) {
+        return { label: 'Members asked', value, detail: 'the lead answered alone', tone: 'muted' };
+      }
+      return { label: 'Members asked', value, detail: askedNames(asked) };
     }
     const label = over ? 'Items produced' : 'Items so far';
     if (!out) {

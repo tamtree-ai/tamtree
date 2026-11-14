@@ -4799,6 +4799,9 @@ def _studio_run_filters(
     if until is not None:
         where.append(f"{alias}.created_at <= now() - make_interval(days => :until)")
         params["until"] = _clamp_days(until, "until")
+    # conversation-debugging L1 (P2-b): a turn tried on the draft is scratch
+    # work, found from its turn's inspector, never listed.
+    where.append(f"{alias}.replay_scope IS DISTINCT FROM 'turn'")
     return where, params
 
 

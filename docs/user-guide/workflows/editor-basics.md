@@ -135,6 +135,8 @@ A trigger has a **Pinned start data** card instead, where **Add sample data** se
 
 On a crew, **Save as test case** saves the turn you have open: its message, the conversation's earlier turns (each message and the crew's reply), and a check that a judge scores the new reply against this turn's reply. When the case runs, the crew replays those earlier turns on a fresh conversation before it answers, and tools that change things are simulated. A message sent while a turn was still running is not replayed.
 
+To see what your edits change before you save anything, open a finished turn's **Output** tab and click **Try on the draft**. Tamtree asks the draft that turn's message, after replaying the turns before it, and shows the turn's reply and the draft's side by side; **Try again** after more edits. Tools that change things are simulated. A try is not part of the conversation and doesn't appear in the runs list; **Open the try** shows its full trace.
+
 With that test case picked in **Tests…** (in **More actions**), a pinned step's settings show the settings that made its output, and you can't change them there. When the workflow has changed since, the panel says how many settings differ.
 
 To change a pinned step, click **Edit**. Tamtree lists the settings that differ and the pinned steps after it that use its output. Your edits change the workflow, not the test case. Then choose:

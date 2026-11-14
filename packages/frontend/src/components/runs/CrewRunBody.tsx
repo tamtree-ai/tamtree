@@ -386,6 +386,7 @@ export function CrewRunBody({
             tree={tree}
             answer={answer}
             onSelect={pick(chosen.runId)}
+            canTry={transcript}
           />
           {actions?.({ runId: chosen.runId, status, node })}
         </div>

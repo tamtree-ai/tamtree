@@ -212,6 +212,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # conversation-debugging L3: a builder's thumb and note on a turn.
     ("POST", "/api/runs/{run_id}/feedback"): _EDITOR,
     ("GET", "/api/runs/{run_id}/feedback"): _VIEWER,
+    # conversation-debugging L1: try a crew turn on the draft.
+    ("POST", "/api/runs/{run_id}/try-on-draft"): _EDITOR,
+    ("GET", "/api/runs/{run_id}/tries"): _VIEWER,
     # -- flow organization: projects/folders/tags (P9.3, §8 OSS = no ACLs) ----
     ("GET", "/api/folders"): _VIEWER,
     ("POST", "/api/folders"): _EDITOR,

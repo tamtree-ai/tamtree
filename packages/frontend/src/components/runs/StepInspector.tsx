@@ -57,6 +57,7 @@ import {
 } from './step-tree';
 import { KIND_ICON } from './CrewTranscript';
 import { toolCallsOf } from './trace-shape';
+import { TryOnDraft } from './TryOnDraft';
 
 type Tab = 'input' | 'output' | 'prompt' | 'raw' | 'metadata';
 
@@ -367,6 +368,7 @@ function TurnInspector({
   runId,
   runStatus,
   onSelect,
+  canTry = false,
 }: {
   tab: Tab;
   tree: TurnTree;
@@ -374,6 +376,7 @@ function TurnInspector({
   runId: string;
   runStatus: string;
   onSelect?: (stepId: string) => void;
+  canTry?: boolean;
 }) {
   if (tab === 'input') {
     const asked = tree.asked ? String(tree.asked.payload.content ?? '') : '';
@@ -398,6 +401,7 @@ function TurnInspector({
           </Quiet>
         )}
         <ChecksSummary checks={tree.checks} />
+        {canTry && !isRunInFlight(runStatus) && <TryOnDraft runId={runId} reply={reply} />}
       </div>
     );
   }
@@ -661,9 +665,19 @@ export interface StepInspectorProps {
   answer: string | null;
   /** L4: picks another step of this turn (the timing view's bars). */
   onSelect?: (stepId: string) => void;
+  /** L1: the turn belongs to a conversation, so it can be tried on the draft. */
+  canTry?: boolean;
 }
 
-export function StepInspector({ runId, runStatus, node, tree, answer, onSelect }: StepInspectorProps) {
+export function StepInspector({
+  runId,
+  runStatus,
+  node,
+  tree,
+  answer,
+  onSelect,
+  canTry = false,
+}: StepInspectorProps) {
   const tabs = tabsFor(node);
   const [picked, setPicked] = useState<Tab>(tabs[0]);
   // The tab stays across steps (compare two calls' prompts); a step without it
@@ -684,6 +698,7 @@ export function StepInspector({ runId, runStatus, node, tree, answer, onSelect }
         runId={runId}
         runStatus={runStatus}
         onSelect={onSelect}
+        canTry={canTry}
       />
     );
   } else if (node.kind === 'call') {

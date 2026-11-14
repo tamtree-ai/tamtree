@@ -57,6 +57,7 @@ import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { ConversationPanel } from '../components/runs/CrewTranscript';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { runUsage } from '../components/runs/run-usage';
 import { hasAgentTrace } from '../components/runs/AgentTracePanel';
@@ -454,6 +455,10 @@ export { isEditableTarget };
  * tab order and for a screen reader — the left-hand panel read last.
  */
 export interface EditorChatDockProps {
+  /** A viewed crew run's conversation, which holds the dock in place of both
+   *  chats: beside a past run there is no draft to configure or talk to, and
+   *  the turns it belongs to are what the column is for. */
+  conversation?: ReactNode;
   /** Crew editor: the dock carries a **Configure | Try it** strip, Try it being
    *  the crew chat. A pipeline has only the Composer and no strip. */
   showCrewChat: boolean;
@@ -981,6 +986,7 @@ const CREW_PANEL_TABS = [
  * `EditorChatDockProps` for why `order` was not enough.
  */
 export function EditorChatDock({
+  conversation,
   showCrewChat,
   onCrewChatLive,
   showComposer,
@@ -1075,7 +1081,9 @@ export function EditorChatDock({
   /* The three chat arrangements are mutually exclusive by construction
      (`tabbed` is exactly "both"), so they are one cell with one occupant — and
      one place for T4.4's collapse affordance rather than three. */
-  const chatCell = tabbed ? (
+  const chatCell = conversation ? (
+    conversation
+  ) : tabbed ? (
     /* `grid-cols-[minmax(0,1fr)]`: the implicit column is `auto`, which
        refuses to shrink below its content's min-content width — and the
        Composer's footer (a `<select>` as wide as its longest model name, plus
@@ -5756,6 +5764,10 @@ function FlowCanvasInner({
      the *draft*, so beside a past run it is a conversation with something the
      canvas is not showing — the dock and the member drawer's chat both go. */
   const crewChatOffered = showCrewChat && editorRun.mode !== 'view';
+  /* What takes the dock beside a viewed crew run instead: the conversation the
+     run is a turn of, read-only. Picking a turn there pins its run, so the
+     drawer below is about one run and the dock is how you move between them. */
+  const runConversationShown = isCrew && !crewChatOffered && Boolean(pinnedRunId);
 
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
@@ -7000,6 +7012,9 @@ function FlowCanvasInner({
           conversation={isCrew}
           /* F1: and the conversation it is a turn of, read whole. */
           conversationId={pinnedRun.data?.conversation_id ?? null}
+          /* Its turns are in the dock's conversation panel when that is shown;
+             the drawer then lists this run's steps alone. */
+          crewTurns={runConversationShown ? 'own' : 'all'}
           onCrewFocus={onCrewFocus}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
@@ -7092,12 +7107,12 @@ function FlowCanvasInner({
              so opening it moves the canvas by the dock's width and no more. */
           '--editor-cols': editorGridColumns({
             chatDockOpen: dockOpen,
-            crew: crewChatOffered,
+            crew: crewChatOffered || runConversationShown,
             /* Nothing docks right any more: the step panel and the member
                drawer float, and the agent drawer that did dock was removed. */
             rightDock: false,
             // `EditorChatDock` renders nothing with neither chat to show.
-            noDock: readOnly && !crewChatOffered,
+            noDock: readOnly && !crewChatOffered && !runConversationShown,
           }),
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
@@ -7120,6 +7135,17 @@ function FlowCanvasInner({
           you are describing — the canvas and the step panel are both to its
           right and neither displaces it. */}
       <EditorChatDock
+        conversation={
+          runConversationShown && pinnedRunId ? (
+            <ConversationPanel
+              conversationId={pinnedRun.data?.conversation_id ?? null}
+              runId={pinnedRunId}
+              runStatus={runTree.context.runStatus}
+              events={runEvents.data?.items}
+              onOpenRun={(id) => editorRun.pin(id)}
+            />
+          ) : undefined
+        }
         onCrewChatLive={onDockChatLive}
         showCrewChat={crewChatOffered}
         /* A viewed run is not a draft: there is nothing for the Composer to

@@ -16,7 +16,7 @@ time-skipping → tq-crew worker) exactly like `test_conversations`.
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, ClassVar
 
 import httpx
@@ -87,7 +87,11 @@ class AnswerImmediatelyRunner:
         self.calls: list[dict[str, Any]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)
@@ -112,7 +116,11 @@ class ParkingRunner:
         self.calls: list[dict[str, Any]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)

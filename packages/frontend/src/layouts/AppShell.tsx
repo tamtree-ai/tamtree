@@ -830,21 +830,30 @@ export function AppShell() {
           /* `overflow-x-hidden`: a page's sticky hero paints a full-bleed strip
              behind itself, and the only width it can name from inside a
              centred wrapper is `100vw` — wider than this column by whatever
-             the shell rail takes. The excess is clipped here. Nothing in the
-             app scrolls this box sideways (wide tables and the canvas carry
-             their own `overflow-x` scrollers), so hiding it takes nothing away;
-             before this it was `auto` by computation, never by intent. */
+             the shell rail takes. Nothing in the app scrolls this box sideways
+             (wide tables and the canvas carry their own `overflow-x`
+             scrollers). Hidden is not enough on its own, though: a hidden box
+             still scrolls when something inside it is scrolled into view
+             (focus, `scrollIntoView`), which slid the whole page left under the
+             rail. So the excess is clipped by the wrapper below instead —
+             `clip`, unlike `hidden`, can't be scrolled, and here, unlike on
+             this box, it doesn't turn into `hidden` (this box scrolls in y). */
           className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none"
         >
-          <PageHeaderContext.Provider value={setPageHeader}>
-            <AskDrawerContext.Provider value={openAsk}>
-              <LeaveGuardContext.Provider value={setLeaveGuard}>
-                <ShellModeContext.Provider value={setRequestedMode}>
-                  <Outlet />
-                </ShellModeContext.Provider>
-              </LeaveGuardContext.Provider>
-            </AskDrawerContext.Provider>
-          </PageHeaderContext.Provider>
+          {/* `h-full`: a page that fills the column (the editor) sizes against
+              this, as it did against `<main>`. Not a scroller, so a sticky hero
+              still sticks to `<main>`. */}
+          <div className="h-full overflow-x-clip">
+            <PageHeaderContext.Provider value={setPageHeader}>
+              <AskDrawerContext.Provider value={openAsk}>
+                <LeaveGuardContext.Provider value={setLeaveGuard}>
+                  <ShellModeContext.Provider value={setRequestedMode}>
+                    <Outlet />
+                  </ShellModeContext.Provider>
+                </LeaveGuardContext.Provider>
+              </AskDrawerContext.Provider>
+            </PageHeaderContext.Provider>
+          </div>
         </main>
       </div>
 

@@ -63,13 +63,17 @@ async def _two_at_once() -> list[Any]:
             crew=runner,
         )
     )
-    first = asyncio.create_task(ActivityEnvironment().run(activities.run_crew_segment, _segment()))
+    first = asyncio.ensure_future(
+        ActivityEnvironment().run(activities.run_crew_segment, _segment())
+    )
     while runner.running < 1:
         await asyncio.sleep(0.01)
-    second = asyncio.create_task(ActivityEnvironment().run(activities.run_crew_segment, _segment()))
+    second = asyncio.ensure_future(
+        ActivityEnvironment().run(activities.run_crew_segment, _segment())
+    )
     await asyncio.sleep(0.05)
     runner.release.set()
-    return await asyncio.gather(first, second, return_exceptions=True)
+    return list(await asyncio.gather(first, second, return_exceptions=True))
 
 
 async def test_two_steps_of_one_workspace_run_at_once_past_the_cap() -> None:

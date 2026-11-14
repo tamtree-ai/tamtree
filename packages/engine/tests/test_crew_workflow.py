@@ -277,7 +277,11 @@ async def test_a_turns_answer_is_kept_as_the_runs_output(client: Client) -> None
 async def test_a_failed_turn_keeps_no_answer(client: Client) -> None:
     class ExplodingRunner:
         async def run_segment(
-            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[..., None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
         ) -> dict[str, Any]:
             raise ApplicationError("harness blew up", non_retryable=True)
 
@@ -552,7 +556,11 @@ async def test_finalize_clears_the_conversation_pointer(client: Client) -> None:
 async def test_failed_run_also_clears_the_conversation_pointer(client: Client) -> None:
     class ExplodingRunner:
         async def run_segment(
-            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[..., None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
         ) -> dict[str, Any]:
             raise ApplicationError("harness blew up", non_retryable=True)
 
@@ -575,7 +583,11 @@ async def test_a_busy_crew_refuses_the_update_as_busy(client: Client) -> None:
 
     class HoldingRunner(ScriptedRunner):
         async def run_segment(
-            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[..., None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
         ) -> dict[str, Any]:
             entered.set()
             while not release.is_set():
@@ -636,7 +648,11 @@ async def test_a_stop_during_a_segment_ends_cancelled_not_failed(client: Client)
 
     class HoldingRunner(ScriptedRunner):
         async def run_segment(
-            self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+            self,
+            segment: dict[str, Any],
+            *,
+            heartbeat: Callable[..., None],
+            reserve: Callable[[float], Awaitable[bool]] | None = None,
         ) -> dict[str, Any]:
             entered.set()
             while not release.is_set():

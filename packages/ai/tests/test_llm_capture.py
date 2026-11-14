@@ -10,6 +10,7 @@ somewhere harmless".
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -31,7 +32,7 @@ from tamtree_ai.events import (
     set_result_writer,
 )
 from tamtree_ai.providers import ScriptedToolModel
-from tamtree_kernel.events import RunEvent, run_event_adapter
+from tamtree_kernel.events import LlmCallEvent, RunEvent, run_event_adapter
 
 
 class RecordingSink:
@@ -170,7 +171,7 @@ async def test_emitter_publishes_a_priced_llm_call_event() -> None:
     assert event.cost_usd == 0.02
 
 
-async def _captured(model: ScriptedToolModel, messages: list) -> CapturedLlmCall:
+async def _captured(model: ScriptedToolModel, messages: list[Any]) -> CapturedLlmCall:
     captured: list[CapturedLlmCall] = []
 
     async def sink(call: CapturedLlmCall) -> None:
@@ -225,6 +226,7 @@ async def test_a_call_inside_a_delegation_is_the_members() -> None:
         reset_delegation(token)
 
     lead, member = sink.events
+    assert isinstance(lead, LlmCallEvent) and isinstance(member, LlmCallEvent)
     assert lead.member is None
     assert member.member == "Fact Checker"
     # F-T6-2: grouped under its delegation in the trace, as its tool calls are.

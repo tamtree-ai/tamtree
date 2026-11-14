@@ -4,7 +4,7 @@ Code execution (the Code node, crew code tools, `code_run`) is built into the
 app and runs in its own sandbox; only an App goes to the App Runtime.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolSpec
@@ -29,7 +29,7 @@ class _Driver:
         return ToolResult(ok=True, output={"by": self.name}, error=None, duration_ms=0)
 
 
-async def _run(runtime: CompositeToolRuntime, kind: str) -> ToolResult:
+async def _run(runtime: CompositeToolRuntime, kind: Literal["code", "app"]) -> ToolResult:
     return await runtime.execute(
         ToolSpec(id=f"t:{kind}", kind=kind),
         {"code": "result = 1"},

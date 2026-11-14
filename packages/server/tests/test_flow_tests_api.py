@@ -806,6 +806,47 @@ async def test_a_case_result_names_the_version_it_ran_on(
 # -- conversation-debugging L2: a crew's test case is a turn -------------------
 
 
+async def test_a_crew_case_is_written_by_hand_without_a_fixture(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A crew has no steps to scope or stub, so a hand-written case in its suite
+    is a turn — `{message, history}` and checks on the reply — with no fixture,
+    the same as one saved from a turn. A workflow's case still needs one."""
+    flow = await _flow(api, "Book club crew")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET flow_type = 'crew' WHERE id = :id"), {"id": flow["id"]}
+        )
+    turn = {
+        "message": "Who wrote it?",
+        "history": [
+            {"role": "user", "content": "Which novel has a white whale?"},
+            {"role": "assistant", "content": "Moby-Dick."},
+        ],
+    }
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={
+            "name": "author",
+            "input": turn,
+            "assertions": [{"type": "contains", "value": "Melville"}],
+        },
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    case = saved.json()
+    assert case["fixture"] is None
+    assert case["input"] == turn
+
+    edited = await api.patch(
+        f"/api/eval-suites/{case['suite_id']}/cases/{case['id']}",
+        json={"input": {**turn, "message": "Who is the captain?"}, "fixture": None},
+        headers=CSRF,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["input"]["message"] == "Who is the captain?"
+
+
 async def test_a_crew_turn_is_saved_as_its_message_and_the_turns_before_it(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
 ) -> None:
@@ -859,7 +900,9 @@ async def test_a_crew_turn_is_saved_as_its_message_and_the_turns_before_it(
                     "n": n,
                 },
             )
-            events = [("human_message", None, {"content": asked})]
+            events: list[tuple[str, str | None, dict[str, Any]]] = [
+                ("human_message", None, {"content": asked})
+            ]
             events.append(("think", None, {"said": True, "summary": said or answer}))
             events.append(("think", "Fact Checker", {"said": True, "summary": "A member's."}))
             for seq, (event, member, payload) in enumerate(events, start=1):

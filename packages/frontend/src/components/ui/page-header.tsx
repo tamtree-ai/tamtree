@@ -380,8 +380,8 @@ export function PageHeader({
        * So the paint moves to a layer that is not bound by that wrapper.
        * `w-screen` centred on the hero is the one width nameable from in here —
        * the wrapper is always centred in the column, so the overhang is
-       * symmetric and always covers — and `AppShell`'s `<main>` clips the
-       * excess (see there). It sits at `-z-10` inside the hero's own stacking
+       * symmetric and always covers — and `AppShell` clips the excess
+       * just inside its `<main>` (see there). It sits at `-z-10` inside the hero's own stacking
        * context (`z-30` on a positioned box makes one), so it paints under the
        * title and the cluster but over the page scrolling beneath.
        *

@@ -369,10 +369,10 @@ async def _activity_waits(client: Client) -> tuple[list[dict[str, Any]], int]:
                     event.event_time.ToDatetime().timestamp(),
                 )
             elif event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED:
-                attrs = event.activity_task_started_event_attributes
-                queue, at = scheduled[attrs.scheduled_event_id]
-                if attrs.attempt > 1:
-                    retries += attrs.attempt - 1
+                started = event.activity_task_started_event_attributes
+                queue, at = scheduled[started.scheduled_event_id]
+                if started.attempt > 1:
+                    retries += started.attempt - 1
                     continue  # a retry waits out its backoff, not the queue
                 waits.append(
                     {
@@ -433,7 +433,7 @@ async def test_fifty_crews_across_five_workspaces(
         settings=EngineSettings(ws_max_concurrent_heavy=HEAVY_CAP),
         object_store=InMemoryObjectStore(),
         flows=InMemoryFlowProvider({("flow-load", 1): flow}),
-        runs=runs,
+        runs=runs,  # type: ignore[arg-type]  # only what the crew workflow asks
         crew=runner,
         tool_runtime=tools,
     )
@@ -563,9 +563,9 @@ async def _crew_step_waits(client: Client, prefix: str) -> dict[str, list[float]
                     event.event_time.ToDatetime().timestamp(),
                 )
             elif event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED:
-                attrs = event.activity_task_started_event_attributes
-                kind, at = scheduled[attrs.scheduled_event_id]
-                if attrs.attempt > 1 or kind != "run_crew_segment":
+                started = event.activity_task_started_event_attributes
+                kind, at = scheduled[started.scheduled_event_id]
+                if started.attempt > 1 or kind != "run_crew_segment":
                     continue
                 waits.setdefault(workspace, []).append(
                     event.event_time.ToDatetime().timestamp() - at
@@ -616,7 +616,7 @@ async def test_one_busy_workspace_and_four_quiet_ones(migrated_db: str, fairness
         settings=EngineSettings(),
         object_store=InMemoryObjectStore(),
         flows=InMemoryFlowProvider({("flow-load", 1): flow}),
-        runs=_Runs(),
+        runs=_Runs(),  # type: ignore[arg-type]  # only what the crew workflow asks
         crew=runner,
         tool_runtime=tools,
     )

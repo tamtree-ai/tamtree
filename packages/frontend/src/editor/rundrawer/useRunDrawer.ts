@@ -13,8 +13,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { clearDrawerHeight, readDrawerHeight, useLayoutReset, writeDrawerHeight } from '../editor-prefs';
 import {
-  DRAWER_DEFAULT_PX,
   clampDrawerHeight,
+  defaultDrawerHeight,
   heightFromDrag,
   toggleExpanded,
   type RunDrawerMode,
@@ -43,11 +43,22 @@ function viewportHeight(): number {
   return typeof window === 'undefined' ? 900 : window.innerHeight;
 }
 
-export function useRunDrawer(initialMode: RunDrawerMode = 'docked'): RunDrawerState {
+export function useRunDrawer(
+  initialMode: RunDrawerMode = 'docked',
+  /** F1: the drawer will read a conversation (a crew), so it opens taller. A
+   *  height the reader dragged to still wins: it is remembered, and this is
+   *  only the default it replaces. */
+  { conversation = false }: { conversation?: boolean } = {},
+): RunDrawerState {
   const [mode, setMode] = useState<RunDrawerMode>(initialMode);
-  const [height, setHeight] = useState<number>(() =>
-    clampDrawerHeight(readDrawerHeight() ?? DRAWER_DEFAULT_PX, viewportHeight()),
+  const [dragged, setDragged] = useState<boolean>(() => readDrawerHeight() !== null);
+  const [stored, setHeight] = useState<number>(() =>
+    clampDrawerHeight(readDrawerHeight() ?? defaultDrawerHeight(viewportHeight()), viewportHeight()),
   );
+  // Undragged, the height is the default for what the drawer reads, worked out
+  // per render so a crew loaded after mount still opens tall.
+  const [viewport, setViewport] = useState<number>(viewportHeight);
+  const height = dragged ? stored : defaultDrawerHeight(viewport, conversation);
   const [resizing, setResizing] = useState(false);
   // The drag's origin. A ref, not state: it is read by pointer handlers that
   // must not re-run on every move, and re-rendering per pixel of a resize is
@@ -64,7 +75,10 @@ export function useRunDrawer(initialMode: RunDrawerMode = 'docked'): RunDrawerSt
   // than its own ceiling. Re-clamping on resize is what keeps a drawer opened
   // on a large monitor from swallowing a small one.
   useEffect(() => {
-    const onResize = () => setHeight((current) => clampDrawerHeight(current, viewportHeight()));
+    const onResize = () => {
+      setViewport(viewportHeight());
+      setHeight((current) => clampDrawerHeight(current, viewportHeight()));
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -72,6 +86,9 @@ export function useRunDrawer(initialMode: RunDrawerMode = 'docked'): RunDrawerSt
   const startResize = useCallback(
     (event: React.PointerEvent) => {
       drag.current = { startY: event.clientY, startHeight: height };
+      // From here the reader's height, not a default.
+      setHeight(height);
+      setDragged(true);
       setResizing(true);
       // Pointer capture, so the drag survives the cursor leaving a 5px grip —
       // which it does immediately, since the grip is what the drag is moving.
@@ -125,7 +142,8 @@ export function useRunDrawer(initialMode: RunDrawerMode = 'docked'): RunDrawerSt
    */
   const resetLayout = useCallback(() => {
     clearDrawerHeight();
-    setHeight(clampDrawerHeight(DRAWER_DEFAULT_PX, viewportHeight()));
+    setDragged(false);
+    setHeight(defaultDrawerHeight(viewportHeight()));
     // Collapsed is a choice about this run, not a layout; expanded is a mode
     // you are in. Both give way, because a reset that left the drawer over the
     // whole editor would not look like one.

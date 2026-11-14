@@ -2802,7 +2802,10 @@ function FlowCanvasInner({
      here to show that run, not to hide it — and collapsed otherwise, for both
      flow types, so a plain visit to the editor starts on the canvas rather than
      the run history. */
-  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'));
+  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'), {
+    // F1: a crew's runs are conversations, read whole beside an inspector.
+    conversation: definition.flow_type === 'crew',
+  });
   useEffect(() => {
     onDrawerModeChange?.(runDrawer.mode);
   }, [runDrawer.mode, onDrawerModeChange]);

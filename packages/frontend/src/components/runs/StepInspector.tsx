@@ -421,8 +421,12 @@ function TurnInspector({
 /** F6: the lead's steps drawn on the turn's span — each one's start and
  *  duration, nothing more (the full timing view is L4). */
 function TimeWent({ tree }: { tree: TurnTree }) {
-  const bars = turnTimeline(tree);
-  if (bars.length === 0) return null;
+  const all = turnTimeline(tree);
+  if (all.length === 0) return null;
+  // A long turn has hundreds of quick steps (an `ls`, a `glob`); the question
+  // is where the time went, so only steps worth a sliver of the turn are drawn.
+  const bars = all.filter((bar) => bar.width >= TIMELINE_MIN_SHARE);
+  const left = all.length - bars.length;
   return (
     <div data-testid="turn-timeline">
       <p className="mb-1.5 text-xs font-semibold text-ink-3">Where the time went</p>
@@ -442,9 +446,19 @@ function TimeWent({ tree }: { tree: TurnTree }) {
           </li>
         ))}
       </ul>
+      {left > 0 && (
+        <p className="mt-1.5 text-xs text-ink-3">
+          {bars.length === 0
+            ? `${left} steps, each under 1% of the turn.`
+            : `And ${left} shorter ${left === 1 ? 'step' : 'steps'}, each under 1% of the turn.`}
+        </p>
+      )}
     </div>
   );
 }
+
+/** Below this share of the turn a step is not drawn in "Where the time went". */
+const TIMELINE_MIN_SHARE = 0.01;
 
 const FIND = 'step-find';
 const FIND_CURRENT = 'step-find-current';

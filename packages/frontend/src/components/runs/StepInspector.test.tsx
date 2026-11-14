@@ -172,4 +172,20 @@ describe('the inspector’s tools (F6)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(writeText).toHaveBeenCalledWith('Which novel? Which one?');
   });
+
+  it('draws the steps that took the time and counts the quick ones', () => {
+    mount(
+      [
+        event({ event: 'human_message', seq: 1, step_id: null, created_at: '2026-11-14T10:00:00Z', payload: { content: 'Go' } }),
+        event({ event: 'llm_call', seq: 2, created_at: '2026-11-14T10:01:40Z', payload: { duration_ms: 100_000 } }),
+        event({ event: 'act', seq: 3, created_at: '2026-11-14T10:01:40Z', payload: { act_type: 'tool', target: 'ls', call_id: 'c1' } }),
+        event({ event: 'observe', seq: 4, created_at: '2026-11-14T10:01:40.100Z', payload: { call_id: 'c1' } }),
+      ],
+      'turn',
+    );
+    openTab('Metadata');
+    const timeline = screen.getByTestId('turn-timeline');
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(timeline).getByText('And 1 shorter step, each under 1% of the turn.')).toBeTruthy();
+  });
 });

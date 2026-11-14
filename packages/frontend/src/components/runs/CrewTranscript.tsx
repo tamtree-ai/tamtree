@@ -29,6 +29,7 @@ import { Skeleton } from '../ui/skeleton';
 
 import { toolOutcomeOf } from './AgentTracePanel';
 import { RunStatusBadge } from './RunStatusBadge';
+import { TurnRating } from './TurnRating';
 import {
   callTokens,
   stepDuration,
@@ -361,6 +362,7 @@ export function TurnSection({
       ) : isRunInFlight(run.status) ? (
         <p className="mt-1.5 text-sm text-ink-3">The crew is still working…</p>
       ) : null}
+      {!isRunInFlight(run.status) && (reply !== null || failure) && <TurnRating runId={run.id} />}
       <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
       {open && (
         <div className="mt-1 border-l-2 border-line-2">

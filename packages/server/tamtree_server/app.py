@@ -123,12 +123,17 @@ try:
     # `tamtree_evals`; the kernel environment boots without that plugin, so
     # they mount only when present (restores the minimal-kernel-boot claim).
     from tamtree_server.evals_api import evals_router, flow_tests_router
-    from tamtree_server.feedback_api import feedback_router, feedback_v1_router
+    from tamtree_server.feedback_api import (
+        feedback_router,
+        feedback_runs_router,
+        feedback_v1_router,
+    )
     from tamtree_server.v1_evals import evals_v1_router
 except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     evals_router = None  # type: ignore[assignment]
     flow_tests_router = None  # type: ignore[assignment]
     feedback_router = None  # type: ignore[assignment]
+    feedback_runs_router = None  # type: ignore[assignment]
     feedback_v1_router = None  # type: ignore[assignment]
     evals_v1_router = None  # type: ignore[assignment]
 
@@ -580,6 +585,8 @@ def create_app(
         studio_routers.append(flow_tests_router)  # a flow's own tests (Step Workbench 2.5)
     if feedback_router is not None:
         studio_routers.append(feedback_router)  # feedback list surface (P7.6)
+    if feedback_runs_router is not None:
+        studio_routers.append(feedback_runs_router)  # a builder's thumb on a turn (L3)
     if templates_router is not None:
         studio_routers.append(templates_router)  # template export/import + gallery (P9.4)
     for router in studio_routers:

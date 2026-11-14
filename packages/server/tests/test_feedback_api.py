@@ -22,7 +22,11 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.feedback_api import feedback_router, feedback_v1_router
+from tamtree_server.feedback_api import (
+    feedback_router,
+    feedback_runs_router,
+    feedback_v1_router,
+)
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -47,6 +51,7 @@ def ws_app(app_engine: AsyncEngine, object_store: InMemoryObjectStore) -> FastAP
         auth=AuthDeps(db=app_engine, jwt_secret="p7-test-secret-0123456789abcdef"),
     )
     app.include_router(feedback_router)
+    app.include_router(feedback_runs_router)
     app.include_router(feedback_v1_router)
     return app
 
@@ -367,3 +372,66 @@ async def test_online_config_get_defaults_and_round_trip(
         headers=CSRF,
     )
     assert bad.status_code == 422
+
+
+# -- conversation-debugging L3: a builder's thumb on a turn -------------------
+
+
+async def test_studio_feedback_is_marked_authored_and_never_seeds(
+    setup: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    api, ws = setup
+    input_ref = f"ws/{ws}/runs/input-{uuid.uuid4().hex[:8]}.json"
+    await object_store.put_json(input_ref, {"main": [{"json": {"message": "hi"}}]})
+    run_id = await _seed_run(admin_engine, ws, input_ref=input_ref)
+
+    down = await api.post(
+        f"/api/runs/{run_id}/feedback",
+        json={"rating": 1, "comment": "picked the wrong member"},
+        headers=CSRF,
+    )
+    assert down.status_code == 201, down.text
+    body = down.json()
+    assert body["source"] == "studio"
+    assert body["author_user_id"] is not None
+    # P2-a: a builder's thumb down is a signal, not a case.
+    assert body["seeded_case_id"] is None
+    async with admin_engine.begin() as conn:
+        cases = (
+            await conn.execute(
+                text("SELECT count(*) FROM eval_cases WHERE source_run_id = :id"), {"id": run_id}
+            )
+        ).scalar_one()
+        row = (
+            await conn.execute(
+                text("SELECT end_user_id, author_user_id FROM feedback WHERE id = :id"),
+                {"id": body["id"]},
+            )
+        ).one()
+    assert cases == 0
+    assert row.end_user_id is None
+    assert str(row.author_user_id) == body["author_user_id"]
+
+    # Changing the thumb appends; the run's list is newest first.
+    up = await api.post(f"/api/runs/{run_id}/feedback", json={"rating": 5}, headers=CSRF)
+    assert up.status_code == 201, up.text
+    assert (await api.post(f"/v1/runs/{run_id}/feedback", json={"rating": 4})).status_code == 201
+    listed = (await api.get(f"/api/runs/{run_id}/feedback")).json()["items"]
+    assert [(i["source"], i["rating"]) for i in listed] == [
+        ("end_user", 4),
+        ("studio", 5),
+        ("studio", 1),
+    ]
+
+    # The Feedback page can leave a builder's ratings out.
+    end_users = (await api.get("/api/feedback", params={"source": "end_user"})).json()["items"]
+    assert [i["rating"] for i in end_users] == [4]
+    assert end_users[0]["author_user_id"] is None
+
+
+async def test_studio_feedback_unknown_run_404(setup: tuple[httpx.AsyncClient, str]) -> None:
+    api, _ws = setup
+    resp = await api.post(f"/api/runs/{uuid7()}/feedback", json={"rating": 5}, headers=CSRF)
+    assert resp.status_code == 404

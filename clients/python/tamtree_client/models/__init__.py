@@ -232,6 +232,7 @@ from .extension_page import ExtensionPage
 from .facet_count import FacetCount
 from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
+from .feedback_list_out_source import FeedbackListOutSource
 from .feedback_out import FeedbackOut
 from .feedback_page import FeedbackPage
 from .field_map_in import FieldMapIn
@@ -1080,6 +1081,7 @@ __all__ = (
     "FacetCount",
     "FeedbackCreate",
     "FeedbackListOut",
+    "FeedbackListOutSource",
     "FeedbackOut",
     "FeedbackPage",
     "FieldMapIn",

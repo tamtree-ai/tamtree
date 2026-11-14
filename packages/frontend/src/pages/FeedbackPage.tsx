@@ -194,6 +194,7 @@ export function FeedbackPage() {
                   <p className="mt-0.5 text-sm text-ink-3">
                     {flowName(item.flow_id)} · {formatTimestamp(item.created_at)}
                     {item.comment && ` · ${item.rating}/5`}
+                    {item.source === 'studio' && ' · a builder, in the editor'}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1.5">

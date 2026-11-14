@@ -14,9 +14,14 @@ export interface FeedbackItem {
   comment: string;
   seeded_case_id: string | null;
   created_at: string;
+  /** L3: `studio` is a builder's thumb from the editor, `end_user` the rest. */
+  source?: 'end_user' | 'studio';
+  author_user_id?: string | null;
 }
 
-export const listFeedback = (filters: { flow_id?: string; limit?: number } = {}) => {
+export const listFeedback = (
+  filters: { flow_id?: string; source?: 'end_user' | 'studio'; limit?: number } = {},
+) => {
   const query = new URLSearchParams(
     Object.entries(filters)
       .filter(([, value]) => value != null)
@@ -24,3 +29,14 @@ export const listFeedback = (filters: { flow_id?: string; limit?: number } = {})
   ).toString();
   return api<{ items: FeedbackItem[] }>(`/api/feedback${query ? `?${query}` : ''}`);
 };
+
+/** L3: every rating left on one run, newest first: the first is its thumb. */
+export const runFeedbackKey = (runId: string) => ['run-feedback', runId] as const;
+
+export const listRunFeedback = (runId: string) =>
+  api<{ items: FeedbackItem[] }>(`/api/runs/${runId}/feedback`);
+
+/** L3: a builder's thumb (5 up, 1 down) and note on a run. Append-only: a
+ *  changed mind is a new row. Never seeds an eval case. */
+export const leaveRunFeedback = (runId: string, body: { rating: number; comment?: string }) =>
+  api<FeedbackItem>(`/api/runs/${runId}/feedback`, { method: 'POST', body });

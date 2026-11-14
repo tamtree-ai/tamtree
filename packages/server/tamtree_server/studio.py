@@ -823,6 +823,10 @@ class StudioConversationGroupOut(BaseModel):
     # think), cut to 120 characters. None while that turn is still going, when
     # it ended without a reply, or for a run from before B1.
     last_reply: str | None = None
+    # Conversation debugging L3: turns whose newest rating (a builder's or an
+    # end user's) is a thumb up (4 or 5) or down (1 or 2).
+    rated_up: int = 0
+    rated_down: int = 0
 
 
 class StudioRunGroupItem(BaseModel):
@@ -4919,7 +4923,8 @@ async def _conversation_rollups(
         await conn.execute(
             text(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
-                " c.end_user_id, agg.*, first_message.title, last_said.last_reply"
+                " c.end_user_id, agg.*, first_message.title, last_said.last_reply,"
+                " rated.rated_up, rated.rated_down"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
                 f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
@@ -4948,6 +4953,14 @@ async def _conversation_rollups(
                 " AND e.event = 'think' AND e.member IS NULL"
                 " AND e.payload->>'said' = 'true'"
                 " ORDER BY e.seq DESC LIMIT 1) last_said ON true"
+                # L3: each turn's newest rating, either source; append-only
+                # feedback, so the newest row is the turn's thumb.
+                " LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE latest.rating >= 4) AS rated_up,"
+                " count(*) FILTER (WHERE latest.rating <= 2) AS rated_down"
+                " FROM (SELECT DISTINCT ON (fb.run_id) fb.rating FROM feedback fb"
+                " JOIN runs fr ON fr.id = fb.run_id"
+                " WHERE fr.workspace_id = c.workspace_id AND fr.conversation_id = c.id"
+                " ORDER BY fb.run_id, fb.created_at DESC, fb.id DESC) latest) rated ON true"
                 " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
                 " AND agg.turns > 0"
             ),
@@ -5104,6 +5117,8 @@ async def list_runs_grouped(
                     tokens_out=int(group.tokens_out),
                     flagged_turns=int(group.flagged_turns),
                     last_reply=group.last_reply,
+                    rated_up=int(group.rated_up or 0),
+                    rated_down=int(group.rated_down or 0),
                 ),
             )
         )

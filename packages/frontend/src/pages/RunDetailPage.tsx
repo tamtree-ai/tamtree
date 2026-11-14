@@ -32,7 +32,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, isConversationRun } from '../components/runs/AgentTracePanel';
-import { CrewRunBody, type CrewPicked } from '../components/runs/CrewRunBody';
+import { CrewRunBody, type CrewFocus, type CrewPicked } from '../components/runs/CrewRunBody';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
@@ -77,7 +77,7 @@ import {
 } from '../components/ui';
 import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
-import { crewDefinitionStates } from '../components/runs/crew-node-state';
+import { crewDefinitionStates, crewTileId } from '../components/runs/crew-node-state';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
@@ -673,9 +673,39 @@ export function RunDetailPage() {
   const pendingGate = runRecord ? pendingApproval(runRecord, traceEventsAll) : null;
   /* B4: a crew's lead records no step row, so its card takes the run's own
      status (and a member's its delegations) rather than "not started". */
+  /* F4 on this page: the turn the crew pane has picked a step of, when it is
+     not this page's own run, puts its tiles on the map, and the agent that did
+     the picked step is lit. Tied to the run it was picked under, so following
+     a link to another run drops it (the pane remounts, `key={run.id}`). */
+  const [crewFocus, setCrewFocus] = useState<(CrewFocus & { page: string }) | null>(null);
+  const pageFocus = crewFocus && crewFocus.page === id ? crewFocus : null;
+  const focusedTurn = pageFocus && pageFocus.runId !== id ? pageFocus : null;
   const crewFacts = useMemo(
-    () => crewDefinitionStates(ranDefinition, traceQuery.data?.items, runRecord?.status),
-    [ranDefinition, traceQuery.data, runRecord?.status],
+    () =>
+      focusedTurn
+        ? crewDefinitionStates(ranDefinition, focusedTurn.events, focusedTurn.status)
+        : crewDefinitionStates(ranDefinition, traceQuery.data?.items, runRecord?.status),
+    [ranDefinition, traceQuery.data, runRecord?.status, focusedTurn],
+  );
+  /* The lit tile, until the reader clicks one on the map themselves. `undefined`
+     when the picked step is the whole turn's: no one agent did it. */
+  const [crewLit, setCrewLit] = useState<string | null | undefined>(undefined);
+  const onCrewFocus = useCallback(
+    (focus: CrewFocus) => {
+      if (!id) return;
+      setCrewFocus({ ...focus, page: id });
+      if (focus.agent === undefined) {
+        setCrewLit(undefined);
+        return;
+      }
+      // The map draws the definition's own nodes, and a crew's members live
+      // inside its lead there (the editor's canvas projects them as tiles).
+      // A member with no tile of its own lights the lead it works for.
+      const tile = crewTileId(ranDefinition, focus.agent);
+      const drawn = ranDefinition?.nodes.some((node) => node.id === tile);
+      setCrewLit(drawn ? tile : crewTileId(ranDefinition, null));
+    },
+    [id, ranDefinition],
   );
   const tree = useRunTree({
     runId: id,
@@ -1314,8 +1344,11 @@ export function RunDetailPage() {
                 manifestOf={(type) => manifests.get(type)}
                 nameOf={humaniseNodeId}
                 runFinished={terminal}
-                selectedId={tree.focused?.path ?? null}
-                onSelect={selectByNodeId}
+                selectedId={crewRun && crewLit ? crewLit : (tree.focused?.path ?? null)}
+                onSelect={(nodeId) => {
+                  setCrewLit(undefined);
+                  selectByNodeId(nodeId);
+                }}
               />
             ) : (
               <RunTimeline
@@ -1401,6 +1434,7 @@ export function RunDetailPage() {
               runStatus={run.status}
               expanded={workspaceExpanded}
               steps={steps}
+              onFocus={onCrewFocus}
               actions={(picked) => <CrewStepActions key={`${picked.runId}:${picked.node.id}`} {...picked} />}
             />
           </div>

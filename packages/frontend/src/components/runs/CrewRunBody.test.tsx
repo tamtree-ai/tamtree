@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RunEventOut } from '../../lib/flows';
 import { crewParts, isConversationRun } from './AgentTracePanel';
-import { CrewRunBody, crewAnswer, crewPartStatus, workSummary } from './CrewRunBody';
+import { CrewRunBody, crewAnswer, crewPartStatus, workSummary, type CrewFocus } from './CrewRunBody';
+import { turnTree } from './step-tree';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -53,12 +54,24 @@ const EVENTS: RunEventOut[] = [
   }),
 ];
 
-function mount(runStatus: string, events: RunEventOut[] = EVENTS) {
+function mount(
+  runStatus: string,
+  events: RunEventOut[] = EVENTS,
+  conversationId: string | null = null,
+  onFocus?: (focus: CrewFocus) => void,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <CrewRunBody runId={RUN_ID} events={events} loading={false} runStatus={runStatus} />
+        <CrewRunBody
+          runId={RUN_ID}
+          events={events}
+          loading={false}
+          runStatus={runStatus}
+          conversationId={conversationId}
+          onFocus={onFocus}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -99,16 +112,45 @@ describe('crewParts', () => {
   });
 });
 
-describe('CrewRunBody', () => {
-  it('says the run worked as a conversation, never that no steps were recorded', () => {
+/* Radix Tabs activate on mousedown, which fireEvent.click never sends. */
+function openTab(name: string) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
+describe('CrewRunBody (F3: step tree and inspector)', () => {
+  it('says the run worked as a conversation, and lists every step of the turn', () => {
     mount('succeeded');
     expect(screen.getByText('This run worked as one conversation, not as steps.')).toBeTruthy();
     expect(screen.queryByText(/No steps have been recorded/)).toBeNull();
-    expect(screen.getByRole('option', { name: /The whole conversation/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(within(screen.getByTestId('crew-run-part')).getByText('Split the market work.')).toBeTruthy();
+    expect(screen.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+    const tree = screen.getByRole('listbox', { name: 'Steps of this turn' });
+    expect(within(tree).getByText('Split the market work.')).toBeTruthy();
+    expect(within(tree).getByText('Asked researcher')).toBeTruthy();
+    expect(within(tree).getAllByText('web_fetch')).toHaveLength(2);
+    // The researcher's answer is the delegation's output, not a row of its own.
+    expect(within(tree).queryByText('TAM is 4.2B.')).toBeNull();
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByRole('tab', { name: 'Input' })).toBeTruthy();
+    expect(within(inspector).queryByRole('tab', { name: 'Prompt' })).toBeNull();
+  });
+
+  it('opens on the step a copied link names, for that turn only (F6)', () => {
+    const checker = () => screen.getByRole('option', { name: /Asked fact_checker/ });
+    const seq = turnTree(EVENTS).nodes.find((node) => node.member === 'fact_checker')!.id;
+    window.history.replaceState(null, '', `/flows/f/edit?run=${RUN_ID}&step=${seq}`);
+    try {
+      mount('succeeded');
+      expect(checker()).toHaveAttribute('aria-selected', 'true');
+      cleanup();
+      // A stale step from another turn's link is ignored.
+      window.history.replaceState(null, '', `/flows/f/edit?run=another&step=${seq}`);
+      mount('succeeded');
+      expect(checker()).toHaveAttribute('aria-selected', 'false');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('opens a failed run on the delegation that never came back', () => {
@@ -116,24 +158,28 @@ describe('CrewRunBody', () => {
     const checker = screen.getByRole('option', { name: /Asked fact_checker/ });
     expect(checker).toHaveAttribute('aria-selected', 'true');
     expect(within(checker).getByText('Didn’t finish')).toBeTruthy();
-    const part = screen.getByTestId('crew-run-part');
-    expect(within(part).getByText('What fact_checker did')).toBeTruthy();
-    expect(within(part).getByText('web_fetch')).toBeTruthy();
+    openTab('Output');
+    expect(
+      within(screen.getByTestId('step-inspector')).getByText(
+        'fact_checker didn’t hand anything back to the lead.',
+      ),
+    ).toBeTruthy();
   });
 
-  it('shows one member’s story when its delegation is picked, and moves with the arrows', () => {
+  it('shows a delegation’s answer as its output, and moves with the arrows', () => {
     mount('succeeded');
     fireEvent.click(screen.getByRole('option', { name: /Asked researcher/ }));
-    const part = screen.getByTestId('crew-run-part');
-    expect(within(part).getByText('What researcher did')).toBeTruthy();
-    expect(within(part).getByText(/TAM is 4.2B./)).toBeTruthy();
-    expect(within(part).queryByText('Split the market work.')).toBeNull();
+    openTab('Output');
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByText('researcher returned')).toBeTruthy();
+    expect(within(inspector).getByText(/TAM is 4.2B./)).toBeTruthy();
 
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /Asked fact_checker/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    const [first] = screen.getAllByRole('option', { name: /web_fetch/ });
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    // A tool has no prompt; Output carries over.
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Prompt' })).toBeNull();
   });
 });
 
@@ -187,19 +233,26 @@ describe('a member’s part (crew-trace-readable)', () => {
     expect(workSummary(part)).toBe('Answered without tools');
   });
 
-  it('reads as checks, then the work, then what it returned', () => {
-    mount('succeeded', [delegate, ...call(2, 'a', 200), check, returned]);
-    fireEvent.click(screen.getByRole('option', { name: /Asked Fact Checker/ }));
-    const pane = screen.getByTestId('crew-run-part');
-    expect(within(pane).getByText('1 tool call')).toBeInTheDocument();
-    expect(within(pane).getByText('1 check acted')).toBeInTheDocument();
-    expect(within(pane).getByText('example.com/a')).toBeInTheDocument();
-    expect(within(pane).getByText('Fact Checker returned')).toBeInTheDocument();
-    expect(within(pane).getByText('Four of five claims hold.')).toBeInTheDocument();
+  it('reads a tool’s arguments and result, and the turn’s checks', () => {
+    const withArgs = call(2, 'a', 200);
+    withArgs[0] = { ...withArgs[0], payload: { ...withArgs[0].payload, arguments: '{"url": "https://example.com/a"}' } };
+    mount('succeeded', [delegate, ...withArgs, check, returned]);
+    openTab('Output');
+    expect(within(screen.getByTestId('step-inspector')).getByText('1 check acted')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: /web_fetch/ }));
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getAllByText(/example.com\/a/).length).toBeGreaterThan(0);
+    openTab('Input');
+    expect(within(inspector).getByText('Asked with')).toBeInTheDocument();
+    openTab('Metadata');
+    expect(within(inspector).getByText('Called by')).toBeInTheDocument();
+    expect(within(inspector).getByText('Fact Checker')).toBeInTheDocument();
   });
 
   it('says plainly when a member never handed anything back', () => {
     mount('failed', [delegate, ...call(2, 'a', 200)]);
+    openTab('Output');
     const pane = screen.getByTestId('crew-run-part');
     expect(within(pane).getByText('Fact Checker didn’t hand anything back to the lead.')).toBeInTheDocument();
   });
@@ -217,7 +270,7 @@ describe('the lead’s answer', () => {
     expect(crewAnswer(undefined)).toBeNull();
   });
 
-  it('ends the whole conversation on it when the lead answered without delegating', async () => {
+  it('is the turn’s output when the lead answered without delegating', async () => {
     // The incident: "Hello", a check, and the reply missing from the pane.
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const body = String(input).includes(`/api/runs/${RUN_ID}/output`)
@@ -234,6 +287,9 @@ describe('the lead’s answer', () => {
     mount('succeeded', [
       event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Hello' } }),
     ]);
+    // The turn opens on what was asked; its output is the answer.
+    expect(within(screen.getByTestId('step-inspector')).getByText('Hello')).toBeTruthy();
+    openTab('Output');
     const answer = await screen.findByLabelText('The lead’s answer');
     expect(within(answer).getByText('Hello! How can I help?')).toBeTruthy();
   });
@@ -243,5 +299,132 @@ describe('the lead’s answer', () => {
     vi.stubGlobal('fetch', fetchMock);
     mount('running');
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/output'))).toBe(false);
+  });
+});
+
+describe('the whole conversation (F1 + F2)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const FIRST_ID = '01980000-0000-7000-8000-000000000001';
+  const row = (id: string, turn: number, overrides: Record<string, unknown> = {}) => ({
+    id,
+    turn,
+    status: 'succeeded',
+    created_at: `2026-11-14T10:0${turn}:00Z`,
+    started_at: `2026-11-14T10:0${turn}:00Z`,
+    completed_at: `2026-11-14T10:0${turn}:06Z`,
+    tokens_in: 16000,
+    tokens_out: 700,
+    error: null,
+    ...overrides,
+  });
+  const FIRST_EVENTS = [
+    event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which novel?' } }),
+    event({ event: 'act', seq: 2, payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'k' } }),
+    event({
+      event: 'act',
+      seq: 3,
+      member: 'Fact Checker',
+      payload: { act_type: 'tool', target: 'web_fetch', call_id: 'c', delegation_id: 'k', arguments: '{"url": "https://httpbin.org/html"}' },
+    }),
+    event({ event: 'observe', seq: 4, member: 'Fact Checker', payload: { summary: 'html', call_id: 'c', delegation_id: 'k' } }),
+    event({ event: 'observe', seq: 5, member: 'Fact Checker', payload: { summary: 'Moby-Dick.', call_id: 'k' } }),
+    event({ event: 'think', seq: 6, payload: { said: true, summary: 'It is Moby-Dick.' } }),
+  ];
+  const OPEN_EVENTS = [
+    event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which chapter?' } }),
+    event({ event: 'think', seq: 2, payload: { said: true, summary: 'Chapter 112.' } }),
+  ];
+
+  function stub(rows: unknown[]) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.includes('conversation_id=')
+          ? { items: rows, next_cursor: null }
+          : url.includes(`/api/runs/${FIRST_ID}/events`)
+            ? { items: FIRST_EVENTS, next_after_seq: null }
+            : {};
+        return Promise.resolve(
+          new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+        );
+      }),
+    );
+  }
+
+  it('reads every turn in order, the opened one open, each with its strip', async () => {
+    // Newest first from the server, as the Conversations table reads it.
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    await screen.findByRole('region', { name: 'Turn 1' });
+    const turns = screen.getAllByTestId('transcript-turn');
+    expect(turns).toHaveLength(2);
+    expect(turns.map((turn) => turn.getAttribute('data-run-id'))).toEqual([FIRST_ID, RUN_ID]);
+    expect(screen.getByText(/This conversation · 2 turns/)).toBeTruthy();
+
+    const first = within(turns[0]);
+    expect(await first.findByText('It is Moby-Dick.')).toBeTruthy();
+    expect(first.getByText('Which novel?')).toBeTruthy();
+    const strip = first.getByTestId('turn-strip');
+    expect(strip).toHaveAttribute('aria-expanded', 'false');
+    expect(within(strip).getByText('Fact Checker')).toBeTruthy();
+    expect(within(strip).getByText('web_fetch')).toBeTruthy();
+    expect(within(strip).getByText('17k tokens')).toBeTruthy();
+    expect(first.queryByRole('listbox')).toBeNull();
+
+    // The opened turn: its steps listed, the turn picked.
+    const opened = within(turns[1]);
+    expect(opened.getByTestId('turn-strip')).toHaveAttribute('aria-expanded', 'true');
+    expect(opened.getByRole('listbox', { name: 'Steps of turn 2' })).toBeTruthy();
+    expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens another turn and inspects one of its steps', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    await within(turn).findByText('It is Moby-Dick.');
+    fireEvent.click(within(turn).getByTestId('turn-strip'));
+    fireEvent.click(within(turn).getByRole('option', { name: /web_fetch/ }));
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByText('Turn › lead › Fact Checker')).toBeTruthy();
+    expect(within(inspector).getByText('Asked with')).toBeTruthy();
+    // One step picked across the conversation.
+    expect(screen.getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('tells the canvas which turn is picked and who did the step (F4)', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const onFocus = vi.fn();
+    mount('succeeded', OPEN_EVENTS, 'conv-1', onFocus);
+    // Opening on the turn: the pinned run, and no agent to light.
+    expect(onFocus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ runId: RUN_ID, status: 'succeeded', agent: undefined }),
+    );
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    await within(turn).findByText('It is Moby-Dick.');
+    fireEvent.click(within(turn).getByTestId('turn-strip'));
+    fireEvent.click(within(turn).getByRole('option', { name: /web_fetch/ }));
+    const last = onFocus.mock.lastCall?.[0] as CrewFocus;
+    expect(last.runId).toBe(FIRST_ID);
+    expect(last.agent).toBe('Fact Checker');
+    expect(last.events?.map((each) => each.seq)).toEqual(FIRST_EVENTS.map((each) => each.seq));
+    fireEvent.click(within(turn).getByRole('option', { name: /Asked Fact Checker/ }));
+    expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBe('Fact Checker');
+    fireEvent.click(within(turn).getByRole('option', { name: /^Reply|It is Moby-Dick/ }));
+    expect((onFocus.mock.lastCall?.[0] as CrewFocus).agent).toBeNull();
+  });
+
+  it('says why a failed turn failed, in place of a reply', async () => {
+    stub([
+      row(RUN_ID, 2),
+      row(FIRST_ID, 1, { status: 'failed', error: { code: 'tool_timeout', message: 'web_fetch timed out after 30 s.' } }),
+    ]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    expect(within(turn).getByText('This turn failed.')).toBeTruthy();
+    expect(within(turn).getByText('web_fetch timed out after 30 s.')).toBeTruthy();
+    expect(within(within(turn).getByTestId('turn-strip')).getByText('Failed')).toBeTruthy();
   });
 });

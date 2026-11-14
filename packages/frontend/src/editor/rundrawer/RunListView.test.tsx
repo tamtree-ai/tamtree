@@ -534,6 +534,42 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     return calls;
   }
 
+  it('shows what the crew last said, the flagged turns and the tokens (F5)', async () => {
+    stubCrew({
+      ...chat,
+      flagged_turns: 2,
+      last_reply: 'Japan’s oat-milk market is small but growing.',
+      tokens_in: 9000,
+      tokens_out: 200,
+    });
+    mount(<Harness groupable />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('Japan’s oat-milk market is small but growing.')).toBeInTheDocument();
+    expect(within(row).getByText('1 failed · 2 flagged')).toBeInTheDocument();
+    expect(within(row).getByText('9.2k')).toBeInTheDocument();
+  });
+
+  it('searches what was said once typing settles, and keeps it in the URL (F5)', async () => {
+    const calls = stubCrew();
+    let search = '';
+    function Where() {
+      search = useLocation().search;
+      return null;
+    }
+    mount(
+      <>
+        <Harness groupable />
+        <Where />
+      </>,
+    );
+    await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search conversations' }), {
+      target: { value: 'oat milk' },
+    });
+    await waitFor(() => expect(calls.some((url) => url.includes('q=oat%20milk'))).toBe(true));
+    expect(new URLSearchParams(search).get('runQ')).toBe('oat milk');
+  });
+
   it('marks the conversation open in Try it', async () => {
     stubCrew();
     mount(<Harness groupable liveConversationIds={[chat.conversation_id]} />);
@@ -559,7 +595,7 @@ describe('RunListView — a crew lists its conversations (A4)', () => {
     expect(screen.getByRole('table', { name: 'Conversations of this workflow' })).toBeInTheDocument();
     expect(calls.some((url) => url.includes('/api/runs/grouped'))).toBe(true);
     // The latest turn passed; the row still says a turn before it broke.
-    expect(within(row).getByText('1 of 3 turns failed')).toBeInTheDocument();
+    expect(within(row).getByText('1 failed')).toBeInTheDocument();
 
     // Picking the conversation lists its runs; it opens none of them.
     fireEvent.click(row);

@@ -1,0 +1,383 @@
+/**
+ * F1 + F2 (conversation-debugging Phase 1): the left pane of a crew run as the
+ * whole conversation. Every turn in one scroll: what was asked, what the lead
+ * replied, and under the reply a strip (members, tools, time, tokens, checks)
+ * that opens the turn's step tree (F3). The turn the drawer was opened on is
+ * open and scrolled into view; the others load their events only as they come
+ * into view (`useInView`), under the same query key the editor reads a pinned
+ * run's events with, so the open turn is never fetched twice.
+ *
+ * `StepList` is the tree itself, shared with the single-turn pane (a run with
+ * no conversation).
+ */
+
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowRightLeft,
+  Brain,
+  ChevronRight,
+  CircleDot,
+  MessageSquare,
+  Quote,
+  Sparkles,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+
+import { Skeleton } from '../ui/skeleton';
+
+import { toolOutcomeOf } from './AgentTracePanel';
+import { RunStatusBadge } from './RunStatusBadge';
+import {
+  callTokens,
+  stepDuration,
+  stepTitle,
+  turnReply,
+  turnStrip,
+  turnTree,
+  type StepKind,
+  type StepNode,
+  type TurnTree,
+} from './step-tree';
+import { isRunInFlight } from '../../editor/use-editor-run';
+import { formatDuration, formatTimestamp, formatTokens } from '../../lib/format';
+import { getRunEvents, getRunOutput, type RunEventOut, type StudioRun } from '../../lib/flows';
+import { parseRunFailure } from '../../lib/run-errors';
+import { useInView } from '../../lib/use-in-view';
+import { cn } from '../../lib/utils';
+
+/** A finished turn's events and output do not change: read once. */
+const SETTLED_MS = 5 * 60_000;
+
+const KIND_ICON: Record<StepKind, LucideIcon> = {
+  turn: MessageSquare,
+  call: Sparkles,
+  tool: Wrench,
+  delegation: ArrowRightLeft,
+  said: Quote,
+  think: Brain,
+  other: CircleDot,
+};
+
+/** What a tree row says at its right: a model call's tokens and time, a tool's
+ *  outcome and time, a delegation's step count, or the turn's status. */
+function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
+  const took = stepDuration(node);
+  const time = took !== null ? formatDuration(took) : null;
+  if (node.kind === 'turn') return <RunStatusBadge status={runStatus} dense />;
+  if (node.kind === 'call') {
+    const tokens = callTokens(node);
+    return (
+      <span className="text-xs tabular-nums text-ink-3">
+        {[tokens > 0 ? formatTokens(tokens) : null, time].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
+  if (node.kind === 'tool' && node.call) {
+    const { icon: Icon, tone, label } = toolOutcomeOf(node.call);
+    return (
+      <span className={cn('flex items-center gap-1 text-xs tabular-nums', tone)}>
+        <Icon aria-hidden className="size-3" />
+        {label && <span>{label}</span>}
+        {time && <span className="text-ink-3">{time}</span>}
+      </span>
+    );
+  }
+  if (node.kind === 'delegation' && node.delegation) {
+    const stopped = node.delegation.open && !isRunInFlight(runStatus);
+    const status = node.delegation.open
+      ? stopped
+        ? 'Didn’t finish'
+        : 'Working…'
+      : `${node.delegation.stepCount} ${node.delegation.stepCount === 1 ? 'step' : 'steps'}`;
+    return (
+      <span className={cn('text-xs tabular-nums', stopped ? 'text-danger-ink' : 'text-ink-3')}>
+        {[status, time].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
+  return null;
+}
+
+/** A reply or a thought is named by what it says, cut to the row. */
+function rowText(node: StepNode): string {
+  if (node.kind === 'said' || node.kind === 'think') {
+    const summary = node.event?.payload.summary;
+    if (typeof summary === 'string' && summary) return summary;
+  }
+  return stepTitle(node);
+}
+
+/** One turn's steps as a listbox: click or arrow to pick. */
+export function StepList({
+  nodes,
+  selectedId,
+  onSelect,
+  runStatus,
+  label,
+  indent = 0,
+}: {
+  nodes: readonly StepNode[];
+  /** The picked step, when it is in this list. */
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  runStatus: string;
+  label: string;
+  /** Extra left padding, in steps of the tree's own indent. */
+  indent?: number;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const move = (delta: number) => {
+    const index = nodes.findIndex((node) => node.id === selectedId);
+    const next = nodes[Math.min(nodes.length - 1, Math.max(0, index + delta))];
+    onSelect(next.id);
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-step-id="${next.id}"]`)
+      ?.focus({ preventScroll: false });
+  };
+  // Tab lands on the picked row, or on the first when this turn has none picked.
+  const focusable = selectedId ?? nodes[0]?.id;
+  return (
+    <div
+      ref={listRef}
+      role="listbox"
+      aria-label={label}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          move(1);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          move(-1);
+        }
+      }}
+    >
+      {nodes.map((node) => {
+        const chosen = node.id === selectedId;
+        const Icon = KIND_ICON[node.kind];
+        const depth = node.depth + indent;
+        return (
+          <div
+            key={node.id}
+            data-step-id={node.id}
+            role="option"
+            aria-selected={chosen}
+            tabIndex={node.id === focusable ? 0 : -1}
+            onClick={() => onSelect(node.id)}
+            className={cn(
+              'flex cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm',
+              depth === 0 ? 'pl-3' : depth === 1 ? 'pl-6' : depth === 2 ? 'pl-10' : 'pl-14',
+              'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+              chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
+            )}
+          >
+            <Icon aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate',
+                node.kind === 'tool' ? 'font-mono text-xs text-ink' : 'text-ink',
+                node.kind === 'think' && 'text-ink-2',
+                chosen && 'font-semibold',
+              )}
+            >
+              {rowText(node)}
+            </span>
+            <StepAside node={node} runStatus={runStatus} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The fields of a run row a turn reads. The open turn may be drawn before the
+ *  conversation's list arrives, from what the drawer already has. */
+export type TurnRow = Pick<StudioRun, 'id' | 'status'> &
+  Partial<
+    Pick<
+      StudioRun,
+      'turn' | 'created_at' | 'started_at' | 'completed_at' | 'tokens_in' | 'tokens_out' | 'error'
+    >
+  >;
+
+/** A turn's events: the drawer's own for the open turn, fetched on sight for
+ *  the rest. Same key as the editor's pinned-run query. */
+export function useTurnEvents(
+  run: TurnRow,
+  given: readonly RunEventOut[] | undefined,
+  wanted: boolean,
+) {
+  const own = given !== undefined;
+  const query = useQuery({
+    queryKey: ['run-events', run.id],
+    queryFn: () => getRunEvents(run.id),
+    enabled: !own && wanted,
+    staleTime: isRunInFlight(run.status) ? 0 : SETTLED_MS,
+  });
+  return { events: own ? given : query.data?.items, loading: !own && query.isLoading };
+}
+
+function Strip({
+  run,
+  tree,
+  loaded,
+  open,
+  onToggle,
+}: {
+  run: TurnRow;
+  tree: TurnTree;
+  loaded: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const strip = turnStrip(tree);
+  const tokens = (run.tokens_in ?? 0) + (run.tokens_out ?? 0);
+  const took =
+    run.started_at && run.completed_at
+      ? Date.parse(run.completed_at) - Date.parse(run.started_at)
+      : null;
+  const plural = (n: number) => `${n} ${n === 1 ? 'check' : 'checks'}`;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className={cn(
+        'mt-1 flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 rounded px-1.5 py-1 text-left text-xs text-ink-3',
+        'hover:bg-nested focus-visible:outline-2 focus-visible:outline-focus',
+      )}
+      data-testid="turn-strip"
+    >
+      <ChevronRight
+        aria-hidden
+        className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')}
+      />
+      <span className="sr-only">{open ? 'Hide this turn’s steps' : 'Show this turn’s steps'}:</span>
+      {loaded ? (
+        <>
+          {strip.members.length > 0 ? (
+            <span className="font-semibold text-compose-ink">{strip.members.join(', ')}</span>
+          ) : (
+            <span>lead</span>
+          )}
+          {strip.tools.length > 0 ? (
+            strip.tools.map((tool) => (
+              <span key={tool} className="rounded bg-surface-2 px-1 font-mono text-ink-2">
+                {tool}
+              </span>
+            ))
+          ) : (
+            <span>no tools</span>
+          )}
+        </>
+      ) : (
+        <Skeleton className="h-3 w-24" />
+      )}
+      {run.status === 'failed' && <span className="font-semibold text-danger-ink">Failed</span>}
+      {took !== null && took >= 0 && <span className="tabular-nums">{formatDuration(took)}</span>}
+      {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
+      {strip.checksActed > 0 && <span className="text-warn-ink">{plural(strip.checksActed)} acted</span>}
+      {strip.checksErrored > 0 && (
+        <span className="text-warn-ink">{plural(strip.checksErrored)} couldn’t run</span>
+      )}
+    </button>
+  );
+}
+
+/** One turn: its heading, what was asked, the reply, the strip, and (open)
+ *  its steps. */
+export function TurnSection({
+  run,
+  number,
+  events: given,
+  current,
+  open,
+  onToggle,
+  selectedId,
+  onSelect,
+}: {
+  run: TurnRow;
+  /** Its place in the conversation; `null` while that is not known yet. */
+  number: number | null;
+  /** The drawer's own events, for the turn it was opened on. */
+  events?: readonly RunEventOut[];
+  /** The turn the drawer was opened on: scrolled into view on arrival. */
+  current: boolean;
+  open: boolean;
+  onToggle: () => void;
+  /** The picked step, when it is in this turn. */
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const { ref, inView } = useInView<HTMLElement>('200px');
+  const { events, loading } = useTurnEvents(run, given, inView || open);
+  const tree = useMemo(() => turnTree(events ?? []), [events]);
+  const said = turnReply(tree);
+  // A run from before B1 stored no reply in its trace; its output has it.
+  const output = useQuery({
+    queryKey: ['run-output', run.id],
+    queryFn: () => getRunOutput(run.id),
+    enabled: (inView || open) && events !== undefined && said === null && run.status === 'succeeded',
+    staleTime: SETTLED_MS,
+  });
+  const answer = output.data?.ports?.main?.[0]?.json?.answer;
+  const reply = said ?? (typeof answer === 'string' && answer ? answer : null);
+  const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
+  const asked = tree.asked ? String(tree.asked.payload.content ?? '') : null;
+
+  useEffect(() => {
+    if (current) ref.current?.scrollIntoView?.({ block: 'nearest' });
+    // On arrival only: picking steps must not yank the scroll back.
+  }, [current, ref]);
+
+  return (
+    <section
+      ref={ref}
+      aria-label={number === null ? 'This turn' : `Turn ${number}`}
+      data-testid="transcript-turn"
+      data-run-id={run.id}
+      className="border-b border-line px-3 py-3"
+    >
+      <p className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+        <span>{number === null ? 'This turn' : `Turn ${number}`}</span>
+        <span className="font-mono normal-case tracking-normal">#{run.id.slice(-6)}</span>
+        {run.created_at && <span className="normal-case tracking-normal">{formatTimestamp(run.created_at)}</span>}
+        {current && <span className="normal-case tracking-normal text-brand-ink">· opened</span>}
+      </p>
+      {asked !== null && (
+        <p className="ml-8 whitespace-pre-wrap rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2">{asked}</p>
+      )}
+      {failure ? (
+        <p className="mr-6 mt-1.5 rounded-lg border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-ink-2">
+          <span className="font-semibold text-danger-ink">This turn failed. </span>
+          {failure.message}
+        </p>
+      ) : reply !== null ? (
+        <p className="mr-6 mt-1.5 line-clamp-6 whitespace-pre-wrap rounded-lg border border-line-2 px-3 py-2 text-sm text-ink">
+          {reply}
+        </p>
+      ) : isRunInFlight(run.status) ? (
+        <p className="mt-1.5 text-sm text-ink-3">The crew is still working…</p>
+      ) : null}
+      <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
+      {open && (
+        <div className="mt-1 border-l-2 border-line-2">
+          {loading ? (
+            <div className="px-3 py-1.5" aria-busy="true">
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          ) : (
+            <StepList
+              nodes={tree.nodes}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              runStatus={run.status}
+              label={number === null ? 'Steps of this turn' : `Steps of turn ${number}`}
+            />
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

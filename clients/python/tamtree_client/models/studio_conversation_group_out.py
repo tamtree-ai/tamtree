@@ -44,6 +44,8 @@ class StudioConversationGroupOut:
             total_cost_usd (float):
             turns (int):
             end_user_id (Union[None, Unset, str]):
+            flagged_turns (Union[Unset, int]):  Default: 0.
+            last_reply (Union[None, Unset, str]):
             title (Union[None, Unset, str]):
     """
 
@@ -60,6 +62,8 @@ class StudioConversationGroupOut:
     total_cost_usd: float
     turns: int
     end_user_id: Union[None, Unset, str] = UNSET
+    flagged_turns: Union[Unset, int] = 0
+    last_reply: Union[None, Unset, str] = UNSET
     title: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -94,6 +98,14 @@ class StudioConversationGroupOut:
         else:
             end_user_id = self.end_user_id
 
+        flagged_turns = self.flagged_turns
+
+        last_reply: Union[None, Unset, str]
+        if isinstance(self.last_reply, Unset):
+            last_reply = UNSET
+        else:
+            last_reply = self.last_reply
+
         title: Union[None, Unset, str]
         if isinstance(self.title, Unset):
             title = UNSET
@@ -120,6 +132,10 @@ class StudioConversationGroupOut:
         )
         if end_user_id is not UNSET:
             field_dict["end_user_id"] = end_user_id
+        if flagged_turns is not UNSET:
+            field_dict["flagged_turns"] = flagged_turns
+        if last_reply is not UNSET:
+            field_dict["last_reply"] = last_reply
         if title is not UNSET:
             field_dict["title"] = title
 
@@ -163,6 +179,17 @@ class StudioConversationGroupOut:
 
         end_user_id = _parse_end_user_id(d.pop("end_user_id", UNSET))
 
+        flagged_turns = d.pop("flagged_turns", UNSET)
+
+        def _parse_last_reply(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        last_reply = _parse_last_reply(d.pop("last_reply", UNSET))
+
         def _parse_title(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -186,6 +213,8 @@ class StudioConversationGroupOut:
             total_cost_usd=total_cost_usd,
             turns=turns,
             end_user_id=end_user_id,
+            flagged_turns=flagged_turns,
+            last_reply=last_reply,
             title=title,
         )
 

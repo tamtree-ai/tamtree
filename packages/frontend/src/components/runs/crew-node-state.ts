@@ -95,3 +95,17 @@ export function crewDefinitionStates(
   const members = projectMembers(lead).memberNodes.map((node) => ({ id: node.id, name: node.name }));
   return crewNodeStates({ leadNodeId: lead.id, members, events, runStatus });
 }
+
+/** F4: the canvas tile of the agent that did a step: the lead (`null`) or the
+ *  member a delegation names. `null` when the canvas has no such tile (a member
+ *  renamed or removed since the run). */
+export function crewTileId(
+  definition: Pick<FlowDefinition, 'flow_type' | 'nodes'> | null | undefined,
+  member: string | null,
+): string | null {
+  if (!definition || definition.flow_type !== 'crew') return null;
+  const lead = definition.nodes.find((node) => CREW_LEAD_TYPES.has(node.type));
+  if (!lead) return null;
+  if (member === null) return lead.id;
+  return projectMembers(lead).memberNodes.find((node) => node.name === member)?.id ?? null;
+}

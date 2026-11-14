@@ -55,6 +55,19 @@ export function drawerMaxPx(viewportHeight: number): number {
   return Math.max(DRAWER_MIN_PX, Math.round(viewportHeight * DRAWER_MAX_VH));
 }
 
+/** F1 (conversation-debugging): a crew's drawer reads a whole conversation
+ *  beside a step inspector, which 270px cannot hold. Its opening height is a
+ *  share of the viewport instead, under the same ceiling. */
+export const DRAWER_CONVERSATION_VH = 0.6;
+
+/** The drawer's opening height, before anyone has dragged it. */
+export function defaultDrawerHeight(viewportHeight: number, conversation = false): number {
+  return clampDrawerHeight(
+    conversation ? viewportHeight * DRAWER_CONVERSATION_VH : DRAWER_DEFAULT_PX,
+    viewportHeight,
+  );
+}
+
 /** A height the drawer is allowed to have. Anything out of range is pulled to
  *  the nearest bound rather than rejected — a remembered height from a taller
  *  window must still open something. */

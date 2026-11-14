@@ -20715,6 +20715,11 @@
             "title": "First At",
             "type": "string"
           },
+          "flagged_turns": {
+            "default": 0,
+            "title": "Flagged Turns",
+            "type": "integer"
+          },
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
@@ -20727,6 +20732,17 @@
             "format": "date-time",
             "title": "Last Active At",
             "type": "string"
+          },
+          "last_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply"
           },
           "latest": {
             "$ref": "#/components/schemas/StudioRunOut"

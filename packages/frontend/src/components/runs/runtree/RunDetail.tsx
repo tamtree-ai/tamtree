@@ -56,7 +56,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Copy,
   Download,
   GitBranch,
   Info,
@@ -64,7 +63,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, SegmentedTabs, Tooltip } from '../../ui';
+import { Button, CopyButton, SegmentedTabs, Tooltip } from '../../ui';
 import type { SegmentedTabOption } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput, type RunEventOut } from '../../../lib/flows';
@@ -764,33 +763,6 @@ function DetailFooter({
       </div>
       <p className="mt-1.5 text-xs text-ink-3">{consequenceCaption(node, context, nav)}</p>
     </div>
-  );
-}
-
-/** Copy, and say so. The confirmation is the label itself for a moment — a
- *  toast for two words of clipboard text is a notification about nothing. */
-function CopyButton({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      icon={<Copy className="h-4 w-4" aria-hidden />}
-      onClick={() => {
-        void navigator.clipboard?.writeText(value).then(
-          () => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          },
-          () => {
-            // Clipboard denied or unavailable: the button stays as it was
-            // rather than claiming a copy that did not happen.
-          },
-        );
-      }}
-    >
-      {copied ? 'Copied' : label}
-    </Button>
   );
 }
 

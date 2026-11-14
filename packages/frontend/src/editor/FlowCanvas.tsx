@@ -49,6 +49,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -276,7 +277,8 @@ import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
-import { crewDefinitionStates } from '../components/runs/crew-node-state';
+import { crewDefinitionStates, crewTileId } from '../components/runs/crew-node-state';
+import type { CrewFocus } from '../components/runs/CrewRunBody';
 import { type RunDrawerMode, drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
@@ -555,6 +557,10 @@ export interface EditorSidePanelProps {
    *  panel portals into it — the same arrangement the expanded run drawer
    *  arrives at by being rendered as a grid child. */
   overlayHost?: HTMLElement | null;
+  /** Decision 7: the canvas pane (the box above the run drawer) that the
+   *  Configure step / Configure member pills portal into. Absent, they fall
+   *  back to the editor grid. */
+  canvasPane?: HTMLElement | null;
   /** C6: the selected step's inbound edges, by input port — what a Merge's
    *  Inputs card names. Derived on the canvas because the panel has no edges. */
   inboundSources?: InboundSource[];
@@ -1191,9 +1197,39 @@ export function EditorChatDock({
  * so a half-typed field, an open ƒx toggle and the scroll position all survive
  * a look at the canvas — and the canvas takes the width back on the way out.
  */
+/**
+ * The way back into a closed step or member panel. Decision 7: centred on the
+ * canvas pane — the box above the run drawer — rather than on the editor grid,
+ * whose height includes the drawer: with a crew's tall drawer, `top-1/2` of the
+ * grid put the pill over the drawer's inspector. Portalled there because the
+ * side panel itself renders against the grid.
+ */
+function ConfigurePill({
+  host,
+  onClick,
+  children,
+}: {
+  host?: HTMLElement | null;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const pill = (
+    <button
+      type="button"
+      onClick={onClick}
+      className="absolute right-5 top-1/2 z-30 flex min-h-[40px] -translate-y-1/2 items-center gap-2 rounded-full border border-line-2 bg-surface px-3.5 text-sm font-[650] text-ink-2 shadow-pop hover:border-brand hover:text-brand-ink"
+    >
+      <SlidersHorizontal className="h-4 w-4" aria-hidden />
+      {children}
+    </button>
+  );
+  return host ? createPortal(pill, host) : pill;
+}
+
 export function EditorSidePanel({
   onMemberChatLive,
   overlayHost,
+  canvasPane,
   inboundSources,
   showCrewChat,
   memberChat = showCrewChat,
@@ -1512,14 +1548,9 @@ export function EditorSidePanel({
         </div>
       )}
       {selectedMember && !memberPanelOpen && (
-        <button
-          type="button"
-          onClick={() => setMemberPanelOpen(true)}
-          className="absolute right-5 top-1/2 z-30 flex min-h-[40px] -translate-y-1/2 items-center gap-2 rounded-full border border-line-2 bg-surface px-3.5 text-sm font-[650] text-ink-2 shadow-pop hover:border-brand hover:text-brand-ink"
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+        <ConfigurePill host={canvasPane} onClick={() => setMemberPanelOpen(true)}>
           Configure member
-        </button>
+        </ConfigurePill>
       )}
       {runPlan && (
         /* Below the focus-mode pills, not over them: the panel floats at its own
@@ -1698,14 +1729,9 @@ export function EditorSidePanel({
               the more likely one — this is the belt to its braces, so it is a
               quiet pill rather than a second primary. */}
           {!inspectorOpen && !runPlan && (
-            <button
-              type="button"
-              onClick={() => setInspectorOpen(true)}
-              className="absolute right-5 top-1/2 z-30 flex min-h-[40px] -translate-y-1/2 items-center gap-2 rounded-full border border-line-2 bg-surface px-3.5 text-sm font-[650] text-ink-2 shadow-pop hover:border-brand hover:text-brand-ink"
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden />
+            <ConfigurePill host={canvasPane} onClick={() => setInspectorOpen(true)}>
               Configure step
-            </button>
+            </ConfigurePill>
           )}
         </>
       )}
@@ -2288,7 +2314,10 @@ function FlowCanvasInner({
      with the other tile callbacks — precisely because those two are callers. A
      `useCallback` deps array is read at render time, so a panel opener declared
      below them could not be one. */
-  const openNodePanel = useCallback(
+  /* Selects any tile, a projected one (a child step, a crew member) as well as
+     a real one, and opens nothing: `openNodePanel` below is this plus the
+     panel, and F4's crew focus is this alone. */
+  const selectAnyNode = useCallback(
     (nodeId: string) => {
       /* A projected child step selects differently, and used to be refused
          outright here — "its own panel arrives with the multi-document work".
@@ -2329,9 +2358,15 @@ function FlowCanvasInner({
       } else {
         selectNodeById(nodeId);
       }
-      setInspectorReopen((n) => n + 1);
     },
     [selectNodeById, setNodes],
+  );
+  const openNodePanel = useCallback(
+    (nodeId: string) => {
+      selectAnyNode(nodeId);
+      setInspectorReopen((n) => n + 1);
+    },
+    [selectAnyNode],
   );
 
   /* The panel's "go to this step". A crew member lives only in the display
@@ -2802,7 +2837,10 @@ function FlowCanvasInner({
      here to show that run, not to hide it — and collapsed otherwise, for both
      flow types, so a plain visit to the editor starts on the canvas rather than
      the run history. */
-  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'));
+  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'), {
+    // F1: a crew's runs are conversations, read whole beside an inspector.
+    conversation: definition.flow_type === 'crew',
+  });
   useEffect(() => {
     onDrawerModeChange?.(runDrawer.mode);
   }, [runDrawer.mode, onDrawerModeChange]);
@@ -2827,6 +2865,13 @@ function FlowCanvasInner({
      host has to be a *rendered* value and a ref's `.current` is still null on
      the render that would pass it down. */
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
+  /* Decision 7: the canvas pane, the box above the run drawer, as a rendered
+     value for the same reason — the Configure pills portal into it. */
+  const [canvasPane, setCanvasPane] = useState<HTMLDivElement | null>(null);
+  const wrapperRef = useCallback((element: HTMLDivElement | null) => {
+    wrapper.current = element;
+    setCanvasPane(element);
+  }, []);
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
@@ -3412,12 +3457,36 @@ function FlowCanvasInner({
       })),
     [edges],
   );
+  /* F4: the turn the crew pane has picked a step of, when it is not the
+     pinned run itself: the tiles then show that turn. Tied to the pinned run
+     it was picked under, so moving to another run drops it. */
+  const [crewFocus, setCrewFocus] = useState<(CrewFocus & { pinned: string }) | null>(null);
+  const focusedTurn =
+    crewFocus && crewFocus.pinned === pinnedRunId && crewFocus.runId !== pinnedRunId
+      ? crewFocus
+      : null;
   /* B4: a crew run records no step row for its lead or members, so their
      tiles take their state from the run's status and its delegations. */
   const crewFacts = useMemo(
     () =>
-      pinnedRunId ? crewDefinitionStates(definition, runEvents.data?.items, pinnedStatus) : undefined,
-    [pinnedRunId, definition, runEvents.data, pinnedStatus],
+      !pinnedRunId
+        ? undefined
+        : focusedTurn
+          ? crewDefinitionStates(definition, focusedTurn.events, focusedTurn.status)
+          : crewDefinitionStates(definition, runEvents.data?.items, pinnedStatus),
+    [pinnedRunId, definition, runEvents.data, pinnedStatus, focusedTurn],
+  );
+  /* F4: and the agent that did the picked step is lit, with the canvas's own
+     selection (which no longer opens a panel by itself). */
+  const onCrewFocus = useCallback(
+    (focus: CrewFocus) => {
+      if (!pinnedRunId) return;
+      setCrewFocus({ ...focus, pinned: pinnedRunId });
+      if (focus.agent === undefined) return;
+      const tile = crewTileId(definition, focus.agent);
+      if (tile && tile !== selectedId) selectAnyNode(tile);
+    },
+    [pinnedRunId, definition, selectAnyNode, selectedId],
   );
   const runTree = useRunTree({
     runId: pinnedRunId,
@@ -6929,6 +6998,9 @@ function FlowCanvasInner({
           traceLoading={runEvents.isLoading}
           /* C4: a crew run's story is its trace, in parts, not a tree. */
           conversation={isCrew}
+          /* F1: and the conversation it is a turn of, read whole. */
+          conversationId={pinnedRun.data?.conversation_id ?? null}
+          onCrewFocus={onCrewFocus}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
              which version ran, what triggered it, where the time went and the
@@ -7090,7 +7162,7 @@ function FlowCanvasInner({
           `+`-driven and every `+` opens `AddStepDialog`. */}
       <div className="flex min-h-0 min-w-0 flex-col">
         <div
-          ref={wrapper}
+          ref={wrapperRef}
           className="relative min-h-0 min-w-0 flex-1"
           data-pan-armed={panArmed || undefined}
           /* The pane's cursor is CSS's to decide (index.css) — it has to react
@@ -7683,6 +7755,7 @@ function FlowCanvasInner({
       <EditorSidePanel
         onMemberChatLive={onMemberChatLive}
         overlayHost={overlayHost}
+        canvasPane={canvasPane}
         inboundSources={inboundSources}
         showCrewChat={showCrewChat}
         memberChat={crewChatOffered}

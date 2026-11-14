@@ -1,6 +1,13 @@
 /**
- * C4 — a crew run in the editor's run panel: **parts left, one part's story
- * right.**
+ * C4, reshaped by F3 (conversation-debugging Phase 1): a crew run in the
+ * editor's run panel: **the turn's step tree left, the picked step right**, in
+ * an inspector with Input / Output / Prompt / Raw / Metadata tabs
+ * (`02-phase1-design.md`). Before F3 the left pane listed parts (the whole
+ * conversation, then one per delegation) and the right pane was that part's
+ * whole story; the tree lists every step, so the cause of a bad reply is one
+ * click away rather than one scroll through the story.
+ *
+ * The history below is C4's, kept for why a crew run has a panel at all.
  *
  * A crew run records no steps, so the drawer's tree had nothing to list: it said
  * "No steps have been recorded yet" over a run that had plainly done a great
@@ -15,7 +22,7 @@
  * and the run page cannot tell a crew's story two ways.
  *
  * A failed run opens on the delegation that never came back, because that is
- * where it stopped; anything else opens on the whole conversation.
+ * where it stopped; anything else opens on the turn.
  *
  * The whole conversation ends on the lead's answer. The trace is events only,
  * and the answer is not an event: it is the run's output, so it is read from
@@ -24,24 +31,23 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  AgentTracePanel,
-  ChecksSummary,
-  crewParts,
-  itemKey,
-  ReturnedBlock,
-  RunStepsProvider,
-  TraceItemRow,
-  type CrewPart,
-} from './AgentTracePanel';
-import { RunStatusBadge } from './RunStatusBadge';
+import { Skeleton } from '../ui/skeleton';
+
+import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
+import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
+import { StepInspector } from './StepInspector';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
-import { AssistantBubble } from '../../editor/chat/ChatBubbles';
+import { openingStep, turnTree } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
-import { getRunOutput, type RunEventOut, type RunOutput, type StepOut } from '../../lib/flows';
-import { cn } from '../../lib/utils';
+import {
+  getRunOutput,
+  listRuns,
+  type RunEventOut,
+  type RunOutput,
+  type StepOut,
+} from '../../lib/flows';
 
 export interface CrewRunBodyProps {
   runId: string;
@@ -52,7 +58,27 @@ export interface CrewRunBodyProps {
   /** The run's step rows: its `crew.usage` rows name the model each agent ran
    *  on, which a model call's own event does not. */
   steps?: readonly StepOut[];
+  /** F1: the conversation this run is a turn of. With one, the left pane is
+   *  the whole conversation; without (an older run), this turn alone. */
+  conversationId?: string | null;
+  /** F4: told which turn and step is picked, so the canvas can show that
+   *  turn's tiles and light the agent that did the step. */
+  onFocus?: (focus: CrewFocus) => void;
 }
+
+/** What the canvas follows (F4): a turn, its trace, and who did the picked
+ *  step: a member's name, `null` for the lead, or `undefined` for a step that
+ *  is the whole turn's. */
+export interface CrewFocus {
+  runId: string;
+  status: string;
+  events: readonly RunEventOut[] | undefined;
+  agent: string | null | undefined;
+}
+
+/** How many turns the transcript reads. A conversation longer than this shows
+ *  its latest turns; the Conversations table still lists it whole. */
+const TURN_LIMIT = 50;
 
 const NO_STEPS: readonly StepOut[] = [];
 
@@ -63,14 +89,6 @@ export function crewPartStatus(part: CrewPart, runStatus: string): string {
   if (!part.open) return 'succeeded';
   if (isRunInFlight(runStatus)) return 'running';
   return runStatus === 'cancelled' ? 'cancelled' : 'failed';
-}
-
-function partDescription(part: CrewPart, status: string): string {
-  if (part.member === null) return 'Everything the lead did, in order';
-  if (status === 'running') return 'Working…';
-  if (status === 'failed') return 'Didn’t finish';
-  if (status === 'cancelled') return 'Stopped';
-  return workSummary(part);
 }
 
 /** What a member's work came to, in the words a reader scans for: how many
@@ -99,6 +117,12 @@ export function crewAnswer(output: RunOutput | undefined): string | null {
   return `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
 }
 
+/** The picked step: which turn, and which step of it. */
+interface Picked {
+  runId: string;
+  stepId: string;
+}
+
 export function CrewRunBody({
   runId,
   events,
@@ -106,32 +130,79 @@ export function CrewRunBody({
   runStatus,
   expanded,
   steps = NO_STEPS,
+  conversationId = null,
+  onFocus,
 }: CrewRunBodyProps) {
-  const parts = useMemo(() => crewParts(events ?? []), [events]);
+  const turns = useQuery({
+    queryKey: ['conversation-turns', conversationId],
+    queryFn: () => listRuns({ conversationId: conversationId ?? '', limit: TURN_LIMIT }),
+    enabled: conversationId !== null,
+    // A turn being added is the only change; the open turn's own polling covers
+    // the turn in flight.
+    refetchInterval: isRunInFlight(runStatus) ? 5_000 : false,
+  });
+  // Oldest first, and always the open turn, even before the list arrives.
+  const rows: TurnRow[] = useMemo(() => {
+    const listed: TurnRow[] = [...(turns.data?.items ?? [])].reverse();
+    return listed.some((row) => row.id === runId)
+      ? listed
+      : [...listed, { id: runId, status: runStatus }];
+  }, [turns.data, runId, runStatus]);
+  const transcript = conversationId !== null;
+
+  const ownTree = useMemo(() => turnTree(events ?? []), [events]);
+  // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
+  // once: picking another step afterwards doesn't rewrite the URL.
+  const [picked, setPicked] = useState<Picked | null>(() => {
+    // Only for the turn the link names: step ids are seqs, so a stale `step`
+    // would land on an unrelated step of another turn.
+    const params = new URLSearchParams(window.location.search);
+    const step = params.get('step');
+    return step && params.get('run') === runId ? { runId, stepId: step } : null;
+  });
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([runId]));
+  const chosen = picked ?? { runId, stepId: openingStep(ownTree.nodes, runStatus) };
+
+  // The inspector's turn: the open one, or another the reader picked a step of
+  // (its events are in the cache already: its tree was drawn from them).
+  const chosenRow = rows.find((row) => row.id === chosen.runId) ?? { id: runId, status: runStatus };
+  const other = useTurnEvents(
+    chosenRow,
+    chosen.runId === runId ? events : undefined,
+    chosen.runId !== runId,
+  );
+  const tree = useMemo(
+    () => (chosen.runId === runId ? ownTree : turnTree(other.events ?? [])),
+    [chosen.runId, runId, ownTree, other.events],
+  );
+  const status = chosen.runId === runId ? runStatus : chosenRow.status;
   // `runs.output_ref` is written on success only. The run page's own query
   // key, so the two share one fetch.
   const output = useQuery({
-    queryKey: ['run-output', runId],
-    queryFn: () => getRunOutput(runId),
-    enabled: runStatus === 'succeeded',
+    queryKey: ['run-output', chosen.runId],
+    queryFn: () => getRunOutput(chosen.runId),
+    enabled: status === 'succeeded',
   });
   const answer = crewAnswer(output.data);
-  const opening =
-    runStatus === 'failed'
-      ? ([...parts].reverse().find((part) => part.open)?.id ?? 'whole')
-      : 'whole';
-  const [picked, setPicked] = useState<string | null>(null);
-  const selected = parts.find((part) => part.id === (picked ?? opening)) ?? parts[0];
-  const listRef = useRef<HTMLDivElement>(null);
+  const node = tree.nodes.find((each) => each.id === chosen.stepId) ?? tree.nodes[0];
+  const focusEvents = chosen.runId === runId ? events : other.events;
+  const agent = node.kind === 'turn' ? undefined : node.member;
+  // Reported when the focus changes, not when the callback does: the canvas's
+  // handler is remade whenever its nodes are, and selecting a tile remakes them.
+  const report = useRef(onFocus);
+  report.current = onFocus;
+  useEffect(() => {
+    report.current?.({ runId: chosen.runId, status, events: focusEvents, agent });
+  }, [chosen.runId, status, focusEvents, agent]);
 
-  const move = (delta: number) => {
-    const index = parts.findIndex((part) => part.id === selected.id);
-    const next = parts[Math.min(parts.length - 1, Math.max(0, index + delta))];
-    setPicked(next.id);
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-part-id="${next.id}"]`)
-      ?.focus({ preventScroll: false });
-  };
+  const toggle = (id: string) =>
+    setOpened((was) => {
+      const next = new Set(was);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const pick = (turn: string) => (stepId: string) => setPicked({ runId: turn, stepId });
 
   return (
     <RunStepsProvider value={steps}>
@@ -141,88 +212,59 @@ export function CrewRunBody({
           style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
         >
           <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-3">
-            This run worked as one conversation, not as steps.
+            {transcript
+              ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
+              : 'This run worked as one conversation, not as steps.'}
           </p>
-          <div
-            ref={listRef}
-            role="listbox"
-            aria-label="Parts of this run"
-            className="min-h-0 flex-1 overflow-auto"
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                move(1);
-              } else if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                move(-1);
-              }
-            }}
-          >
-            {parts.map((part) => {
-              const status = crewPartStatus(part, runStatus);
-              const chosen = part.id === selected.id;
-              return (
-                <div
-                  key={part.id}
-                  data-part-id={part.id}
-                  role="option"
-                  aria-selected={chosen}
-                  tabIndex={chosen ? 0 : -1}
-                  onClick={() => setPicked(part.id)}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
-                    part.member === null ? 'pl-3' : 'pl-7',
-                    'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                    chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
-                  )}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className={cn('block truncate text-sm text-ink', chosen && 'font-bold')}>
-                      {part.member === null ? 'The whole conversation' : `Asked ${part.member}`}
-                    </span>
-                    <span className="block truncate text-xs text-ink-3">
-                      {partDescription(part, status)}
-                    </span>
-                  </span>
-                  {(part.member === null || status !== 'succeeded') && (
-                    <RunStatusBadge status={status} dense />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
-          {selected.member === null ? (
-            <>
-              <AgentTracePanel runId={runId} stepId={null} events={events ?? []} loading={loading} standalone />
-              {answer !== null && (
-                <div className="mt-2 flex flex-col" aria-label="The lead’s answer">
-                  <AssistantBubble content={answer} />
-                </div>
-              )}
-            </>
-          ) : (
-            <section>
-              <p className="text-sm font-semibold text-ink">What {selected.member} did</p>
-              <p className="text-xs text-ink-3">{workSummary(selected)}</p>
-              <div className="mt-2 space-y-2">
-                <ChecksSummary checks={selected.checks} />
-                {selected.items.map((item) => (
-                  <TraceItemRow key={itemKey(item)} runId={runId} item={item} />
-                ))}
-                {selected.result ? (
-                  <ReturnedBlock event={selected.result} runId={runId} />
-                ) : (
-                  <p className="text-sm text-ink-3">
-                    {isRunInFlight(runStatus)
-                      ? `${selected.member} is still working.`
-                      : `${selected.member} didn’t hand anything back to the lead.`}
+          <div className="min-h-0 flex-1 overflow-auto" data-testid="crew-run-steps">
+            {transcript ? (
+              rows.map((row, index) => (
+                <TurnSection
+                  key={row.id}
+                  run={row}
+                  // Unknown until the list says: the open turn alone is not turn 1.
+                  number={row.turn ?? (turns.data ? index + 1 : null)}
+                  events={row.id === runId ? events : undefined}
+                  current={row.id === runId}
+                  open={opened.has(row.id)}
+                  onToggle={() => toggle(row.id)}
+                  selectedId={chosen.runId === row.id ? chosen.stepId : null}
+                  onSelect={pick(row.id)}
+                />
+              ))
+            ) : (
+              <div className="py-1">
+                {loading && ownTree.nodes.length === 1 && (
+                  <div className="space-y-2 px-3 py-2" aria-busy="true">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-4 w-1/2" />
+                  </div>
+                )}
+                <StepList
+                  nodes={ownTree.nodes}
+                  selectedId={chosen.stepId}
+                  onSelect={pick(runId)}
+                  runStatus={runStatus}
+                  label="Steps of this turn"
+                />
+                {!loading && ownTree.nodes.length === 1 && (
+                  <p className="px-3 py-2 text-sm text-ink-3">
+                    No agent trace was recorded for this run.
                   </p>
                 )}
               </div>
-            </section>
-          )}
+            )}
+          </div>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
+          <StepInspector
+            key={chosen.runId}
+            runId={chosen.runId}
+            runStatus={status}
+            node={node}
+            tree={tree}
+            answer={answer}
+          />
         </div>
       </div>
     </RunStepsProvider>

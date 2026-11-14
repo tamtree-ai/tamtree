@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import { proposalTarget, RunDetailPage } from './RunDetailPage';
+import { crewProposalTarget, proposalTarget, RunDetailPage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -388,19 +388,101 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    expect(await screen.findByTestId('agent-trace')).toBeTruthy();
-    expect(screen.getByText('send_refund')).toBeTruthy();
-    expect(screen.getByText('Refund sent.')).toBeTruthy();
-    // ...and the step section explains itself rather than reading as a
-    // failure. V2 draws no workspace at all for a stepless run — an empty
-    // split panel saying "no steps" would be the page failing, not the run.
-    expect(screen.getByText(/worked as a single agent/)).toBeTruthy();
+    // Phase 1: the drawer's crew pane (step tree + inspector), not the old
+    // transcript, and no "Step by step" under it: a stepless run with events
+    // is a crew until its definition says otherwise.
+    const pane = await screen.findByTestId('crew-run-body');
+    expect(within(pane).getAllByText(/send_refund/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('agent-trace')).toBeNull();
+    expect(screen.queryByText('Step by step')).toBeNull();
     expect(screen.queryByText('No steps were recorded for this run.')).toBeNull();
     expect(screen.queryByRole('tree', { name: 'Execution tree' })).toBeNull();
   });
 });
 
+describe('crewProposalTarget', () => {
+  const node = (over: object) =>
+    ({ id: '1', kind: 'call', depth: 1, member: null, ...over }) as Parameters<
+      typeof crewProposalTarget
+    >[0];
+  it('targets the member for its own steps and the delegation that asked it', () => {
+    expect(crewProposalTarget(node({ depth: 2, member: 'researcher' })).body).toEqual({
+      member_name: 'researcher',
+    });
+    expect(
+      crewProposalTarget(node({ kind: 'delegation', member: 'researcher' })).label,
+    ).toBe('researcher’s instructions');
+  });
+  it('targets the crew for the lead and the turn', () => {
+    expect(crewProposalTarget(node({})).body).toEqual({});
+    expect(crewProposalTarget(node({ kind: 'turn', depth: 0 })).label).toBe(
+      'the crew’s instructions',
+    );
+  });
+});
+
 describe('trace-to-fix actions', () => {
+  it('a crew run reads in the crew pane, and a fix goes to the member picked', async () => {
+    // The bookkeeping rows ("delegate:…") used to fill a "Step by step" of
+    // their own; the definition says crew, so the crew pane replaces it.
+    const ev = (seq: number, event: string, member: string | null, payload: object) => ({
+      seq,
+      event,
+      member,
+      iteration: 1,
+      step_id: 'crew',
+      created_at: '2026-07-06T10:00:01Z',
+      payload,
+    });
+    const fetchMock = stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/definition`]: {
+          source: 'version',
+          flow_version: 3,
+          definition: { api_version: 'tamtree.dev/v1', flow_type: 'crew', nodes: [], connections: [] },
+        },
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [step({ node_type: 'crew.delegate', node_id: 'delegate:1:researcher' })],
+        },
+        [`/api/runs/${RUN_ID}/events`]: {
+          items: [
+            ev(1, 'act', null, { act_type: 'delegate', target: 'researcher', call_id: 'c1' }),
+            ev(2, 'act', 'researcher', {
+              act_type: 'tool',
+              target: 'web_search',
+              call_id: 'c2',
+              delegation_id: 'c1',
+            }),
+            ev(3, 'observe', 'researcher', { summary: 'Found it.', call_id: 'c2', delegation_id: 'c1' }),
+            ev(4, 'observe', null, { summary: 'Done.', call_id: 'c1' }),
+          ],
+          next_after_seq: null,
+        },
+        '/api/change-proposals': { id: 'p1', status: 'open' },
+      }),
+    );
+    mount();
+
+    const pane = await screen.findByTestId('crew-run-body');
+    expect(screen.queryByText('Step by step')).toBeNull();
+    fireEvent.click(await within(pane).findByText('Asked researcher'));
+    fireEvent.click(within(pane).getByText('Suggest a fix'));
+    fireEvent.change(
+      await screen.findByLabelText(/What should researcher’s instructions say instead\?/),
+      { target: { value: 'Cite it.' } },
+    );
+    fireEvent.click(screen.getByText('Save suggestion'));
+
+    expect(await screen.findByText(/Suggestion saved/)).toBeTruthy();
+    const created = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/change-proposals') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(created?.[1]?.body))).toMatchObject({
+      run_id: RUN_ID,
+      member_name: 'researcher',
+    });
+  });
+
   it('adds the selected step as an eval case in a chosen suite', async () => {
     const fetchMock = stubApi(
       baseRoutes({

@@ -53,12 +53,18 @@ const EVENTS: RunEventOut[] = [
   }),
 ];
 
-function mount(runStatus: string, events: RunEventOut[] = EVENTS) {
+function mount(runStatus: string, events: RunEventOut[] = EVENTS, conversationId: string | null = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <CrewRunBody runId={RUN_ID} events={events} loading={false} runStatus={runStatus} />
+        <CrewRunBody
+          runId={RUN_ID}
+          events={events}
+          loading={false}
+          runStatus={runStatus}
+          conversationId={conversationId}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -269,5 +275,110 @@ describe('the lead’s answer', () => {
     vi.stubGlobal('fetch', fetchMock);
     mount('running');
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/output'))).toBe(false);
+  });
+});
+
+describe('the whole conversation (F1 + F2)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const FIRST_ID = '01980000-0000-7000-8000-000000000001';
+  const row = (id: string, turn: number, overrides: Record<string, unknown> = {}) => ({
+    id,
+    turn,
+    status: 'succeeded',
+    created_at: `2026-11-14T10:0${turn}:00Z`,
+    started_at: `2026-11-14T10:0${turn}:00Z`,
+    completed_at: `2026-11-14T10:0${turn}:06Z`,
+    tokens_in: 16000,
+    tokens_out: 700,
+    error: null,
+    ...overrides,
+  });
+  const FIRST_EVENTS = [
+    event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which novel?' } }),
+    event({ event: 'act', seq: 2, payload: { act_type: 'delegate', target: 'Fact Checker', call_id: 'k' } }),
+    event({
+      event: 'act',
+      seq: 3,
+      member: 'Fact Checker',
+      payload: { act_type: 'tool', target: 'web_fetch', call_id: 'c', delegation_id: 'k', arguments: '{"url": "https://httpbin.org/html"}' },
+    }),
+    event({ event: 'observe', seq: 4, member: 'Fact Checker', payload: { summary: 'html', call_id: 'c', delegation_id: 'k' } }),
+    event({ event: 'observe', seq: 5, member: 'Fact Checker', payload: { summary: 'Moby-Dick.', call_id: 'k' } }),
+    event({ event: 'think', seq: 6, payload: { said: true, summary: 'It is Moby-Dick.' } }),
+  ];
+  const OPEN_EVENTS = [
+    event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which chapter?' } }),
+    event({ event: 'think', seq: 2, payload: { said: true, summary: 'Chapter 112.' } }),
+  ];
+
+  function stub(rows: unknown[]) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.includes('conversation_id=')
+          ? { items: rows, next_cursor: null }
+          : url.includes(`/api/runs/${FIRST_ID}/events`)
+            ? { items: FIRST_EVENTS, next_after_seq: null }
+            : {};
+        return Promise.resolve(
+          new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+        );
+      }),
+    );
+  }
+
+  it('reads every turn in order, the opened one open, each with its strip', async () => {
+    // Newest first from the server, as the Conversations table reads it.
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    await screen.findByRole('region', { name: 'Turn 1' });
+    const turns = screen.getAllByTestId('transcript-turn');
+    expect(turns).toHaveLength(2);
+    expect(turns.map((turn) => turn.getAttribute('data-run-id'))).toEqual([FIRST_ID, RUN_ID]);
+    expect(screen.getByText(/This conversation · 2 turns/)).toBeTruthy();
+
+    const first = within(turns[0]);
+    expect(await first.findByText('It is Moby-Dick.')).toBeTruthy();
+    expect(first.getByText('Which novel?')).toBeTruthy();
+    const strip = first.getByTestId('turn-strip');
+    expect(strip).toHaveAttribute('aria-expanded', 'false');
+    expect(within(strip).getByText('Fact Checker')).toBeTruthy();
+    expect(within(strip).getByText('web_fetch')).toBeTruthy();
+    expect(within(strip).getByText('17k tokens')).toBeTruthy();
+    expect(first.queryByRole('listbox')).toBeNull();
+
+    // The opened turn: its steps listed, the turn picked.
+    const opened = within(turns[1]);
+    expect(opened.getByTestId('turn-strip')).toHaveAttribute('aria-expanded', 'true');
+    expect(opened.getByRole('listbox', { name: 'Steps of turn 2' })).toBeTruthy();
+    expect(opened.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens another turn and inspects one of its steps', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    await within(turn).findByText('It is Moby-Dick.');
+    fireEvent.click(within(turn).getByTestId('turn-strip'));
+    fireEvent.click(within(turn).getByRole('option', { name: /web_fetch/ }));
+    const inspector = screen.getByTestId('step-inspector');
+    expect(within(inspector).getByText('Turn › lead › Fact Checker')).toBeTruthy();
+    expect(within(inspector).getByText('Asked with')).toBeTruthy();
+    // One step picked across the conversation.
+    expect(screen.getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('says why a failed turn failed, in place of a reply', async () => {
+    stub([
+      row(RUN_ID, 2),
+      row(FIRST_ID, 1, { status: 'failed', error: { code: 'tool_timeout', message: 'web_fetch timed out after 30 s.' } }),
+    ]);
+    mount('succeeded', OPEN_EVENTS, 'conv-1');
+    const turn = await screen.findByRole('region', { name: 'Turn 1' });
+    expect(within(turn).getByText('This turn failed.')).toBeTruthy();
+    expect(within(turn).getByText('web_fetch timed out after 30 s.')).toBeTruthy();
+    expect(within(within(turn).getByTestId('turn-strip')).getByText('Failed')).toBeTruthy();
   });
 });

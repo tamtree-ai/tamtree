@@ -6929,6 +6929,8 @@ function FlowCanvasInner({
           traceLoading={runEvents.isLoading}
           /* C4: a crew run's story is its trace, in parts, not a tree. */
           conversation={isCrew}
+          /* F1: and the conversation it is a turn of, read whole. */
+          conversationId={pinnedRun.data?.conversation_id ?? null}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
              which version ran, what triggered it, where the time went and the

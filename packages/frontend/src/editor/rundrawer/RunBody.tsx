@@ -93,6 +93,9 @@ export interface RunBodyProps {
   /** C4: the run worked as one conversation (a crew), so its story is the
    *  trace, in parts — not a tree of steps it never recorded. */
   conversation?: boolean;
+  /** F1: the conversation the run is a turn of, so a crew's pane reads the
+   *  whole of it. */
+  conversationId?: string | null;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -111,6 +114,7 @@ export function RunBody({
   traceLoading,
   manifestOf,
   conversation,
+  conversationId,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -189,7 +193,9 @@ export function RunBody({
   if (conversation && runId) {
     return framed(
       <CrewRunBody
+        key={runId}
         runId={runId}
+        conversationId={conversationId ?? null}
         events={traceEvents}
         loading={Boolean(traceLoading)}
         runStatus={tree.context.runStatus}

@@ -31,35 +31,21 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowRightLeft,
-  Brain,
-  CircleDot,
-  MessageSquare,
-  Quote,
-  Sparkles,
-  Wrench,
-  type LucideIcon,
-} from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { RunStepsProvider, toolOutcomeOf, type CrewPart } from './AgentTracePanel';
-import { RunStatusBadge } from './RunStatusBadge';
+import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
+import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
-import {
-  callTokens,
-  openingStep,
-  stepDuration,
-  stepTitle,
-  turnTree,
-  type StepKind,
-  type StepNode,
-} from './step-tree';
+import { openingStep, turnTree } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
-import { formatDuration, formatTokens } from '../../lib/format';
-import { getRunOutput, type RunEventOut, type RunOutput, type StepOut } from '../../lib/flows';
-import { cn } from '../../lib/utils';
+import {
+  getRunOutput,
+  listRuns,
+  type RunEventOut,
+  type RunOutput,
+  type StepOut,
+} from '../../lib/flows';
 
 export interface CrewRunBodyProps {
   runId: string;
@@ -70,7 +56,14 @@ export interface CrewRunBodyProps {
   /** The run's step rows: its `crew.usage` rows name the model each agent ran
    *  on, which a model call's own event does not. */
   steps?: readonly StepOut[];
+  /** F1: the conversation this run is a turn of. With one, the left pane is
+   *  the whole conversation; without (an older run), this turn alone. */
+  conversationId?: string | null;
 }
+
+/** How many turns the transcript reads. A conversation longer than this shows
+ *  its latest turns; the Conversations table still lists it whole. */
+const TURN_LIMIT = 50;
 
 const NO_STEPS: readonly StepOut[] = [];
 
@@ -109,67 +102,10 @@ export function crewAnswer(output: RunOutput | undefined): string | null {
   return `\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
 }
 
-const KIND_ICON: Record<StepKind, LucideIcon> = {
-  turn: MessageSquare,
-  call: Sparkles,
-  tool: Wrench,
-  delegation: ArrowRightLeft,
-  said: Quote,
-  think: Brain,
-  other: CircleDot,
-};
-
-/** What a tree row says at its right: a model call's tokens and time, a tool's
- *  outcome and time, a delegation's step count, or the turn's status. */
-function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
-  const took = stepDuration(node);
-  const time = took !== null ? formatDuration(took) : null;
-  if (node.kind === 'turn') return <RunStatusBadge status={runStatus} dense />;
-  if (node.kind === 'call') {
-    const tokens = callTokens(node);
-    return (
-      <span className="text-xs tabular-nums text-ink-3">
-        {[tokens > 0 ? formatTokens(tokens) : null, time].filter(Boolean).join(' · ')}
-      </span>
-    );
-  }
-  if (node.kind === 'tool' && node.call) {
-    const { icon: Icon, tone, label } = toolOutcomeOf(node.call);
-    return (
-      <span className={cn('flex items-center gap-1 text-xs tabular-nums', tone)}>
-        <Icon aria-hidden className="size-3" />
-        {label && <span>{label}</span>}
-        {time && <span className="text-ink-3">{time}</span>}
-      </span>
-    );
-  }
-  if (node.kind === 'delegation' && node.delegation) {
-    const status = node.delegation.open
-      ? isRunInFlight(runStatus)
-        ? 'Working…'
-        : 'Didn’t finish'
-      : `${node.delegation.stepCount} ${node.delegation.stepCount === 1 ? 'step' : 'steps'}`;
-    return (
-      <span
-        className={cn(
-          'text-xs tabular-nums',
-          node.delegation.open && !isRunInFlight(runStatus) ? 'text-danger-ink' : 'text-ink-3',
-        )}
-      >
-        {[status, time].filter(Boolean).join(' · ')}
-      </span>
-    );
-  }
-  return null;
-}
-
-/** A reply or a thought is named by what it says, cut to the row. */
-function rowText(node: StepNode): string {
-  if (node.kind === 'said' || node.kind === 'think') {
-    const summary = node.event?.payload.summary;
-    if (typeof summary === 'string' && summary) return summary;
-  }
-  return stepTitle(node);
+/** The picked step: which turn, and which step of it. */
+interface Picked {
+  runId: string;
+  stepId: string;
 }
 
 export function CrewRunBody({
@@ -179,30 +115,61 @@ export function CrewRunBody({
   runStatus,
   expanded,
   steps = NO_STEPS,
+  conversationId = null,
 }: CrewRunBodyProps) {
-  const tree = useMemo(() => turnTree(events ?? []), [events]);
+  const turns = useQuery({
+    queryKey: ['conversation-turns', conversationId],
+    queryFn: () => listRuns({ conversationId: conversationId ?? '', limit: TURN_LIMIT }),
+    enabled: conversationId !== null,
+    // A turn being added is the only change; the open turn's own polling covers
+    // the turn in flight.
+    refetchInterval: isRunInFlight(runStatus) ? 5_000 : false,
+  });
+  // Oldest first, and always the open turn, even before the list arrives.
+  const rows: TurnRow[] = useMemo(() => {
+    const listed: TurnRow[] = [...(turns.data?.items ?? [])].reverse();
+    return listed.some((row) => row.id === runId)
+      ? listed
+      : [...listed, { id: runId, status: runStatus }];
+  }, [turns.data, runId, runStatus]);
+  const transcript = conversationId !== null;
+
+  const ownTree = useMemo(() => turnTree(events ?? []), [events]);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([runId]));
+  const chosen = picked ?? { runId, stepId: openingStep(ownTree.nodes, runStatus) };
+
+  // The inspector's turn: the open one, or another the reader picked a step of
+  // (its events are in the cache already: its tree was drawn from them).
+  const chosenRow = rows.find((row) => row.id === chosen.runId) ?? { id: runId, status: runStatus };
+  const other = useTurnEvents(
+    chosenRow,
+    chosen.runId === runId ? events : undefined,
+    chosen.runId !== runId,
+  );
+  const tree = useMemo(
+    () => (chosen.runId === runId ? ownTree : turnTree(other.events ?? [])),
+    [chosen.runId, runId, ownTree, other.events],
+  );
+  const status = chosen.runId === runId ? runStatus : chosenRow.status;
   // `runs.output_ref` is written on success only. The run page's own query
   // key, so the two share one fetch.
   const output = useQuery({
-    queryKey: ['run-output', runId],
-    queryFn: () => getRunOutput(runId),
-    enabled: runStatus === 'succeeded',
+    queryKey: ['run-output', chosen.runId],
+    queryFn: () => getRunOutput(chosen.runId),
+    enabled: status === 'succeeded',
   });
   const answer = crewAnswer(output.data);
-  const [picked, setPicked] = useState<string | null>(null);
-  const selected =
-    tree.nodes.find((node) => node.id === (picked ?? openingStep(tree.nodes, runStatus))) ??
-    tree.nodes[0];
-  const listRef = useRef<HTMLDivElement>(null);
+  const node = tree.nodes.find((each) => each.id === chosen.stepId) ?? tree.nodes[0];
 
-  const move = (delta: number) => {
-    const index = tree.nodes.indexOf(selected);
-    const next = tree.nodes[Math.min(tree.nodes.length - 1, Math.max(0, index + delta))];
-    setPicked(next.id);
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-step-id="${next.id}"]`)
-      ?.focus({ preventScroll: false });
-  };
+  const toggle = (id: string) =>
+    setOpened((was) => {
+      const next = new Set(was);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const pick = (turn: string) => (stepId: string) => setPicked({ runId: turn, stepId });
 
   return (
     <RunStepsProvider value={steps}>
@@ -212,70 +179,53 @@ export function CrewRunBody({
           style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
         >
           <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-3">
-            This run worked as one conversation, not as steps.
+            {transcript
+              ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
+              : 'This run worked as one conversation, not as steps.'}
           </p>
-          <div
-            ref={listRef}
-            role="listbox"
-            aria-label="Steps of this turn"
-            className="min-h-0 flex-1 overflow-auto py-1"
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                move(1);
-              } else if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                move(-1);
-              }
-            }}
-          >
-            {loading && tree.nodes.length === 1 && (
-              <p className="px-3 py-2 text-sm text-ink-3">Loading…</p>
-            )}
-            {tree.nodes.map((node) => {
-              const chosen = node.id === selected.id;
-              const Icon = KIND_ICON[node.kind];
-              return (
-                <div
-                  key={node.id}
-                  data-step-id={node.id}
-                  role="option"
-                  aria-selected={chosen}
-                  tabIndex={chosen ? 0 : -1}
-                  onClick={() => setPicked(node.id)}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm',
-                    node.depth === 0 ? 'pl-3' : node.depth === 1 ? 'pl-6' : 'pl-10',
-                    'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                    chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
-                  )}
-                >
-                  <Icon aria-hidden className="size-3.5 shrink-0 text-ink-3" />
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1 truncate',
-                      node.kind === 'tool' ? 'font-mono text-xs text-ink' : 'text-ink',
-                      node.kind === 'think' && 'text-ink-2',
-                      chosen && 'font-semibold',
-                    )}
-                  >
-                    {rowText(node)}
-                  </span>
-                  <StepAside node={node} runStatus={runStatus} />
-                </div>
-              );
-            })}
-            {!loading && tree.nodes.length === 1 && (
-              <p className="px-3 py-2 text-sm text-ink-3">No agent trace was recorded for this run.</p>
+          <div className="min-h-0 flex-1 overflow-auto" data-testid="crew-run-steps">
+            {transcript ? (
+              rows.map((row, index) => (
+                <TurnSection
+                  key={row.id}
+                  run={row}
+                  // Unknown until the list says: the open turn alone is not turn 1.
+                  number={row.turn ?? (turns.data ? index + 1 : null)}
+                  events={row.id === runId ? events : undefined}
+                  current={row.id === runId}
+                  open={opened.has(row.id)}
+                  onToggle={() => toggle(row.id)}
+                  selectedId={chosen.runId === row.id ? chosen.stepId : null}
+                  onSelect={pick(row.id)}
+                />
+              ))
+            ) : (
+              <div className="py-1">
+                {loading && ownTree.nodes.length === 1 && (
+                  <p className="px-3 py-2 text-sm text-ink-3">Loading…</p>
+                )}
+                <StepList
+                  nodes={ownTree.nodes}
+                  selectedId={chosen.stepId}
+                  onSelect={pick(runId)}
+                  runStatus={runStatus}
+                  label="Steps of this turn"
+                />
+                {!loading && ownTree.nodes.length === 1 && (
+                  <p className="px-3 py-2 text-sm text-ink-3">
+                    No agent trace was recorded for this run.
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </div>
         <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
           <StepInspector
-            key={runId}
-            runId={runId}
-            runStatus={runStatus}
-            node={selected}
+            key={chosen.runId}
+            runId={chosen.runId}
+            runStatus={status}
+            node={node}
             tree={tree}
             answer={answer}
           />

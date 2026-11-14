@@ -12,6 +12,7 @@
  */
 
 import type { RunEventOut } from '../../lib/flows';
+import { isTraceCheckError } from '../../lib/guardrails';
 import { splitChecks, type ToolCall } from './trace-shape';
 import { pairItems, traceItems, type TraceItem } from './AgentTracePanel';
 
@@ -224,4 +225,37 @@ export function stepPath(node: StepNode): string {
   if (node.kind === 'turn') return 'Turn';
   const owner = node.depth === 2 || node.kind === 'delegation' ? node.member : null;
   return owner ? `Turn › lead › ${owner}` : 'Turn › lead';
+}
+
+/** What the lead said to the person last in this turn (B1's `said` think), or
+ *  `null` for a run from before it was stored. */
+export function turnReply(tree: TurnTree): string | null {
+  const said = [...tree.nodes].reverse().find((node) => node.kind === 'said' && !node.member);
+  const text = said?.event?.payload.summary;
+  return typeof text === 'string' && text ? text : null;
+}
+
+/** F2: a turn's strip, as far as its events say: who was asked, which tools
+ *  ran (each once, in first-use order), and what the checks did. Tokens and
+ *  time are the run row's, which has them without the events. */
+export interface TurnStrip {
+  members: string[];
+  tools: string[];
+  checksActed: number;
+  checksErrored: number;
+}
+
+export function turnStrip(tree: TurnTree): TurnStrip {
+  const members: string[] = [];
+  const tools: string[] = [];
+  for (const node of tree.nodes) {
+    if (node.kind === 'delegation' && node.member && !members.includes(node.member)) {
+      members.push(node.member);
+    }
+    const tool = node.kind === 'tool' ? String(node.call?.act.payload.target ?? '') : '';
+    if (tool && !tools.includes(tool)) tools.push(tool);
+  }
+  // A check that errored did not act (B2's "couldn't run").
+  const errored = tree.checks.filter((check) => isTraceCheckError(check.payload)).length;
+  return { members, tools, checksActed: tree.checks.length - errored, checksErrored: errored };
 }

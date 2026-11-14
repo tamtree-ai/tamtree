@@ -7,6 +7,8 @@ import {
   stepDuration,
   stepPath,
   stepTitle,
+  turnReply,
+  turnStrip,
   turnTree,
 } from './step-tree';
 
@@ -144,5 +146,23 @@ describe('step helpers', () => {
     expect(stepPath(nodes[4])).toBe('Turn › lead › Fact Checker');
     expect(stepPath(nodes[2])).toBe('Turn › lead › Fact Checker');
     expect(stepPath(nodes[6])).toBe('Turn › lead');
+  });
+});
+
+describe('a turn’s strip and reply (F2)', () => {
+  it('names who was asked, the tools once each, and what the checks did', () => {
+    const errored = event({ event: 'guardrail', seq: 12, payload: { rule: 'policy', detector_error: true } });
+    const strip = turnStrip(turnTree([...EVENTS, errored]));
+    expect(strip).toEqual({
+      members: ['Fact Checker'],
+      tools: ['web_fetch'],
+      checksActed: 1,
+      checksErrored: 1,
+    });
+  });
+
+  it('is the lead’s last said, or nothing on a run from before it was stored', () => {
+    expect(turnReply(turnTree(EVENTS))).toBe('It is Moby-Dick.');
+    expect(turnReply(turnTree(EVENTS.slice(0, 10)))).toBeNull();
   });
 });

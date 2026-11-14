@@ -55,7 +55,12 @@ export function TurnRating({ runId }: { runId: string }) {
   };
 
   return (
-    <div className="mt-1.5" data-testid="turn-rating">
+    // Two thumbs sit at the end of the turn's strip; once there is a note to
+    // show, or one being written, the rating needs the line to itself.
+    <div
+      className={cn(noting || newest !== null ? 'w-full' : 'shrink-0')}
+      data-testid="turn-rating"
+    >
       <div className="flex items-center gap-1 text-xs text-ink-3">
         <Button
           variant="icon"

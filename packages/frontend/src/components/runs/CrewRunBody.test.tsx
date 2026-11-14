@@ -379,7 +379,7 @@ describe('the whole conversation (F1 + F2)', () => {
     const turns = screen.getAllByTestId('transcript-turn');
     expect(turns).toHaveLength(2);
     expect(turns.map((turn) => turn.getAttribute('data-run-id'))).toEqual([FIRST_ID, RUN_ID]);
-    expect(screen.getByText(/This conversation · 2 turns/)).toBeTruthy();
+    expect(screen.getByText('Whole conversation · 2 turns · this run is turn 2')).toBeTruthy();
 
     const first = within(turns[0]);
     expect(await first.findByText('It is Moby-Dick.')).toBeTruthy();

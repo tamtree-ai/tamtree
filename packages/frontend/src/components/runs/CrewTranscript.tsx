@@ -1,8 +1,8 @@
 /**
  * F1 + F2 (conversation-debugging Phase 1): the left pane of a crew run as the
  * whole conversation. Every turn in one scroll: what was asked, what the lead
- * replied, and under the reply a strip (members, tools, time, tokens, checks)
- * that opens the turn's step tree (F3). The turn the drawer was opened on is
+ * replied, and under the reply one line: a strip (members asked, tools used,
+ * time, tokens, checks) that opens the turn's step tree (F3), and the thumbs. The turn the drawer was opened on is
  * open and scrolled into view; the others load their events only as they come
  * into view (`useInView`), under the same query key the editor reads a pinned
  * run's events with, so the open turn is never fetched twice.
@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 
+import { Markdown } from '../templates/ReadmeMarkdown';
+import { Badge } from '../ui/badge';
 import { Skeleton } from '../ui/skeleton';
 
 import { toolOutcomeOf } from './AgentTracePanel';
@@ -257,7 +259,7 @@ function Strip({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        'mt-1 flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 rounded px-1.5 py-1 text-left text-xs text-ink-3',
+        'flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 rounded px-1.5 py-1 text-left text-xs text-ink-3',
         'hover:bg-nested focus-visible:outline-2 focus-visible:outline-focus',
       )}
       data-testid="turn-strip"
@@ -269,20 +271,16 @@ function Strip({
       <span className="sr-only">{open ? 'Hide this turn’s steps' : 'Show this turn’s steps'}:</span>
       {loaded ? (
         <>
-          {strip.members.length > 0 ? (
+          {/* Only what the turn did: the lead answering alone, with no tools,
+              is the ordinary turn and says nothing here. */}
+          {strip.members.length > 0 && (
             <span className="font-semibold text-compose-ink">{strip.members.join(', ')}</span>
-          ) : (
-            <span>lead</span>
           )}
-          {strip.tools.length > 0 ? (
-            strip.tools.map((tool) => (
-              <span key={tool} className="rounded bg-surface-2 px-1 font-mono text-ink-2">
-                {tool}
-              </span>
-            ))
-          ) : (
-            <span>no tools</span>
-          )}
+          {strip.tools.map((tool) => (
+            <span key={tool} className="rounded bg-surface-2 px-1 font-mono text-ink-2">
+              {tool}
+            </span>
+          ))}
         </>
       ) : (
         <Skeleton className="h-3 w-24" />
@@ -352,14 +350,21 @@ export function TurnSection({
       data-run-id={run.id}
       className="border-b border-line px-3 py-3"
     >
-      <p className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-        <span>{number === null ? 'This turn' : `Turn ${number}`}</span>
-        <span className="font-mono normal-case tracking-normal">#{run.id.slice(-6)}</span>
-        {run.created_at && <span className="normal-case tracking-normal">{formatTimestamp(run.created_at)}</span>}
-        {current && <span className="normal-case tracking-normal text-brand-ink">· opened</span>}
+      {/* One name on the left, when on the right. The run's id is for matching
+          a turn to a URL or a log line, not for reading: it is the tooltip. */}
+      <p className="mb-2 flex items-baseline gap-2 text-xs text-ink-3" title={`Run ${run.id}`}>
+        <span className="font-semibold uppercase tracking-wide">
+          {number === null ? 'This turn' : `Turn ${number}`}
+        </span>
+        {current && <Badge tone="brand">This run</Badge>}
+        {run.created_at && (
+          <span className="ml-auto shrink-0 tabular-nums">{formatTimestamp(run.created_at)}</span>
+        )}
       </p>
       {asked !== null && (
-        <p className="ml-8 whitespace-pre-wrap rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2">{asked}</p>
+        <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2">
+          {asked}
+        </p>
       )}
       {failure ? (
         <p className="mr-6 mt-1.5 rounded-lg border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-ink-2">
@@ -367,14 +372,20 @@ export function TurnSection({
           {failure.message}
         </p>
       ) : reply !== null ? (
-        <p className="mr-6 mt-1.5 line-clamp-6 whitespace-pre-wrap rounded-lg border border-line-2 px-3 py-2 text-sm text-ink">
-          {reply}
-        </p>
+        // The clamp is on the text, inside the padding: on the bubble itself
+        // the seventh line shows through the bottom padding, cut in half.
+        <div className="mr-6 mt-2 rounded-lg border border-line-2 px-3 py-2 text-sm text-ink">
+          <Markdown source={reply} className="line-clamp-6" />
+        </div>
       ) : isRunInFlight(run.status) ? (
         <p className="mt-1.5 text-sm text-ink-3">The crew is still working…</p>
       ) : null}
-      {!isRunInFlight(run.status) && (reply !== null || failure) && <TurnRating runId={run.id} />}
-      <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
+      {/* The strip and the thumbs share a line; a note, or the form for one,
+          takes the rating to a line of its own (`TurnRating`). */}
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-1">
+        <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
+        {!isRunInFlight(run.status) && (reply !== null || failure) && <TurnRating runId={run.id} />}
+      </div>
       {open && (
         <div className="mt-1 border-l-2 border-line-2">
           {loading ? (

@@ -185,6 +185,15 @@ export function CrewRunBody({
       : [...listed, { id: runId, status: runStatus }];
   }, [turns.data, runId, runStatus]);
   const transcript = conversationId !== null;
+  // The pane holds the whole conversation, not only the run it was opened on,
+  // and the header above it names one run: the caption says which turn that is.
+  const ownIndex = rows.findIndex((row) => row.id === runId);
+  const ownTurn = rows[ownIndex]?.turn ?? (turns.data ? ownIndex + 1 : null);
+  const caption =
+    rows.length === 1
+      ? 'Whole conversation · 1 turn'
+      : `Whole conversation · ${rows.length} turns` +
+        (ownTurn !== null ? ` · this run is turn ${ownTurn}` : '');
 
   const ownTree = useMemo(() => turnTree(events ?? []), [events]);
   // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
@@ -315,9 +324,7 @@ export function CrewRunBody({
         >
           <PaneStrip
             caption={
-              transcript
-                ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
-                : 'This run worked as one conversation, not as steps.'
+              transcript ? caption : 'This run worked as one conversation, not as steps.'
             }
           >
             {transcript && (

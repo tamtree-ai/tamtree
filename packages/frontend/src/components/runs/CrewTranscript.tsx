@@ -343,6 +343,12 @@ function Strip({
   );
 }
 
+/** What a turn with no message and no reply says in its place. */
+function emptyTurnText(status: string): string {
+  if (status === 'cancelled') return 'Stopped before the crew replied. Nothing was recorded.';
+  return 'Ended without a reply. Nothing was recorded.';
+}
+
 /** One turn: its heading, what was asked, the reply, the strip, and (open)
  *  its steps. With `onOpen` it is a turn of the conversation panel instead:
  *  no steps, the whole turn picks its run, and the picked one is drawn as the
@@ -436,6 +442,11 @@ export function TurnSection({
         </div>
       ) : isRunInFlight(run.status) ? (
         <p className="mt-1.5 text-sm text-ink-3">The crew is still working…</p>
+      ) : events !== undefined && asked === null ? (
+        // Nothing to show as a chat: a turn stopped (or ended) before it
+        // recorded the message or a reply. Say so rather than leave a heading
+        // over an empty space.
+        <p className="mt-1.5 text-sm text-ink-3">{emptyTurnText(run.status)}</p>
       ) : null}
       {/* The strip and the thumbs share a line; a note, or the form for one,
           takes the rating to a line of its own (`TurnRating`). */}

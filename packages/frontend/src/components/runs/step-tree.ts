@@ -358,7 +358,9 @@ export function stepTitle(node: StepNode): string {
 
 /** Where a step sits: `Turn › lead › Fact Checker`. */
 export function stepPath(node: StepNode): string {
-  if (node.kind === 'turn') return 'Turn';
+  // The turn is the root: its heading already names it, and a path of one
+  // word under it ("Turn 2", then "Turn") only repeated it.
+  if (node.kind === 'turn') return '';
   const owner = node.depth === 2 || node.kind === 'delegation' ? node.member : null;
   return owner ? `Turn › lead › ${owner}` : 'Turn › lead';
 }

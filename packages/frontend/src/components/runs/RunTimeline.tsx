@@ -20,9 +20,12 @@
  * duration nobody recorded.
  */
 
+import type { ReactNode } from 'react';
+
 import type { StepOut } from '../../lib/flows';
 import { formatDuration } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { TIMELINE_MIN_SHARE, type TimelineBar } from './step-tree';
 
 /**
  * Reserved status tokens — the same vocabulary `RunStatusBadge` speaks, at the
@@ -119,16 +122,39 @@ interface Props {
  *  second copy of these widths eventually stops doing. */
 const ROW_GRID = 'grid grid-cols-[150px_minmax(0,1fr)_76px] items-center gap-2.5';
 
-export function RunTimeline({
-  steps,
-  label,
-  selectedNodeId,
-  onSelect,
+/** One drawn row, whatever it was read from: a workflow's step row or a crew's
+ *  step-tree bar. The two timelines share this so they cannot drift apart. */
+interface TimelineViewRow {
+  key: string;
+  label: string;
+  /** A member's own step, under its delegation. */
+  indent: boolean;
+  offsetPct: number;
+  widthPct: number;
+  placed: boolean;
+  /** CSS colour. */
+  color: string;
+  /** Nothing answered it. */
+  faded: boolean;
+  duration: string;
+  ariaLabel: string;
+  selected: boolean;
+  /** Absent: a disabled row, as a step with no node id has always been. */
+  onSelect?: () => void;
+}
+
+function TimelineList({
+  rows,
   totalLabel,
   className,
-}: Props) {
-  const rows = timelineRows(steps, label);
-
+  children,
+}: {
+  rows: readonly TimelineViewRow[];
+  totalLabel?: string;
+  className?: string;
+  /** Small print under the rows. */
+  children?: ReactNode;
+}) {
   return (
     /* `.tl` — 18px/20px of padding and a 7px rhythm between rows, which is
        three of the row's own vertical padding plus the gap. A stack of
@@ -138,53 +164,50 @@ export function RunTimeline({
       className={cn('flex flex-col gap-px px-5 pt-4.5 pb-3.5', className)}
       data-testid="run-timeline"
     >
-      {rows.map((row, index) => {
-        const { step } = row;
-        const isSelected = step.node_id != null && step.node_id === selectedNodeId;
-        const duration = formatDuration(step.duration_ms);
-        return (
-          <button
-            key={`${step.step_index}-${step.node_id ?? index}`}
-            type="button"
-            disabled={step.node_id == null}
-            onClick={() => step.node_id && onSelect(step.node_id)}
-            aria-label={`${row.label}, ${step.status}, ${duration}`}
-            className={cn(
-              /* The design's row: 13px type on a 7px rhythm, the name in a
-                 column of its own so every track starts on the same pixel. A
-                 flex row with a `w-28` name sized each track to its own label
-                 and left the bars stepping in and out down the panel. */
-              ROW_GRID,
-              'w-full rounded px-1 py-[3px] text-left text-sm hover:bg-surface-2',
-              isSelected && 'bg-surface-2',
+      {rows.map((row) => (
+        <button
+          key={row.key}
+          type="button"
+          disabled={!row.onSelect}
+          onClick={row.onSelect}
+          aria-label={row.ariaLabel}
+          className={cn(
+            /* The design's row: 13px type on a 7px rhythm, the name in a
+               column of its own so every track starts on the same pixel. A
+               flex row with a `w-28` name sized each track to its own label
+               and left the bars stepping in and out down the panel. */
+            ROW_GRID,
+            'w-full rounded px-1 py-[3px] text-left text-sm hover:bg-surface-2',
+            row.selected && 'bg-surface-2',
+          )}
+        >
+          <span className={cn('truncate text-ink-2', row.indent && 'pl-4')}>{row.label}</span>
+          {/* `.tl-track` — 14px on the small radius, not a pill. A capsule
+              track reads as a progress meter that is partly full; this is an
+              axis with a span drawn on it. */}
+          <span className="relative h-3.5 rounded-sm bg-surface-2">
+            {row.placed ? (
+              <span
+                className={cn('absolute inset-y-0 rounded-sm', row.faded && 'opacity-40')}
+                style={{
+                  left: `${row.offsetPct}%`,
+                  width: `${row.widthPct}%`,
+                  backgroundColor: row.color,
+                }}
+              />
+            ) : (
+              <span
+                className="absolute inset-y-0 right-0 w-1 rounded-sm opacity-60"
+                style={{ backgroundColor: row.color }}
+                title="No duration was recorded for this step."
+              />
             )}
-          >
-            <span className="truncate text-ink-2">{row.label}</span>
-            {/* `.tl-track` — 14px on the small radius, not a pill. A capsule
-                track reads as a progress meter that is partly full; this is an
-                axis with a span drawn on it. */}
-            <span className="relative h-3.5 rounded-sm bg-surface-2">
-              {row.placed ? (
-                <span
-                  className="absolute inset-y-0 rounded-sm"
-                  style={{
-                    left: `${row.offsetPct}%`,
-                    width: `${row.widthPct}%`,
-                    backgroundColor: BAR_COLOR[step.status] ?? 'var(--ink-3)',
-                  }}
-                />
-              ) : (
-                <span
-                  className="absolute inset-y-0 right-0 w-1 rounded-sm opacity-60"
-                  style={{ backgroundColor: BAR_COLOR[step.status] ?? 'var(--ink-3)' }}
-                  title="No duration was recorded for this step."
-                />
-              )}
-            </span>
-            <span className="text-right tabular-nums text-ink-3">{duration}</span>
-          </button>
-        );
-      })}
+          </span>
+          <span className="text-right tabular-nums text-ink-3">{row.duration}</span>
+        </button>
+      ))}
+
+      {children}
 
       {/* `.tl-axis` — the two ends of the span the bars are proportions of,
           under the track column and nowhere else, so `start` sits on the same
@@ -200,5 +223,104 @@ export function RunTimeline({
         </div>
       )}
     </div>
+  );
+}
+
+export function RunTimeline({
+  steps,
+  label,
+  selectedNodeId,
+  onSelect,
+  totalLabel,
+  className,
+}: Props) {
+  const rows = timelineRows(steps, label).map((row, index): TimelineViewRow => {
+    const { step } = row;
+    const nodeId = step.node_id;
+    const duration = formatDuration(step.duration_ms);
+    return {
+      key: `${step.step_index}-${nodeId ?? index}`,
+      label: row.label,
+      indent: false,
+      offsetPct: row.offsetPct,
+      widthPct: row.widthPct,
+      placed: row.placed,
+      color: BAR_COLOR[step.status] ?? 'var(--ink-3)',
+      faded: false,
+      duration,
+      ariaLabel: `${row.label}, ${step.status}, ${duration}`,
+      selected: nodeId != null && nodeId === selectedNodeId,
+      onSelect: nodeId != null ? () => onSelect(nodeId) : undefined,
+    };
+  });
+  return <TimelineList rows={rows} totalLabel={totalLabel} className={className} />;
+}
+
+/** The span a crew's bars are fractions of, in ms: any bar with a width knows
+ *  it, as `TimeWent` reads it. 0 when none has one. */
+export function crewTimelineSpan(bars: readonly TimelineBar[]): number {
+  const sized = bars.find((bar) => bar.width > 0);
+  return sized ? sized.ms / sized.width : 0;
+}
+
+/**
+ * K2 — a crew's Timing view.
+ *
+ * A crew's step rows are bookkeeping (`crew-usage:…`, `delegate:…`) with no
+ * windows of their own, so `RunTimeline` drew every one as a full-width stub.
+ * What a crew did is in its step tree: the lead's model calls, its tools, the
+ * members it asked and each member's own steps. `turnTimeline` already lays
+ * those out on the turn's span; this draws them in the same rows the workflow
+ * timeline uses.
+ */
+export function CrewTimeline({
+  bars,
+  selectedId,
+  onSelect,
+  className,
+}: {
+  bars: readonly TimelineBar[];
+  selectedId?: string | null;
+  onSelect?: (stepId: string) => void;
+  className?: string;
+}) {
+  const drawn = bars.filter((bar) => bar.width >= TIMELINE_MIN_SHARE);
+  const left = bars.length - drawn.length;
+  const span = crewTimelineSpan(bars);
+  const rows = drawn.map((bar): TimelineViewRow => {
+    const duration = `${formatDuration(bar.ms)}${bar.open ? '+' : ''}`;
+    return {
+      key: bar.id,
+      label: bar.label,
+      indent: bar.depth === 2,
+      offsetPct: bar.offset * 100,
+      widthPct: Math.max(bar.width * 100, 1.5),
+      placed: true,
+      color: bar.open ? 'var(--warn)' : 'var(--line-strong)',
+      faded: bar.open,
+      duration,
+      ariaLabel: bar.open ? `${bar.label}, no answer, ${duration}` : `${bar.label}, ${duration}`,
+      selected: bar.id === selectedId,
+      onSelect: onSelect ? () => onSelect(bar.id) : undefined,
+    };
+  });
+  return (
+    <TimelineList
+      rows={rows}
+      totalLabel={span > 0 ? formatDuration(span) : undefined}
+      className={className}
+    >
+      {bars.length === 0 ? (
+        <p className="px-1 text-sm text-ink-3">This turn’s steps recorded no timings.</p>
+      ) : (
+        left > 0 && (
+          <p className="px-1 pt-1 text-xs text-ink-3">
+            {drawn.length === 0
+              ? `${left} steps, each under 1% of the turn.`
+              : `And ${left} shorter ${left === 1 ? 'step' : 'steps'}, each under 1% of the turn.`}
+          </p>
+        )
+      )}
+    </TimelineList>
   );
 }

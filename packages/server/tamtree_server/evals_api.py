@@ -370,6 +370,20 @@ async def _require_suite(conn: AsyncConnection, suite_id: str) -> Any:
     return row
 
 
+async def _crew_suite(conn: AsyncConnection, suite: Any) -> bool:
+    """Whether the suite tests a crew. A crew has no steps to scope, stub or
+    configure, so its case is a turn (`{message, history}`) with no fixture —
+    as one saved from a turn is (conversation-debugging L2)."""
+    if suite.flow_id is None:
+        return False
+    flow_type = (
+        await conn.execute(
+            text("SELECT flow_type FROM flows WHERE id = :id"), {"id": suite.flow_id}
+        )
+    ).scalar()
+    return bool(flow_type == "crew")
+
+
 def _manifests(deps: V1Deps) -> dict[str, NodeManifest]:
     return {name: impl.manifest for name, impl in deps.registry.nodes().items()}
 
@@ -689,7 +703,11 @@ async def create_case(
     case_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
-        if suite.kind == "flow_tests" and fixture_json is None:
+        if (
+            suite.kind == "flow_tests"
+            and fixture_json is None
+            and not await _crew_suite(conn, suite)
+        ):
             raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(
@@ -743,7 +761,12 @@ async def update_case(
     sets.append("updated_at = now()")
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
-        if suite.kind == "flow_tests" and "fixture" in fields and body.fixture is None:
+        if (
+            suite.kind == "flow_tests"
+            and "fixture" in fields
+            and body.fixture is None
+            and not await _crew_suite(conn, suite)
+        ):
             raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(

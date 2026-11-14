@@ -233,7 +233,9 @@ export const createFlowCase = (
   flowId: string,
   body: {
     name: string;
-    fixture: FlowFixture;
+    /** A workflow's case; a crew's has none (its `input` is the turn). */
+    fixture?: FlowFixture;
+    input?: Record<string, unknown>;
     assertions?: EvalAssertion[];
     source?: 'manual' | 'attempt' | 'synthetic';
   },
@@ -243,7 +245,8 @@ export const updateEvalCase = (
   suiteId: string,
   caseId: string,
   body: Partial<Pick<EvalCase, 'name' | 'input' | 'assertions' | 'weight'>> & {
-    fixture?: FlowFixture;
+    /** `null` drops it — only a crew's case may have none. */
+    fixture?: FlowFixture | null;
   },
 ) => api<EvalCase>(`/api/eval-suites/${suiteId}/cases/${caseId}`, { method: 'PATCH', body });
 

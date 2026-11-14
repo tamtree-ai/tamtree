@@ -33,7 +33,9 @@ import {
   type CaseForm,
   EDITABLE_CHECKS,
   type EditableCheck,
+  CREW_TURN_TEMPLATE,
   caseFromForm,
+  crewCaseFromForm,
   emptyForm,
   evalsCoverage,
   fixForm,
@@ -123,6 +125,14 @@ export function FlowCaseEditor({
   const [error, setError] = useState<string | null>(null);
   const flow = useQuery({ queryKey: ['flow', flowId], queryFn: () => getFlow(flowId) });
   const nodes: NodeInstance[] = flow.data?.definition?.nodes ?? [];
+  // A crew's case is a turn: its message, the turns before it and checks on
+  // the reply. No steps to configure or stub.
+  const crew = flow.data?.flow_type === 'crew';
+  const [crewSeeded, setCrewSeeded] = useState(false);
+  if (crew && !crewSeeded) {
+    setCrewSeeded(true);
+    if (!testCase && form.payload === '{}') setForm((current) => ({ ...current, payload: CREW_TURN_TEMPLATE }));
+  }
   const variables = flow.data?.definition?.variables ?? [];
   const nodeById = (id: string) => nodes.find((node) => node.id === id);
   const manifests = useQuery({
@@ -169,6 +179,26 @@ export function FlowCaseEditor({
 
   const save = useMutation({
     mutationFn: async () => {
+      if (crew) {
+        const turn = crewCaseFromForm(form);
+        if (!turn.ok) throw new Error(turn.error);
+        if (testCase) {
+          return updateEvalCase(suiteId ?? testCase.suite_id, testCase.id, {
+            name: turn.name,
+            input: turn.input,
+            assertions: turn.assertions,
+            // A crew case written before crews took no fixture had one; its
+            // trigger would win over the input, so it goes.
+            ...(testCase.fixture ? { fixture: null } : {}),
+          });
+        }
+        return createFlowCase(flowId, {
+          name: turn.name,
+          source: synthetic ? 'synthetic' : 'manual',
+          input: turn.input,
+          assertions: turn.assertions,
+        });
+      }
       const stepTypes = Object.fromEntries(nodes.map((node) => [node.id, node.type]));
       const result = caseFromForm(form, testCase?.fixture, stepTypes);
       if (!result.ok) throw new Error(result.error);
@@ -202,7 +232,11 @@ export function FlowCaseEditor({
       onClose={onClose}
       maxWidth={860}
       title={testCase ? `Edit test case` : synthetic ? 'New synthetic test case' : 'New test case'}
-      description="Run the whole flow with this input and configuration, and check what it produces."
+      description={
+        crew
+          ? 'Run the crew on this turn, after the turns before it, and check its reply.'
+          : 'Run the whole flow with this input and configuration, and check what it produces.'
+      }
       footer={
         <div className="flex items-center justify-end gap-2">
           {error && <p className="mr-auto text-sm text-danger-ink">{error}</p>}
@@ -230,11 +264,15 @@ export function FlowCaseEditor({
 
         <section>
           <SectionHead
-            title="Input"
-            detail="What the trigger hands on. One object, or a list for several items."
+            title={crew ? 'Turn' : 'Input'}
+            detail={
+              crew
+                ? 'The message to ask, and the turns before it as history: { "message": "…", "history": [{ "role": "user", "content": "…" }, { "role": "assistant", "content": "…" }] }.'
+                : 'What the trigger hands on. One object, or a list for several items.'
+            }
           />
           <Textarea
-            aria-label="Input (JSON)"
+            aria-label={crew ? 'Turn (JSON)' : 'Input (JSON)'}
             rows={8}
             className="font-mono text-xs"
             value={form.payload}
@@ -245,81 +283,89 @@ export function FlowCaseEditor({
           )}
         </section>
 
-        <section>
-          <SectionHead
-            title="Configuration"
-            detail="Run the flow with these variables and step settings instead of its own. A step that keeps no settings of its own uses the workflow’s. Values are read as JSON when they parse (42, true, {…}), otherwise as text."
-          />
-          <div className="flex flex-col gap-2">
-            {form.variables.map((row, index) => (
-              <div key={`var-${index}`} className="flex items-center gap-2">
-                <span className="w-20 shrink-0 text-xs text-ink-3">Variable</span>
-                <select
-                  aria-label="Variable"
-                  className={SELECT}
-                  value={row.name}
-                  onChange={(event) => setRow('variables', index, { name: event.target.value })}
-                >
-                  <option value="">Choose…</option>
-                  {variables.map((spec) => (
-                    <option key={spec.name} value={spec.name}>
-                      {spec.name}
-                    </option>
-                  ))}
-                  {row.name && !variables.some((spec) => spec.name === row.name) && (
-                    <option value={row.name}>{row.name}</option>
-                  )}
-                </select>
-                <Input
-                  aria-label={`Value of ${row.name || 'variable'}`}
-                  className="flex-1 font-mono text-xs"
-                  placeholder={valueText(variables.find((spec) => spec.name === row.name)?.default ?? '')}
-                  value={row.value}
-                  onChange={(event) => setRow('variables', index, { value: event.target.value })}
+        {!crew && (
+          <section>
+            <SectionHead
+              title="Configuration"
+              detail="Run the flow with these variables and step settings instead of its own. A step that keeps no settings of its own uses the workflow’s. Values are read as JSON when they parse (42, true, {…}), otherwise as text."
+            />
+            <div className="flex flex-col gap-2">
+              {form.variables.map((row, index) => (
+                <div key={`var-${index}`} className="flex items-center gap-2">
+                  <span className="w-20 shrink-0 text-xs text-ink-3">Variable</span>
+                  <select
+                    aria-label="Variable"
+                    className={SELECT}
+                    value={row.name}
+                    onChange={(event) => setRow('variables', index, { name: event.target.value })}
+                  >
+                    <option value="">Choose…</option>
+                    {variables.map((spec) => (
+                      <option key={spec.name} value={spec.name}>
+                        {spec.name}
+                      </option>
+                    ))}
+                    {row.name && !variables.some((spec) => spec.name === row.name) && (
+                      <option value={row.name}>{row.name}</option>
+                    )}
+                  </select>
+                  <Input
+                    aria-label={`Value of ${row.name || 'variable'}`}
+                    className="flex-1 font-mono text-xs"
+                    placeholder={valueText(variables.find((spec) => spec.name === row.name)?.default ?? '')}
+                    value={row.value}
+                    onChange={(event) => setRow('variables', index, { value: event.target.value })}
+                  />
+                  <RemoveButton label="Remove variable" onClick={() => removeRow('variables', index)} />
+                </div>
+              ))}
+              <div className="flex gap-1">
+                <AddButton
+                  label="Variable"
+                  onClick={() => update({ variables: [...form.variables, { name: '', value: '' }] })}
                 />
-                <RemoveButton label="Remove variable" onClick={() => removeRow('variables', index)} />
               </div>
-            ))}
-            <div className="flex gap-1">
-              <AddButton
-                label="Variable"
-                onClick={() => update({ variables: [...form.variables, { name: '', value: '' }] })}
+              <h4 className="mt-2 text-xs font-semibold uppercase text-ink-3">Step settings</h4>
+              <CaseStepSettings
+                rows={form.overrides}
+                onChange={(overrides) => update({ overrides })}
+                nodes={nodes}
+                manifests={manifests.data?.items ?? []}
+                ranNodes={ran.data?.definition.nodes}
+                issues={openIssues}
+                loaded={flow.isSuccess}
               />
             </div>
-            <h4 className="mt-2 text-xs font-semibold uppercase text-ink-3">Step settings</h4>
-            <CaseStepSettings
-              rows={form.overrides}
-              onChange={(overrides) => update({ overrides })}
-              nodes={nodes}
-              manifests={manifests.data?.items ?? []}
-              ranNodes={ran.data?.definition.nodes}
-              issues={openIssues}
-              loaded={flow.isSuccess}
-            />
-          </div>
-        </section>
+          </section>
+        )}
 
         <section>
           <SectionHead
             title="Expected"
-            detail="What must be true when the flow finishes. A path reaches into the output, e.g. reminder.subject."
+            detail={
+              crew
+                ? 'What must be true of the crew’s reply to the message.'
+                : 'What must be true when the flow finishes. A path reaches into the output, e.g. reminder.subject.'
+            }
           />
           <div className="flex flex-col gap-2">
             {form.checks.map((row, index) => (
               <div key={`chk-${index}`} className="flex items-center gap-2">
-                <select
-                  aria-label="Check against"
-                  className={SELECT}
-                  value={row.target}
-                  onChange={(event) => setRow('checks', index, { target: event.target.value })}
-                >
-                  <option value="">Final output</option>
-                  {nodes.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      Step {candidate.id}
-                    </option>
-                  ))}
-                </select>
+                {!crew && (
+                  <select
+                    aria-label="Check against"
+                    className={SELECT}
+                    value={row.target}
+                    onChange={(event) => setRow('checks', index, { target: event.target.value })}
+                  >
+                    <option value="">Final output</option>
+                    {nodes.map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        Step {candidate.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <Input
                   aria-label="Path"
                   className="w-40 font-mono text-xs"
@@ -377,85 +423,87 @@ export function FlowCaseEditor({
           </div>
         </section>
 
-        <section>
-          <SectionHead
-            title="Stubs"
-            detail="Steps that don't run in this test and return this output instead — for paid or external calls."
-          />
-          {/* send-plan D8: a case saved from a run pins every step; Evals
-              replays only the pins on steps that send, so say what it tests. */}
-          {form.stubs.some((stub) => stub.recorded) && flow.isSuccess && manifestMap.size > 0 && (
-            <p className="mb-3 text-xs text-ink-2" data-testid="evals-coverage">
-              {(() => {
-                const { tested, total } = evalsCoverage(form.stubs, nodes, manifestMap);
-                return `In Evals this case tests ${tested} of ${total} steps. Pins on steps that send something replay there; the other steps run, unless you keep their pin in Evals.`;
-              })()}
-            </p>
-          )}
-          <div className="flex flex-col gap-3">
-            {form.stubs.map((stub, index) => (
-              <div key={`stub-${index}`} className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Stubbed step"
-                    className={SELECT}
-                    value={stub.step}
-                    onChange={(event) => setRow('stubs', index, { step: event.target.value })}
-                  >
-                    <option value="">Step…</option>
-                    {nodes.map((candidate) => (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.id}
-                      </option>
-                    ))}
-                    {stub.step && !nodeById(stub.step) && (
-                      <option value={stub.step}>{gone(stub.step) ? `${stub.step} (gone)` : stub.step}</option>
-                    )}
-                  </select>
-                  <Input
-                    aria-label="Port"
-                    className="w-28 font-mono text-xs"
-                    value={stub.port}
-                    onChange={(event) => setRow('stubs', index, { port: event.target.value })}
-                  />
-                  <RemoveButton label="Remove stub" onClick={() => removeRow('stubs', index)} />
-                </div>
-                {stubIssue(stub.step) && (
-                  <p className="text-xs text-danger-ink">{issueText(stubIssue(stub.step)?.message ?? '')}</p>
-                )}
-                {stub.recorded && stub.replay === false && (
-                  <p className="text-xs text-ink-3">
-                    Unpinned: this step runs in every test. Its recorded output is kept to compare and to pin again.
-                  </p>
-                )}
-                {stub.recorded &&
-                  stub.replay !== false &&
-                  !replaysInEvals({ ...stub, inEvals: false }, nodeById(stub.step), manifestOf(stub.step)) && (
-                    <Checkbox
-                      checked={Boolean(stub.inEvals)}
-                      onChange={(event) => setRow('stubs', index, { inEvals: event.target.checked })}
-                      label="Keep in Evals"
-                      description="Evals runs this step by default, to test it. Keep the pin to replay its output there too."
-                      data-testid="keep-in-evals"
+        {!crew && (
+          <section>
+            <SectionHead
+              title="Stubs"
+              detail="Steps that don't run in this test and return this output instead — for paid or external calls."
+            />
+            {/* send-plan D8: a case saved from a run pins every step; Evals
+                replays only the pins on steps that send, so say what it tests. */}
+            {form.stubs.some((stub) => stub.recorded) && flow.isSuccess && manifestMap.size > 0 && (
+              <p className="mb-3 text-xs text-ink-2" data-testid="evals-coverage">
+                {(() => {
+                  const { tested, total } = evalsCoverage(form.stubs, nodes, manifestMap);
+                  return `In Evals this case tests ${tested} of ${total} steps. Pins on steps that send something replay there; the other steps run, unless you keep their pin in Evals.`;
+                })()}
+              </p>
+            )}
+            <div className="flex flex-col gap-3">
+              {form.stubs.map((stub, index) => (
+                <div key={`stub-${index}`} className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Stubbed step"
+                      className={SELECT}
+                      value={stub.step}
+                      onChange={(event) => setRow('stubs', index, { step: event.target.value })}
+                    >
+                      <option value="">Step…</option>
+                      {nodes.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.id}
+                        </option>
+                      ))}
+                      {stub.step && !nodeById(stub.step) && (
+                        <option value={stub.step}>{gone(stub.step) ? `${stub.step} (gone)` : stub.step}</option>
+                      )}
+                    </select>
+                    <Input
+                      aria-label="Port"
+                      className="w-28 font-mono text-xs"
+                      value={stub.port}
+                      onChange={(event) => setRow('stubs', index, { port: event.target.value })}
                     />
+                    <RemoveButton label="Remove stub" onClick={() => removeRow('stubs', index)} />
+                  </div>
+                  {stubIssue(stub.step) && (
+                    <p className="text-xs text-danger-ink">{issueText(stubIssue(stub.step)?.message ?? '')}</p>
                   )}
-                <Textarea
-                  aria-label={`Output of ${stub.step || 'stub'} (JSON)`}
-                  rows={4}
-                  className="font-mono text-xs"
-                  value={stub.items}
-                  onChange={(event) => setRow('stubs', index, { items: event.target.value })}
+                  {stub.recorded && stub.replay === false && (
+                    <p className="text-xs text-ink-3">
+                      Unpinned: this step runs in every test. Its recorded output is kept to compare and to pin again.
+                    </p>
+                  )}
+                  {stub.recorded &&
+                    stub.replay !== false &&
+                    !replaysInEvals({ ...stub, inEvals: false }, nodeById(stub.step), manifestOf(stub.step)) && (
+                      <Checkbox
+                        checked={Boolean(stub.inEvals)}
+                        onChange={(event) => setRow('stubs', index, { inEvals: event.target.checked })}
+                        label="Keep in Evals"
+                        description="Evals runs this step by default, to test it. Keep the pin to replay its output there too."
+                        data-testid="keep-in-evals"
+                      />
+                    )}
+                  <Textarea
+                    aria-label={`Output of ${stub.step || 'stub'} (JSON)`}
+                    rows={4}
+                    className="font-mono text-xs"
+                    value={stub.items}
+                    onChange={(event) => setRow('stubs', index, { items: event.target.value })}
+                  />
+                </div>
+              ))}
+              <div>
+                <AddButton
+                  label="Stub"
+                  onClick={() => update({ stubs: [...form.stubs, { step: '', port: 'main', items: '{}' }] })}
                 />
               </div>
-            ))}
-            <div>
-              <AddButton
-                label="Stub"
-                onClick={() => update({ stubs: [...form.stubs, { step: '', port: 'main', items: '{}' }] })}
-              />
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </div>
     </Modal>
   );

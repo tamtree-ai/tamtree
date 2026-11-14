@@ -28,6 +28,13 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Skeleton } from '../ui/skeleton';
 
 import { toolOutcomeOf } from './AgentTracePanel';
+import {
+  STEP_ROW,
+  STEP_ROW_ASIDE,
+  STEP_ROW_MARK_PX,
+  STEP_ROW_SELECTED,
+  stepRowName,
+} from './StepRow';
 import { RunStatusBadge } from './RunStatusBadge';
 import { TurnRating } from './TurnRating';
 import {
@@ -71,7 +78,7 @@ function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
   if (node.kind === 'call') {
     const tokens = callTokens(node);
     return (
-      <span className="text-xs tabular-nums text-ink-3">
+      <span className={STEP_ROW_ASIDE}>
         {[tokens > 0 ? formatTokens(tokens) : null, time].filter(Boolean).join(' · ')}
       </span>
     );
@@ -79,7 +86,7 @@ function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
   if (node.kind === 'tool' && node.call) {
     const { icon: Icon, tone, label } = toolOutcomeOf(node.call);
     return (
-      <span className={cn('flex items-center gap-1 text-xs tabular-nums', tone)}>
+      <span className={cn(STEP_ROW_ASIDE, 'flex items-center gap-1', tone)}>
         <Icon aria-hidden className="size-3" />
         {label && <span>{label}</span>}
         {time && <span className="text-ink-3">{time}</span>}
@@ -94,7 +101,7 @@ function StepAside({ node, runStatus }: { node: StepNode; runStatus: string }) {
         : 'Working…'
       : `${node.delegation.stepCount} ${node.delegation.stepCount === 1 ? 'step' : 'steps'}`;
     return (
-      <span className={cn('text-xs tabular-nums', stopped ? 'text-danger-ink' : 'text-ink-3')}>
+      <span className={cn(STEP_ROW_ASIDE, stopped && 'text-danger-ink')}>
         {[status, time].filter(Boolean).join(' · ')}
       </span>
     );
@@ -168,19 +175,23 @@ export function StepList({
             tabIndex={node.id === focusable ? 0 : -1}
             onClick={() => onSelect(node.id)}
             className={cn(
-              'flex cursor-pointer items-center gap-2 py-1.5 pr-3 text-sm',
+              STEP_ROW,
               depth === 0 ? 'pl-3' : depth === 1 ? 'pl-6' : depth === 2 ? 'pl-10' : 'pl-14',
-              'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-              chosen && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
+              chosen && STEP_ROW_SELECTED,
             )}
           >
-            <Icon aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+            <span
+              className="grid shrink-0 place-items-center"
+              style={{ width: STEP_ROW_MARK_PX, height: STEP_ROW_MARK_PX }}
+            >
+              <Icon aria-hidden className="size-3.5 text-ink-3" />
+            </span>
             <span
               className={cn(
-                'min-w-0 flex-1 truncate',
-                node.kind === 'tool' ? 'font-mono text-xs text-ink' : 'text-ink',
+                stepRowName(chosen),
+                'flex-1',
+                node.kind === 'tool' && 'font-mono text-xs',
                 node.kind === 'think' && 'text-ink-2',
-                chosen && 'font-semibold',
               )}
             >
               {rowText(node)}

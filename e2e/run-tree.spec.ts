@@ -75,9 +75,9 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(stepRow).toHaveAttribute('aria-selected', 'true');
 
   // -- 4. Output / Input / Logs are the vocabulary, and Logs is never empty ---
-  await drawer.getByRole('button', { name: 'Logs' }).click();
+  await drawer.getByRole('tab', { name: 'Logs' }).click();
   await expect(drawer.getByText(/started|never ran|queued/)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Input' }).click();
+  await drawer.getByRole('tab', { name: 'Input' }).click();
   await expect(drawer.getByText(/starts the flow|received/)).toBeVisible();
 
   // -- 5. the run survives a reload ------------------------------------------

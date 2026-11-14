@@ -101,7 +101,7 @@ test('a run of a published version draws that version, branches not taken includ
   // And the pane names where a step's input came from, rather than claiming a
   // top-level step ran inside another flow.
   await tree.locator('[data-row-id="gate"]').click();
-  await page.getByRole('button', { name: 'Input' }).click();
+  await page.getByRole('tab', { name: 'Input' }).click();
   await expect(page.getByText(/ran inside another flow/)).toBeHidden();
   await expect(page.getByText(/received .* from Refund\./)).toBeVisible();
 });

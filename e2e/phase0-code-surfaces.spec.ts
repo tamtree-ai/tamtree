@@ -218,7 +218,7 @@ test('phase 0 — six code-step surfaces', async ({ page }) => {
   await page.keyboard.press('Escape');
   const t0 = Date.now();
   await tile(page, 'gen').click();
-  await page.getByRole('button', { name: 'Output', exact: false }).first().click().catch(() => {});
+  await page.getByRole('tab', { name: 'Output', exact: false }).first().click().catch(() => {});
   await page.waitForTimeout(300);
   console.log('render time after selecting 500-item gen output, ms:', Date.now() - t0);
   await page.screenshot({ path: `${SHOT_DIR}/9-500rows-top.png` });

@@ -41,7 +41,7 @@ import { nodeName, type RunNode, type Siblings } from './run-tree';
  *  crew rows and nowhere else, because nothing else has internals to show
  *  (`hasAgentTrace`). It is a view rather than an expanded-mode region because
  *  what the agent did is a *step* fact, like every other tab here — D-B1. */
-export type DetailView = 'output' | 'input' | 'logs' | 'values' | 'trace';
+export type DetailView = 'output' | 'input' | 'logs' | 'values' | 'trace' | 'raw' | 'metadata';
 
 /** A run's own status. `cancelled` and `awaiting_human` are run-level outcomes
  *  with no per-step equivalent — no step is "cancelled", the run stopped and
@@ -64,6 +64,10 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
      as a sentence reads as a different kind of control from the four beside it.
      The panel says the rest. */
   trace: 'Agent',
+  /* Run-view consistency: the two tabs every step has in a crew's inspector,
+     named the same here. Raw replaced the Readable / JSON switch. */
+  raw: 'Raw',
+  metadata: 'Metadata',
 };
 
 /** How the Output and Input views draw the items they are showing: as records

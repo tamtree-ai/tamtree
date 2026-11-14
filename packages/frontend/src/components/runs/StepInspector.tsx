@@ -14,17 +14,12 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Link2, Search, X } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
-import { CopyButton } from '../ui/copy-button';
 import { Disclosure } from '../ui/disclosure';
-import { Input } from '../ui/input';
 import { ExpandableText } from '../ui/expandable-text';
 import { LogBlock } from '../ui/log-block';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { AssistantBubble } from '../../editor/chat/ChatBubbles';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { getRunEventPayload, type RunEventOut, type RunEventPayload } from '../../lib/flows';
@@ -56,8 +51,11 @@ import {
   type TurnTree,
 } from './step-tree';
 import { KIND_ICON } from './CrewTranscript';
+import { InspectorFacts, InspectorRaw, InspectorShell, stepLink } from './InspectorShell';
 import { toolCallsOf } from './trace-shape';
 import { TryOnDraft } from './TryOnDraft';
+
+export { findRanges, stepLink } from './InspectorShell';
 
 type Tab = 'input' | 'output' | 'prompt' | 'raw' | 'metadata';
 
@@ -96,27 +94,8 @@ function Quiet({ children }: { children: ReactNode }) {
   return <p className="text-sm text-ink-3">{children}</p>;
 }
 
-function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
-  const shown = rows.filter(([, value]) => value !== null && value !== undefined && value !== '');
-  return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-1.5 text-sm">
-      {shown.map(([key, value]) => (
-        <div key={key} className="contents">
-          <dt className="text-ink-3">{key}</dt>
-          <dd className="min-w-0 break-words text-ink-2">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function RawJson({ value }: { value: unknown }) {
-  return (
-    <LogBlock wrap className="max-h-[32rem] overflow-auto px-3 py-2 text-xs">
-      {JSON.stringify(value, null, 2)}
-    </LogBlock>
-  );
-}
+const Facts = InspectorFacts;
+const RawJson = InspectorRaw;
 
 function useCallBody(runId: string, event: RunEventOut | undefined) {
   const kept = Boolean(event?.payload.payload_ref);
@@ -521,142 +500,6 @@ const TIMELINE_IDLE_NOTE = 0.05;
 /** Below this share of the turn a step is not drawn in "Where the time went". */
 const TIMELINE_MIN_SHARE = 0.01;
 
-const FIND = 'step-find';
-const FIND_CURRENT = 'step-find-current';
-
-/** Every case-insensitive match of `query` in `root`'s text. A match split
- *  across two elements (a word half in bold) is not found. */
-export function findRanges(root: Node, query: string): Range[] {
-  const needle = query.toLocaleLowerCase();
-  if (!needle) return [];
-  const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    const hay = (text.nodeValue ?? '').toLocaleLowerCase();
-    for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
-      const range = document.createRange();
-      range.setStart(text, at);
-      range.setEnd(text, at + needle.length);
-      ranges.push(range);
-    }
-  }
-  return ranges;
-}
-
-/** The highlight registry, where the browser has one (jsdom doesn't). */
-function highlights(): HighlightRegistry | null {
-  return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined'
-    ? CSS.highlights
-    : null;
-}
-
-/**
- * F6: Find in this step. Matches are counted in the open tab and marked with
- * the CSS Highlight API, so the tab's markup is left alone; Enter and
- * Shift+Enter step through them. The tab's content can arrive after the query
- * (a model call's body loads), so it is searched again when it changes.
- */
-function FindBar({
-  root,
-  onClose,
-}: {
-  root: HTMLElement | null;
-  onClose: () => void;
-}) {
-  const [query, setQuery] = useState('');
-  const [ranges, setRanges] = useState<Range[]>([]);
-  const [current, setCurrent] = useState(0);
-
-  useEffect(() => {
-    if (!root) return;
-    const search = () => {
-      setRanges(findRanges(root, query));
-      setCurrent(0);
-    };
-    search();
-    if (!query) return;
-    const watch = new MutationObserver(search);
-    watch.observe(root, { childList: true, subtree: true, characterData: true });
-    return () => watch.disconnect();
-  }, [root, query]);
-
-  useEffect(() => {
-    const registry = highlights();
-    const at = ranges[current];
-    if (registry) {
-      registry.set(FIND, new Highlight(...ranges));
-      if (at) registry.set(FIND_CURRENT, new Highlight(at));
-      else registry.delete(FIND_CURRENT);
-    }
-    at?.startContainer.parentElement?.scrollIntoView?.({ block: 'nearest' });
-    return () => {
-      registry?.delete(FIND);
-      registry?.delete(FIND_CURRENT);
-    };
-  }, [ranges, current]);
-
-  const step = (by: number) =>
-    setCurrent((was) => (ranges.length === 0 ? 0 : (was + by + ranges.length) % ranges.length));
-
-  return (
-    <div className="mt-2 flex items-center gap-1.5 px-1" role="search">
-      <Input
-        autoFocus
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            step(event.shiftKey ? -1 : 1);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            onClose();
-          }
-        }}
-        placeholder="Find in this step"
-        aria-label="Find in this step"
-        className="h-8 flex-1 text-sm"
-      />
-      <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-3" aria-live="polite">
-        {query ? (ranges.length ? `${current + 1} of ${ranges.length}` : 'No matches') : ''}
-      </span>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Previous match"
-        disabled={ranges.length === 0}
-        icon={<ChevronUp className="h-4 w-4" aria-hidden />}
-        onClick={() => step(-1)}
-      />
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Next match"
-        disabled={ranges.length === 0}
-        icon={<ChevronDown className="h-4 w-4" aria-hidden />}
-        onClick={() => step(1)}
-      />
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Close find"
-        icon={<X className="h-4 w-4" aria-hidden />}
-        onClick={onClose}
-      />
-    </div>
-  );
-}
-
-/** The editor URL that opens this turn's drawer on this step: `?run=` is the
- *  turn and `?step=` the step, which `CrewRunBody` picks on open. */
-export function stepLink(href: string, runId: string, stepId: string): string {
-  const url = new URL(href);
-  url.searchParams.set('run', runId);
-  url.searchParams.set('step', stepId);
-  url.searchParams.delete('node');
-  return url.toString();
-}
-
 export interface StepInspectorProps {
   runId: string;
   runStatus: string;
@@ -667,6 +510,9 @@ export interface StepInspectorProps {
   onSelect?: (stepId: string) => void;
   /** L1: the turn belongs to a conversation, so it can be tried on the draft. */
   canTry?: boolean;
+  /** The host's actions for this step, pinned under the tab (the run page's
+   *  "Suggest a fix"). */
+  footer?: ReactNode;
 }
 
 export function StepInspector({
@@ -677,16 +523,13 @@ export function StepInspector({
   answer,
   onSelect,
   canTry = false,
+  footer,
 }: StepInspectorProps) {
   const tabs = tabsFor(node);
   const [picked, setPicked] = useState<Tab>(tabs[0]);
   // The tab stays across steps (compare two calls' prompts); a step without it
   // shows its first.
   const tab = tabs.includes(picked) ? picked : tabs[0];
-  const [finding, setFinding] = useState(false);
-  // State rather than a ref: the find bar searches the element, and has to be
-  // handed it on the render that mounts it.
-  const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
 
   let body: ReactNode;
   if (node.kind === 'turn') {
@@ -725,54 +568,18 @@ export function StepInspector({
   }
 
   return (
-    <section className="flex min-h-0 flex-col" data-testid="step-inspector" aria-label={stepTitle(node)}>
-      <div className="px-1">
-        <p className="text-base font-semibold text-ink">{stepTitle(node)}</p>
-        <p className="text-xs text-ink-3">{stepPath(node)}</p>
-      </div>
-      <Tabs value={tab} onValueChange={(value) => setPicked(value as Tab)} className="mt-2">
-        <div className="flex items-end justify-between gap-2">
-          <TabsList variant="underline">
-            {tabs.map((each) => (
-              <TabsTrigger key={each} value={each} className="px-2.5 py-1.5">
-                {TAB_LABEL[each]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {/* F6: the step's tools, at the right of its tabs. */}
-          <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
-            <CopyButton
-              label="Copy"
-              title="Copy this tab"
-              value={() => {
-                return (contentEl?.innerText || contentEl?.textContent || '').trim();
-              }}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Find in this step"
-              aria-pressed={finding}
-              icon={<Search className="h-4 w-4" aria-hidden />}
-              onClick={() => setFinding((was) => !was)}
-            >
-              Find
-            </Button>
-            <CopyButton
-              label="Link"
-              title="Copy a link to this step"
-              icon={<Link2 className="h-4 w-4" aria-hidden />}
-              value={() => stepLink(window.location.href, runId, node.id)}
-            />
-          </div>
-        </div>
-        {finding && <FindBar root={contentEl} onClose={() => setFinding(false)} />}
-        <TabsContent value={tab} className="px-1 pt-3">
-          <div ref={setContentEl}>
-            {body}
-          </div>
-        </TabsContent>
-      </Tabs>
-    </section>
+    <InspectorShell
+      testId="step-inspector"
+      label={stepTitle(node)}
+      title={stepTitle(node)}
+      subtitle={stepPath(node)}
+      tabs={tabs.map((each) => ({ value: each, label: TAB_LABEL[each] }))}
+      tab={tab}
+      onTabChange={setPicked}
+      link={() => stepLink(window.location.href, runId, node.id)}
+      footer={footer}
+    >
+      {body}
+    </InspectorShell>
   );
 }

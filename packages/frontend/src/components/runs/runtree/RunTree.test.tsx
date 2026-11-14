@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { STEP_ROW } from '../StepRow';
 import { RunTree, type RunTreeProps } from './RunTree';
 import type { RunNode } from './run-tree';
 import { visibleRows } from './tree-state';
@@ -78,8 +79,10 @@ describe('RunTree', () => {
         { overrides: {} },
       ),
     });
-    expect(screen.getByText('2 items')).toBeInTheDocument();
-    expect(screen.queryByText('1 item')).toBeNull();
+    // Items then duration, on one line at the right, as a crew row prints its
+    // numbers (run-view consistency).
+    expect(screen.getByText(/^2 items( · |$)/)).toBeInTheDocument();
+    expect(screen.queryByText(/^1 item( · |$)/)).toBeNull();
   });
 
   it('moves selection with Enter, and the canvas with it', () => {
@@ -220,16 +223,15 @@ describe('RunTree', () => {
       });
 
       for (const measure of measures) {
-        // The design's `.sr-name` — 14px, on every mount.
-        expect(measure.name).toContain('text-base');
-        // `.srow`: content-derived height (D10) over a hairline, never an
-        // `h-[46px]` clipping the two lines it was drawing.
-        expect(measure.row).toContain('py-[9px]');
-        expect(measure.row).toContain('border-b');
-        expect(measure.row).not.toMatch(/\bh-\[/);
-        // The old exceptions, by name: neither may come back.
-        expect(measure.row).not.toContain('text-xs');
-        expect(measure.row).not.toContain('text-sm');
+        /* Run-view consistency: the row a crew's step list draws
+           (`StepRow.tsx`), 13px on every mount. Content-derived height (D10):
+           a floor, never an `h-[…]` clipping a second line. */
+        for (const name of STEP_ROW.split(/\s+/).filter(Boolean)) {
+          expect(measure.row.split(/\s+/)).toContain(name);
+        }
+        expect(measure.row).not.toMatch(/(^|\s)h-\[/);
+        // The name takes the row's size; no mount may give it its own.
+        expect(measure.name).not.toMatch(/\btext-(xs|sm|base)\b/);
       }
     });
 

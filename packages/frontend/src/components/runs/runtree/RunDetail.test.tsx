@@ -98,7 +98,7 @@ describe('RunDetail', () => {
           },
         ],
       });
-      expect(screen.getByRole('button', { name: 'Agent' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Agent' })).toBeInTheDocument();
       expect(screen.getByTestId('agent-trace')).toBeInTheDocument();
       expect(screen.getByText(/Deciding which tool/)).toBeInTheDocument();
     });
@@ -107,12 +107,12 @@ describe('RunDetail', () => {
       // A `set_fields` step with a "What the agent did" tab is a question the
       // surface invented and then has to answer with "nothing".
       mount({ node: node({ nodeType: 'tamtree.set_fields' }), traceEvents: [] });
-      expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+      expect(screen.queryByRole('tab', { name: 'Agent' })).toBeNull();
     });
 
     it('offers no tab on a surface that never fetched the events', () => {
       mount({ node: node({ nodeType: 'tamtree.agent' }) });
-      expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+      expect(screen.queryByRole('tab', { name: 'Agent' })).toBeNull();
     });
 
     it('falls back to Output when the view does not exist on this row', () => {
@@ -121,7 +121,7 @@ describe('RunDetail', () => {
          leave the pane showing nothing, with no tab to leave by. */
       mount({ node: node({ nodeType: 'tamtree.set_fields' }), view: 'trace', traceEvents: [] });
       expect(screen.queryByTestId('agent-trace')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Output' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
     });
   });
 
@@ -400,31 +400,28 @@ describe('RunDetail', () => {
     ]);
   });
 
-  it('reads the same items as JSON when asked, on Output and on Input alike', async () => {
-    const { rerender, props } = mount({ node: node({ itemsOut: 2 }) });
-    await screen.findByRole('region', { name: 'Item 1' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    // The `json` payloads — what an expression reads as `$json` — not the item
-    // envelope around them.
-    expect(screen.getByLabelText('format’s output items')).toHaveTextContent('"label": "even"');
+  it('reads the stored items as JSON on the Raw tab', async () => {
+    // Raw replaced the Readable | JSON switch (run-view consistency): the
+    // `json` payloads, what an expression reads as `$json`, per port.
+    mount({ node: node({ itemsOut: 2 }), view: 'raw' });
+    expect(await screen.findByText(/"label": "even"/)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Item 1' })).toBeNull();
-
-    /* And the choice is the pane's, not one block's: switching to Input keeps
-       reading JSON. Someone who wants the exact shape wants it of whatever they
-       click next, too. */
-    rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <RunDetail {...props} node={node({ itemsIn: 2 })} view="input" />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByLabelText('what format received')).toHaveTextContent('"n": 1');
   });
 
-  it('offers no Readable | JSON choice where there are no items to read', () => {
-    // A failure shows its trace, and a trace is not a list with two renderings.
-    mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
+  it('offers no Readable | JSON switch any more', () => {
+    mount({ node: node({ itemsOut: 2 }) });
     expect(screen.queryByRole('group', { name: 'Item view' })).toBeNull();
+  });
+
+  it('shows a failure\u2019s stored error on the Raw tab', () => {
+    mount({ node: node({ status: 'failed', error: { message: 'boom' } }), view: 'raw' });
+    expect(screen.getByText(/"message": "boom"/)).toBeInTheDocument();
+  });
+
+  it('lists the step\u2019s facts on the Metadata tab', () => {
+    mount({ node: node({ itemsIn: 2, itemsOut: 3, durationMs: 7 }), view: 'metadata' });
+    expect(screen.getByText('2 in \u2192 3 out')).toBeInTheDocument();
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
   });
 
   it('keeps the technical id beside a sentence that no longer contains it', () => {
@@ -433,9 +430,9 @@ describe('RunDetail', () => {
     });
     // §4.3: the sentence speaks the workflow's words…
     expect(screen.getByText(/^Format the reply finished/)).toBeInTheDocument();
-    // …and `format` survives as mono reference text, because it is what an
+    // …and `format` survives in the title's breadcrumb, because it is what an
     // expression, a log line and the API all call this step.
-    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+    expect(screen.getByText('Run › format')).toBeInTheDocument();
   });
 
   it('points the run root at the tree rather than inventing a table for it', () => {
@@ -446,7 +443,7 @@ describe('RunDetail', () => {
     expect(screen.getByText('This run finished in 0.9 s')).toBeInTheDocument();
     expect(screen.getByText(/Pick any row in the tree/)).toBeInTheDocument();
     // No Output/Input/Logs for a row that is not a step.
-    expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
   });
 });
 
@@ -522,8 +519,8 @@ describe('RunDetail — §4.7 the inspector header', () => {
   it('draws no header at all without a tree — the drawer\u2019s 270px dock', () => {
     mount({ node: format });
     expect(screen.queryByText('Step 2 of 3')).toBeNull();
-    // …and the sentence keeps the mono id it carries when nothing else does.
-    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+    // …and the shared shell's title and breadcrumb name the step instead.
+    expect(screen.getByText('Run › format')).toBeInTheDocument();
   });
 
   it('spells out the consequence, and offers nothing that starts new work', async () => {
@@ -620,15 +617,17 @@ describe('RunDetail — the way back, on a narrow pane (§4.10)', () => {
 })
 
 describe('the Values view', () => {
-  it('offers Values fourth, after the three that are about this step', () => {
+  it('orders the tabs as the crew inspector does, and opens on Output', () => {
     mount();
-    const group = screen.getByRole('group', { name: 'View' });
-    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Output',
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
       'Input',
+      'Output',
       'Logs',
       'Values',
+      'Raw',
+      'Metadata',
     ]);
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('shows the snapshot and marks what this step changed', () => {

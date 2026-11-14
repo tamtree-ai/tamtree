@@ -2790,6 +2790,19 @@ describe('last-run telemetry on the canvas (W1)', () => {
             }),
           );
         }
+        /* A run record for a run the test gave steps for. The catch-all's
+           `{ items: [] }` is not a run: the editor read it as a run that does
+           not exist and dropped a `?run=` pin, so the canvas went back to the
+           latest run's steps, a request later in the test, and on time. */
+        const single = url.match(/\/api\/runs\/([^/?]+)$/)?.[1];
+        if (single && routes.steps?.[single]) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ id: single, flow_id: 'flow-1', status: 'succeeded' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
         return Promise.resolve(
           new Response(JSON.stringify({ items: [] }), {
             status: 200,

@@ -38,10 +38,18 @@
 import { ChevronDown, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { Input } from '../../ui';
+import { Button, Input } from '../../ui';
 import { cn } from '../../../lib/utils';
 import { runStatusTone } from '../run-status';
 import { RunStatusMark } from '../run-status-mark';
+import {
+  PaneStrip,
+  STEP_ROW,
+  STEP_ROW_ASIDE,
+  STEP_ROW_MARK_PX,
+  STEP_ROW_SELECTED,
+  stepRowName,
+} from '../StepRow';
 import {
   clockTime,
   durationLabel,
@@ -131,6 +139,8 @@ export interface RunTreeProps {
    * lean on.
    */
   subtitles?: boolean;
+  /** The strip's caption, left of the filters: what this pane lists. */
+  caption?: React.ReactNode;
 }
 
 /**
@@ -165,6 +175,7 @@ export function RunTree({
   onQueryChange,
   runFinished,
   waitingStepId = null,
+  caption,
   runStatus,
   columns = false,
   subtitles = false,
@@ -254,7 +265,7 @@ export function RunTree({
            sharing a 26px strip with two buttons is a search box you cannot read
            what you typed into — and this is the control a forty-step run is
            navigated with, so it gets the width. */
-        <div className="shrink-0 border-b border-line px-2.5 py-1.5">
+        <div className="shrink-0 border-b border-line px-3 py-1.5">
           <div className="relative">
             <Search
               className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
@@ -271,45 +282,24 @@ export function RunTree({
           </div>
         </div>
       )}
-      {/* §4.9: the filters, and **no caption**. This bar used to open with
-          `EXECUTION TREE` in small caps — a label for a panel that is already
-          under a heading saying `Step by step`, in a column whose first row now
-          says `The whole run`. The prototype's left column starts at the search
-          box, and so does this: the strip is a toolbar, not a title. */}
-      <div className="flex shrink-0 items-center gap-1 border-b border-line px-2.5 py-1">
-        <div className="ml-auto flex items-center gap-0.5">
-          {/* In the toolbar, not behind an overflow menu: on a failed run this
-              is the first thing anyone reaches for, and a filter you have to
-              find is a filter nobody uses.
-
-              **Problems only**, not *Errors only* (§4.9). The same plain
-              vocabulary D-V1 settled for the status words: this filter keeps
-              every branch a *reader* would call a problem, and "error" is the
-              engine's word for it. Renamed on both surfaces at once, because a
-              filter called one thing in the drawer and another on the page is
-              the split D-V1 exists to end. */}
-          <button
-            type="button"
-            aria-pressed={errorsOnly}
-            onClick={() => onErrorsOnlyChange(!errorsOnly)}
-            className={cn(
-              'rounded-btn px-2 py-0.5 text-xs font-bold',
-              errorsOnly
-                ? 'bg-danger-soft text-danger-ink'
-                : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-            )}
-          >
-            Problems only
-          </button>
-          <button
-            type="button"
-            onClick={onToggleAll}
-            className="rounded-btn px-2 py-0.5 text-xs font-bold text-ink-3 hover:bg-surface-2 hover:text-ink-2"
-          >
-            {allCollapsed ? 'Expand all' : 'Collapse all'}
-          </button>
-        </div>
-      </div>
+      {/* §4.9: the filters, in the strip every run view's left pane shares
+          (`PaneStrip`). **Problems only**, not *Errors only*: the reader's word
+          for it, on both surfaces. In the strip, not behind a menu: on a failed
+          run it is the first thing anyone reaches for. */}
+      <PaneStrip caption={caption}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={errorsOnly}
+          onClick={() => onErrorsOnlyChange(!errorsOnly)}
+          className={cn(errorsOnly && 'bg-danger-soft text-danger-ink hover:bg-danger-soft')}
+        >
+          Problems only
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onToggleAll}>
+          {allCollapsed ? 'Expand all' : 'Collapse all'}
+        </Button>
+      </PaneStrip>
 
       {columns && (
         <div className="flex h-[26px] shrink-0 items-center border-b border-line bg-nested pr-3 pl-2.5 text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
@@ -465,36 +455,12 @@ function TreeRow({
       onKeyDown={(event) => onKeyDown(event, row, index)}
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
-        /* **One row, at the design's measure** (`.srow`): a 9px gutter, 9px of
-           padding above and below, and a hairline to the next row.
-
-           This carried three type scales and three fixed heights for one list —
-           14px on the page, 13 expanded, 11 docked — with `text-xs` as the
-           *base* and the larger sizes layered on as exceptions. That had the
-           tree backwards: the drawer was the default and the page the special
-           case, so the surface with 38% of a page column to spend drew the
-           densest rows in the product.
-
-           **Height is content-derived**, which is deferred task D10 and the
-           design's own rule: `.srow` has padding and no height, so a second
-           line makes the row taller instead of being clipped by an `h-[46px]`
-           that was 8px short of the two lines it was drawing. What a caller
-           chooses now is *how many lines*, never how big they are. */
-        'relative flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
-        'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-        /* The selected row is a tinted band with a bar down its inside edge,
-           and the tint is the design's: `.srow[aria-selected=true]` is
-           `background:var(--brand-soft)` over `border-left:3px solid var(--brand)`.
-           
-           This row had been focus-blue, on the argument that brand orange means
-           *running* on an editor tile and must not also mean *chosen* in the
-           tree beside it. The owner overruled it (2026-08-23): brand is the
-           product's selection colour everywhere else a row is picked, and a
-           tree that alone says *chosen* in blue is the more confusing of the
-           two collisions. Nothing else changed — the bar is 3px because the
-           design draws 3, and it is still an inset shadow rather than a border
-           so the row's height does not move when it is picked. */
-        focused && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
+        /* Run-view consistency: the crew list's row (`StepRow.tsx`), one 13px
+           line of at least 30px, content-derived so a subtitle grows it (D10).
+           One row at one scale on every mount, as W3 settled; the scale is now
+           the one both run types share. */
+        STEP_ROW,
+        focused && STEP_ROW_SELECTED,
       )}
     >
       {level > 0 && (
@@ -527,29 +493,16 @@ function TreeRow({
       {/* 24px, the design's `.sr-ico`, on every row of every mount. It had been
           22 on the page and 14 in the drawer — one mark at three sizes, which
           is the same fork the type scale was. */}
-      <RunStatusMark status={waiting ? 'awaiting_human' : state} size={24} />
+      <RunStatusMark status={waiting ? 'awaiting_human' : state} size={STEP_ROW_MARK_PX} />
 
       <span className={cn('flex min-w-0 flex-col justify-center', columns && 'flex-1')}>
         <span
           className={cn(
-            'truncate',
-            /* `.sr-name` — 14px (`text-base`, per `index.css`'s remap of the
-               Tailwind names onto Meridian's six steps), unconditionally. The
-               name is the row; there is no mount where it should be smaller
-               than the row's own name is anywhere else. */
-            'text-base leading-snug',
-            /* **Bold is the selection, not the default.** The design says it in
-               one line — `.sr-name` takes the body weight and
-               `.srow[aria-selected=true] .sr-name{font-weight:700}` — and a
-               tree drawn bold throughout has spent its only emphasis before
-               anything is picked: forty rows all shouting, and the chosen one
-               indistinguishable except by the tint behind it. The run root
-               keeps a step up on its children because it is the group they all
-               hang from, not a peer of theirs. */
-            focused ? 'font-bold text-ink' : node.kind === 'run' ? 'font-semibold text-ink' : 'text-ink',
-            /* A row that did not run recedes — the one exception, and it is
-               about *colour*, not weight: it says "nothing happened here", not
-               "this is less important than the row above it". */
+            stepRowName(focused),
+            /* The run root keeps a step up on its children: it is the group
+               they all hang from, not a peer of theirs. */
+            !focused && node.kind === 'run' && 'font-semibold',
+            /* A row that did not run recedes: colour, not weight. */
             (node.status === 'idle' || node.status === 'skipped') && 'text-ink-3',
           )}
         >
@@ -578,9 +531,6 @@ function TreeRow({
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}
       {node.kind === 'loop' && <KindBadge tone="loop">LOOP</KindBadge>}
 
-      {!columns && !subtitles && items && (
-        <span className="shrink-0 text-xs text-ink-3">{items}</span>
-      )}
 
       {columns && (
         <>
@@ -610,14 +560,14 @@ function TreeRow({
           {items && <span className="font-semibold text-ink-2">{items}</span>}
           <span className="text-ink-3">{durationLabel(node, runFinished, waitingStepId)}</span>
         </span>
-      ) : (
-        <span
-          className={cn(
-            'shrink-0 text-xs text-ink-3 tabular-nums',
-            columns ? 'w-[74px]' : 'ml-auto',
-          )}
-        >
+      ) : columns ? (
+        <span className="w-[74px] shrink-0 text-xs text-ink-3 tabular-nums">
           {durationLabel(node, runFinished, waitingStepId)}
+        </span>
+      ) : (
+        /* One line, the crew row's way: what came out, then how long. */
+        <span className={STEP_ROW_ASIDE}>
+          {[items, durationLabel(node, runFinished, waitingStepId)].filter(Boolean).join(' · ')}
         </span>
       )}
 

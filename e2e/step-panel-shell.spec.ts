@@ -86,6 +86,9 @@ async function openFlow(page: Page) {
 
   await page.goto('/flows');
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // A name of its own: the dialog's default stops numbering itself at 50,
+  // and a dev workspace collects "New pipeline N" drafts from every run.
+  await page.fill('#new-workflow-name', `step panel shell ${Date.now()}`);
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];
@@ -241,9 +244,10 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
     0,
   );
 
-  // Readable | JSON: the same items, the other way of reading them.
-  await drawer.getByRole('button', { name: 'JSON', exact: true }).click();
-  await expect(drawer.getByLabel(/beta.s output items/)).toContainText('"b": 2');
+  // Raw (run-view consistency, replacing Readable | JSON): the same items as
+  // the JSON an expression reads.
+  await drawer.getByRole('tab', { name: 'Raw', exact: true }).click();
+  await expect(drawer.getByText(/"b": 2/)).toBeVisible();
   await expect(drawer.getByRole('region', { name: /Item 1/ })).toHaveCount(0);
 
   // And the panel never left, which is what the tabs used to cost.

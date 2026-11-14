@@ -63,8 +63,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, CopyButton, SegmentedTabs, Tooltip } from '../../ui';
-import type { SegmentedTabOption } from '../../ui';
+import { Button, CopyButton, Tooltip } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput, type RunEventOut } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
@@ -76,9 +75,10 @@ import { AttachmentChips } from './AttachmentChips';
 import { ItemRecords } from './ItemRecords';
 import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
 import { RunStatusBadge } from '../RunStatusBadge';
+import { InspectorFacts, InspectorRaw, InspectorShell, stepLink } from '../InspectorShell';
+import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../../lib/format';
 import {
   DETAIL_VIEW_LABEL,
-  ITEM_SHAPE_LABEL,
   detailSentence,
   inputSourceLabel,
   inputSources,
@@ -108,13 +108,6 @@ import {
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
 import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
 
-/** *Readable* or *JSON*, as the tray draws them. At module scope because the
- *  pair never changes and a fresh array per render is a fresh prop for a
- *  control that is on screen the whole time a step is open. */
-const ITEM_SHAPE_OPTIONS: SegmentedTabOption<ItemShape>[] = [
-  { value: 'items', label: ITEM_SHAPE_LABEL.items },
-  { value: 'json', label: ITEM_SHAPE_LABEL.json },
-];
 
 export interface RunDetailProps {
   runId: string | null;
@@ -243,9 +236,12 @@ export function RunDetail({
   const showsTrace = traceEvents !== undefined && hasAgentTrace(node.nodeType);
   const views = useMemo<DetailView[]>(
     () =>
+      /* Run-view consistency: the crew inspector's order — Input before
+         Output, Raw and Metadata last. `output` is still the view a row opens
+         on (`useRunTree`); only where each tab sits changed. */
       showsTrace
-        ? ['output', 'input', 'logs', 'values', 'trace']
-        : ['output', 'input', 'logs', 'values'],
+        ? ['input', 'output', 'logs', 'values', 'trace', 'raw', 'metadata']
+        : ['input', 'output', 'logs', 'values', 'raw', 'metadata'],
     [showsTrace],
   );
   /* The view is the *surface's* state, and `trace` is the only one that does
@@ -291,7 +287,7 @@ export function RunDetail({
       /* Only the two views that draw items. Logs is derived from the row, and
          Values from the row's snapshot — neither has anything to fetch, and a
          request fired for them is a 404 the reader reads as a broken pane. */
-      (view === 'output' || view === 'input') &&
+      (view === 'output' || view === 'input' || view === 'raw') &&
       // Nothing was written for a step that never produced anything, and asking
       // yields a 404 that reads to the user as a failure of the drawer.
       (node.status === 'succeeded' || node.status === 'failed' || node.status === 'running'),
@@ -306,7 +302,6 @@ export function RunDetail({
     ([port, portItems]) => port !== 'main' && (portItems as PinnedItem[]).length > 0,
   );
 
-  const [shape, setShape] = useState<ItemShape>('items');
   /* B3: the finding path the reader followed, kept with the row it belongs to
      so a different row never opens on another row's value. */
   const [focus, setFocus] = useState<{ nodeId: string; path: string } | null>(null);
@@ -315,191 +310,212 @@ export function RunDetail({
     setFocus({ nodeId: node.id, path });
     onViewChange('input');
   };
-  /* Whether this pane is currently drawing items at all. The Items | JSON pair
-     is a choice about how to read a list, so it appears only where there is a
-     list: not over a failure's trace, not over "nothing came down this branch",
-     and not over the sentence a joining step's Input shows instead of items it
-     cannot honestly merge. */
-  const showsItems =
-    !isRoot &&
-    !neverRan &&
-    /* P4b: **not widened to Values.** A variables snapshot is not a list of
-       items, and `Readable | JSON` is a choice about how to read one — pairing
-       it with a view it does not describe is how one control comes to mean two
-       things. The Values view prints each value as itself instead. */
-    (view === 'output' || view === 'input') &&
-    !output.isLoading &&
-    !output.isError &&
-    (view === 'input'
-      ? Boolean(node.stepId) && sources.length === 1 && items.length > 0
-      : node.status !== 'failed' &&
-        node.status !== 'skipped' &&
-        node.status !== 'idle' &&
-        (items.length > 0 || otherPorts.length > 0));
+  const tabbed = !isRoot && !neverRan;
+  const body = isRoot ? (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-ink-3">
+        Pick any row in the tree — including steps inside sub-flows and loop iterations — to see
+        what it received and produced.
+      </p>
+      {/* P4c: where the run's variables ended up — a run-level fact, on the
+          run's own row. */}
+      <RunValues node={node} context={context} />
+    </div>
+  ) : neverRan ? (
+    <p className="text-sm text-ink-3">
+      This step never ran, so there is nothing it received or produced. Its tile on the canvas
+      says the same thing.
+    </p>
+  ) : view === 'trace' ? (
+    /* §2.4: what an agent step did inside, which Logs never claimed to be. */
+    <AgentTracePanel
+      runId={runId ?? ''}
+      stepId={node.path}
+      events={traceEvents ?? []}
+      loading={Boolean(traceLoading)}
+      standalone
+    />
+  ) : view === 'logs' ? (
+    <Logs node={node} context={context} onOpenPath={openPath} />
+  ) : view === 'values' ? (
+    <Values node={node} />
+  ) : view === 'raw' ? (
+    <RawView node={node} ports={output.data?.ports} loading={output.isLoading} failed={output.isError} />
+  ) : view === 'metadata' ? (
+    <StepMetadata node={node} context={context} />
+  ) : view === 'input' ? (
+    <Input
+      node={node}
+      sources={sources}
+      sourceName={sourceName}
+      items={items}
+      shape="items"
+      loading={output.isLoading}
+      failed={output.isError}
+      focusPath={focusPath}
+    />
+  ) : (
+    <Output
+      node={node}
+      items={items}
+      otherPorts={otherPorts as [string, PinnedItem[]][]}
+      shape="items"
+      loading={output.isLoading}
+      failed={output.isError}
+      onOpenPath={openPath}
+    />
+  );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col bg-nested">
-      {root && (
-        <DetailHeader
-          node={node}
-          nav={nav}
-          context={context}
-          manifestOf={manifestOf}
-          onSelect={onSelect}
-          onBack={onBack}
-          backClassName={backClassName}
-        />
-      )}
-      {/* `flex-wrap`, and the browser is why. This row carries the sentence, the
-          technical id, the item-shape group, the pin control and — since §2.4 —
-          **five** view tabs, in a pane the open step panel narrows to ~340px by
-          taking the drawer's right inset. `overflow-hidden` on a row of
-          `shrink-0` controls does not compress them, it *clips* them: the fifth
-          tab was cut in half against the drawer's edge, silently, with the
-          sentence beside it already truncated to nothing. Wrapping spends one
-          line on the case that does not fit and nothing on the case that does,
-          where clipping spends a control. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
-        <span className="truncate">{detailSentence(node, context)}</span>
-        {/* §4.3: the sentence above now says *Fetch orders*, so this is the one
-            place left on the page that says `fetch_orders` — and it is the name
-            an expression, a log line and the API all use. Mono and ink-3: it is
-            a reference, not part of the sentence. Only where the two differ,
-            since printing the id twice is noise — and only where no header is
-            drawn, since §4.7's sub-line is now where the id lives. */}
-        {!root && node.displayName && node.displayName !== node.label && (
-          <span className="shrink-0 font-mono text-xs text-ink-3">{node.label}</span>
-        )}
-        {/* Beside the sentence rather than in the cluster on the right: it says
-            how to read the data this sentence is about, where the controls over
-            there say which data to look at and what to keep. Two button groups
-            touching would read as one six-button bar. */}
-        {showsItems && (
-          <SegmentedTabs
-            aria-label="Item view"
-            size="sm"
-            value={shape}
-            onChange={setShape}
-            options={ITEM_SHAPE_OPTIONS}
-          />
-        )}
-        {/* Wraps for the same reason the row does, and it has to be said twice:
-            a `flex-wrap` row still treats each child as one unbreakable unit, so
-            a cluster of `shrink-0` controls that is wider than the pane
-            overflows it whole. At 1440 with the step panel open this pane is
-            334px and the pin control plus five tabs want ~370px — which is how
-            the fifth tab was still being sliced *after* the row learned to
-            wrap. `justify-end` keeps every line of it right-aligned, which is
-            what `ml-auto` was doing for the single line it used to be. */}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {!isRoot && node.stepId && (isPinned?.(node.stepId) || items.length > 0) && (
-            <PinControl
-              stepId={node.stepId}
-              pinned={Boolean(isPinned?.(node.stepId))}
-              items={items}
-              onPin={onPin}
-              onUnpin={onUnpin}
-            />
-          )}
-          {!isRoot && !neverRan && (
-            <SegmentedTabs
-              aria-label="View"
-              size="sm"
-              value={view}
-              onChange={onViewChange}
-              options={views.map((candidate) => ({
-                value: candidate,
-                label: DETAIL_VIEW_LABEL[candidate],
-              }))}
-            />
-          )}
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-        <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
-
-        {/* §2.2 — what this row spent, above whichever view is showing.
-            Above rather than in the header line, which already carries the
-            sentence, the technical id and two button groups and is the first
-            thing to crowd at drawer scale; and above rather than in the footer,
-            which is `consequenceCaption`'s and answers *what happened next*.
-            On the run's own row this is the run's bill, which is where §2.3
-            first becomes visible in the editor. */}
-        <StepUsage node={node} className="mb-2" />
-
-        {isRoot ? (
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-ink-3">
-              Pick any row in the tree — including steps inside sub-flows and loop iterations — to
-              see what it received and produced.
-            </p>
-            {/* P4c: where the run's variables ended up. On the run's own row
-                rather than above the tabs, because it is a run-level fact and
-                this is the run's row — the surface `main` built while the old
-                plan was still proposing new chrome for it. */}
-            <RunValues node={node} context={context} />
-          </div>
-        ) : neverRan ? (
-          <p className="text-sm text-ink-3">
-            This step never ran, so there is nothing it received or produced. Its tile on the
-            canvas says the same thing.
-          </p>
-        ) : view === 'trace' ? (
-          /* §2.4 — the largest gap in the audit, and the one that matters most
-             for an agent-first product: until now the editor could say a
-             `tamtree.agent` step took 4.2 s and produced 3 items, and nothing
-             whatsoever about how. The **Logs** view is not this and never
-             claimed to be — `logLines` derives four lines from the row's own
-             timestamps, because the engine sends no stdout. */
-          <AgentTracePanel
-            runId={runId ?? ''}
-            stepId={node.path}
-            events={traceEvents ?? []}
-            loading={Boolean(traceLoading)}
-            standalone
-          />
-        ) : view === 'logs' ? (
-          <Logs node={node} context={context} onOpenPath={openPath} />
-        ) : view === 'values' ? (
-          <Values node={node} />
-        ) : view === 'input' ? (
-          <Input
+    <InspectorShell<DetailView>
+      testId="run-detail"
+      label={isRoot ? 'This run' : nodeName(node)}
+      title={isRoot ? 'This run' : nodeName(node)}
+      subtitle={isRoot ? 'Every step in this run' : stepCrumbs(node.path)}
+      /* Expanded: §4.7's header — the tile, the status and the walk through
+         this row's siblings, which the docked pane has no room for. */
+      header={
+        root ? (
+          <DetailHeader
             node={node}
-            sources={sources}
-          sourceName={sourceName}
-            items={items}
-            shape={shape}
-            loading={output.isLoading}
-            failed={output.isError}
-            focusPath={focusPath}
+            nav={nav}
+            context={context}
+            manifestOf={manifestOf}
+            onSelect={onSelect}
+            onBack={onBack}
+            backClassName={backClassName}
           />
-        ) : (
-          <Output
+        ) : undefined
+      }
+      tabs={
+        tabbed
+          ? views.map((candidate) => ({ value: candidate, label: DETAIL_VIEW_LABEL[candidate] }))
+          : []
+      }
+      tab={view}
+      onTabChange={onViewChange}
+      link={runId && !isRoot ? () => stepLink(window.location.href, runId, node.id) : undefined}
+      aside={
+        !isRoot && node.stepId && (isPinned?.(node.stepId) || items.length > 0) ? (
+          <PinControl
+            stepId={node.stepId}
+            pinned={Boolean(isPinned?.(node.stepId))}
+            items={items}
+            onPin={onPin}
+            onUnpin={onUnpin}
+          />
+        ) : undefined
+      }
+      above={
+        <>
+          {/* What happened, in one sentence, over whichever tab is open. */}
+          <p className="mb-2 text-sm text-ink-2">{detailSentence(node, context)}</p>
+          <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
+          {/* §2.2: what this row spent, above whichever view is showing. */}
+          <StepUsage node={node} className="mb-2" />
+        </>
+      }
+      footer={
+        root ? (
+          <DetailFooter
+            runId={runId}
             node={node}
-            items={items}
-            otherPorts={otherPorts as [string, PinnedItem[]][]}
-            shape={shape}
-            loading={output.isLoading}
-            failed={output.isError}
-            onOpenPath={openPath}
+            context={context}
+            nav={nav}
+            ports={output.data?.ports as Record<string, PinnedItem[]> | undefined}
+            onReveal={onReveal}
           />
-        )}
+        ) : undefined
+      }
+    >
+      {body}
+      {slot}
+    </InspectorShell>
+  );
+}
 
-        {slot}
-      </div>
+/** Where a row sits, as the crew inspector's breadcrumb does it: the run, the
+ *  sub-flows and loop passes it is inside, then its own id (the name an
+ *  expression and a log line use). */
+export function stepCrumbs(path: string): string {
+  const parts = parsePath(path).map((segment) =>
+    segment.iteration === undefined ? segment.nodeId : `${segment.nodeId} · pass ${segment.iteration + 1}`,
+  );
+  return ['Run', ...parts].join(' › ');
+}
 
-      {root && (
-        <DetailFooter
-          runId={runId}
-          node={node}
-          context={context}
-          nav={nav}
-          ports={output.data?.ports as Record<string, PinnedItem[]> | undefined}
-          onReveal={onReveal}
-        />
+/** The Raw tab: what the step stored — its output ports' items as JSON, or
+ *  its error when it failed. */
+function RawView({
+  node,
+  ports,
+  loading,
+  failed,
+}: {
+  node: RunNode;
+  ports?: Record<string, unknown[]>;
+  loading: boolean;
+  failed: boolean;
+}) {
+  if (node.status === 'failed') return <InspectorRaw value={node.error ?? null} />;
+  if (loading) return <p className="text-sm text-ink-3">Loading this step’s output…</p>;
+  if (failed) return <p className="text-sm text-danger-ink">Couldn’t load this step’s output.</p>;
+  if (!ports) return <p className="text-sm text-ink-3">This step stored no output.</p>;
+  return (
+    <InspectorRaw
+      value={Object.fromEntries(
+        Object.entries(ports).map(([port, items]) => [
+          port,
+          (items as PinnedItem[]).map((item) => item.json),
+        ]),
       )}
-    </div>
+    />
+  );
+}
+
+/** The Metadata tab: the row's own facts, in the crew inspector's layout. */
+function StepMetadata({ node, context }: { node: RunNode; context: DetailContext }) {
+  const status: RunOverallStatus = isWaitingRow(node, context.waitingStepId)
+    ? 'awaiting_human'
+    : node.status;
+  const tokens = (node.tokensIn ?? 0) + (node.tokensOut ?? 0);
+  const reuse = node.reuse
+    ? node.reuse.source === 'pinned'
+      ? 'Pinned data'
+      : node.reuse.source === 'case'
+        ? 'A test case'
+        : `Recorded${node.reuse.fromRunId ? ` on run ${node.reuse.fromRunId.slice(-6)}` : ''}`
+    : null;
+  return (
+    <InspectorFacts
+      rows={[
+        ['Step', <span className="font-mono">{node.label}</span>],
+        ['Type', node.nodeType ? <span className="font-mono">{node.nodeType}</span> : null],
+        ['Status', statusWord(status, context.runFinished)],
+        ['Started', node.startedAt ? formatTimestamp(node.startedAt) : null],
+        ['Finished', node.finishedAt ? formatTimestamp(node.finishedAt) : null],
+        ['Took', node.durationMs !== undefined ? formatDuration(node.durationMs) : null],
+        [
+          'Items',
+          node.itemsIn !== undefined || node.itemsOut !== undefined
+            ? `${node.itemsIn ?? 0} in → ${node.itemsOut ?? 0} out`
+            : null,
+        ],
+        [
+          'Ports',
+          node.ports && Object.keys(node.ports).length > 1
+            ? Object.entries(node.ports)
+                .map(([port, count]) => `${port} ${count}`)
+                .join(' · ')
+            : null,
+        ],
+        ['Model', node.model ? `${node.model}${node.provider ? ` (${node.provider})` : ''}` : null],
+        ['Tokens', tokens > 0 ? formatTokens(tokens) : null],
+        ['Cost', node.costUsd !== undefined && node.costUsd > 0 ? formatUsd(node.costUsd) : null],
+        ['Data from', reuse],
+        ['Pass', node.iterationIndex !== undefined ? String(node.iterationIndex + 1) : null],
+      ]}
+    />
   );
 }
 

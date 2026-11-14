@@ -40,6 +40,7 @@ import { Skeleton } from '../ui/skeleton';
 import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
 import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
+import { PaneStrip } from './StepRow';
 import { conversationMarkdown, type TranscriptTurn } from './transcript';
 import { SPLIT_TREE_DOCKED_PX, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
 import { openingStep, turnTree, type StepNode } from './step-tree';
@@ -312,12 +313,13 @@ export function CrewRunBody({
           className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
           style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5">
-            <p className="min-w-0 flex-1 py-0.5 text-xs text-ink-3">
-              {transcript
+          <PaneStrip
+            caption={
+              transcript
                 ? `This conversation · ${rows.length} ${rows.length === 1 ? 'turn' : 'turns'}. Open a turn to see its steps.`
-                : 'This run worked as one conversation, not as steps.'}
-            </p>
+                : 'This run worked as one conversation, not as steps.'
+            }
+          >
             {transcript && (
               <Button
                 variant="ghost"
@@ -331,7 +333,7 @@ export function CrewRunBody({
                 Download
               </Button>
             )}
-          </div>
+          </PaneStrip>
           {saveError && (
             <p role="alert" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-danger-ink">
               Couldn’t download the conversation: {saveError}
@@ -377,7 +379,7 @@ export function CrewRunBody({
             )}
           </div>
         </div>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="crew-run-part">
+        <div className="min-h-0 min-w-0 flex-1" data-testid="crew-run-part">
           <StepInspector
             key={chosen.runId}
             runId={chosen.runId}
@@ -387,8 +389,14 @@ export function CrewRunBody({
             answer={answer}
             onSelect={pick(chosen.runId)}
             canTry={transcript}
+            footer={
+              actions ? (
+                <div className="shrink-0 px-3 pb-3">
+                  {actions({ runId: chosen.runId, status, node })}
+                </div>
+              ) : undefined
+            }
           />
-          {actions?.({ runId: chosen.runId, status, node })}
         </div>
       </div>
     </RunStepsProvider>

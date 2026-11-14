@@ -58,8 +58,23 @@ async function busyRun(page: Page): Promise<{ id: string; flow_id: string }> {
   const busy = runs
     .filter((r) => r.status === 'succeeded' && (r.step_count ?? 0) > 2)
     .sort((a, b) => (b.step_count ?? 0) - (a.step_count ?? 0));
-  expect(busy[0], 'the dev DB holds no succeeded run with steps').toBeTruthy();
-  return busy[0];
+  /* The busiest run the editor can draw whose steps include a **top-level**
+     row, which `withAgentStep` needs. The busiest of all can be one whose every row sits
+     inside a loop pass or a sub-flow, and which run that is depends on whatever
+     the dev DB has collected. */
+  for (const run of busy.slice(0, 40)) {
+    const steps = await page.request.get(`/api/runs/${run.id}/steps`);
+    if (!steps.ok()) continue;
+    const items = ((await steps.json()) as { items: Array<{ node_id?: unknown }> }).items;
+    if (!items.some((item) => typeof item.node_id === 'string' && !/[.:]/.test(item.node_id))) {
+      continue;
+    }
+    // And one the editor can draw: a run whose workflow is no longer kept opens
+    // on "This run can't be drawn", with no tree.
+    const definition = await page.request.get(`/api/runs/${run.id}/definition`);
+    if (definition.ok()) return run;
+  }
+  throw new Error('the dev DB holds no succeeded run with a top-level step');
 }
 
 /**
@@ -143,7 +158,7 @@ test('a docked drawer can read what the agent did', async ({ page }) => {
 
   await tree.getByRole('treeitem').filter({ hasText: nodeId }).first().click();
 
-  const tab = page.getByRole('button', { name: 'Agent' });
+  const tab = page.getByRole('tab', { name: 'Agent' });
   await expect(tab, 'the trace is reachable without leaving the dock').toBeVisible();
 
   /* Step workbench UX round 2: the step panel no longer mounts open from the
@@ -202,7 +217,7 @@ test('the tab belongs to the rows that have internals, and leaving one falls bac
   await expect(tree).toBeVisible();
 
   await tree.getByRole('treeitem').filter({ hasText: nodeId }).first().click();
-  await page.getByRole('button', { name: 'Agent' }).click();
+  await page.getByRole('tab', { name: 'Agent' }).click();
   await expect(page.getByTestId('agent-trace')).toBeVisible();
 
   /* Walk to a row with nothing to trace. The view is the *surface's* state and
@@ -220,13 +235,13 @@ test('the tab belongs to the rows that have internals, and leaving one falls bac
   }
   expect(moved, 'this run has a second row to walk to').toBeTruthy();
 
-  await expect(page.getByRole('button', { name: 'Agent' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Agent' })).toHaveCount(0);
   await expect(page.getByTestId('agent-trace')).toHaveCount(0);
   // Not a blank pane: the fallback is the view every other row opens on.
-  const output = page.getByRole('button', { name: 'Output', exact: true });
+  const output = page.getByRole('tab', { name: 'Output', exact: true });
   await expect(output).toBeVisible();
   await expect(output, 'the fallback is selected, not merely available').toHaveAttribute(
-    'aria-pressed',
+    'aria-selected',
     'true',
   );
 
@@ -236,6 +251,6 @@ test('the tab belongs to the rows that have internals, and leaving one falls bac
      answers a question nobody asked. The trace is one click away, where every
      other view is too. */
   await tree.getByRole('treeitem').filter({ hasText: nodeId }).first().click();
-  await expect(page.getByRole('button', { name: 'Agent' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Agent' })).toBeVisible();
   await expect(page.getByTestId('agent-trace')).toHaveCount(0);
 });

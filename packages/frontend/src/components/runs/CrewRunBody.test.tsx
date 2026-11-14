@@ -13,6 +13,7 @@ import {
   workSummary,
   type CrewFocus,
 } from './CrewRunBody';
+import { ConversationPanel } from './CrewTranscript';
 import { turnTree } from './step-tree';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
@@ -505,5 +506,52 @@ describe('the whole conversation (F1 + F2)', () => {
     expect(within(turn).getByText('This turn failed.')).toBeTruthy();
     expect(within(turn).getByText('web_fetch timed out after 30 s.')).toBeTruthy();
     expect(within(within(turn).getByTestId('turn-strip')).getByText('Failed')).toBeTruthy();
+  });
+
+  it('lists this run’s steps alone when the host shows the conversation (own)', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <CrewRunBody
+            runId={RUN_ID}
+            events={OPEN_EVENTS}
+            loading={false}
+            runStatus="succeeded"
+            conversationId="conv-1"
+            turns="own"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Turn 2 of 2 · its steps')).toBeTruthy();
+    expect(screen.queryAllByTestId('transcript-turn')).toHaveLength(0);
+    expect(screen.getByRole('option', { name: /This turn/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the conversation panel picks the open turn and opens another’s run', async () => {
+    stub([row(RUN_ID, 2), row(FIRST_ID, 1)]);
+    const onOpenRun = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConversationPanel
+          conversationId="conv-1"
+          runId={RUN_ID}
+          runStatus="succeeded"
+          events={OPEN_EVENTS}
+          onOpenRun={onOpenRun}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('region', { name: 'Turn 1' });
+    const turns = screen.getAllByTestId('transcript-turn');
+    expect(turns[1]).toHaveAttribute('aria-current', 'true');
+    expect(within(turns[1]).queryByRole('listbox')).toBeNull();
+    fireEvent.click(turns[1]);
+    expect(onOpenRun).not.toHaveBeenCalled();
+    fireEvent.click(turns[0]);
+    expect(onOpenRun).toHaveBeenCalledWith(FIRST_ID);
   });
 });

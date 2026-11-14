@@ -35,6 +35,7 @@ import {
   STEP_ROW_ASIDE,
   STEP_ROW_MARK_PX,
   STEP_ROW_SELECTED,
+  PaneStrip,
   stepRowName,
 } from './StepRow';
 import { RunStatusBadge } from './RunStatusBadge';
@@ -52,7 +53,13 @@ import {
 } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { formatDuration, formatTimestamp, formatTokens } from '../../lib/format';
-import { getRunEvents, getRunOutput, type RunEventOut, type StudioRun } from '../../lib/flows';
+import {
+  getRunEvents,
+  getRunOutput,
+  listRuns,
+  type RunEventOut,
+  type StudioRun,
+} from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
 import { useInView } from '../../lib/use-in-view';
 import { cn } from '../../lib/utils';
@@ -216,6 +223,35 @@ export type TurnRow = Pick<StudioRun, 'id' | 'status'> &
     >
   >;
 
+/** How many turns the transcript reads. A conversation longer than this shows
+ *  its latest turns; the Conversations table still lists it whole. */
+const TURN_LIMIT = 50;
+
+/** A conversation's turns, oldest first, and always the open run, even before
+ *  the list arrives or when the run is in no conversation at all. One query
+ *  key, so the drawer and the conversation panel share one fetch. */
+export function useConversationTurns(
+  conversationId: string | null,
+  runId: string,
+  runStatus: string,
+): { rows: TurnRow[]; listed: boolean } {
+  const turns = useQuery({
+    queryKey: ['conversation-turns', conversationId],
+    queryFn: () => listRuns({ conversationId: conversationId ?? '', limit: TURN_LIMIT }),
+    enabled: conversationId !== null,
+    // A turn being added is the only change; the open turn's own polling covers
+    // the turn in flight.
+    refetchInterval: isRunInFlight(runStatus) ? 5_000 : false,
+  });
+  const rows: TurnRow[] = useMemo(() => {
+    const listed: TurnRow[] = [...(turns.data?.items ?? [])].reverse();
+    return listed.some((row) => row.id === runId)
+      ? listed
+      : [...listed, { id: runId, status: runStatus }];
+  }, [turns.data, runId, runStatus]);
+  return { rows, listed: turns.data !== undefined };
+}
+
 /** A turn's events: the drawer's own for the open turn, fetched on sight for
  *  the rest. Same key as the editor's pinned-run query. */
 export function useTurnEvents(
@@ -239,12 +275,16 @@ function Strip({
   loaded,
   open,
   onToggle,
+  goes = false,
 }: {
   run: TurnRow;
   tree: TurnTree;
   loaded: boolean;
   open: boolean;
   onToggle: () => void;
+  /** In the conversation panel the strip opens the turn's run rather than
+   *  unfolding its steps: nothing expands, so it claims no expanded state. */
+  goes?: boolean;
 }) {
   const strip = turnStrip(tree);
   const tokens = (run.tokens_in ?? 0) + (run.tokens_out ?? 0);
@@ -256,8 +296,12 @@ function Strip({
   return (
     <button
       type="button"
-      aria-expanded={open}
-      onClick={onToggle}
+      aria-expanded={goes ? undefined : open}
+      // The panel's whole turn is clickable too; one click must open it once.
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
       className={cn(
         'flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 rounded px-1.5 py-1 text-left text-xs text-ink-3',
         'hover:bg-nested focus-visible:outline-2 focus-visible:outline-focus',
@@ -268,7 +312,9 @@ function Strip({
         aria-hidden
         className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')}
       />
-      <span className="sr-only">{open ? 'Hide this turn’s steps' : 'Show this turn’s steps'}:</span>
+      <span className="sr-only">
+        {goes ? 'Open this turn’s run' : open ? 'Hide this turn’s steps' : 'Show this turn’s steps'}:
+      </span>
       {loaded ? (
         <>
           {/* Only what the turn did: the lead answering alone, with no tools,
@@ -297,16 +343,19 @@ function Strip({
 }
 
 /** One turn: its heading, what was asked, the reply, the strip, and (open)
- *  its steps. */
+ *  its steps. With `onOpen` it is a turn of the conversation panel instead:
+ *  no steps, the whole turn picks its run, and the picked one is drawn as the
+ *  product's selection. */
 export function TurnSection({
   run,
   number,
   events: given,
   current,
-  open,
+  open = false,
   onToggle,
-  selectedId,
+  selectedId = null,
   onSelect,
+  onOpen,
 }: {
   run: TurnRow;
   /** Its place in the conversation; `null` while that is not known yet. */
@@ -315,11 +364,13 @@ export function TurnSection({
   events?: readonly RunEventOut[];
   /** The turn the drawer was opened on: scrolled into view on arrival. */
   current: boolean;
-  open: boolean;
-  onToggle: () => void;
+  open?: boolean;
+  onToggle?: () => void;
   /** The picked step, when it is in this turn. */
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  selectedId?: string | null;
+  onSelect?: (id: string) => void;
+  /** The conversation panel: picking this turn opens its run. */
+  onOpen?: () => void;
 }) {
   const { ref, inView } = useInView<HTMLElement>('200px');
   const { events, loading } = useTurnEvents(run, given, inView || open);
@@ -348,7 +399,12 @@ export function TurnSection({
       aria-label={number === null ? 'This turn' : `Turn ${number}`}
       data-testid="transcript-turn"
       data-run-id={run.id}
-      className="border-b border-line px-3 py-3"
+      aria-current={onOpen && current ? 'true' : undefined}
+      onClick={onOpen}
+      className={cn(
+        'border-b border-line px-3 py-3',
+        onOpen && (current ? STEP_ROW_SELECTED : 'cursor-pointer hover:bg-nested'),
+      )}
     >
       {/* One name on the left, when on the right. The run's id is for matching
           a turn to a URL or a log line, not for reading: it is the tooltip. */}
@@ -356,7 +412,7 @@ export function TurnSection({
         <span className="font-semibold uppercase tracking-wide">
           {number === null ? 'This turn' : `Turn ${number}`}
         </span>
-        {current && <Badge tone="brand">This run</Badge>}
+        {current && !onOpen && <Badge tone="brand">This run</Badge>}
         {run.created_at && (
           <span className="ml-auto shrink-0 tabular-nums">{formatTimestamp(run.created_at)}</span>
         )}
@@ -383,10 +439,22 @@ export function TurnSection({
       {/* The strip and the thumbs share a line; a note, or the form for one,
           takes the rating to a line of its own (`TurnRating`). */}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-1">
-        <Strip run={run} tree={tree} loaded={events !== undefined} open={open} onToggle={onToggle} />
-        {!isRunInFlight(run.status) && (reply !== null || failure) && <TurnRating runId={run.id} />}
+        <Strip
+          run={run}
+          tree={tree}
+          loaded={events !== undefined}
+          open={open}
+          onToggle={onOpen ?? onToggle ?? (() => {})}
+          goes={Boolean(onOpen)}
+        />
+        {!isRunInFlight(run.status) && (reply !== null || failure) && (
+          // Rating a turn is not picking it.
+          <span className="contents" onClick={(event) => event.stopPropagation()}>
+            <TurnRating runId={run.id} />
+          </span>
+        )}
       </div>
-      {open && (
+      {open && !onOpen && (
         <div className="mt-1 border-l-2 border-line-2">
           {loading ? (
             <div className="px-3 py-1.5" aria-busy="true">
@@ -396,7 +464,7 @@ export function TurnSection({
             <StepList
               nodes={tree.nodes}
               selectedId={selectedId}
-              onSelect={onSelect}
+              onSelect={onSelect ?? (() => {})}
               runStatus={run.status}
               label={number === null ? 'Steps of this turn' : `Steps of turn ${number}`}
             />
@@ -404,5 +472,60 @@ export function TurnSection({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * The conversation a crew run belongs to, beside the canvas: every turn in
+ * order, the open run's turn picked. Picking another turn opens its run, so the
+ * drawer under the canvas is only ever about one run and this panel is how you
+ * move between them. A run in no conversation (a crew started by a trigger or
+ * another flow) is a conversation of one turn.
+ */
+export function ConversationPanel({
+  conversationId,
+  runId,
+  runStatus,
+  events,
+  onOpenRun,
+}: {
+  conversationId: string | null;
+  /** The open run: its turn is the picked one. */
+  runId: string;
+  runStatus: string;
+  /** The open run's events, which the editor already has. */
+  events: readonly RunEventOut[] | undefined;
+  onOpenRun: (runId: string) => void;
+}) {
+  const { rows, listed } = useConversationTurns(conversationId, runId, runStatus);
+  const known = conversationId === null || listed;
+  return (
+    <aside
+      aria-label="Conversation"
+      data-testid="run-conversation"
+      className="flex h-full min-h-0 flex-col border-r border-line bg-surface"
+    >
+      <PaneStrip
+        caption={
+          rows.length === 1
+            ? 'Conversation · 1 turn'
+            : `Conversation · ${rows.length} turns. Pick a turn to see its run.`
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-auto">
+        {rows.map((row, index) => (
+          <TurnSection
+            key={row.id}
+            run={row}
+            number={row.turn ?? (known ? index + 1 : null)}
+            events={row.id === runId ? events : undefined}
+            current={row.id === runId}
+            onOpen={() => {
+              if (row.id !== runId) onOpenRun(row.id);
+            }}
+          />
+        ))}
+      </div>
+    </aside>
   );
 }

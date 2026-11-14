@@ -97,6 +97,9 @@ export interface RunBodyProps {
   /** F1: the conversation the run is a turn of, so a crew's pane reads the
    *  whole of it. */
   conversationId?: string | null;
+  /** A crew's pane lists this run's steps alone: the host shows the
+   *  conversation's turns itself (the editor's conversation panel). */
+  crewTurns?: 'all' | 'own';
   /** F4: the crew pane's picked turn and step, for the canvas. */
   onCrewFocus?: (focus: CrewFocus) => void;
   /** P3.4 pinning, passed through to the detail pane. */
@@ -118,6 +121,7 @@ export function RunBody({
   manifestOf,
   conversation,
   conversationId,
+  crewTurns,
   onCrewFocus,
   onOpenSubflow,
   isPinned,
@@ -200,6 +204,7 @@ export function RunBody({
         key={runId}
         runId={runId}
         conversationId={conversationId ?? null}
+        turns={crewTurns}
         onFocus={onCrewFocus}
         events={traceEvents}
         loading={Boolean(traceLoading)}

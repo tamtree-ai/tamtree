@@ -38,11 +38,15 @@ import { Button } from '../ui/button';
 import { Skeleton } from '../ui/skeleton';
 
 import { RunStepsProvider, type CrewPart } from './AgentTracePanel';
-import { StepList, TurnSection, useTurnEvents, type TurnRow } from './CrewTranscript';
+import { StepList, TurnSection, useConversationTurns, useTurnEvents } from './CrewTranscript';
 import { StepInspector } from './StepInspector';
 import { PaneStrip } from './StepRow';
 import { conversationMarkdown, type TranscriptTurn } from './transcript';
-import { SPLIT_CONVERSATION_DOCKED_W, SPLIT_TREE_EXPANDED_W } from './runtree/workspace-layout';
+import {
+  SPLIT_CONVERSATION_DOCKED_W,
+  SPLIT_TREE_DOCKED_PX,
+  SPLIT_TREE_EXPANDED_W,
+} from './runtree/workspace-layout';
 import { openingStep, turnTree, type StepNode } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { downloadText } from '../../lib/download';
@@ -50,7 +54,6 @@ import { parseRunFailure } from '../../lib/run-errors';
 import {
   getRunEvents,
   getRunOutput,
-  listRuns,
   type RunEventOut,
   type RunOutput,
   type StepOut,
@@ -68,6 +71,10 @@ export interface CrewRunBodyProps {
   /** F1: the conversation this run is a turn of. With one, the left pane is
    *  the whole conversation; without (an older run), this turn alone. */
   conversationId?: string | null;
+  /** Which turns the left pane lists. `'own'` is this run's steps alone, for a
+   *  host that shows the conversation somewhere else (the editor's
+   *  conversation panel) and moves between turns there. */
+  turns?: 'all' | 'own';
   /** F4: told which turn and step is picked, so the canvas can show that
    *  turn's tiles and light the agent that did the step. */
   onFocus?: (focus: CrewFocus) => void;
@@ -92,10 +99,6 @@ export interface CrewFocus {
   events: readonly RunEventOut[] | undefined;
   agent: string | null | undefined;
 }
-
-/** How many turns the transcript reads. A conversation longer than this shows
- *  its latest turns; the Conversations table still lists it whole. */
-const TURN_LIMIT = 50;
 
 const NO_STEPS: readonly StepOut[] = [];
 
@@ -166,34 +169,28 @@ export function CrewRunBody({
   expanded,
   steps = NO_STEPS,
   conversationId = null,
+  turns: shows = 'all',
   onFocus,
   actions,
 }: CrewRunBodyProps) {
-  const turns = useQuery({
-    queryKey: ['conversation-turns', conversationId],
-    queryFn: () => listRuns({ conversationId: conversationId ?? '', limit: TURN_LIMIT }),
-    enabled: conversationId !== null,
-    // A turn being added is the only change; the open turn's own polling covers
-    // the turn in flight.
-    refetchInterval: isRunInFlight(runStatus) ? 5_000 : false,
-  });
-  // Oldest first, and always the open turn, even before the list arrives.
-  const rows: TurnRow[] = useMemo(() => {
-    const listed: TurnRow[] = [...(turns.data?.items ?? [])].reverse();
-    return listed.some((row) => row.id === runId)
-      ? listed
-      : [...listed, { id: runId, status: runStatus }];
-  }, [turns.data, runId, runStatus]);
+  const { rows, listed } = useConversationTurns(conversationId, runId, runStatus);
   const transcript = conversationId !== null;
+  /** The pane lists the conversation's turns, rather than this run's steps. */
+  const lists = transcript && shows === 'all';
   // The pane holds the whole conversation, not only the run it was opened on,
   // and the header above it names one run: the caption says which turn that is.
   const ownIndex = rows.findIndex((row) => row.id === runId);
-  const ownTurn = rows[ownIndex]?.turn ?? (turns.data ? ownIndex + 1 : null);
-  const caption =
-    rows.length === 1
-      ? 'Whole conversation · 1 turn'
-      : `Whole conversation · ${rows.length} turns` +
-        (ownTurn !== null ? ` · this run is turn ${ownTurn}` : '');
+  const ownTurn = rows[ownIndex]?.turn ?? (listed ? ownIndex + 1 : null);
+  const caption = !transcript
+    ? 'This run worked as one conversation, not as steps.'
+    : !lists
+      ? ownTurn !== null && rows.length > 1
+        ? `Turn ${ownTurn} of ${rows.length} · its steps`
+        : 'This turn’s steps'
+      : rows.length === 1
+        ? 'Whole conversation · 1 turn'
+        : `Whole conversation · ${rows.length} turns` +
+          (ownTurn !== null ? ` · this run is turn ${ownTurn}` : '');
 
   const ownTree = useMemo(() => turnTree(events ?? []), [events]);
   // F6: a copied step link (`?run=<turn>&step=<id>`) opens on that step. Read
@@ -204,11 +201,11 @@ export function CrewRunBody({
   );
   // A link naming a turn this conversation doesn't have (or no longer lists)
   // opens on the default step rather than on nothing.
+  // So does one naming another turn when the pane lists this run alone.
   const lost =
     picked !== null &&
     picked.runId !== runId &&
-    turns.data !== undefined &&
-    !rows.some((row) => row.id === picked.runId);
+    (!lists || (listed && !rows.some((row) => row.id === picked.runId)));
   const chosen =
     picked && !lost ? picked : { runId, stepId: openingStep(ownTree.nodes, runStatus) };
 
@@ -320,12 +317,16 @@ export function CrewRunBody({
       <div className="flex h-full min-h-0" data-testid="crew-run-body">
         <div
           className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
-          style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_CONVERSATION_DOCKED_W }}
+          style={{
+            width: expanded
+              ? SPLIT_TREE_EXPANDED_W
+              : lists
+                ? SPLIT_CONVERSATION_DOCKED_W
+                : SPLIT_TREE_DOCKED_PX,
+          }}
         >
           <PaneStrip
-            caption={
-              transcript ? caption : 'This run worked as one conversation, not as steps.'
-            }
+            caption={caption}
           >
             {transcript && (
               <Button
@@ -333,7 +334,7 @@ export function CrewRunBody({
                 size="sm"
                 title="Download this conversation as Markdown"
                 icon={<Download className="h-4 w-4" aria-hidden />}
-                disabled={saving || turns.data === undefined}
+                disabled={saving || !listed}
                 onClick={() => void download()}
                 data-testid="download-transcript"
               >
@@ -347,13 +348,13 @@ export function CrewRunBody({
             </p>
           )}
           <div className="min-h-0 flex-1 overflow-auto" data-testid="crew-run-steps">
-            {transcript ? (
+            {lists ? (
               rows.map((row, index) => (
                 <TurnSection
                   key={row.id}
                   run={row}
                   // Unknown until the list says: the open turn alone is not turn 1.
-                  number={row.turn ?? (turns.data ? index + 1 : null)}
+                  number={row.turn ?? (listed ? index + 1 : null)}
                   events={row.id === runId ? events : undefined}
                   current={row.id === runId}
                   open={opened.has(row.id)}

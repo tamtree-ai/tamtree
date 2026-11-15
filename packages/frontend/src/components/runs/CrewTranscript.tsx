@@ -515,11 +515,11 @@ export function ConversationPanel({
   const ownTurn = rows[ownIndex]?.turn ?? (known ? ownIndex + 1 : null);
   return (
     <aside
-      aria-label={conversationId === null ? 'Crew run' : 'Conversation'}
+      aria-label="Thread"
       data-testid="run-conversation"
       className="flex h-full min-h-0 flex-col border-r border-line bg-surface"
     >
-      {/* The Composer's header, in the conversation's own hue: a mark, a name,
+      {/* The Composer's header, in the thread's own hue: a mark, a name,
           and a status line. Teal, so it is never read as the Composer's violet
           or as the brand orange that marks the picked turn below. */}
       <div className="flex items-center gap-2 border-b border-line bg-gradient-to-b from-dry-run-soft to-transparent px-3 py-2.5">
@@ -528,18 +528,16 @@ export function ConversationPanel({
         </span>
         <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
           {/* A crew runs as a chat, or once, as a workflow's agent step or off
-              a trigger: that one is a single turn and no conversation. */}
-          <span className="truncate text-sm font-extrabold text-ink">
-            {conversationId === null ? 'Crew run' : 'Conversation'}
-          </span>
+              a trigger. Either is a thread: the status line says which. */}
+          <span className="truncate text-sm font-extrabold text-ink">Thread</span>
           <span className="truncate text-xs font-bold text-dry-run-ink">
             {conversationId === null
-              ? 'Ran once, not as a chat'
+              ? 'Ran once · not a chat'
               : rows.length === 1
-              ? '1 turn'
-              : ownTurn !== null
-                ? `Turn ${ownTurn} of ${rows.length} open · pick a turn to see its run`
-                : `${rows.length} turns · pick a turn to see its run`}
+                ? 'Chat · 1 turn'
+                : ownTurn !== null
+                  ? `Chat · turn ${ownTurn} of ${rows.length} · pick a turn to see its run`
+                  : `Chat · ${rows.length} turns · pick a turn to see its run`}
           </span>
         </div>
       </div>

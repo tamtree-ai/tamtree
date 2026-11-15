@@ -71,6 +71,20 @@ _INSERT = (
     " CAST(:payload AS jsonb))"
 )
 
+# run-detail-usefulness C4 (decision 3): a crew's steps are its step tree's
+# work rows, every model call and every act (a delegation or a tool call), at
+# any depth. Stored on the run as its terminal event is written: the trace is
+# pruned by retention, and the list must not lose the count with it. The
+# terminal event forces this flush, so the run's own buffered rows are in the
+# same batch. A workflow run (a crew-as-node included) is left NULL: its steps
+# are its `run_steps` rows.
+_CREW_STEP_COUNT = (
+    "UPDATE runs SET crew_step_count = (SELECT count(*) FROM run_events e"
+    " WHERE e.run_id = :run_id AND e.event IN ('llm_call', 'act'))"
+    " WHERE id = :run_id"
+    " AND EXISTS (SELECT 1 FROM flows f WHERE f.id = runs.flow_id AND f.flow_type = 'crew')"
+)
+
 
 def _ts_ns(value: Any) -> int:
     """An event's ISO `ts` as epoch nanoseconds — the span clock for tool calls,
@@ -246,8 +260,36 @@ class PersistentRunEventSink:
             logger.warning(
                 "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
             )
+        else:
+            await self._store_crew_step_counts(by_workspace)
         await self._emit_llm_spans(pending)
         self._emit_tool_spans(pending)
+
+    async def _store_crew_step_counts(self, by_workspace: dict[str, list[dict[str, Any]]]) -> None:
+        """C4: count a finished crew run's steps off the rows just written.
+
+        Its own transaction, after the insert has committed: a failure here
+        costs the count (the list falls back to the run's rows), never the
+        trace rows. Never raises, for the same reason the flush doesn't."""
+        ended = {
+            workspace_id: [row["run_id"] for row in rows if row["event"] in TERMINAL_EVENTS]
+            for workspace_id, rows in by_workspace.items()
+        }
+        if not any(ended.values()):
+            return
+        try:
+            async with self._engine.begin() as conn:
+                for workspace_id, run_ids in ended.items():
+                    if not run_ids:
+                        continue
+                    await conn.execute(
+                        text("SELECT set_config('app.workspace_id', :ws, true)"),
+                        {"ws": workspace_id},
+                    )
+                    for run_id in run_ids:
+                        await conn.execute(text(_CREW_STEP_COUNT), {"run_id": run_id})
+        except Exception:
+            logger.warning("crew step count not stored", exc_info=True)
 
     async def _emit_llm_spans(self, rows: list[dict[str, Any]]) -> None:
         """OB-T3: each captured model call as a `gen_ai.chat` span under its step.

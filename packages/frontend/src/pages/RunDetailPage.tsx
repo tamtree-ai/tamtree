@@ -1076,8 +1076,12 @@ export function RunDetailPage() {
     /* C4: a workflow counts against the steps of the definition that ran, as
        the map judges them, not only the rows written so far. A crew's map is
        its members, not steps, so it has none. */
-    /* C4: a crew's steps are its step tree's work rows. */
-    crewSteps: crewRun ? crewStepSegments(turnTree(traceEvents), run.status) : null,
+    /* C4: a crew's steps are its step tree's work rows. A trace retention has
+       pruned has none, and the rows are then all there is to count. */
+    crewSteps:
+      crewRun && traceEvents.length > 0
+        ? crewStepSegments(turnTree(traceEvents), run.status)
+        : null,
     ahead: crewRun
       ? null
       : ranNodeIds.flatMap((nodeId) => {

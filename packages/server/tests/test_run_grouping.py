@@ -863,3 +863,42 @@ async def test_a_chat_row_totals_its_finished_turns_time(
     assert group["duration_ms"] == 6500
     body = (await api.get(f"/api/conversations/{chat}")).json()
     assert body["duration_ms"] == 6500
+
+
+async def test_a_crew_turn_counts_its_stored_tree_steps(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """run-detail-usefulness C4 (decision 3): a crew run's steps are its step
+    tree's rows, stored on the run as `crew_step_count` when it ends. The run's
+    row, the chat's total and the conversation say that count; a turn without
+    one (its trace pruned, or from before the count) falls back to its rows."""
+    crew = await _flow(api, "counting crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        counted = await seed.run(crew["id"], at=1, conversation_id=chat)
+        older = await seed.run(crew["id"], at=2, conversation_id=chat)
+        for run_id, index in ((counted, 0), (counted, 1), (older, 0)):
+            await conn.execute(
+                text(
+                    "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
+                    " node_type, status) VALUES (:run, :ws, :i, :node, 'crew.lead', 'succeeded')"
+                ),
+                {"run": run_id, "ws": ws, "i": index, "node": f"n{index}"},
+            )
+        await conn.execute(
+            text("UPDATE runs SET crew_step_count = 8 WHERE id = :id"), {"id": counted}
+        )
+
+    runs = (await api.get("/api/runs", params={"conversation_id": chat})).json()["items"]
+    assert {run["id"]: run["step_count"] for run in runs} == {counted: 8, older: 1}
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+    assert body["step_count"] == 9
+    page = (await api.get("/api/runs/grouped")).json()
+    group = next(
+        item["conversation"]
+        for item in page["items"]
+        if item["kind"] == "conversation" and item["conversation"]["conversation_id"] == chat
+    )
+    assert group["step_count"] == 9

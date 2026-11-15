@@ -18,8 +18,8 @@ import {
   ChevronRight,
   CircleDot,
   MessageSquare,
-  MessagesSquare,
   Quote,
+  Spool,
   Sparkles,
   Wrench,
   type LucideIcon,
@@ -524,7 +524,7 @@ export function ConversationPanel({
           or as the brand orange that marks the picked turn below. */}
       <div className="flex items-center gap-2 border-b border-line bg-gradient-to-b from-dry-run-soft to-transparent px-3 py-2.5">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-dry-run shadow-sm">
-          <MessagesSquare className="h-[17px] w-[17px] text-white" strokeWidth={2.25} aria-hidden />
+          <Spool className="h-[17px] w-[17px] text-white" strokeWidth={2.25} aria-hidden />
         </span>
         <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
           {/* A crew runs as a chat, or once, as a workflow's agent step or off

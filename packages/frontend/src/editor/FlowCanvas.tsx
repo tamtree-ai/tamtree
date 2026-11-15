@@ -38,7 +38,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Undo2,
-  MessagesSquare,
+  Spool,
 } from 'lucide-react';
 import {
   useCallback,
@@ -856,7 +856,7 @@ function CollapsedDockButton({
         {composer ? (
           <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} />
         ) : thread ? (
-          <MessagesSquare className="h-[17px] w-[17px]" strokeWidth={2.25} />
+          <Spool className="h-[17px] w-[17px]" strokeWidth={2.25} />
         ) : (
           <PanelLeftOpen className="h-4 w-4" />
         )}
@@ -1196,12 +1196,17 @@ export function EditorChatDock({
             </div>
           )}
           {collapsedBrand === 'thread' && (
-            <span
-              aria-hidden
-              className="my-auto rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
-            >
-              Thread
-            </span>
+            /* The Composer's own arrangement: centred in what the rail has left
+               below the badge, a mark over the name read bottom-to-top. */
+            <div className="my-auto flex flex-col items-center gap-3">
+              <Spool aria-hidden className="h-4 w-4 text-dry-run-ink" strokeWidth={2.25} />
+              <span
+                aria-hidden
+                className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
+              >
+                Thread
+              </span>
+            </div>
           )}
           </CollapsedDockButton>
         </div>

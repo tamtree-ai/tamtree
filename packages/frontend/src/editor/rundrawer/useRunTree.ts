@@ -261,6 +261,13 @@ export interface RunTreeController {
   context: DetailContext;
 }
 
+/** The view a row opens on. Output, except for a step still running (which
+ *  includes one held at an approval gate): nothing has come out of it yet, and
+ *  what it was given is the one thing it can answer (W1). */
+export function openingView(node: RunNode): DetailView {
+  return node.status === 'running' ? 'input' : 'output';
+}
+
 export function useRunTree({
   runId,
   live,
@@ -668,10 +675,10 @@ export function useRunTree({
   const select = useCallback(
     (node: RunNode) => {
       setFocusPath(node.id);
-      // Switching rows resets to Output. Input and Logs are questions about a
+      // Switching rows resets the view. Input and Logs are questions about a
       // *particular* step, and carrying "Logs" onto the next row you click
       // answers a question nobody asked.
-      setView('output');
+      setView(openingView(node));
       if (node.stepId) onSelectStep(node.stepId);
     },
     [onSelectStep],

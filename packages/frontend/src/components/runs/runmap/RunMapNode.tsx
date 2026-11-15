@@ -69,12 +69,13 @@ export interface RunMapNodeData extends Record<string, unknown> {
 export type RunMapFlowNode = Node<RunMapNodeData, 'runMapCard'>;
 
 /** What the second line under the name says when there is no duration to
- *  print — a run map's cards are not all steps that ran. */
+ *  print — a run map's cards are not all steps that ran. A step nothing has
+ *  reached is missing here on purpose: it takes the legend's word
+ *  (`cardStateWord`: *queued*, or *didn't run* once the run is over), so the
+ *  tile and the key name the state once (W4). */
 const NO_DURATION: Partial<Record<RunMapCard['state'], string>> = {
   running: 'running…',
   waiting: 'waiting…',
-  queued: 'not started',
-  idle: 'not started',
   skipped: 'skipped',
 };
 
@@ -128,7 +129,9 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
       ? formatStepDuration(card.durationMs)
       : notAsked
         ? MEMBER_NOT_ASKED
-        : (NO_DURATION[card.state] ?? '');
+        : card.state === 'idle' || card.state === 'queued'
+          ? word.toLowerCase()
+          : (NO_DURATION[card.state] ?? '');
 
   return (
     <>

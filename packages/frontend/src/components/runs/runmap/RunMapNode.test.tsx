@@ -166,6 +166,15 @@ describe('RunMapNode', () => {
     expect(screen.getAllByRole('button').at(-1)).toHaveAccessibleName('Pay — Didn’t run');
   });
 
+  it('names an unreached step under its tile in the legend’s word (W4)', () => {
+    mount({ card: card({ state: 'queued' }), runFinished: false });
+    expect(screen.getByRole('button')).toHaveTextContent('queued');
+    expect(screen.getByRole('button')).not.toHaveTextContent('not started');
+    cleanup();
+    mount({ card: card({ state: 'idle' }), runFinished: true });
+    expect(screen.getByRole('button')).toHaveTextContent('didn’t run');
+  });
+
   it('reads an idle member as not asked, not as a step that did not run (K1)', () => {
     mount({ card: member({ name: 'Writer', state: 'idle', member: { asked: 0 } }) });
     expect(screen.getByRole('button', { name: 'Writer — Not asked' })).toBeInTheDocument();

@@ -13,7 +13,8 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../../lib/flows';
-import { useRunTree } from './useRunTree';
+import { openingView, useRunTree } from './useRunTree';
+import type { RunNode } from '../../components/runs/runtree/run-tree';
 
 /* Only the fetch is faked. `run-tree.ts` reads the real path separators from
    the same module, and a wholesale mock would have the tree parse `enrich.inner`
@@ -77,6 +78,20 @@ function mount(items: StepOut[], onSelectStep = vi.fn()) {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe('openingView (W1)', () => {
+  const row = (status: RunNode['status']) => ({ status }) as RunNode;
+
+  it('opens a running step, a held gate among them, on what it was given', () => {
+    expect(openingView(row('running'))).toBe('input');
+  });
+
+  it('opens every other step on what it produced', () => {
+    for (const status of ['succeeded', 'failed', 'skipped', 'idle', 'stale'] as const) {
+      expect(openingView(row(status))).toBe('output');
+    }
+  });
 });
 
 describe('useRunTree — jump to failure', () => {

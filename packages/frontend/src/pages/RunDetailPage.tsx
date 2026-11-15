@@ -32,11 +32,12 @@ import {
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, isConversationRun } from '../components/runs/AgentTracePanel';
-import { CrewRunBody, type CrewFocus, type CrewPicked } from '../components/runs/CrewRunBody';
+import { CrewRunBody, crewAnswer, type CrewFocus, type CrewPicked } from '../components/runs/CrewRunBody';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunResult } from '../components/runs/RunResult';
 import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
@@ -843,6 +844,11 @@ export function RunDetailPage() {
   const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
     ([, items]) => items.length > 0,
   );
+  /* C8's two halves for a crew: the lead's answer (the run's output) and what
+     it was asked (the turn's first human message). */
+  const crewResult = crewRun ? crewAnswer(runOutput.data) : null;
+  const askedEvent = crewRun ? traceEvents.find((event) => event.event === 'human_message') : undefined;
+  const crewAsked = askedEvent ? String(askedEvent.payload.content ?? '') || null : null;
   /* The timeline's bar labels, from the same `describe` the tree reads — it sits
      directly above the tree and drew `Set Fields` twice for two different steps
      while the tree beside it had already stopped doing that. A run has one set
@@ -1278,6 +1284,14 @@ export function RunDetailPage() {
           ) : undefined
         }
       />
+
+      {/* C8: the answer first, then the measurements of it. */}
+      {run.status === 'succeeded' &&
+        (crewRun ? (
+          crewResult && <RunResult kind="crew" asked={crewAsked} answer={crewResult} />
+        ) : (
+          runOutputPorts.length > 0 && <RunResult kind="workflow" ports={runOutputPorts} />
+        ))}
 
       {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
           fork was visible, not merely structural — its label was

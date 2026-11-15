@@ -815,7 +815,7 @@ async def test_a_chat_says_why_its_total_is_what_it_is(
         bare = await seed.conversation(crew["id"])
         await seed.run(crew["id"], at=3, conversation_id=bare)
 
-    expected = {"pinned_steps": 1, "metered_steps": 3, "unpriced_steps": 2}
+    expected = {"pinned_steps": 1, "metered_steps": 3, "unpriced_steps": 2, "step_count": 5}
     body = (await api.get(f"/api/conversations/{chat}")).json()
     assert {key: body[key] for key in expected} == expected
 
@@ -828,3 +828,38 @@ async def test_a_chat_says_why_its_total_is_what_it_is(
     assert {key: groups[chat][key] for key in expected} == expected
     # A chat whose turns recorded no steps is a measured nothing, not missing.
     assert {key: groups[bare][key] for key in expected} == dict.fromkeys(expected, 0)
+
+
+async def test_a_chat_row_totals_its_finished_turns_time(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """run-detail-usefulness N4: the group row's duration is its turns' wall
+    clock summed, and a turn still going adds nothing until it ends."""
+    crew = await _flow(api, "timing crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        done = [await seed.run(crew["id"], at=at, conversation_id=chat) for at in (1, 2)]
+        live = await seed.run(crew["id"], at=3, conversation_id=chat, status="running")
+        for run_id, seconds in zip(done, (2.5, 4), strict=True):
+            await conn.execute(
+                text(
+                    "UPDATE runs SET started_at = created_at,"
+                    " completed_at = created_at + make_interval(secs => :s) WHERE id = :id"
+                ),
+                {"s": seconds, "id": run_id},
+            )
+        await conn.execute(
+            text("UPDATE runs SET started_at = created_at WHERE id = :id"), {"id": live}
+        )
+
+    page = (await api.get("/api/runs/grouped")).json()
+    group = next(
+        item["conversation"]
+        for item in page["items"]
+        if item["kind"] == "conversation" and item["conversation"]["conversation_id"] == chat
+    )
+    assert group["duration_ms"] == 6500
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+    assert body["duration_ms"] == 6500

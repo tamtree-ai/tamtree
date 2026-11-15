@@ -9534,6 +9534,11 @@ export interface components {
         StudioConversationGroupOut: {
             /** Conversation Id */
             conversation_id: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
             /** End User Id */
             end_user_id?: string | null;
             /** Failed Turns */
@@ -9582,6 +9587,11 @@ export interface components {
              * @default 0
              */
             rated_up: number;
+            /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
             /** Title */
             title?: string | null;
             /** Tokens In */
@@ -9616,6 +9626,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
             /** End User Id */
             end_user_id: string | null;
             /** End User Name */
@@ -9648,6 +9663,11 @@ export interface components {
              * @default false
              */
             preview_untrusted: boolean;
+            /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */

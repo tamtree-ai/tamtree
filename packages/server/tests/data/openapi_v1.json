@@ -20727,6 +20727,11 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "end_user_id": {
             "anyOf": [
               {
@@ -20803,6 +20808,11 @@
             "title": "Rated Up",
             "type": "integer"
           },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
+          },
           "title": {
             "anyOf": [
               {
@@ -20864,6 +20874,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
           },
           "end_user_id": {
             "anyOf": [
@@ -20929,6 +20944,11 @@
             "default": false,
             "title": "Preview Untrusted",
             "type": "boolean"
+          },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
           },
           "tokens_in": {
             "title": "Tokens In",

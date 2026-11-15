@@ -534,9 +534,17 @@ function ConversationRow({
         {formatTimestamp(group.last_active_at)}
         <div className="text-xs">last active</div>
       </Td>
-      {/* No one figure for a chat's steps or duration: those are per turn. */}
-      <Td className="text-right tabular-nums text-ink-3">—</Td>
-      <Td className="text-right tabular-nums text-ink-3">—</Td>
+      {/* N4: the chat's turns summed, the way its cost is. This reverses the
+          earlier "no one figure, those are per turn": a reader comparing a chat
+          with the runs around it needs the same columns filled. `—` only from a
+          server that predates the totals. */}
+      <Td className="text-right tabular-nums text-ink-2">{group.step_count ?? '—'}</Td>
+      <Td
+        className="text-right tabular-nums text-ink-3"
+        title="Finished turns only. A turn still running adds its time when it ends."
+      >
+        {group.duration_ms === undefined ? '—' : formatDuration(group.duration_ms)}
+      </Td>
       <Td
         className="text-right tabular-nums text-ink-3"
         title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}

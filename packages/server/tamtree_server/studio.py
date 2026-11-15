@@ -834,6 +834,10 @@ class StudioConversationGroupOut(BaseModel):
     pinned_steps: int = 0
     metered_steps: int = 0
     unpriced_steps: int = 0
+    # run-detail-usefulness N4: the turns' steps (run_steps rows, as each run's
+    # `step_count`) and wall clock (finished turns only), summed.
+    step_count: int = 0
+    duration_ms: int = 0
 
 
 class StudioRunGroupItem(BaseModel):
@@ -902,6 +906,10 @@ class StudioConversationOut(BaseModel):
     pinned_steps: int = 0
     metered_steps: int = 0
     unpriced_steps: int = 0
+    # run-detail-usefulness N4: the turns' steps (run_steps rows, as each run's
+    # `step_count`) and wall clock (finished turns only), summed.
+    step_count: int = 0
+    duration_ms: int = 0
     turns: list[StudioRunOut]
     transcript: list[StudioTranscriptEntry]
     trimmed_run_ids: list[str]
@@ -4942,7 +4950,8 @@ async def _conversation_rollups(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
                 " c.end_user_id, agg.*, first_message.title, last_said.last_reply,"
                 " rated.rated_up, rated.rated_down,"
-                " cost_basis.pinned_steps, cost_basis.metered_steps, cost_basis.unpriced_steps"
+                " cost_basis.step_count, cost_basis.pinned_steps, cost_basis.metered_steps,"
+                " cost_basis.unpriced_steps"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
                 f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
@@ -4953,6 +4962,13 @@ async def _conversation_rollups(
                 " COALESCE(sum(r.total_cost_usd), 0) AS total_cost_usd,"
                 " COALESCE(sum(r.tokens_in), 0) AS tokens_in,"
                 " COALESCE(sum(r.tokens_out), 0) AS tokens_out,"
+                # run-detail-usefulness N4: the turns' wall clock, summed over the
+                # finished ones — a turn still going adds its time when it ends,
+                # the rule the cost above follows. Same span `runDurationMs` draws.
+                " COALESCE(sum("
+                "(EXTRACT(EPOCH FROM (r.completed_at - r.started_at)) * 1000)::bigint)"
+                " FILTER (WHERE r.started_at IS NOT NULL AND r.completed_at IS NOT NULL), 0)"
+                " AS duration_ms,"
                 # No max(uuid) aggregate; uuid7 ids sort by time.
                 " (array_agg(r.id ORDER BY r.id DESC))[1] AS latest_id"
                 " FROM runs r WHERE r.workspace_id = c.workspace_id"
@@ -4982,7 +4998,7 @@ async def _conversation_rollups(
                 # run-detail-usefulness C3: the step counts behind the total, over
                 # every turn — the same three `_STUDIO_RUN_SELECT` gives one run —
                 # so a zero can say "No spend" or "—" rather than always `free`.
-                " CROSS JOIN LATERAL (SELECT"
+                " CROSS JOIN LATERAL (SELECT count(*) AS step_count,"
                 " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
                 " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
                 " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
@@ -5150,6 +5166,8 @@ async def list_runs_grouped(
                     pinned_steps=int(group.pinned_steps),
                     metered_steps=int(group.metered_steps),
                     unpriced_steps=int(group.unpriced_steps),
+                    step_count=int(group.step_count),
+                    duration_ms=int(group.duration_ms),
                 ),
             )
         )
@@ -5895,6 +5913,8 @@ async def get_studio_conversation(
         pinned_steps=int(rollup.pinned_steps) if rollup else 0,
         metered_steps=int(rollup.metered_steps) if rollup else 0,
         unpriced_steps=int(rollup.unpriced_steps) if rollup else 0,
+        step_count=int(rollup.step_count) if rollup else 0,
+        duration_ms=int(rollup.duration_ms) if rollup else 0,
         turns=turns,
         transcript=transcript,
         trimmed_run_ids=trimmed,

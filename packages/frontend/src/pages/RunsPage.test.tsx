@@ -455,6 +455,19 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
     expect(row?.lastElementChild?.textContent).toBe('—');
   });
 
+  it('totals a chat’s steps and finished time on its row (N4)', async () => {
+    stubApi({
+      groups: [
+        { kind: 'conversation', conversation: conversation({ step_count: 14, duration_ms: 6500 }) },
+      ],
+    });
+    mount();
+
+    const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
+    const cells = Array.from(row?.querySelectorAll('td') ?? []).map((td) => td.textContent);
+    expect(cells.slice(-3, -1)).toEqual(['14', '6.5 s']);
+  });
+
   it('says how many turns matched while a status filter is on (O1)', async () => {
     stubApi({ groups: [{ kind: 'conversation', conversation: conversation({ matching_turns: 1 }) }] });
     mount('/runs?failures=1');

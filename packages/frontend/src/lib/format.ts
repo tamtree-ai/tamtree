@@ -47,9 +47,19 @@ export function formatDuration(ms: number | null | undefined): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`;
   const totalSeconds = Math.round(ms / 1000);
   if (totalSeconds < 60) return `${totalSeconds} s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes} m ${String(seconds).padStart(2, '0')} s`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (totalSeconds < 3600) {
+    return `${Math.floor(totalSeconds / 60)} m ${pad(totalSeconds % 60)} s`;
+  }
+  // Past an hour the seconds are noise and are dropped, past a day the minutes.
+  // The scale is picked from the rounded seconds, so 59 m 59.6 s reads
+  // `1 h 00 m`, never `60 m 00 s`.
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 24 * 60) {
+    return `${Math.floor(totalMinutes / 60)} h ${pad(totalMinutes % 60)} m`;
+  }
+  const totalHours = Math.floor(totalMinutes / 60);
+  return `${Math.floor(totalHours / 24)} d ${totalHours % 24} h`;
 }
 
 /** Token counts, abbreviated once they stop being worth reading digit by digit. */

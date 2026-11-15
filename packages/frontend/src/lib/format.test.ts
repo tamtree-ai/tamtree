@@ -41,6 +41,14 @@ describe('formatDuration', () => {
     expect(formatDuration(124_000)).toBe('2 m 04 s');
     expect(formatDuration(59_800)).toBe('1 m 00 s'); // rounds up, never "60 s"
   });
+
+  it('rolls into hours and days instead of counting minutes past 60', () => {
+    expect(formatDuration(3_599_400)).toBe('59 m 59 s');
+    expect(formatDuration(3_599_600)).toBe('1 h 00 m'); // never "60 m 00 s"
+    expect(formatDuration(29_265_000)).toBe('8 h 07 m'); // 487 m 45 s
+    expect(formatDuration(86_399_600)).toBe('1 d 0 h'); // never "24 h 00 m"
+    expect(formatDuration(90_000_000)).toBe('1 d 1 h');
+  });
 });
 
 describe('runDurationMs', () => {

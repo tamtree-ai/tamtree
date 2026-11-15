@@ -228,7 +228,6 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   await expect(newerBanner).toHaveCount(0);
 
   // -- 6. filter to failed, and open the one that failed --------------------
-  await listRegion.getByRole('button', { name: /^Filters/ }).click();
   await listRegion.getByRole('button', { name: 'Status' }).click();
   await page.getByRole('menuitem', { name: 'Failed' }).click();
   // B3: a filtered drawer is still a link.

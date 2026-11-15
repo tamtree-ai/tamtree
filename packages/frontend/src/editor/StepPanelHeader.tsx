@@ -1,4 +1,4 @@
-import { Copy, CopyPlus, Ellipsis, Info, Redo2, Trash2, Undo2, X } from 'lucide-react';
+import { Copy, CopyPlus, Ellipsis, Info, Redo2, Replace, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -236,6 +236,9 @@ export interface StepPanelHeaderProps {
   /** UX1 H5: the workbench's ⋯ step menu. Each item is shown only when its
    *  callback is; read-only drops both, leaving Copy step id. */
   onDuplicate?: () => void;
+  /** Swap this step for one of another kind, keeping its place, its
+   *  connections and every reference to it (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
 }
 
@@ -261,6 +264,7 @@ export function PanelMenu({
   noun,
   copy,
   onDuplicate,
+  onReplace,
   onDelete,
   deleteLabel,
   readOnly,
@@ -269,11 +273,13 @@ export function PanelMenu({
   noun: string;
   copy: { label: string; text: string };
   onDuplicate?: () => void;
+  onReplace?: () => void;
   onDelete?: () => void;
   deleteLabel: string;
   readOnly?: boolean;
 }) {
   const duplicate = readOnly ? undefined : onDuplicate;
+  const replace = readOnly ? undefined : onReplace;
   const remove = readOnly ? undefined : onDelete;
   return (
     <Menu>
@@ -298,6 +304,11 @@ export function PanelMenu({
             Duplicate {noun}
           </MenuItem>
         )}
+        {replace && (
+          <MenuItem icon={<Replace className="size-4" aria-hidden />} onSelect={replace}>
+            Replace {noun}…
+          </MenuItem>
+        )}
         {remove && (
           <>
             <MenuSeparator />
@@ -315,11 +326,13 @@ export function PanelMenu({
 function StepMenu({
   id,
   onDuplicate,
+  onReplace,
   onDelete,
   readOnly,
 }: {
   id: string;
   onDuplicate?: () => void;
+  onReplace?: () => void;
   onDelete?: () => void;
   readOnly?: boolean;
 }) {
@@ -328,6 +341,7 @@ function StepMenu({
       noun="step"
       copy={{ label: 'Copy step id', text: id }}
       onDuplicate={onDuplicate}
+      onReplace={onReplace}
       onDelete={onDelete}
       deleteLabel="Delete step"
       readOnly={readOnly}
@@ -418,6 +432,7 @@ export function StepPanelHeader({
   description,
   heading,
   onDuplicate,
+  onReplace,
   onDelete,
   hideIdleStatus = false,
   history,
@@ -477,6 +492,7 @@ export function StepPanelHeader({
             <StepMenu
               id={instanceId}
               onDuplicate={onDuplicate}
+              onReplace={onReplace}
               onDelete={onDelete}
               readOnly={readOnly}
             />

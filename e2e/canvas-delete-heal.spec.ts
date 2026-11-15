@@ -127,6 +127,40 @@ test('Backspace on a middle step rejoins its neighbours, and one Undo restores i
   await expectChain(page, false);
 });
 
+test('Replace step swaps it in place, keeps its connections, and undoes in one go', async ({
+  page,
+}) => {
+  await openFixture(page);
+  await tile(page, 'b').dblclick();
+  const inspector = page.getByTestId('inspector-panel');
+  await inspector.getByRole('button', { name: 'More actions for this step' }).click();
+  await page.getByRole('menuitem', { name: /Replace step/ }).click();
+
+  const picker = page.getByRole('dialog', { name: 'Replace b with…' });
+  await expect(picker).toBeVisible();
+  await picker.getByLabel('Search all steps').fill('HTTP Request');
+  await picker.getByRole('button', { name: /^HTTP Request/i }).first().click();
+  await expect(picker).toBeHidden();
+
+  await expect(tile(page, 'b')).toHaveCount(0);
+  await expect(tile(page, 'http_request_1')).toHaveCount(1);
+  await expect(edge(page, 'a', 'http_request_1')).toHaveCount(1);
+  await expect(edge(page, 'http_request_1', 'c')).toHaveCount(1);
+  await expect(page.getByText(/Replaced b with http_request_1/)).toBeVisible();
+  // One toast, not a "Deleted step b" beside it.
+  await expect(page.getByText(/Deleted step b/)).toHaveCount(0);
+  // The panel comes back, on the new step.
+  await expect(inspector).toContainText('HTTP Request');
+  await page.screenshot({ path: `${SHOT_DIR}/replaced.png` });
+
+  // Close the panel so the shortcut lands on the canvas, then one Undo.
+  await inspector.getByRole('button', { name: /Close the step panel/ }).click();
+  await tile(page, 'a').click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectChain(page, false);
+  await expect(tile(page, 'http_request_1')).toHaveCount(0);
+});
+
 test('the step panel’s Delete rejoins too', async ({ page }) => {
   await openFixture(page);
   await tile(page, 'b').dblclick();

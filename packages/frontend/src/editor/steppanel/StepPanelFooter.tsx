@@ -23,7 +23,7 @@
  * *which* steps.
  */
 
-import { Copy, History, Play, RotateCw, Trash2 } from 'lucide-react';
+import { Copy, History, Play, Replace, RotateCw, Trash2 } from 'lucide-react';
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
@@ -50,6 +50,8 @@ export interface StepPanelFooterProps {
    *  outside the scope this run would touch. */
   onScopeHover?: (active: boolean) => void;
   onDuplicate?: () => void;
+  /** Swap the step for one of another kind, in place (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
   /** Draft history: this step's saved settings. Omitted on a viewed run. */
   onSettingsHistory?: () => void;
@@ -81,6 +83,7 @@ export function StepPanelFooter({
   runState,
   onScopeHover,
   onDuplicate,
+  onReplace,
   onDelete,
   onSettingsHistory,
   requiredNote,
@@ -129,7 +132,7 @@ export function StepPanelFooter({
   // stays for what it says rather than for buttons: the scope, the input and
   // the required-field legend. The workbench is the caller that passes
   // `requiredNote` at all; anyone else with no actions gets no footer, as before.
-  const hasActions = Boolean(onRunFrom || onDuplicate || onDelete || onSettingsHistory);
+  const hasActions = Boolean(onRunFrom || onDuplicate || onReplace || onDelete || onSettingsHistory);
   if (!hasActions && (requiredNote === undefined || (!meta && !requiredNote))) return null;
 
   const legend = requiredNote && (
@@ -171,6 +174,17 @@ export function StepPanelFooter({
             title="Duplicate step"
             className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
             icon={<Copy className="size-4" aria-hidden />}
+          />
+        )}
+        {onReplace && (
+          <Button
+            variant="icon"
+            onClick={onReplace}
+            disabled={readOnly}
+            aria-label="Replace step"
+            title="Replace step — swap it for another kind, keeping its connections"
+            className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
+            icon={<Replace className="size-4" aria-hidden />}
           />
         )}
         {onDelete && (
@@ -237,6 +251,17 @@ export function StepPanelFooter({
             title="Duplicate step"
             className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
             icon={<Copy className="size-[18px]" aria-hidden />}
+          />
+        )}
+        {onReplace && (
+          <Button
+            variant="secondary"
+            onClick={onReplace}
+            disabled={readOnly}
+            aria-label="Replace step"
+            title="Replace step — swap it for another kind, keeping its connections"
+            className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
+            icon={<Replace className="size-[18px]" aria-hidden />}
           />
         )}
         {onDelete && (

@@ -26,6 +26,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { runStatusTone } from '../components/runs/run-status';
+import { costLabel, costNote } from '../components/runs/run-usage';
 import {
   Badge,
   Button,
@@ -61,7 +62,7 @@ import {
   type StudioRun,
   type TranscriptEntry,
 } from '../lib/flows';
-import { formatDuration, formatUsd, relativeTime, runDurationMs } from '../lib/format';
+import { formatDuration, relativeTime, runDurationMs } from '../lib/format';
 import { chatTurnsLabel, turnLabel } from '../lib/run-grouping';
 import { cn } from '../lib/utils';
 
@@ -244,7 +245,9 @@ function ConversationView({
               />
               <RailStat
                 label="Cost"
-                value={<span className="tabular-nums">{formatUsd(head.total_cost_usd)}</span>}
+                /* C3: every turn's counts, summed by the server, so this says
+                   what the run pages say rather than `free` for an unpriced chat. */
+                value={<span className="tabular-nums">{costLabel(head)}</span>}
               />
               <RailStat
                 label="Tokens"
@@ -417,7 +420,11 @@ function TurnMarker({ run }: { run: StudioRun }) {
     >
       <span className="font-semibold text-ink-2">{turnLabel(run.turn)}</span>
       <RunStatusBadge dense status={run.status} />
-      {!moving && <span className="tabular-nums">{formatUsd(run.total_cost_usd)}</span>}
+      {!moving && (
+        <span className="tabular-nums" title={costNote(run)}>
+          {costLabel(run)}
+        </span>
+      )}
       {!moving && <span className="tabular-nums">{formatDuration(runDurationMs(run))}</span>}
       <span className="ml-auto">{startedByLabel(run)} · Open run →</span>
     </Link>

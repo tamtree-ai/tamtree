@@ -43,7 +43,10 @@ class StudioConversationOut:
             trimmed_run_ids (list[str]):
             turn_count (int):
             turns (list['StudioRunOut']):
+            metered_steps (Union[Unset, int]):  Default: 0.
+            pinned_steps (Union[Unset, int]):  Default: 0.
             preview_untrusted (Union[Unset, bool]):  Default: False.
+            unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
     conversation_id: str
@@ -62,7 +65,10 @@ class StudioConversationOut:
     trimmed_run_ids: list[str]
     turn_count: int
     turns: list["StudioRunOut"]
+    metered_steps: Union[Unset, int] = 0
+    pinned_steps: Union[Unset, int] = 0
     preview_untrusted: Union[Unset, bool] = False
+    unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,7 +113,13 @@ class StudioConversationOut:
             turns_item = turns_item_data.to_dict()
             turns.append(turns_item)
 
+        metered_steps = self.metered_steps
+
+        pinned_steps = self.pinned_steps
+
         preview_untrusted = self.preview_untrusted
+
+        unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -131,8 +143,14 @@ class StudioConversationOut:
                 "turns": turns,
             }
         )
+        if metered_steps is not UNSET:
+            field_dict["metered_steps"] = metered_steps
+        if pinned_steps is not UNSET:
+            field_dict["pinned_steps"] = pinned_steps
         if preview_untrusted is not UNSET:
             field_dict["preview_untrusted"] = preview_untrusted
+        if unpriced_steps is not UNSET:
+            field_dict["unpriced_steps"] = unpriced_steps
 
         return field_dict
 
@@ -199,7 +217,13 @@ class StudioConversationOut:
 
             turns.append(turns_item)
 
+        metered_steps = d.pop("metered_steps", UNSET)
+
+        pinned_steps = d.pop("pinned_steps", UNSET)
+
         preview_untrusted = d.pop("preview_untrusted", UNSET)
+
+        unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_conversation_out = cls(
             conversation_id=conversation_id,
@@ -218,7 +242,10 @@ class StudioConversationOut:
             trimmed_run_ids=trimmed_run_ids,
             turn_count=turn_count,
             turns=turns,
+            metered_steps=metered_steps,
+            pinned_steps=pinned_steps,
             preview_untrusted=preview_untrusted,
+            unpriced_steps=unpriced_steps,
         )
 
         studio_conversation_out.additional_properties = d

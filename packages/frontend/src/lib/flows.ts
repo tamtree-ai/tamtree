@@ -344,6 +344,14 @@ export interface StudioConversationGroup {
   /** L3: turns whose newest rating (either source) is a thumb up / down. */
   rated_up?: number;
   rated_down?: number;
+  /**
+   * run-detail-usefulness C3: the step counts behind `total_cost_usd`, summed
+   * over every turn (what `StudioRun` carries for one run). Absent on a server
+   * that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
 }
 
 export type StudioRunGroupItem =
@@ -388,6 +396,14 @@ export interface StudioConversation {
   total_cost_usd: number;
   tokens_in: number;
   tokens_out: number;
+  /**
+   * run-detail-usefulness C3: the step counts behind `total_cost_usd`, summed
+   * over every turn (what `StudioRun` carries for one run). Absent on a server
+   * that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
   turns: StudioRun[];
   transcript: TranscriptEntry[];
   /** Turns whose events have passed trace retention or were erased. */

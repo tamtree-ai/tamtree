@@ -46,9 +46,12 @@ class StudioConversationGroupOut:
             end_user_id (Union[None, Unset, str]):
             flagged_turns (Union[Unset, int]):  Default: 0.
             last_reply (Union[None, Unset, str]):
+            metered_steps (Union[Unset, int]):  Default: 0.
+            pinned_steps (Union[Unset, int]):  Default: 0.
             rated_down (Union[Unset, int]):  Default: 0.
             rated_up (Union[Unset, int]):  Default: 0.
             title (Union[None, Unset, str]):
+            unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
     conversation_id: str
@@ -66,9 +69,12 @@ class StudioConversationGroupOut:
     end_user_id: Union[None, Unset, str] = UNSET
     flagged_turns: Union[Unset, int] = 0
     last_reply: Union[None, Unset, str] = UNSET
+    metered_steps: Union[Unset, int] = 0
+    pinned_steps: Union[Unset, int] = 0
     rated_down: Union[Unset, int] = 0
     rated_up: Union[Unset, int] = 0
     title: Union[None, Unset, str] = UNSET
+    unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -110,6 +116,10 @@ class StudioConversationGroupOut:
         else:
             last_reply = self.last_reply
 
+        metered_steps = self.metered_steps
+
+        pinned_steps = self.pinned_steps
+
         rated_down = self.rated_down
 
         rated_up = self.rated_up
@@ -119,6 +129,8 @@ class StudioConversationGroupOut:
             title = UNSET
         else:
             title = self.title
+
+        unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -144,12 +156,18 @@ class StudioConversationGroupOut:
             field_dict["flagged_turns"] = flagged_turns
         if last_reply is not UNSET:
             field_dict["last_reply"] = last_reply
+        if metered_steps is not UNSET:
+            field_dict["metered_steps"] = metered_steps
+        if pinned_steps is not UNSET:
+            field_dict["pinned_steps"] = pinned_steps
         if rated_down is not UNSET:
             field_dict["rated_down"] = rated_down
         if rated_up is not UNSET:
             field_dict["rated_up"] = rated_up
         if title is not UNSET:
             field_dict["title"] = title
+        if unpriced_steps is not UNSET:
+            field_dict["unpriced_steps"] = unpriced_steps
 
         return field_dict
 
@@ -202,6 +220,10 @@ class StudioConversationGroupOut:
 
         last_reply = _parse_last_reply(d.pop("last_reply", UNSET))
 
+        metered_steps = d.pop("metered_steps", UNSET)
+
+        pinned_steps = d.pop("pinned_steps", UNSET)
+
         rated_down = d.pop("rated_down", UNSET)
 
         rated_up = d.pop("rated_up", UNSET)
@@ -214,6 +236,8 @@ class StudioConversationGroupOut:
             return cast(Union[None, Unset, str], data)
 
         title = _parse_title(d.pop("title", UNSET))
+
+        unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_conversation_group_out = cls(
             conversation_id=conversation_id,
@@ -231,9 +255,12 @@ class StudioConversationGroupOut:
             end_user_id=end_user_id,
             flagged_turns=flagged_turns,
             last_reply=last_reply,
+            metered_steps=metered_steps,
+            pinned_steps=pinned_steps,
             rated_down=rated_down,
             rated_up=rated_up,
             title=title,
+            unpriced_steps=unpriced_steps,
         )
 
         studio_conversation_group_out.additional_properties = d

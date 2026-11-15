@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { StepOut } from '../../lib/flows';
-import { runUsage } from './run-usage';
+import { costLabel, costNote, runUsage } from './run-usage';
 
 /* Moved here with the function itself (Bucket 2, B3). It used to live in
    `RunDetailPage.test.tsx`, which is where it was written and where it would
@@ -172,5 +172,31 @@ describe('runUsage', () => {
       unpricedSteps: 1,
       meteredSteps: 2,
     });
+  });
+});
+
+describe('costLabel (C3)', () => {
+  const zero = { total_cost_usd: 0, tokens_in: 0, tokens_out: 0 };
+
+  it('never says free for a total nothing could price', () => {
+    const chat = { ...zero, tokens_in: 900, metered_steps: 4, unpriced_steps: 4, pinned_steps: 0 };
+    expect(costLabel(chat)).toBe('—');
+    expect(costNote(chat)).toBe('4 steps made calls that could not be priced');
+  });
+
+  it('says No spend where nothing metered ran', () => {
+    expect(costLabel({ ...zero, metered_steps: 0, pinned_steps: 0, unpriced_steps: 0 })).toBe(
+      'No spend',
+    );
+  });
+
+  it('marks a known total with unpriced calls beside it as a floor', () => {
+    const row = { ...zero, total_cost_usd: 0.25, metered_steps: 3, unpriced_steps: 1 };
+    expect(costLabel(row)).toMatch(/\+$/);
+  });
+
+  it('falls back to the bare figure from a server that sent no counts', () => {
+    expect(costLabel(zero)).toBe('free');
+    expect(costNote(zero)).toBeUndefined();
   });
 });

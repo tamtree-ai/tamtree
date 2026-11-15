@@ -20783,6 +20783,16 @@
             "title": "Matching Turns",
             "type": "integer"
           },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
           "rated_down": {
             "default": 0,
             "title": "Rated Down",
@@ -20818,6 +20828,11 @@
           },
           "turns": {
             "title": "Turns",
+            "type": "integer"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
             "type": "integer"
           }
         },
@@ -20889,6 +20904,11 @@
             "title": "Last Active At",
             "type": "string"
           },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
           "next_before_turn": {
             "anyOf": [
               {
@@ -20899,6 +20919,11 @@
               }
             ],
             "title": "Next Before Turn"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
           },
           "preview_untrusted": {
             "default": false,
@@ -20941,6 +20966,11 @@
             },
             "title": "Turns",
             "type": "array"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [

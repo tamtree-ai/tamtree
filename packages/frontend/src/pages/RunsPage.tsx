@@ -28,6 +28,7 @@ import {
   RUN_WINDOWS,
 } from '../components/runs/run-filters';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
@@ -44,13 +45,9 @@ import {
 } from '../lib/flows';
 import {
   formatDuration,
-  formatRunCost,
   formatRunVersion,
   formatTimestamp,
-  formatUsd,
-  runCostNote,
   runDurationMs,
-  type RunCostBasis,
 } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
 import {
@@ -461,13 +458,13 @@ function RunRow({
       <Td className="text-right tabular-nums text-ink-3">{formatDuration(runDurationMs(run))}</Td>
       <Td
         className="text-right tabular-nums text-ink-3"
-        title={MOVING.has(run.status) ? undefined : runCostNote(runCostBasis(run) ?? NO_BASIS)}
+        title={MOVING.has(run.status) ? undefined : costNote(run)}
       >
         {/* The run row's own rollup, written when the run ended —
             an unfinished run has not totalled anything yet. Worded
             by `formatRunCost` so a pinned replay or a run that
             metered nothing never reads `free`. */}
-        {MOVING.has(run.status) ? '—' : runCostLabel(run)}
+        {MOVING.has(run.status) ? '—' : costLabel(run)}
       </Td>
     </Tr>
   );
@@ -544,7 +541,9 @@ function ConversationRow({
         className="text-right tabular-nums text-ink-3"
         title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}
       >
-        {formatUsd(group.total_cost_usd)}
+        {/* C3: worded from the turns' summed counts, like a run's row. The bare
+            `formatUsd` said `free` for a chat whose calls nothing could price. */}
+        {costLabel(group)}
       </Td>
     </Tr>
   );
@@ -597,20 +596,3 @@ function ConversationTurns({
   );
 }
 
-const NO_BASIS: RunCostBasis = { meteredSteps: 1, pinnedSteps: 0, unpricedSteps: 0 };
-
-/** The counts behind a run's total, or `null` from a server that predates them. */
-function runCostBasis(run: StudioRun): RunCostBasis | null {
-  if (run.metered_steps === undefined) return null;
-  return {
-    meteredSteps: run.metered_steps,
-    pinnedSteps: run.pinned_steps ?? 0,
-    unpricedSteps: run.unpriced_steps ?? 0,
-    tokens: run.tokens_in + run.tokens_out,
-  };
-}
-
-function runCostLabel(run: StudioRun): string {
-  const basis = runCostBasis(run);
-  return basis ? formatRunCost(run.total_cost_usd, basis) : formatUsd(run.total_cost_usd);
-}

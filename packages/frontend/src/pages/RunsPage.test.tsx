@@ -434,6 +434,27 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
     expect(screen.queryByText(/of 3 turns/)).not.toBeInTheDocument();
   });
 
+  it('words a chat’s total from its turns’ counts, never free when unpriced (C3)', async () => {
+    stubApi({
+      groups: [
+        {
+          kind: 'conversation',
+          conversation: conversation({
+            total_cost_usd: 0,
+            metered_steps: 4,
+            pinned_steps: 0,
+            unpriced_steps: 4,
+          }),
+        },
+      ],
+    });
+    mount();
+
+    const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
+    expect(row?.textContent).not.toContain('free');
+    expect(row?.lastElementChild?.textContent).toBe('—');
+  });
+
   it('says how many turns matched while a status filter is on (O1)', async () => {
     stubApi({ groups: [{ kind: 'conversation', conversation: conversation({ matching_turns: 1 }) }] });
     mount('/runs?failures=1');

@@ -827,6 +827,13 @@ class StudioConversationGroupOut(BaseModel):
     # end user's) is a thumb up (4 or 5) or down (1 or 2).
     rated_up: int = 0
     rated_down: int = 0
+    # run-detail-usefulness C3: why `total_cost_usd` is what it is, summed over
+    # every turn — the counts `StudioRunOut` carries for one run. A zero with no
+    # `metered_steps` ran nothing that reports usage; `unpriced_steps` made calls
+    # nobody could price, so the total is a floor.
+    pinned_steps: int = 0
+    metered_steps: int = 0
+    unpriced_steps: int = 0
 
 
 class StudioRunGroupItem(BaseModel):
@@ -888,6 +895,13 @@ class StudioConversationOut(BaseModel):
     total_cost_usd: float
     tokens_in: int
     tokens_out: int
+    # run-detail-usefulness C3: why `total_cost_usd` is what it is, summed over
+    # every turn — the counts `StudioRunOut` carries for one run. A zero with no
+    # `metered_steps` ran nothing that reports usage; `unpriced_steps` made calls
+    # nobody could price, so the total is a floor.
+    pinned_steps: int = 0
+    metered_steps: int = 0
+    unpriced_steps: int = 0
     turns: list[StudioRunOut]
     transcript: list[StudioTranscriptEntry]
     trimmed_run_ids: list[str]
@@ -4927,7 +4941,8 @@ async def _conversation_rollups(
             text(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
                 " c.end_user_id, agg.*, first_message.title, last_said.last_reply,"
-                " rated.rated_up, rated.rated_down"
+                " rated.rated_up, rated.rated_down,"
+                " cost_basis.pinned_steps, cost_basis.metered_steps, cost_basis.unpriced_steps"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
                 f" count(*) FILTER (WHERE {matched}) AS matching_turns,"
@@ -4964,6 +4979,16 @@ async def _conversation_rollups(
                 " JOIN runs fr ON fr.id = fb.run_id"
                 " WHERE fr.workspace_id = c.workspace_id AND fr.conversation_id = c.id"
                 " ORDER BY fb.run_id, fb.created_at DESC, fb.id DESC) latest) rated ON true"
+                # run-detail-usefulness C3: the step counts behind the total, over
+                # every turn — the same three `_STUDIO_RUN_SELECT` gives one run —
+                # so a zero can say "No spend" or "—" rather than always `free`.
+                " CROSS JOIN LATERAL (SELECT"
+                " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
+                " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
+                " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
+                " FROM runs sr JOIN run_steps s ON s.run_id = sr.id"
+                " WHERE sr.workspace_id = c.workspace_id AND sr.conversation_id = c.id"
+                " AND s.workspace_id = c.workspace_id) cost_basis"
                 " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
                 " AND agg.turns > 0"
             ),
@@ -5122,6 +5147,9 @@ async def list_runs_grouped(
                     last_reply=group.last_reply,
                     rated_up=int(group.rated_up or 0),
                     rated_down=int(group.rated_down or 0),
+                    pinned_steps=int(group.pinned_steps),
+                    metered_steps=int(group.metered_steps),
+                    unpriced_steps=int(group.unpriced_steps),
                 ),
             )
         )
@@ -5864,6 +5892,9 @@ async def get_studio_conversation(
         total_cost_usd=float(rollup.total_cost_usd) if rollup else 0.0,
         tokens_in=int(rollup.tokens_in) if rollup else 0,
         tokens_out=int(rollup.tokens_out) if rollup else 0,
+        pinned_steps=int(rollup.pinned_steps) if rollup else 0,
+        metered_steps=int(rollup.metered_steps) if rollup else 0,
+        unpriced_steps=int(rollup.unpriced_steps) if rollup else 0,
         turns=turns,
         transcript=transcript,
         trimmed_run_ids=trimmed,

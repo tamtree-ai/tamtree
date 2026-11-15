@@ -174,6 +174,29 @@ describe('ConversationPage (A7)', () => {
     expect(strip[1]).toHaveAttribute('href', '#turn-2');
   });
 
+  it('words an unpriced chat the way its run pages do, never free (C3)', async () => {
+    const unpriced = { total_cost_usd: 0, metered_steps: 2, pinned_steps: 0, unpriced_steps: 2 };
+    stubApi(() => ({
+      status: 200,
+      body: conversation({
+        ...unpriced,
+        metered_steps: 6,
+        unpriced_steps: 6,
+        turns: [turn(1, unpriced), turn(2, unpriced), turn(3, unpriced)],
+      }),
+    }));
+    mount();
+    await screen.findByText('Refund issued.');
+
+    expect(screen.queryByText('free')).toBeNull();
+    // The rail's total, and one marker per turn.
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
+    const marker = screen.getByRole('link', { name: /Turn 1, succeeded/ });
+    expect(within(marker).getByTitle('2 steps made calls that could not be priced')).toHaveTextContent(
+      '—',
+    );
+  });
+
   it('says when a turn’s transcript is no longer kept', async () => {
     stubApi(() => ({
       status: 200,

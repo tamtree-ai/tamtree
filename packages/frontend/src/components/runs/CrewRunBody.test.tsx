@@ -306,9 +306,7 @@ describe('the lead’s answer', () => {
     mount('succeeded', [
       event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Hello' } }),
     ]);
-    // The turn opens on what was asked; its output is the answer.
-    expect(within(screen.getByTestId('step-inspector')).getByText('Hello')).toBeTruthy();
-    openTab('Output');
+    // K4: a finished turn opens on its answer, not on the question again.
     const answer = await screen.findByLabelText('The lead’s answer');
     expect(within(answer).getByText('Hello! How can I help?')).toBeTruthy();
   });

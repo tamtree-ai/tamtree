@@ -524,7 +524,12 @@ export function StepInspector({
   footer,
 }: StepInspectorProps) {
   const tabs = tabsFor(node);
-  const [picked, setPicked] = useState<Tab>(tabs[0]);
+  /* A finished turn opens on its answer (K4): its Input is the question the
+     transcript above already shows. One still in flight has no answer yet, so
+     it opens on what was asked, as a running workflow step does (W1). */
+  const [picked, setPicked] = useState<Tab>(
+    node.kind === 'turn' && !isRunInFlight(runStatus) ? 'output' : tabs[0],
+  );
   // The tab stays across steps (compare two calls' prompts); a step without it
   // shows its first.
   const tab = tabs.includes(picked) ? picked : tabs[0];

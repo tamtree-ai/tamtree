@@ -53,7 +53,12 @@ function openTab(name: string) {
   fireEvent.click(tab);
 }
 
-function mount(events: RunEventOut[], pick: string, onSelect?: (stepId: string) => void) {
+function mount(
+  events: RunEventOut[],
+  pick: string,
+  onSelect?: (stepId: string) => void,
+  runStatus = 'succeeded',
+) {
   const tree = turnTree(events);
   const node = tree.nodes.find((each) => each.id === pick)!;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -62,7 +67,7 @@ function mount(events: RunEventOut[], pick: string, onSelect?: (stepId: string) 
       <MemoryRouter>
         <StepInspector
           runId={RUN_ID}
-          runStatus="succeeded"
+          runStatus={runStatus}
           node={node}
           tree={tree}
           answer={null}
@@ -104,6 +109,20 @@ describe('tabsFor', () => {
     const { nodes } = turnTree(EVENTS);
     expect(tabsFor(nodes[0])).toEqual(['input', 'output', 'metadata']);
     expect(tabsFor(nodes[1])).toEqual(['input', 'output', 'prompt', 'raw', 'metadata']);
+  });
+});
+
+describe('the tab a turn opens on (K4)', () => {
+  const asked = [event({ event: 'human_message', seq: 1, step_id: null, payload: { content: 'Which novel?' } })];
+
+  it('opens a finished turn on its answer, not on the question again', () => {
+    mount(asked, 'turn');
+    expect(screen.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens a turn still in flight on what was asked', () => {
+    mount(asked, 'turn', undefined, 'running');
+    expect(screen.getByRole('tab', { name: 'Input' })).toHaveAttribute('aria-selected', 'true');
   });
 });
 
@@ -168,6 +187,7 @@ describe('the inspector’s tools (F6)', () => {
       ],
       'turn',
     );
+    openTab('Input');
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Find in this step' }), {
       target: { value: 'which' },

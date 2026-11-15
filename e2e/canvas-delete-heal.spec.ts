@@ -78,6 +78,8 @@ async function expectChain(page: Page, healed: boolean) {
 test('the trailing + stands off the port on a stub, and the port still drags', async ({ page }) => {
   await openFixture(page);
   const c = tile(page, 'c');
+  // A dead end's port is visible at rest, before any hover.
+  await expect(c.locator('.react-flow__handle[data-handleid="out-main"]')).toHaveCSS('opacity', '1');
   await c.hover();
   const port = c.locator('.react-flow__handle[data-handleid="out-main"]');
   const stub = c.getByTestId('add-after-stub');
@@ -90,8 +92,9 @@ test('the trailing + stands off the port on a stub, and the port still drags', a
   const plusBox = (await plus.boundingBox())!;
   // Clear air between the port and the `+`, bridged by the stub.
   expect(plusBox.x - (portBox.x + portBox.width)).toBeGreaterThan(15);
-  // The stub leaves from behind the ring (which grows on hover), never across it.
-  expect(stubBox.x).toBeGreaterThan(portBox.x + portBox.width / 2);
+  // The stub and the `+` sit above the port, clear of it, not on its line.
+  expect(stubBox.y + stubBox.height).toBeLessThan(portBox.y);
+  expect(plusBox.y + plusBox.height / 2).toBeLessThan(portBox.y);
   expect(Math.abs(stubBox.x + stubBox.width - plusBox.x)).toBeLessThan(3);
 
   const tileBox = (await c.boundingBox())!;

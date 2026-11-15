@@ -108,11 +108,13 @@ import { PortHandle, StepTile } from './step-tile';
 export { PortHandle };
 import { TONE_DOT, healthBadge } from './trigger-health';
 
-/** The trailing `+`'s distance from the tile's right edge, and where its stub
- *  starts: just past the output port, which is 11px centred on that edge. Far
- *  enough that the `+`'s 10px pulse ring stops short of the port. */
+/** The trailing `+`'s distance from the tile's right edge, where its stub
+ *  starts, and the height both sit at. Lifted off the centre line, where the
+ *  output port is, to the upper part of the edge — below the corner status
+ *  badge — so the port reads as its own control rather than the stub's start. */
 const APPEND_GAP = 36;
-const APPEND_STUB_FROM = 7;
+const APPEND_STUB_FROM = 2;
+const APPEND_Y = 12;
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by
@@ -745,14 +747,16 @@ export const TamtreeNode = memo(function TamtreeNode({
           touch floor regardless of what asked for the pixel back. Counter-
           scaled like every other canvas control (F1).
 
-          Stood off on a dashed stub rather than beside the port. At 10px the
-          `+` and its pulse ring sat on top of the output port, so the two read
-          as one control: people took the port for part of the button, a drag
-          started a few pixels too far right pressed the `+` instead, and
-          nothing said the port could be dragged to a step that already
-          exists. The stub separates them and says what the `+` is — the end
-          of the connection that is not there yet. Dashed and brand-tinted like
-          the button, and inert, so a drag from the port is never caught by it. */}
+          Stood off on a dashed stub, *above* the port rather than beside it.
+          At 10px the `+` and its pulse ring sat on top of the output port, so
+          the two read as one control: people took the port for part of the
+          button, a drag started a few pixels too far right pressed the `+`
+          instead, and nothing said the port could be dragged to a step that
+          already exists. On the centre line, even a stub still read as the
+          port's own line. So the `+` leaves from the upper part of the edge,
+          and the port below it stays visible at rest (`resting`) — two
+          controls, each where it can be seen. Dashed and brand-tinted like the
+          button, and inert, so a drag from the port is never caught by it. */}
       {onAddAfter && hasMainOut && isDeadEnd && !collapsed && (
         <span
           aria-hidden
@@ -761,7 +765,7 @@ export const TamtreeNode = memo(function TamtreeNode({
           style={{
             left: TILE_SIZE + APPEND_STUB_FROM,
             width: APPEND_GAP - APPEND_STUB_FROM,
-            top: TILE_SIZE / 2 - 0.75,
+            top: APPEND_Y - 0.75,
           }}
         />
       )}
@@ -778,7 +782,7 @@ export const TamtreeNode = memo(function TamtreeNode({
           {...canvasTapProps(() => onAddAfter(nodeId))}
           style={{
             left: TILE_SIZE + APPEND_GAP,
-            top: TILE_SIZE / 2 - 14,
+            top: APPEND_Y - 14,
             ...counterScaleStyle(counter, 'left center'),
           }}
           className={cn(
@@ -983,6 +987,7 @@ export const TamtreeNode = memo(function TamtreeNode({
              node, keep the newly added ones." */
           labeled={false}
           ink={tile.ink}
+          resting={Boolean(onAddAfter) && hasMainOut && isDeadEnd && !collapsed && port.name === 'main'}
         />
       ))}
       {aiIn.map((port, index) => (

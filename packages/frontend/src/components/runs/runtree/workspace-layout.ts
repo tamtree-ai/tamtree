@@ -84,6 +84,19 @@ export const WORKSPACE_DRILLDOWN_ONLY = '@[640px]/detail:hidden';
 export const WORKSPACE_RESTING_H = 'clamp(430px, calc(100vh - 360px), 740px)';
 export const WORKSPACE_EXPANDED_H = 'calc(100vh - 150px)';
 
+/** C6: the panel with the run map docked across its top. The map takes about
+ *  220px, so the frame takes the room the map section and the panel used to
+ *  share: the window less the condensed hero and this section's heading, so
+ *  map and steps fit on one screen once the reader is at the section. */
+export const WORKSPACE_DOCKED_H = 'clamp(600px, calc(100vh - 170px), 960px)';
+
+/** The frame's height: expanded fills the window (and drops the docked map);
+ *  at rest it is taller by the map when one is docked. */
+export function workspaceHeight(expanded: boolean, docked: boolean): string {
+  if (expanded) return WORKSPACE_EXPANDED_H;
+  return docked ? WORKSPACE_DOCKED_H : WORKSPACE_RESTING_H;
+}
+
 /** The docked drawer's tree width. Wide enough for a four-deep row with its
  *  label and duration intact, narrow enough that the answer beside it is the
  *  larger thing — the tree is how you choose, not what you read. It is also the

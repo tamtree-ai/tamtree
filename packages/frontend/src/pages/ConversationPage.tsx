@@ -20,12 +20,11 @@
  */
 
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ExternalLink, Gauge, MessagesSquare } from 'lucide-react';
+import { Gauge, GitBranch, MessagesSquare } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
-import { runStatusTone } from '../components/runs/run-status';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import {
   Badge,
@@ -63,8 +62,7 @@ import {
   type TranscriptEntry,
 } from '../lib/flows';
 import { formatDuration, relativeTime, runDurationMs } from '../lib/format';
-import { chatTurnsLabel, turnLabel } from '../lib/run-grouping';
-import { cn } from '../lib/utils';
+import { chatTurnsLabel, conversationCrumb, turnLabel } from '../lib/run-grouping';
 
 const MOVING = new Set(['queued', 'running']);
 
@@ -73,8 +71,6 @@ const turnAnchor = (turn: number) => `turn-${turn}`;
 
 export function ConversationPage() {
   const { id = '' } = useParams();
-  usePageHeader({ title: 'Conversation', icon: Gauge, back: '/runs' });
-
   const query = useInfiniteQuery({
     queryKey: ['conversation', id],
     queryFn: ({ pageParam }) => getConversation(id, pageParam ?? undefined),
@@ -82,6 +78,13 @@ export function ConversationPage() {
     getNextPageParam: (last) => last.next_before_turn,
     enabled: Boolean(id),
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+  /* N5: the trail names the chat by the flow it runs, as the run page's trail
+     does for a turn of it — `Runs › Support crew (conversation)`. */
+  usePageHeader({
+    title: conversationCrumb(query.data?.pages[0]?.flow_name),
+    icon: Gauge,
+    back: '/runs',
   });
 
   if (query.isLoading) return <ConversationSkeleton />;
@@ -188,10 +191,11 @@ function ConversationView({
           lede="Every turn of this chat, in order. Open a turn to debug it on its own."
           actions={
             <Button
-              icon={<ExternalLink className="h-4 w-4" aria-hidden />}
+              icon={<GitBranch className="h-4 w-4" aria-hidden />}
               onClick={() => void navigate(`/flows/${head.flow_id}/edit`)}
             >
-              Open in editor
+              {/* N5: the run page's word for the same place. */}
+              Open workflow
             </Button>
           }
         />
@@ -262,7 +266,7 @@ function ConversationView({
               {turns.length === 0 ? (
                 <RailEmpty>No turns yet</RailEmpty>
               ) : (
-                <TurnStrip turns={turns} />
+                <TurnList turns={turns} />
               )}
             </RailWidget>
           </div>
@@ -431,25 +435,26 @@ function TurnMarker({ run }: { run: StudioRun }) {
   );
 }
 
-/** The rail's per-turn strip: one dot per turn, oldest to newest, each
- *  jumping to its turn in the transcript. The word is in the label, so the
- *  colour is never the only signal. */
-function TurnStrip({ turns }: { turns: StudioRun[] }) {
+/** The rail's turns, oldest first: one row each with its number, when it
+ *  started and how it went, jumping to the turn in the transcript. N5: this
+ *  was one coloured dot per turn, which named nothing until hovered. */
+function TurnList({ turns }: { turns: StudioRun[] }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div>
       {turns.map((run) => (
-        <a
+        <RailStat
           key={run.id}
-          href={`#${turnAnchor(run.turn ?? 0)}`}
-          aria-label={`${turnLabel(run.turn)}: ${run.status}`}
-          title={`${turnLabel(run.turn)}: ${run.status}`}
-          className="grid size-5 place-items-center rounded-full hover:bg-hover"
-        >
-          <span
-            aria-hidden
-            className={cn('size-2.5 rounded-full', runStatusTone(run.status).fill)}
-          />
-        </a>
+          label={
+            <a
+              href={`#${turnAnchor(run.turn ?? 0)}`}
+              className="font-medium text-ink hover:text-brand-ink hover:underline"
+            >
+              {turnLabel(run.turn) ?? 'Turn'}
+              <span className="font-normal text-ink-3"> · {relativeTime(run.created_at)}</span>
+            </a>
+          }
+          value={<RunStatusBadge dense status={run.status} />}
+        />
       ))}
     </div>
   );

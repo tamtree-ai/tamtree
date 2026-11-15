@@ -43,6 +43,7 @@ class StudioConversationGroupOut:
             tokens_out (int):
             total_cost_usd (float):
             turns (int):
+            duration_ms (Union[Unset, int]):  Default: 0.
             end_user_id (Union[None, Unset, str]):
             flagged_turns (Union[Unset, int]):  Default: 0.
             last_reply (Union[None, Unset, str]):
@@ -50,6 +51,7 @@ class StudioConversationGroupOut:
             pinned_steps (Union[Unset, int]):  Default: 0.
             rated_down (Union[Unset, int]):  Default: 0.
             rated_up (Union[Unset, int]):  Default: 0.
+            step_count (Union[Unset, int]):  Default: 0.
             title (Union[None, Unset, str]):
             unpriced_steps (Union[Unset, int]):  Default: 0.
     """
@@ -66,6 +68,7 @@ class StudioConversationGroupOut:
     tokens_out: int
     total_cost_usd: float
     turns: int
+    duration_ms: Union[Unset, int] = 0
     end_user_id: Union[None, Unset, str] = UNSET
     flagged_turns: Union[Unset, int] = 0
     last_reply: Union[None, Unset, str] = UNSET
@@ -73,6 +76,7 @@ class StudioConversationGroupOut:
     pinned_steps: Union[Unset, int] = 0
     rated_down: Union[Unset, int] = 0
     rated_up: Union[Unset, int] = 0
+    step_count: Union[Unset, int] = 0
     title: Union[None, Unset, str] = UNSET
     unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -102,6 +106,8 @@ class StudioConversationGroupOut:
 
         turns = self.turns
 
+        duration_ms = self.duration_ms
+
         end_user_id: Union[None, Unset, str]
         if isinstance(self.end_user_id, Unset):
             end_user_id = UNSET
@@ -123,6 +129,8 @@ class StudioConversationGroupOut:
         rated_down = self.rated_down
 
         rated_up = self.rated_up
+
+        step_count = self.step_count
 
         title: Union[None, Unset, str]
         if isinstance(self.title, Unset):
@@ -150,6 +158,8 @@ class StudioConversationGroupOut:
                 "turns": turns,
             }
         )
+        if duration_ms is not UNSET:
+            field_dict["duration_ms"] = duration_ms
         if end_user_id is not UNSET:
             field_dict["end_user_id"] = end_user_id
         if flagged_turns is not UNSET:
@@ -164,6 +174,8 @@ class StudioConversationGroupOut:
             field_dict["rated_down"] = rated_down
         if rated_up is not UNSET:
             field_dict["rated_up"] = rated_up
+        if step_count is not UNSET:
+            field_dict["step_count"] = step_count
         if title is not UNSET:
             field_dict["title"] = title
         if unpriced_steps is not UNSET:
@@ -200,6 +212,8 @@ class StudioConversationGroupOut:
 
         turns = d.pop("turns")
 
+        duration_ms = d.pop("duration_ms", UNSET)
+
         def _parse_end_user_id(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -228,6 +242,8 @@ class StudioConversationGroupOut:
 
         rated_up = d.pop("rated_up", UNSET)
 
+        step_count = d.pop("step_count", UNSET)
+
         def _parse_title(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -252,6 +268,7 @@ class StudioConversationGroupOut:
             tokens_out=tokens_out,
             total_cost_usd=total_cost_usd,
             turns=turns,
+            duration_ms=duration_ms,
             end_user_id=end_user_id,
             flagged_turns=flagged_turns,
             last_reply=last_reply,
@@ -259,6 +276,7 @@ class StudioConversationGroupOut:
             pinned_steps=pinned_steps,
             rated_down=rated_down,
             rated_up=rated_up,
+            step_count=step_count,
             title=title,
             unpriced_steps=unpriced_steps,
         )

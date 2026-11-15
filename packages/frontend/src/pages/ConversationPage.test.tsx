@@ -159,19 +159,27 @@ describe('ConversationPage (A7)', () => {
     expect(await screen.findByText('run page')).toBeInTheDocument();
   });
 
-  it('totals every turn in the rail, and strips the turns oldest first', async () => {
+  it('totals every turn in the rail, and lists the turns oldest first (N5)', async () => {
     stubApi(() => ({ status: 200, body: conversation() }));
     mount();
     await screen.findByText('Refund issued.');
 
     expect(screen.getByText('$0.03')).toBeInTheDocument();
-    const strip = screen.getAllByRole('link', { name: /^Turn \d: / });
-    expect(strip.map((dot) => dot.getAttribute('aria-label'))).toEqual([
-      'Turn 1: succeeded',
-      'Turn 2: failed',
-      'Turn 3: succeeded',
-    ]);
-    expect(strip[1]).toHaveAttribute('href', '#turn-2');
+    const list = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('href')?.startsWith('#turn-'));
+    expect(list.map((row) => row.textContent?.split(' · ')[0])).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+    expect(list.map((row) => row.getAttribute('href'))).toEqual(['#turn-1', '#turn-2', '#turn-3']);
+    // Each row says how its turn went, in words, beside the link.
+    const failed = list[1].closest('div')?.parentElement as HTMLElement;
+    expect(within(failed).getByText('Failed')).toBeInTheDocument();
+  });
+
+  it('names the workflow button the way the run page does (N5)', async () => {
+    stubApi(() => ({ status: 200, body: conversation() }));
+    mount();
+    expect(await screen.findByRole('button', { name: 'Open workflow' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open in editor' })).toBeNull();
   });
 
   it('words an unpriced chat the way its run pages do, never free (C3)', async () => {

@@ -352,6 +352,10 @@ export interface StudioConversationGroup {
   pinned_steps?: number;
   metered_steps?: number;
   unpriced_steps?: number;
+  /** N4: the turns' steps and their finished wall clock, summed. Absent on a
+   *  server that predates them. */
+  step_count?: number;
+  duration_ms?: number;
 }
 
 export type StudioRunGroupItem =
@@ -404,6 +408,10 @@ export interface StudioConversation {
   pinned_steps?: number;
   metered_steps?: number;
   unpriced_steps?: number;
+  /** N4: the turns' steps and their finished wall clock, summed. Absent on a
+   *  server that predates them. */
+  step_count?: number;
+  duration_ms?: number;
   turns: StudioRun[];
   transcript: TranscriptEntry[];
   /** Turns whose events have passed trace retention or were erased. */

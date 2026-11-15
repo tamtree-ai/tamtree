@@ -43,9 +43,11 @@ class StudioConversationOut:
             trimmed_run_ids (list[str]):
             turn_count (int):
             turns (list['StudioRunOut']):
+            duration_ms (Union[Unset, int]):  Default: 0.
             metered_steps (Union[Unset, int]):  Default: 0.
             pinned_steps (Union[Unset, int]):  Default: 0.
             preview_untrusted (Union[Unset, bool]):  Default: False.
+            step_count (Union[Unset, int]):  Default: 0.
             unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
@@ -65,9 +67,11 @@ class StudioConversationOut:
     trimmed_run_ids: list[str]
     turn_count: int
     turns: list["StudioRunOut"]
+    duration_ms: Union[Unset, int] = 0
     metered_steps: Union[Unset, int] = 0
     pinned_steps: Union[Unset, int] = 0
     preview_untrusted: Union[Unset, bool] = False
+    step_count: Union[Unset, int] = 0
     unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -113,11 +117,15 @@ class StudioConversationOut:
             turns_item = turns_item_data.to_dict()
             turns.append(turns_item)
 
+        duration_ms = self.duration_ms
+
         metered_steps = self.metered_steps
 
         pinned_steps = self.pinned_steps
 
         preview_untrusted = self.preview_untrusted
+
+        step_count = self.step_count
 
         unpriced_steps = self.unpriced_steps
 
@@ -143,12 +151,16 @@ class StudioConversationOut:
                 "turns": turns,
             }
         )
+        if duration_ms is not UNSET:
+            field_dict["duration_ms"] = duration_ms
         if metered_steps is not UNSET:
             field_dict["metered_steps"] = metered_steps
         if pinned_steps is not UNSET:
             field_dict["pinned_steps"] = pinned_steps
         if preview_untrusted is not UNSET:
             field_dict["preview_untrusted"] = preview_untrusted
+        if step_count is not UNSET:
+            field_dict["step_count"] = step_count
         if unpriced_steps is not UNSET:
             field_dict["unpriced_steps"] = unpriced_steps
 
@@ -217,11 +229,15 @@ class StudioConversationOut:
 
             turns.append(turns_item)
 
+        duration_ms = d.pop("duration_ms", UNSET)
+
         metered_steps = d.pop("metered_steps", UNSET)
 
         pinned_steps = d.pop("pinned_steps", UNSET)
 
         preview_untrusted = d.pop("preview_untrusted", UNSET)
+
+        step_count = d.pop("step_count", UNSET)
 
         unpriced_steps = d.pop("unpriced_steps", UNSET)
 
@@ -242,9 +258,11 @@ class StudioConversationOut:
             trimmed_run_ids=trimmed_run_ids,
             turn_count=turn_count,
             turns=turns,
+            duration_ms=duration_ms,
             metered_steps=metered_steps,
             pinned_steps=pinned_steps,
             preview_untrusted=preview_untrusted,
+            step_count=step_count,
             unpriced_steps=unpriced_steps,
         )
 

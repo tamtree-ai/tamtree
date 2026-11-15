@@ -24,6 +24,7 @@ import {
   GitBranch,
   ListTree,
   Maximize2,
+  MessagesSquare,
   Minimize2,
   MoreHorizontal,
   Pause,
@@ -109,7 +110,7 @@ import {
 import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
-import { useConversationTurns } from '../lib/run-grouping';
+import { conversationCrumb, useConversationTurns } from '../lib/run-grouping';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
    editor's drawer reports the same cost this page does rather than a second
    arithmetic that agrees until it doesn't. */
@@ -446,7 +447,25 @@ export function RunDetailPage() {
      name of its own, so the flow it ran is the closest thing to one — the
      same label the in-page hero carries. Declared after `runQuery` because it
      reads from it. */
-  usePageHeader({ title: runQuery.data?.flow_name || 'Run Details', icon: Gauge, back: '/runs' });
+  /* N3: a chat turn sits inside its conversation, so its trail says so —
+     `Runs › Support crew (conversation) › Turn 3` — and the middle crumb is
+     the way back to the whole chat. */
+  const chatId = runQuery.data?.conversation_id;
+  usePageHeader(
+    chatId
+      ? {
+          title: runQuery.data?.turn ? `Turn ${runQuery.data.turn}` : 'Turn',
+          icon: Gauge,
+          back: '/runs',
+          trail: [
+            {
+              to: `/conversations/${chatId}`,
+              label: conversationCrumb(runQuery.data?.flow_name),
+            },
+          ],
+        }
+      : { title: runQuery.data?.flow_name || 'Run Details', icon: Gauge, back: '/runs' },
+  );
 
   const stepsQuery = useQuery({
     queryKey: ['run-steps', id],
@@ -1256,6 +1275,17 @@ export function RunDetailPage() {
                 it, so the editor fell through to "the flow's latest run" — and
                 a reader who arrived from *this* run was shown another one,
                 with nothing saying so. */}
+            {/* N3: the chat this turn is one of, said as a button and not only
+                as the meta line's one linked word. */}
+            {run.conversation_id && (
+              <Link
+                to={`/conversations/${run.conversation_id}`}
+                className={buttonClass({ variant: 'secondary' })}
+              >
+                <MessagesSquare className="h-4 w-4" aria-hidden />
+                Open conversation
+              </Link>
+            )}
             <Link
               to={`/flows/${run.flow_id}/edit?run=${run.id}`}
               className={buttonClass({ variant: 'secondary' })}

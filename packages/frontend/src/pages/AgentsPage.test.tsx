@@ -22,12 +22,6 @@ function selectTab(name: RegExp) {
 // Menu) opens on pointerdown, not click — and a trailing click on the same
 // trigger toggles it shut again, so fire pointerdown only (filter-chip.test.tsx
 // precedent).
-/** The Model and Capabilities chips live behind the Filters disclosure now —
- *  press it before reaching for either. */
-function openFilters() {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-}
-
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 }
@@ -358,7 +352,6 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Tooled');
 
-    openFilters();
     openMenu(screen.getByRole('button', { name: /Capabilities/ }));
     fireEvent.click(await screen.findByText('Has tools'));
 
@@ -376,7 +369,6 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Sonnet Agent');
 
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Model/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspace default' }));
 
@@ -422,7 +414,7 @@ describe('AgentsPage', () => {
     expect(await screen.findByText('Agent 03')).toBeTruthy();
   });
 
-  it('badges the Filters button with how many revealed filters are active', async () => {
+  it('keeps the filters in view — no disclosure to open first', async () => {
     stubApi({
       items: [
         agent({ name: 'Tooled', tool_ids: ['t1'] }),
@@ -432,17 +424,15 @@ describe('AgentsPage', () => {
     mount();
     await screen.findByText('Tooled');
 
-    const filters = screen.getByRole('button', { name: /Filters/ });
-    expect(filters.getAttribute('aria-expanded')).toBe('false');
-    expect(filters.textContent).toBe('Filters'); // no badge at rest
+    expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull();
+    const group = screen.getByRole('group', { name: 'Filters' });
+    expect(group.textContent).toContain('Model');
+    expect(group.textContent).toContain('Capabilities');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
 
-    openFilters();
-    expect(filters.getAttribute('aria-expanded')).toBe('true');
     openMenu(screen.getByRole('button', { name: /Capabilities/ }));
     fireEvent.click(await screen.findByText('Has tools'));
-
-    // The count is why a hidden active filter can't look like an empty result.
-    expect(screen.getByRole('button', { name: /Filters/ }).textContent).toBe('Filters1');
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
   });
 
   it('sorts by recently updated, then by name, then by most used', async () => {
@@ -644,7 +634,6 @@ describe('AgentsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Pin Bare' }));
       await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Unpin Bare' })).toBeTruthy());
 
-      openFilters();
       openMenu(screen.getByRole('button', { name: /Capabilities/ }));
       fireEvent.click(await screen.findByText('Has tools'));
 

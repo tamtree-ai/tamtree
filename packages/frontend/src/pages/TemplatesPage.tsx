@@ -10,7 +10,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -19,6 +19,7 @@ import {
   CardGrid,
   EmptyState,
   EntityCardSkeleton,
+  FilterBar,
   FilterChip,
   LIST_PAGE_FRAME,
   ListToolbar,
@@ -419,7 +420,6 @@ export function TemplatesPage() {
   const [tier, setTier] = useState<Tier>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const allEntries = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
   const federation: CatalogFederation = catalog.data?.federation ?? {
@@ -609,21 +609,6 @@ export function TemplatesPage() {
             }}
             trailing={
               <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
-                  aria-expanded={filtersOpen}
-                  aria-controls="template-filters"
-                  onClick={() => setFiltersOpen((open) => !open)}
-                >
-                  Filters
-                  {activeFilters > 0 && (
-                    <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
-                      {activeFilters}
-                    </span>
-                  )}
-                </Button>
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
@@ -633,14 +618,41 @@ export function TemplatesPage() {
                 />
               </>
             }
-          />
-
-          {filtersOpen && (
-            <div
-              id="template-filters"
-              className="mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5"
+          >
+            <FilterBar
+              onClear={activeFilters > 0 ? clearFilters : undefined}
+              more={
+                /* D-C2: offered only when some entry actually carries an
+                   integration, so the menu never offers a dead value. */
+                integrationOptions.length > 0
+                  ? [
+                      {
+                        id: 'integration',
+                        label: 'Integration',
+                        active: Boolean(integration),
+                        onRemove: () => {
+                          setIntegration(ANY_INTEGRATION);
+                          setPage(1);
+                        },
+                        chip: (
+                          <FilterChip
+                            label="Integration"
+                            options={[
+                              { value: ANY_INTEGRATION, label: 'Any integration' },
+                              ...integrationOptions,
+                            ]}
+                            selected={integration || undefined}
+                            onSelect={(value) => {
+                              setIntegration(value);
+                              setPage(1);
+                            }}
+                          />
+                        ),
+                      },
+                    ]
+                  : []
+              }
             >
-              <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">Filter by</span>
               <FilterChip
                 label="Category"
                 options={[{ value: ANY_CATEGORY, label: 'Any category' }, ...categoryOptions]}
@@ -659,29 +671,8 @@ export function TemplatesPage() {
                   setPage(1);
                 }}
               />
-              {/* D-C2: rendered only when some entry actually carries an
-                  integration, so the rail never offers a dead value. */}
-              {integrationOptions.length > 0 && (
-                <FilterChip
-                  label="Integration"
-                  options={[
-                    { value: ANY_INTEGRATION, label: 'Any integration' },
-                    ...integrationOptions,
-                  ]}
-                  selected={integration || undefined}
-                  onSelect={(value) => {
-                    setIntegration(value);
-                    setPage(1);
-                  }}
-                />
-              )}
-              {activeFilters > 0 && (
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
-          )}
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"

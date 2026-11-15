@@ -32,7 +32,7 @@ import { CheckSquare, ChevronRight, Folder, Upload } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { DeletesIn } from '../components/assets/DeletesIn';
@@ -93,6 +93,36 @@ const GROUP_BY_OPTIONS = [
 ];
 
 const GROUP_BY_KEY = 'tamtree.assets.groupBy';
+
+const SOURCE_OPTIONS = [
+  { value: '', label: 'Any source' },
+  { value: 'uploaded', label: 'Uploaded' },
+  { value: 'generated', label: 'Generated' },
+];
+
+/** `Created` is a preset chip, not a pair of date pickers: two native date
+ *  fields were the widest, tallest thing on the toolbar, for a filter people
+ *  reach for as "lately", not as a calendar range. Value = days back. */
+const CREATED_OPTIONS = [
+  { value: '', label: 'Any time' },
+  { value: '1', label: 'Today' },
+  { value: '7', label: 'Last 7 days' },
+  { value: '30', label: 'Last 30 days' },
+  { value: '90', label: 'Last 90 days' },
+];
+
+/** The local date `days - 1` days ago as `YYYY-MM-DD` ("Today" is 1 day). */
+function daysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - (days - 1));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Which preset `after` came from, or `''` for none. */
+function createdPreset(after: string): string {
+  if (!after) return '';
+  return CREATED_OPTIONS.find((o) => o.value && daysAgo(Number(o.value)) === after)?.value ?? '';
+}
 
 const ORDER_OPTIONS = [
   { value: 'newest', label: 'Newest' },
@@ -171,7 +201,6 @@ export function AssetsPage() {
   const folders = useQuery({ queryKey: ['asset-folders'], queryFn: listAssetFolders });
   const [offset, setOffset] = useState(0);
   const [view, setView] = useListView('assets');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [groupBy, setGroupByState] = useState<GroupBy>(readGroupBy);
   const grouped = groupBy === 'output';
   const [tab, setTab] = useState<Tab>('library');
@@ -241,13 +270,14 @@ export function AssetsPage() {
   const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
   const shown = grouped ? groupItems.length : items.length;
 
-  /** Only what the revealed row holds — the search box is on the toolbar and
-   *  the kind chips are on screen beneath it. */
+  /** What `Clear filters` on the toolbar resets beyond the search box. */
   const activeFilters = [filters.source, filters.tags, filters.after, filters.before].filter(
     Boolean,
   ).length;
   const narrowed =
     activeFilters > 0 || Boolean(filters.q) || Boolean(filters.kind) || Boolean(filters.folder);
+  /** Nothing to search, filter or sort yet — the empty state stands alone. */
+  const emptyLibrary = Boolean(active.data) && shown === 0 && !narrowed;
 
   return (
     /* Plain `LIST_PAGE_FRAME` again. The page used to be a flex row with its own
@@ -283,7 +313,8 @@ export function AssetsPage() {
         <AssetTrash canWrite={canWrite} />
       ) : (
       <>
-      <FilterBar
+      {!emptyLibrary && (
+      <AssetToolbar
         order={order}
         onOrder={(value) => {
           setOrder(value);
@@ -295,8 +326,6 @@ export function AssetsPage() {
         onChange={patchFilter}
         view={view}
         onView={setView}
-        open={filtersOpen}
-        onToggleOpen={() => setFiltersOpen((open) => !open)}
         activeCount={activeFilters}
         onClear={() => {
           setFilters((prev) => ({ ...EMPTY_FILTERS, folder: prev.folder }));
@@ -308,6 +337,7 @@ export function AssetsPage() {
           Boolean(filters.source) || facets.isError || (facets.data?.sources.uploaded ?? 0) > 0
         }
       />
+      )}
 
       <FolderBar
         folders={folders.data?.items ?? []}
@@ -546,12 +576,12 @@ function SelectCell({ id, ids, label, selection }: { id: string; ids: string[]; 
 }
 
 /**
- * Search and the view toggle stay on the toolbar; the other five filters hide
- * behind the `Filters` disclosure. Five controls in one row was the whole
- * width of the page before a single asset appeared — and four of the five are
- * usually untouched, which is exactly what a disclosure with a count is for.
+ * One toolbar row: search, then the filters as dropdown chips the same 28px
+ * height as Sort — always in view — then view, grouping, sort and select at
+ * the far end. Tags are not here: the `#tag` chips under the toolbar already
+ * pick them, with counts. Hidden while the library is empty.
  */
-function FilterBar({
+function AssetToolbar({
   order,
   onOrder,
   selecting,
@@ -560,8 +590,6 @@ function FilterBar({
   onChange,
   view,
   onView,
-  open,
-  onToggleOpen,
   activeCount,
   onClear,
   groupBy,
@@ -577,8 +605,6 @@ function FilterBar({
   onChange: (patch: Partial<FilterState>) => void;
   view: 'cards' | 'table';
   onView: (view: 'cards' | 'table') => void;
-  open: boolean;
-  onToggleOpen: () => void;
   activeCount: number;
   onClear: () => void;
   groupBy: GroupBy;
@@ -599,12 +625,6 @@ function FilterBar({
         }}
         trailing={
           <>
-            <FilterButton
-              open={open}
-              onToggle={onToggleOpen}
-              count={activeCount}
-              controls="asset-filters"
-            />
             <ViewToggle
               value={view}
               onChange={onView}
@@ -641,53 +661,29 @@ function FilterBar({
             )}
           </>
         }
-      />
-
-      <FilterRow id="asset-filters" open={open} onClear={activeCount > 0 ? onClear : undefined}>
-      {showSource && (
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-source">Source</Label>
-        <select
-          id="asset-source"
-          className={fieldClass}
-          value={filters.source}
-          onChange={(event) => onChange({ source: event.target.value as '' | AssetSource })}
-        >
-          <option value="">Any source</option>
-          <option value="uploaded">Uploaded</option>
-          <option value="generated">Generated</option>
-        </select>
-      </div>
-      )}
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-tags">Tags</Label>
-        <Input
-          id="asset-tags"
-          className="max-w-[12rem]"
-          placeholder="e.g. brand, hero"
-          value={filters.tags}
-          onChange={(event) => onChange({ tags: event.target.value })}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-after">Created after</Label>
-        <Input
-          id="asset-after"
-          type="date"
-          value={filters.after}
-          onChange={(event) => onChange({ after: event.target.value })}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-before">Created before</Label>
-        <Input
-          id="asset-before"
-          type="date"
-          value={filters.before}
-          onChange={(event) => onChange({ before: event.target.value })}
-        />
-      </div>
-      </FilterRow>
+      >
+        <FilterBar onClear={activeCount > 0 ? onClear : undefined}>
+          {showSource && (
+            <FilterChip
+              label={SOURCE_OPTIONS.find((o) => o.value && o.value === filters.source)?.label ?? 'Source'}
+              options={SOURCE_OPTIONS}
+              selected={filters.source || undefined}
+              defaultValue=""
+              onSelect={(value) => onChange({ source: value as '' | AssetSource })}
+            />
+          )}
+          <FilterChip
+            label={
+              CREATED_OPTIONS.find((o) => o.value && o.value === createdPreset(filters.after))
+                ?.label ?? 'Created'
+            }
+            options={CREATED_OPTIONS}
+            selected={createdPreset(filters.after) || undefined}
+            defaultValue=""
+            onSelect={(value) => onChange({ after: value ? daysAgo(Number(value)) : '', before: '' })}
+          />
+        </FilterBar>
+      </ListToolbar>
     </>
   );
 }

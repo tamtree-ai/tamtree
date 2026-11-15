@@ -16,11 +16,10 @@ import type { StudioConversationGroup, StudioRun } from '../../lib/flows';
 import { RunListView } from './RunListView';
 import { useRunList } from './useRunList';
 
-/** The filters are `FilterChip`s behind the Filters disclosure — press
- *  Filters, open the chip's menu (Radix opens on pointerdown), pick the item.
- *  The same gesture `RunsPage.test.tsx` makes against the same components. */
+/** The filters are `FilterChip`s in the drawer's bar — open the chip's menu
+ *  (Radix opens on pointerdown), pick the item. The same gesture
+ *  `RunsPage.test.tsx` makes against the same components. */
 function pickFilter(chip: RegExp, option: string | RegExp) {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
   fireEvent.pointerDown(screen.getByRole('button', { name: chip }), {
     button: 0,
     pointerType: 'mouse',
@@ -369,7 +368,7 @@ describe('RunListView — the drawer\u2019s scale', () => {
     // The status badge carries its own, so the row asks for it by hand.
     expect(screen.getByText('Done').className).toContain('text-xs');
     // And the furniture around the table matches the tree's toolbar buttons.
-    expect(screen.getByRole('button', { name: /Filters/ }).className).toContain('text-xs');
+    expect(screen.getByRole('button', { name: /^\+ Filter/ }).className).toContain('text-xs');
     expect(screen.getByRole('link', { name: /See all in Runs/ }).className).toContain('text-xs');
   });
 
@@ -409,10 +408,14 @@ describe('RunListView — filters', () => {
     await screen.findByText('#4f21a0');
     expect(calls.some((url) => url.includes('since=30'))).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    // The resting window carries no count; the button only lights when a
-    // filter actually narrows the list.
-    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+    // The resting window is not a filter, so its chip is not on the bar — it
+    // waits behind `+ Filter` until someone moves it.
+    expect(screen.queryByRole('button', { name: /^Last 30 days/ })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: 'Time range' })).toBeInTheDocument();
   });
 
   it('sends no window at all for "any time"', async () => {

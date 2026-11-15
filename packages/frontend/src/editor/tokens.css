@@ -74,8 +74,8 @@
      of the two — ≈3.3:1 on `--canvas-bg` where `#c6ccd6` managed ≈1.6:1 — so
      the contrast tradeoff recorded in `DataEdge.tsx`'s colour note is simply
      gone rather than re-decided. */
-  --edge: #7c8ba1;
-  --edge-done: #5b6b82;
+  --edge: #8a8a8a;
+  --edge-done: #616161;
   --edge-w: 2px;
   --edge-w-done: 2.25px;
   --edge-w-hot: 3px;
@@ -87,7 +87,7 @@
      lighter/cooler than `--ink-3` and this is a fixed drawing-accent
      decision, not a text-contrast one, so it earns its own token instead of
      bending an audited one to match a screenshot. */
-  --port-in: #b6bdca;
+  --port-in: #bdbdbd;
 
   /* The step inspector's width — about three tenths of the screen, floored and
      capped at the widths its form reads at, plus the card's inset either side. Lives here, as a property, because
@@ -113,11 +113,11 @@
      Retuned 2026-08-16: 32px/2.2px grid with a step-darker ink so the ground
      still reads at a moderate spacing. Light value is a hair below W2.5's
      `#cdd3dd`; dark unchanged. */
-  --canvas-dot: #b0b9c4;
+  --canvas-dot: #c4c4c4;
   /* W2.6: the canvas ground itself, split out from `--page` (`#f8fafc`) —
      the mock's own backdrop is a hair cooler/darker. Only the editor canvas
      uses this; every other surface keeps `--page`. */
-  --canvas-bg: #f6f7f9;
+  --canvas-bg: #f5f5f5;
 
   /* W2.6: nine canvas-scoped category inks, replacing the muted
      `--identity-*` ramp on tiles specifically. The ramp itself is untouched —

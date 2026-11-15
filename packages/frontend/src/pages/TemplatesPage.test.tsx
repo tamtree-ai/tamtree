@@ -258,7 +258,6 @@ describe('TemplatesPage catalog', () => {
     renderPage();
     await screen.findByText('Support crew');
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Readiness' }), {
       button: 0,
       pointerType: 'mouse',
@@ -950,7 +949,12 @@ describe('TemplatesPage federated tiers (C3)', () => {
     renderPage();
     await screen.findByText('Invoice chaser');
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    // Integration is a third dimension, so it waits behind `+ Filter`.
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Integration' }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Integration' }), {
       button: 0,
       pointerType: 'mouse',

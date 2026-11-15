@@ -47,17 +47,25 @@ const attentionItem = (overrides: Partial<TriggerAttention> = {}): TriggerAttent
 /** Route the stubbed fetch by URL: the page loads runs *and* the workspace
  *  "needs attention" strip, so the two endpoints must answer independently. */
 /**
- * The filters are `FilterChip`s behind the Filters disclosure now, not native
- * `<select>`s — press Filters, open the chip's menu, pick the item. The state
- * they write is unchanged: the URL search params (OB-T7).
+ * The filters are `FilterChip`s in the toolbar, not native `<select>`s —
+ * open the chip's menu, pick the item. The state they write is unchanged: the
+ * URL search params (OB-T7).
  */
 function pickFilter(chip: RegExp, option: string | RegExp) {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
   fireEvent.pointerDown(screen.getByRole('button', { name: chip }), {
     button: 0,
     pointerType: 'mouse',
   });
   fireEvent.click(screen.getByRole('menuitem', { name: option }));
+}
+
+/** Checks, Time range and the like wait behind `+ Filter` until picked. */
+function addFilter(name: string) {
+  fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+    button: 0,
+    pointerType: 'mouse',
+  });
+  fireEvent.click(screen.getByRole('menuitem', { name }));
 }
 
 const conversation = (overrides: Partial<StudioConversationGroup> = {}): StudioConversationGroup => ({
@@ -318,7 +326,6 @@ describe('runs explorer filters (OB-T7)', () => {
     // The status chip reads back the *effective* status, so the shortcut and
     // the filter cannot show two different answers. (The old select expressed
     // that by disabling itself; a chip says it by what it is set to.)
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     expect(screen.getByRole('button', { name: /^Failed/ })).toBeTruthy();
   });
 
@@ -392,6 +399,7 @@ describe('runs explorer filters (OB-T7)', () => {
     mount();
     await screen.findByText('Support Assistant');
 
+    addFilter('Checks');
     pickFilter(/^Any checks/, 'Checks acted');
     await screen.findByText('Support Assistant');
 
@@ -408,7 +416,6 @@ describe('runs explorer filters (OB-T7)', () => {
     expect(runsRequest(fetchMock).searchParams.get('trust_status')).toBe('blocked');
     // The chip reads its value out of the URL, which is what makes the list a
     // link you can send someone.
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     expect(screen.getByRole('button', { name: /^Blocked/ })).toBeTruthy();
     // ...and it counts as a filter, so "clear filters" is offered.
     expect(screen.getAllByText('Clear filters').length).toBeGreaterThan(0);

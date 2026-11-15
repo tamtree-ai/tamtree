@@ -23,7 +23,7 @@ import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, P
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { relativeTime } from '../lib/format';
@@ -534,7 +534,6 @@ export function ToolsPage() {
   const [tab, setTab] = useState<TabKey>('servers');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('mcp-servers');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
@@ -718,12 +717,6 @@ export function ToolsPage() {
               trailing={
                 tab === 'all' ? undefined : (
                   <>
-                    <FilterButton
-                      open={filtersOpen}
-                      onToggle={() => setFiltersOpen((open) => !open)}
-                      count={activeFilters}
-                      controls="server-filters"
-                    />
                     <ViewToggle
                       value={view}
                       onChange={setView}
@@ -753,34 +746,29 @@ export function ToolsPage() {
                   onChange={setToolsRisk}
                 />
               )}
+              {tab !== 'all' && (
+                <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+                  <FilterChip
+                    label="Status"
+                    options={STATUS_OPTIONS}
+                    selected={status || undefined}
+                    onSelect={(value) => {
+                      setStatus(value as StatusFilter);
+                      setPage(1);
+                    }}
+                  />
+                  <FilterChip
+                    label="Auth"
+                    options={AUTH_OPTIONS}
+                    selected={auth || undefined}
+                    onSelect={(value) => {
+                      setAuth(value as AuthFilter);
+                      setPage(1);
+                    }}
+                  />
+                </FilterBar>
+              )}
             </ListToolbar>
-          )}
-
-          {tab !== 'all' && (
-            <FilterRow
-              id="server-filters"
-              open={filtersOpen}
-              onClear={activeFilters > 0 ? clearFilters : undefined}
-            >
-              <FilterChip
-                label="Status"
-                options={STATUS_OPTIONS}
-                selected={status || undefined}
-                onSelect={(value) => {
-                  setStatus(value as StatusFilter);
-                  setPage(1);
-                }}
-              />
-              <FilterChip
-                label="Auth"
-                options={AUTH_OPTIONS}
-                selected={auth || undefined}
-                onSelect={(value) => {
-                  setAuth(value as AuthFilter);
-                  setPage(1);
-                }}
-              />
-            </FilterRow>
           )}
 
           <Tabs

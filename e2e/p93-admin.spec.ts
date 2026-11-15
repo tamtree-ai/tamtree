@@ -167,8 +167,6 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
   await expect(page.getByText('Organize workflow')).toHaveCount(0);
   // filter by the new folder → exactly one row (the listing shows counts,
   // not names, on the row/card itself — the filter is the honest check).
-  // The chips live in a collapsed FilterRow now, behind the Filters toggle.
-  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByRole('button', { name: /^Folder/ }).click();
   await page.getByRole('menuitem', { name: `Ops ${STAMP}` }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);

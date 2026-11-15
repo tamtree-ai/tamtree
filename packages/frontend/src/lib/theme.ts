@@ -1,15 +1,19 @@
 /**
- * Manual light/dark override, mirroring the demo's ui.js: stored in
- * localStorage as `tamtree-theme` and applied as `data-theme` on <html>,
+ * Light/dark theme, mirroring the demo's ui.js: the user's choice is stored
+ * in localStorage as `tamtree-theme` and applied as `data-theme` on <html>,
  * which the forced-theme CSS blocks in index.css let win over the OS
- * preference. No stored value = follow the system.
+ * preference. No stored value = dark (the default theme); the OS preference
+ * is not consulted. index.html sets the same attribute inline before first
+ * paint so a light-OS browser does not flash light.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 const KEY = 'tamtree-theme';
 
 export type Theme = 'light' | 'dark';
+
+export const DEFAULT_THEME: Theme = 'dark';
 
 function stored(): Theme | null {
   try {
@@ -20,36 +24,21 @@ function stored(): Theme | null {
   }
 }
 
-function apply(theme: Theme | null) {
-  if (theme) document.documentElement.setAttribute('data-theme', theme);
-  else document.documentElement.removeAttribute('data-theme');
-}
-
-function systemMedia(): MediaQueryList | null {
-  return typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-color-scheme: dark)')
-    : null;
+function apply(theme: Theme) {
+  document.documentElement.setAttribute('data-theme', theme);
 }
 
 export function currentTheme(): Theme {
-  return stored() ?? (systemMedia()?.matches ? 'dark' : 'light');
+  return stored() ?? DEFAULT_THEME;
 }
 
-/** Apply any stored override before first render (called from main.tsx). */
+/** Apply the stored choice, or the default, before first render (called from main.tsx). */
 export function initTheme() {
-  apply(stored());
+  apply(currentTheme());
 }
 
 export function useTheme(): { theme: Theme; toggle: () => void } {
   const [theme, setTheme] = useState<Theme>(currentTheme);
-
-  useEffect(() => {
-    const media = systemMedia();
-    if (!media) return;
-    const onChange = () => setTheme(currentTheme());
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, []);
 
   const toggle = useCallback(() => {
     const next: Theme = currentTheme() === 'dark' ? 'light' : 'dark';

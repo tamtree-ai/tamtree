@@ -38,6 +38,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Undo2,
+  Spool,
 } from 'lucide-react';
 import {
   useCallback,
@@ -811,25 +812,28 @@ function CollapsedDockButton({
 }: {
   onClick: () => void;
   /** Swaps the generic panel icon for the occupant's own badge so the strip
-   *  reads as "Composer" rather than anonymous chrome. */
-  collapsedBrand?: 'composer';
+   *  reads as "Composer" (or "Thread") rather than anonymous chrome. */
+  collapsedBrand?: 'composer' | 'thread';
   children?: ReactNode;
 }) {
   const composer = collapsedBrand === 'composer';
+  const thread = collapsedBrand === 'thread';
   return (
     <button
       type="button"
       data-testid="dock-handle"
       data-brand={collapsedBrand}
       aria-expanded={false}
-      title={composer ? 'Show the Composer (⌘\\)' : 'Show the panel (⌘\\)'}
+      title={
+        composer ? 'Show the Composer (⌘\\)' : thread ? 'Show the thread (⌘\\)' : 'Show the panel (⌘\\)'
+      }
       onClick={onClick}
       className={cn(
         // `pt-3` sits on the button, not the rail around it: the badge still
         // shares the floating run pill's top edge, and the padding above it is
         // part of the hit area rather than an inert 12px lip.
         'group z-30 flex min-h-0 flex-1 flex-col items-center gap-2.5 pt-3 transition-colors',
-        composer ? 'hover:bg-compose-soft' : 'hover:bg-surface-2',
+        composer ? 'hover:bg-compose-soft' : thread ? 'hover:bg-dry-run-soft' : 'hover:bg-surface-2',
       )}
     >
       {/* Soft, not solid. The rail is a closed door, not an action — a filled
@@ -844,16 +848,22 @@ function CollapsedDockButton({
           'grid shrink-0 place-items-center',
           composer
             ? 'h-[34px] w-[34px] rounded-xl border border-compose-ring bg-compose-soft text-compose group-hover:bg-compose-soft-2'
-            : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
+            : thread
+              ? 'h-[34px] w-[34px] rounded-xl border border-dry-run/30 bg-dry-run-soft text-dry-run-ink'
+              : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
         )}
       >
         {composer ? (
           <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} />
+        ) : thread ? (
+          <Spool className="h-[17px] w-[17px]" strokeWidth={2.25} />
         ) : (
           <PanelLeftOpen className="h-4 w-4" />
         )}
       </span>
-      <span className="sr-only">{composer ? 'Show the Composer' : 'Show the panel'}</span>
+      <span className="sr-only">
+        {composer ? 'Show the Composer' : thread ? 'Show the thread' : 'Show the panel'}
+      </span>
       {children}
     </button>
   );
@@ -1019,8 +1029,11 @@ export function EditorChatDock({
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
   /** The badge on T4.4's collapsed strip — Composer when that is what hides
    *  behind the dock, generic panel chrome otherwise (crew Try your crew). */
-  const collapsedBrand =
-    showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
+  const collapsedBrand = conversation
+    ? ('thread' as const)
+    : showComposer && (!tabbed || panelTab === 'build')
+      ? ('composer' as const)
+      : undefined;
 
   // The header's "Try your crew" control names the Test panel, so it has to reach
   // it: focusing an input inside a CSS-hidden tab — or a collapsed dock —
@@ -1179,6 +1192,19 @@ export function EditorChatDock({
                 className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
               >
                 {composerBusy ? 'Working…' : 'Composer'}
+              </span>
+            </div>
+          )}
+          {collapsedBrand === 'thread' && (
+            /* The Composer's own arrangement: centred in what the rail has left
+               below the badge, a mark over the name read bottom-to-top. */
+            <div className="my-auto flex flex-col items-center gap-3">
+              <Spool aria-hidden className="h-4 w-4 text-dry-run-ink" strokeWidth={2.25} />
+              <span
+                aria-hidden
+                className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
+              >
+                Thread
               </span>
             </div>
           )}

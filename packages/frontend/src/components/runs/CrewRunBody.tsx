@@ -81,6 +81,10 @@ export interface CrewRunBodyProps {
   /** What the host can do with the picked step, drawn under the inspector:
    *  the run page's "Suggest a fix". The drawer passes none. */
   actions?: (picked: CrewPicked) => ReactNode;
+  /** K1/K2: a step the host wants picked, from the run map or the timing view.
+   *  A new object each request, so asking for the same step twice re-picks it
+   *  after the reader has moved off it. */
+  openStep?: { runId: string; stepId: string } | null;
 }
 
 /** The picked step as a host's `actions` sees it. */
@@ -172,6 +176,7 @@ export function CrewRunBody({
   turns: shows = 'all',
   onFocus,
   actions,
+  openStep = null,
 }: CrewRunBodyProps) {
   const { rows, listed } = useConversationTurns(conversationId, runId, runStatus);
   const transcript = conversationId !== null;
@@ -251,6 +256,12 @@ export function CrewRunBody({
   useEffect(() => {
     report.current?.({ runId: chosen.runId, status, events: focusEvents, agent });
   }, [chosen.runId, status, focusEvents, agent]);
+
+  useEffect(() => {
+    if (!openStep) return;
+    setPicked({ runId: openStep.runId, stepId: openStep.stepId });
+    setOpened((was) => (was.has(openStep.runId) ? was : new Set([...was, openStep.runId])));
+  }, [openStep]);
 
   const toggle = (id: string) =>
     setOpened((was) => {

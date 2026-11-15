@@ -17,6 +17,10 @@ const card = (overrides: Partial<RunMapCard> = {}): RunMapCard => ({
   ...overrides,
 });
 
+/** A crew member's tile (K1): not a node of the definition, one way in. */
+const member = (overrides: Partial<RunMapCard> = {}): RunMapCard =>
+  card({ id: 'member:a:0', type: 'crew_member', outPorts: [], ...overrides });
+
 /** Spelled out rather than `Partial<RunMapNodeData>`: that type extends
  *  `Record<string, unknown>` — React Flow's constraint on node data — and a
  *  `Partial` of an index signature is not a type TypeScript will spread. */
@@ -160,5 +164,17 @@ describe('RunMapNode', () => {
     expect(screen.getByRole('button')).toHaveAccessibleName('Pay — Queued');
     mount({ card: card({ state: 'idle' }), runFinished: true });
     expect(screen.getAllByRole('button').at(-1)).toHaveAccessibleName('Pay — Didn’t run');
+  });
+
+  it('reads an idle member as not asked, not as a step that did not run (K1)', () => {
+    mount({ card: member({ name: 'Writer', state: 'idle', member: { asked: 0 } }) });
+    expect(screen.getByRole('button', { name: 'Writer — Not asked' })).toBeInTheDocument();
+    expect(screen.getByText('not asked')).toBeInTheDocument();
+  });
+
+  it('prints an asked member’s time under its name', () => {
+    mount({ card: member({ name: 'Researcher', durationMs: 3200, member: { asked: 1 } }) });
+    expect(screen.getByRole('button', { name: 'Researcher — Done' })).toBeInTheDocument();
+    expect(screen.queryByText('not asked')).not.toBeInTheDocument();
   });
 });

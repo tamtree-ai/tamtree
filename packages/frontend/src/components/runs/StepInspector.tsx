@@ -47,6 +47,7 @@ import {
   stepTitle,
   idleShare,
   turnTimeline,
+  TIMELINE_MIN_SHARE,
   type StepNode,
   type TurnTree,
 } from './step-tree';
@@ -496,9 +497,6 @@ function TimeWent({ tree, onSelect }: { tree: TurnTree; onSelect?: (stepId: stri
 
 /** At or above this share of the turn outside every lead step, say so. */
 const TIMELINE_IDLE_NOTE = 0.05;
-
-/** Below this share of the turn a step is not drawn in "Where the time went". */
-const TIMELINE_MIN_SHARE = 0.01;
 
 export interface StepInspectorProps {
   runId: string;

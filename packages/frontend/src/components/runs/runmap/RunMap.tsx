@@ -88,13 +88,21 @@ const FIT_PADDING = 0.15;
 /** The floor and the ceiling on the panel (`mapContentHeight` explains why the
  *  middle is content-derived). The floor is the design's own `.map-wrap` at a
  *  short run; the ceiling is where a picture stops being a panel on a page. */
+/** How far `fitView` may shrink a crew. A crew is drawn as a column of
+ *  members, so seven of them fit the panel only at half size, where the names
+ *  and `not asked` are too small to read. Below this the map stops shrinking
+ *  and the column runs past the frame, a drag away. A workflow is not floored:
+ *  it is drawn left to right and fits at full size until it is long, and a long
+ *  one is read for its shape first. */
+const CREW_FIT_MIN_ZOOM = 0.8;
+
 const MAP_MIN_H = 200;
 const MAP_MAX_H = 460;
 
 export function RunMap({ runFinished, selectedId, onSelect, className, ...input }: RunMapProps) {
   const cards = useMemo(
     () => runMapCards(input),
-    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf],
+    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, input.crew],
   );
 
   const height = Math.round(
@@ -156,9 +164,22 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
           portLabel: link.port,
         } satisfies DataEdgeData,
       })),
-    // Likewise — and `runMapLinks` reads only these two.
-    [input.definition, input.graph],
+    // Likewise — and `runMapLinks` reads only these three.
+    [input.definition, input.graph, input.crew],
   );
+
+  /* At the floor a crew no longer fits, and centring on the whole column would
+     put the lead in the middle and cut off whoever sits at the ends, asked or
+     not. So the fit is aimed at the lead and the members it asked: the part
+     of the picture this turn is about. A turn that asked nobody fits the
+     whole crew as before. */
+  const crew = input.crew;
+  const fitNodes = useMemo(() => {
+    const asked = crew?.members.filter((member) => member.asked > 0) ?? [];
+    return crew && asked.length
+      ? [{ id: crew.leadId }, ...asked.map((member) => ({ id: member.id }))]
+      : undefined;
+  }, [crew]);
 
   return (
     /* The height is the picture's, not the window's — see `mapContentHeight`.
@@ -171,7 +192,12 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         fitView
-        fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
+        fitViewOptions={{
+          padding: FIT_PADDING,
+          maxZoom: 1,
+          minZoom: crew ? CREW_FIT_MIN_ZOOM : undefined,
+          nodes: fitNodes,
+        }}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false}
         nodesConnectable={false}

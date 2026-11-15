@@ -311,6 +311,12 @@ export function turnTimeline(tree: TurnTree): TimelineBar[] {
   });
 }
 
+/** Below this share of the turn a step is not drawn on a crew's timeline: a
+ *  long turn has hundreds of quick steps, and the question is where the time
+ *  went. Shared by the inspector's "Where the time went" and the run page's
+ *  Timing view, so the two drop the same steps. */
+export const TIMELINE_MIN_SHARE = 0.01;
+
 /** L4: the share of the turn (0–1) no step of the lead's covers: waiting
  *  before the first step, between steps, and after the last. */
 export function idleShare(bars: readonly TimelineBar[]): number {

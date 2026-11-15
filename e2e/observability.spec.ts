@@ -192,14 +192,21 @@ test('the runs list filters, and the filters live in the URL', async ({ page }) 
   await expect(page.getByTestId('run-filters')).toBeVisible();
   await expect(page.locator('tbody tr').first()).toBeVisible();
 
-  await page.getByLabel('Status').selectOption('failed');
+  // The filters are dropdown chips now, not <select>s: open one, pick an item.
+  const filters = page.getByRole('group', { name: 'Filters' });
+  await filters.getByRole('button', { name: /^Any status/ }).click();
+  await page.getByRole('menuitem', { name: 'Failed' }).click();
   await expect(page).toHaveURL(/status=failed/);
 
   // A shareable link: reloading the URL restores the same filtered view.
   await page.reload();
-  await expect(page.getByLabel('Status')).toHaveValue('failed');
+  await expect(filters.getByRole('button', { name: /^Failed/ })).toBeVisible();
 
-  await page.getByLabel('Time range').selectOption('7');
+  // Time range is a third dimension, so it waits behind `+ Filter`.
+  await filters.getByRole('button', { name: /^\+ Filter/ }).click();
+  await page.getByRole('menuitem', { name: 'Time range' }).click();
+  await filters.getByRole('button', { name: /^Last 30 days/ }).click();
+  await page.getByRole('menuitem', { name: 'Last 7 days' }).click();
   await expect(page).toHaveURL(/since=7/);
 });
 

@@ -178,7 +178,19 @@ test('P9.3 admin surface end-to-end', async ({ page, browser }) => {
 
   // -- audit log shows this session's actions ----------------------------------
   await openSetting(page, 'Audit log');
-  await expect(page.getByText('workspace.update').first()).toBeVisible();
-  await expect(page.getByText('invite.create').first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: /^[a-z_]+\.[a-z_.]+$/ }).first()).toBeVisible();
+  /* This session's actions, read through the same endpoint with its
+     `target_type` filter: the page shows the newest 50 rows, and on a shared
+     dev workspace another worker's traffic (one /credentials listing writes a
+     `credential.access` row per decrypted credential) can push them off it. */
+  const actions = async (targetType: string) => {
+    const response = await page.request.get(`/api/audit?target_type=${targetType}&limit=50`, {
+      headers: { 'X-Tamtree-Client': 'studio' },
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return ((await response.json()) as { items: { action: string }[] }).items.map((e) => e.action);
+  };
+  expect(await actions('workspace')).toContain('workspace.update');
+  expect(await actions('workspace_invite')).toContain('invite.create');
   await page.screenshot({ path: `${SHOTS}/9-audit-log.png`, fullPage: true });
 });

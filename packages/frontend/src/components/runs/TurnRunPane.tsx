@@ -43,7 +43,7 @@ export function TurnRunPane({ run }: { run: StudioRun }) {
   // A chat turn of a workflow (not a crew) has steps rather than a
   // conversation; the run page draws those on its map, which this pane has no
   // room for.
-  const conversation = !loading && isConversationRun(rows.length, trace ?? []);
+  const conversation = !loading && isConversationRun(rows, trace ?? []);
 
   return (
     <div className="flex flex-col overflow-hidden rounded border border-line bg-surface">

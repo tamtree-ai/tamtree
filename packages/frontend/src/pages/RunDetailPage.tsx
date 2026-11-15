@@ -856,7 +856,7 @@ export function RunDetailPage() {
   const traceEvents = traceQuery.data?.items ?? [];
   const crewRun = ranDefinition
     ? ranDefinition.flow_type === 'crew'
-    : steps.length === 0 && isConversationRun(steps.length, traceEvents);
+    : steps.length === 0 && isConversationRun(steps, traceEvents);
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
   const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
@@ -1537,7 +1537,7 @@ export function RunDetailPage() {
             </div>
           </div>
         </Section>
-      ) : isConversationRun(steps.length, traceEvents) && (
+      ) : isConversationRun(steps, traceEvents) && (
         <Section
           icon={Bot}
           title="What the agent did"

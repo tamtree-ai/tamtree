@@ -380,7 +380,8 @@ function Timing({ run }: { run: StudioRun }) {
 const NO_JUDGE = 'no guardrail judge model configured';
 
 /** How many of the run's guardrail checks ran, and how many couldn't. */
-function checkCounts(events: readonly RunEventOut[] | undefined): {
+/** C1: exported so the hero reads the same counts this widget prints. */
+export function checkCounts(events: readonly RunEventOut[] | undefined): {
   total: number;
   errored: number;
   noJudge: boolean;

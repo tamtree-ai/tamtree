@@ -40,7 +40,7 @@ import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunResult } from '../components/runs/RunResult';
 import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
-import { RunDetailsFold } from '../components/runs/RunDetailsFold';
+import { RunDetailsFold, checkCounts } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 /* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
    are arithmetic over the run, in a module of their own, because four states of
@@ -1070,6 +1070,8 @@ export function RunDetailPage() {
           total: crewOverlay?.members.length ?? 0,
         }
       : null,
+    /* C1: the same counts Run details' Safety checks widget prints. */
+    checks: { ...checkCounts(traceEvents), trust: run.trust_status },
   };
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);

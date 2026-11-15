@@ -280,3 +280,53 @@ describe('runHeroTiles on a crew (K3)', () => {
     expect(tiles[2].label).toBe('Items held');
   });
 });
+
+describe('the hero hears the safety checks (C1)', () => {
+  const checks = (total: number, errored: number, trust = 'clean') => ({ total, errored, trust });
+  const result = (overrides: Partial<RunHeroInput>) => runHeroTiles(input(overrides))[0];
+
+  it('says nothing is owed only when the checks leave nothing owed', () => {
+    expect(runLede(input({ checks: checks(2, 0) }))).toMatch(/nothing needs your attention\.$/);
+    expect(result({ checks: checks(2, 0) }).value).toBe('Finished');
+    expect(result({ checks: checks(2, 0) }).tone).toBeUndefined();
+    // A guardrail that fixed something itself leaves no one anything to do.
+    expect(runLede(input({ checks: checks(1, 0, 'redacted') }))).toMatch(/nothing needs your attention/);
+  });
+
+  it('a run whose checks never looked went out unchecked, in the lede and the Result tile', () => {
+    expect(runLede(input({ checks: checks(2, 2) }))).toBe(
+      'All 6 steps ran in 4.2 s, producing 128 items, but its safety checks couldn’t run, so it went out unchecked.',
+    );
+    expect(result({ checks: checks(2, 2) })).toEqual({
+      label: 'Result',
+      value: 'Finished unchecked',
+      detail: '2 checks couldn’t run',
+      tone: 'alert',
+    });
+  });
+
+  it('a partly checked run says how many could not run', () => {
+    expect(runLede(input({ checks: checks(3, 1) }))).toMatch(
+      /but 1 of its 3 safety checks couldn’t run\.$/,
+    );
+    expect(result({ checks: checks(3, 1) })).toEqual(
+      expect.objectContaining({ value: 'Finished', detail: '1 of 3 checks couldn’t run', tone: 'alert' }),
+    );
+  });
+
+  it('a flagged, escalated or blocked run is owed a look', () => {
+    expect(runLede(input({ checks: checks(1, 0, 'flagged') }))).toMatch(
+      /but a check flagged something to look at\.$/,
+    );
+    expect(result({ checks: checks(1, 0, 'blocked') })).toEqual(
+      expect.objectContaining({ detail: 'a guardrail blocked content', tone: 'alert' }),
+    );
+    expect(runLede(input({ checks: checks(1, 0, 'escalated') }))).toMatch(/a person to decide\.$/);
+  });
+
+  it('leaves a failed run’s wording to the failure', () => {
+    const failed = { status: 'failed' as const, checks: checks(1, 1) };
+    expect(runLede(input(failed))).not.toMatch(/unchecked/);
+    expect(result(failed).tone).toBe('danger');
+  });
+});

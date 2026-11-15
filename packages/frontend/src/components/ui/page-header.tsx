@@ -81,8 +81,9 @@ export interface PageHeaderProps {
    *  `onClick` runs before navigation, which is where a dirty-form page puts
    *  its confirm. */
   back?: { to: string; label: string; onClick?: (e: React.MouseEvent) => void };
-  /** Small facts above the title — usually a `MetaBar`. Folds away once the
-   *  hero has been scrolled past. */
+  /** Small facts above the title — usually a `MetaBar`. Spans the whole hero,
+   *  above the action cluster too, so it is not squeezed into the title's
+   *  measure. Folds away once the hero has been scrolled past. */
   eyebrow?: ReactNode;
   title: ReactNode;
   /** **One** sentence in plain language, constrained to a readable measure.
@@ -446,6 +447,26 @@ export function PageHeader({
           )}
         />
       )}
+      {/* The eyebrow is a row of its own across the whole hero, above the title
+          row and the action cluster, as the run-detail design draws it
+          (`tamtreerundetail.html`: `.eyebrow` then `.title-row`). It used to
+          open the left column, which is the title's measure — whatever the
+          cluster leaves — and a run's five facts beside a four-button cluster
+          wrapped onto two lines at every common width.
+
+          `basis-full` puts it on its own flex line; `-mb-4` cancels the row gap
+          that line adds, in both states — the fold's own `pb-3` is the space
+          under it at rest, and shut it is 0px tall, so the condensed bar is the
+          title row and cluster exactly as before. The cluster now starts on the
+          title row, so it rides the fold up with the title rather than holding
+          still above it; both glide on the same curve. */}
+      {eyebrow && (
+        <div className={cn('-mb-4 basis-full', HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+          <div className="-mx-1.5 overflow-hidden px-1.5">
+            <div className="pb-3">{eyebrow}</div>
+          </div>
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         {/* The folds keep their spacing as padding *inside* the clip — a margin
             out here would survive the collapse and leave a gap under nothing.
@@ -465,13 +486,6 @@ export function PageHeader({
             Folded content stays in the DOM and in the a11y tree. Tabbing to the
             lede's edit control while it is folded scrolls it into view, which
             scrolls the hero off its stuck edge, which opens the fold. */}
-        {eyebrow && (
-          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
-            <div className="-mx-1.5 overflow-hidden px-1.5">
-              <div className="pb-3">{eyebrow}</div>
-            </div>
-          </div>
-        )}
         {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
             link's `aria-label` would be folded into the heading's own
             accessible name — "Back to Agents Refund assessor" — and the

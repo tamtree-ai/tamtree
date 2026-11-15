@@ -7,7 +7,7 @@
  * equally-weighted facts, none of which earns a badge.
  */
 
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
@@ -72,13 +72,55 @@ export interface MetaBarProps {
 }
 
 /** A `·`-separated row of small facts. The separators are decorative — screen
- *  readers get the items, not the punctuation. */
+ *  readers get the items, not the punctuation.
+ *
+ *  Each separator **trails** the fact before it rather than leading the one
+ *  after, and a separator whose next fact has wrapped onto a new line is
+ *  hidden. A leading separator put a stray `·` at the start of every wrapped
+ *  line (the run hero's eyebrow, beside a four-button cluster, wraps at most
+ *  widths). The CSS-only cure — a clipped negative gutter that swallows the
+ *  first `·` on each line — also clips the status dot's halo and any focus
+ *  ring on the first fact, so the wrap is measured instead.
+ *
+ *  Trailing is what makes measuring safe: the hidden separator sits at the
+ *  *end* of its line and keeps its width (`visibility`, not `display`), so
+ *  hiding it can never pull the next fact back up and flip the wrap — no
+ *  measure → hide → re-wrap loop. Nothing measures in `nowrap` mode, where
+ *  there is no second line. */
 export function MetaBar({ items, size = 'md', nowrap, className }: MetaBarProps) {
   const shown = items.filter(Boolean);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row || nowrap) return;
+    const mark = () => {
+      const facts = Array.from(row.children) as HTMLElement[];
+      facts.forEach((fact, i) => {
+        const sep = fact.querySelector<HTMLElement>(':scope > [data-sep]');
+        const next = facts[i + 1];
+        if (!sep || !next) return;
+        // Same line: the two overlap vertically (`items-center` can offset
+        // their tops by a pixel or two). A new line starts below this one's
+        // bottom, past the row gap.
+        const wrapped = next.offsetTop >= fact.offsetTop + fact.offsetHeight;
+        sep.toggleAttribute('data-wrapped', wrapped);
+      });
+    };
+    mark();
+    // Width changes re-wrap the row; a fact changing size (a copied tick, a
+    // status flip) can too, so each fact is watched as well as the row.
+    const observer = new ResizeObserver(mark);
+    observer.observe(row);
+    Array.from(row.children).forEach((fact) => observer.observe(fact));
+    return () => observer.disconnect();
+  });
+
   if (shown.length === 0) return null;
   const gap = size === 'sm' ? 'gap-1.5' : 'gap-2';
   return (
     <div
+      ref={ref}
       className={cn(
         'flex items-center text-ink-3',
         gap,
@@ -91,12 +133,12 @@ export function MetaBar({ items, size = 'md', nowrap, className }: MetaBarProps)
         // Index keys are correct here: these are positional facts with no
         // identity of their own, and the list is never reordered in place.
         <span key={i} className={cn('inline-flex min-w-0 items-center', gap)}>
-          {i > 0 && (
-            <span aria-hidden className="text-ink-3/60">
+          {item}
+          {i < shown.length - 1 && (
+            <span aria-hidden data-sep className="text-ink-3/60 data-[wrapped]:invisible">
               ·
             </span>
           )}
-          {item}
         </span>
       ))}
     </div>

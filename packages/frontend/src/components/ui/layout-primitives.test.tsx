@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { MetaBar, StatusDot } from './meta-bar';
 import { PageActions } from './page-actions';
@@ -27,6 +27,29 @@ describe('MetaBar', () => {
     // The `·` between items is decorative; only the facts are announced.
     const dots = screen.getAllByText('·', { ignore: false });
     dots.forEach((dot) => expect(dot).toHaveAttribute('aria-hidden'));
+  });
+
+  it('trails each fact with its separator, and hides one whose next fact wrapped', () => {
+    // jsdom has no layout, so the row's geometry is stubbed per fact: `a` and
+    // `b` share the first line, `c` starts a second one under them.
+    const top: Record<string, number> = { a: 0, b: 2, c: 28 };
+    const fact = (el: HTMLElement) => (el.firstChild?.textContent ?? '').trim();
+    const spyTop = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return top[fact(this)] ?? 0;
+    });
+    const spyHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
+    try {
+      render(<MetaBar items={['a', 'b', 'c']} />);
+      const dots = screen.getAllByText('·');
+      expect(dots).toHaveLength(2);
+      // Trailing, not leading: the separator lives with the fact before it.
+      expect(dots[0].parentElement).toHaveTextContent('a·');
+      expect(dots[0]).not.toHaveAttribute('data-wrapped');
+      expect(dots[1]).toHaveAttribute('data-wrapped');
+    } finally {
+      spyTop.mockRestore();
+      spyHeight.mockRestore();
+    }
   });
 });
 

@@ -616,6 +616,23 @@ describe('the trailing +', () => {
     expect(plus.style.getPropertyValue('--canvas-counter')).toBe(String(1 / 0.65));
   });
 
+  it('stands off the output port on a stub, so the two read as two controls', () => {
+    renderNode({}, true, 1, undefined, { onAddAfter: vi.fn() });
+    const stub = screen.getByTestId('add-after-stub');
+    const plus = screen.getByTestId('add-after');
+    // Decoration only: never announced, and never in the way of a port drag.
+    expect(stub.getAttribute('aria-hidden')).toBe('true');
+    expect(stub.className).toContain('pointer-events-none');
+    // The stub ends exactly where the `+` begins.
+    const stubEnd = parseFloat(stub.style.left) + parseFloat(stub.style.width);
+    expect(stubEnd).toBe(parseFloat(plus.style.left));
+  });
+
+  it('draws no stub where there is no trailing +', () => {
+    renderNode({}, true);
+    expect(screen.queryByTestId('add-after-stub')).toBeNull();
+  });
+
   it('is absent once the step already has somewhere to go (W2.6)', () => {
     // `appendAfter` (what this button calls) always *adds* an edge from
     // `main` rather than rerouting an existing one — so once a `main`

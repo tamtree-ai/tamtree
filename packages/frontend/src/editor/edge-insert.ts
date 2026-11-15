@@ -175,7 +175,7 @@ export function downstreamOf(
   return seen;
 }
 
-function dataEdge(from: string, fromPort: string, to: string, toPort: string): Edge {
+export function dataEdge(from: string, fromPort: string, to: string, toPort: string): Edge {
   return {
     id: edgeId({ from_node: from, from_port: fromPort, to_node: to, to_port: toPort }),
     type: 'data',

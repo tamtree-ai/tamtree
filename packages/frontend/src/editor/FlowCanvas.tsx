@@ -126,6 +126,7 @@ import {
   spliceEdges,
   type EdgeInsertTarget,
 } from './edge-insert';
+import { bridgeEdges } from './delete-heal';
 import { edgePortLabel } from './edge-run-state';
 import {
   clearInspectorWidth,
@@ -6343,9 +6344,12 @@ function FlowCanvasInner({
   const onDeleteNode = useCallback(() => {
     if (!panelId || frozen) return;
     setNodes((current) => current.filter((node) => node.id !== panelId));
-    setEdges((current) =>
-      current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
-    );
+    /* The chain through it stays joined (`delete-heal.ts`): the same rule the
+       Backspace route applies in `onNodesDeleteHealed`. */
+    setEdges((current) => [
+      ...current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
+      ...bridgeEdges(current, new Set([panelId])),
+    ]);
     pendingCommit.current = true;
   }, [panelId, setNodes, setEdges, frozen]);
 
@@ -6577,6 +6581,29 @@ function FlowCanvasInner({
       pendingCommit.current = true;
     },
     [historySnapshot],
+  );
+
+  /* Backspace / the Delete key: React Flow has already removed the steps and
+     every edge touching them by the time this fires, so the bridges are worked
+     out from `edges` as this render saw it — the graph before the delete — and
+     added in the same batch, which keeps the delete and its rejoin one undo
+     entry. A child's steps are not in `edges` (IC1), so a delete inside an open
+     frame is left as it was. */
+  const onNodesDeleteHealed = useCallback(
+    (deleted: { id: string }[]) => {
+      const own = deleted.filter((node) => !isProjectedId(node.id));
+      if (own.length > 0) {
+        const bridges = bridgeEdges(edges, new Set(own.map((node) => node.id)));
+        if (bridges.length > 0) {
+          setEdges((current) => {
+            const present = new Set(current.map((edge) => edge.id));
+            return [...current, ...bridges.filter((edge) => !present.has(edge.id))];
+          });
+        }
+      }
+      onDeleteCommit(deleted);
+    },
+    [edges, setEdges, onDeleteCommit],
   );
 
   /* ------------------------------------------------------------------ T3.1 --
@@ -7508,7 +7535,7 @@ function FlowCanvasInner({
           reconnectRadius={18}
           onNodeDragStop={onNodeDragStop}
           onBeforeDelete={onBeforeDelete}
-          onNodesDelete={onDeleteCommit}
+          onNodesDelete={onNodesDeleteHealed}
           onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
           /* T3.1: right-click on a step, on a multi-node selection, or on the

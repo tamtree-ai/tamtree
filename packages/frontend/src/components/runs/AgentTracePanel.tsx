@@ -88,15 +88,29 @@ export function hasAgentTrace(nodeType: string | undefined): boolean {
 /**
  * Did this run work as one conversation rather than as steps?
  *
- * A crew segment writes no `StepRecord`, so its story is the trace or nothing.
- * It does now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), whose
- * Agent view shows only their own model calls — so a run with crew events
- * (`step_id: "crew"`) is a conversation whatever its rows. One rule, shared by
- * `/runs/:id` and the editor's run panel, so the two cannot disagree about
- * which runs get a transcript.
+ * A crew segment writes no `StepRecord` of its own, but it does write
+ * bookkeeping rows: the lead's `crew-usage:<seq>` per turn, a member's
+ * `crew-usage:m:…`, a `delegate:…` per hand-off and the member's own tool
+ * steps. Their Agent view shows only their own model calls, so the run is a
+ * conversation whatever its rows. Two signals say so: crew events
+ * (`step_id: "crew"`), or the lead's top-level `crew-usage:<seq>` row, which
+ * a workflow never has (a crew nested as a node qualifies it, `c.crew-usage:0`).
+ * The row is the one to trust — a crew's events can carry no step id at all.
+ * One rule, shared by `/runs/:id` and the conversation's turn pane, so the
+ * two cannot disagree about which runs get a transcript.
  */
-export function isConversationRun(stepCount: number, events: readonly RunEventOut[]): boolean {
-  return events.length > 0 && (stepCount === 0 || events.some((event) => event.step_id === 'crew'));
+const CREW_LEAD_ROW = /^crew-usage:\d+$/;
+
+export function isConversationRun(
+  steps: readonly { node_id: string | null }[],
+  events: readonly RunEventOut[],
+): boolean {
+  if (events.length === 0) return false;
+  return (
+    steps.length === 0 ||
+    steps.some((step) => CREW_LEAD_ROW.test(step.node_id ?? '')) ||
+    events.some((event) => event.step_id === 'crew')
+  );
 }
 
 /**

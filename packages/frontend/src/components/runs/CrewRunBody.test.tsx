@@ -97,11 +97,30 @@ describe('linkedStep (F6)', () => {
 });
 
 describe('isConversationRun', () => {
+  const rows = (...ids: string[]) => ids.map((node_id) => ({ node_id }));
+  const untagged = [event({ event: 'think', step_id: null })];
+
   it('is a run with a trace and no steps, or with crew events whatever its rows', () => {
-    expect(isConversationRun(0, EVENTS)).toBe(true);
-    expect(isConversationRun(3, EVENTS)).toBe(true);
-    expect(isConversationRun(3, [event({ event: 'think', step_id: 'agent_1' })])).toBe(false);
-    expect(isConversationRun(0, [])).toBe(false);
+    expect(isConversationRun([], EVENTS)).toBe(true);
+    expect(isConversationRun(rows('a', 'b', 'c'), EVENTS)).toBe(true);
+    expect(isConversationRun(rows('a', 'b', 'c'), [event({ event: 'think', step_id: 'agent_1' })])).toBe(false);
+    expect(isConversationRun([], [])).toBe(false);
+  });
+
+  it('is a crew run by its lead’s usage row when its events carry no step id', () => {
+    const crewRows = rows(
+      'crew-usage:0',
+      'crew-usage:m:1:call_1:0:Calculator',
+      'code_run:m1.call_1.1.1',
+      'delegate:1:Calculator',
+      'crew-usage:1',
+    );
+    expect(isConversationRun(crewRows, untagged)).toBe(true);
+    expect(isConversationRun(rows('crew-usage:0'), untagged)).toBe(true);
+  });
+
+  it('is not a workflow that nests a crew as a node', () => {
+    expect(isConversationRun(rows('start', 'c.crew-usage:0', 'end'), untagged)).toBe(false);
   });
 });
 

@@ -1615,7 +1615,13 @@ describe('a chat turn walks its conversation (A5)', () => {
 
     const link = await screen.findByRole('link', { name: 'conversation' });
     expect(link).toHaveAttribute('href', `/conversations/${CHAT}`);
-    expect(await screen.findByText(/Turn 2 of 3/)).toBeInTheDocument();
+    // The meta line, and the pager (N3).
+    expect((await screen.findAllByText(/Turn 2 of 3/)).length).toBeGreaterThan(0);
+    // N3: said as a button too, beside Open workflow.
+    expect(screen.getByRole('link', { name: 'Open conversation' })).toHaveAttribute(
+      'href',
+      `/conversations/${CHAT}`,
+    );
   });
 
   it('walks the chat’s turns, not the workflow’s runs', async () => {
@@ -1624,9 +1630,12 @@ describe('a chat turn walks its conversation (A5)', () => {
 
     const group = await screen.findByRole('group', { name: 'Other turns of this conversation' });
     await waitFor(() => {
-      expect(within(group).getByRole('button', { name: 'Newer turn' })).toBeEnabled();
+      expect(within(group).getByRole('button', { name: 'Next turn' })).toBeEnabled();
     });
-    expect(within(group).getByRole('button', { name: 'Older turn' })).toBeEnabled();
+    expect(within(group).getByRole('button', { name: 'Previous turn' })).toBeEnabled();
+    // N3: the pager says which turn, oldest to newest, not Newer / Older.
+    expect(within(group).getByText('Turn 2 of 3')).toBeInTheDocument();
+    expect(within(group).queryByText('Newer')).toBeNull();
     const asked = fetchMock.mock.calls.map(([input]) => String(input));
     expect(asked.some((url) => url.includes(`conversation_id=${CHAT}`))).toBe(true);
     expect(asked.some((url) => url.includes('flow_id=flow-1'))).toBe(false);

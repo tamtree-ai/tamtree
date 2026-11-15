@@ -172,31 +172,75 @@ function SwitcherPair({
       role="group"
       aria-label={groupLabel}
     >
-      <SwitchButton
-        to={newer?.id ?? null}
-        label={`Newer ${noun}`}
-        title={why ?? (newer ? `The next ${noun} after this one` : `This is the most recent ${noun}`)}
-        size={size}
-        onGo={go}
-      >
-        <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
-        Newer
-      </SwitchButton>
-      {/* The divider belongs to the tray; without one the two buttons are
-          already two buttons. */}
-      {size === 'md' && <span aria-hidden className="h-[18px] w-px bg-line-2" />}
-      <SwitchButton
-        to={older?.id ?? null}
-        label={`Older ${noun}`}
-        title={why ?? (older ? `The ${noun} before this one` : `This is the earliest ${noun} in view`)}
-        size={size}
-        onGo={go}
-      >
-        Older
-        <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
-      </SwitchButton>
+      {noun === 'turn' ? (
+        /* N3: a chat reads oldest to newest, so its pager does too —
+           `‹ Turn 2 of 5 ›`, back in time on the left — and says which turn
+           this is rather than two words a reader has to translate into one.
+           The run pager keeps `‹ Newer · Older ›`: a run list is newest-first. */
+        <>
+          <SwitchButton
+            to={older?.id ?? null}
+            label="Previous turn"
+            title={why ?? (older ? 'The turn before this one' : 'This is the earliest turn in view')}
+            size={size}
+            onGo={go}
+          >
+            <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+          <span
+            className={cn(
+              'px-1 font-semibold whitespace-nowrap text-ink-2 tabular-nums',
+              size === 'md' ? 'text-sm' : 'text-xs',
+            )}
+          >
+            {turnOfLabel(items[index]?.turn, items.at(-1)?.turn)}
+          </span>
+          <SwitchButton
+            to={newer?.id ?? null}
+            label="Next turn"
+            title={why ?? (newer ? 'The turn after this one' : 'This is the latest turn')}
+            size={size}
+            onGo={go}
+          >
+            <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+        </>
+      ) : (
+        <>
+          <SwitchButton
+            to={newer?.id ?? null}
+            label={`Newer ${noun}`}
+            title={why ?? (newer ? `The next ${noun} after this one` : `This is the most recent ${noun}`)}
+            size={size}
+            onGo={go}
+          >
+            <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+            Newer
+          </SwitchButton>
+          {/* The divider belongs to the tray; without one the two buttons are
+              already two buttons. */}
+          {size === 'md' && <span aria-hidden className="h-[18px] w-px bg-line-2" />}
+          <SwitchButton
+            to={older?.id ?? null}
+            label={`Older ${noun}`}
+            title={why ?? (older ? `The ${noun} before this one` : `This is the earliest ${noun} in view`)}
+            size={size}
+            onGo={go}
+          >
+            Older
+            <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+        </>
+      )}
     </span>
   );
+}
+
+/** `Turn 2 of 5`; just `Turn 2`, or `Turns`, while the window cannot say. The
+ *  total is the newest turn's own number, as `TurnOfConversation` reads it. */
+export function turnOfLabel(turn: number | null | undefined, total: number | null | undefined) {
+  if (!turn) return 'Turns';
+  return total ? `Turn ${turn} of ${total}` : `Turn ${turn}`;
 }
 
 function SwitchButton({

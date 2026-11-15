@@ -51,6 +51,12 @@ export function chatTurnsLabel(turns: number): string {
   return `Chat · ${turns} ${turnsWord(turns)}`;
 }
 
+/** N3/N5: a conversation's crumb — the flow it runs, marked as the chat. The
+ *  run page's trail and the conversation page's own title say it the same way. */
+export function conversationCrumb(flowName: string | null | undefined): string {
+  return flowName ? `${flowName} (conversation)` : 'Conversation';
+}
+
 /** A chat turn's own label: `Turn 3`, or nothing for a run outside a chat. */
 export function turnLabel(turn: number | null | undefined): string | null {
   return turn ? `Turn ${turn}` : null;

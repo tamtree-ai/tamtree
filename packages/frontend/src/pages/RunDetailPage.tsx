@@ -27,7 +27,6 @@ import {
   Minimize2,
   MoreHorizontal,
   Pause,
-  Workflow,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -50,7 +49,7 @@ import { RunProgressTrack } from '../components/runs/RunProgressTrack';
 import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { TrustStatusBadge, hasTrustBadge } from '../trust/TrustStatusBadge';
 import { CrewTimeline, crewTimelineSpan, RunTimeline } from '../components/runs/RunTimeline';
-import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
+import { MAP_DOCKED_MAX_H, RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
 import { crewMapOverlay } from '../components/runs/runmap/crew-map';
 import { turnStrip, turnTimeline, turnTree } from '../components/runs/step-tree';
@@ -88,7 +87,7 @@ import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
 import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
-import { WORKSPACE_EXPANDED_H, WORKSPACE_RESTING_H } from '../components/runs/runtree/workspace-layout';
+import { workspaceHeight } from '../components/runs/runtree/workspace-layout';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
 import type { RunGraphEdge } from '../editor/run-graph';
@@ -1056,6 +1055,84 @@ export function RunDetailPage() {
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);
 
+  /* C6: the map docks on top of the step pane, in the same box, instead of
+     being a section of its own above it. Clicking a tile changes the pane
+     directly under it, so both are on screen together; apart, the pane sat
+     below the fold and a click changed something the reader could not see.
+     Not sticky: the hero above already sticks, at a height that changes as it
+     condenses, and a second bar pinned under it would need that height. */
+  const mapPanel =
+    steps.length > 0 ? (
+      <div className="shrink-0 border-b border-line">
+        {showingMap ? (
+          <RunMap
+            /* No height here: `RunMap` sizes its own box to the picture
+               inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
+               measured the *window*, so a five-step run in a straight line
+               was centred in 360px of panel with two thirds of it dotted
+               background. */
+            className="bg-nested"
+            maxHeight={MAP_DOCKED_MAX_H[crewRun ? 'crew' : 'workflow']}
+            definition={ranDefinition as FlowDefinition}
+            graph={tree.graph}
+            passes={loopPasses(tree.root)}
+            /* §4.2: how long each step took, under its tile. Off the tree,
+               which already rolled a loop's passes and a sub-flow's rows
+               into one duration per step. */
+            durations={stepDurations(tree.root)}
+            manifestOf={(type) => manifests.get(type)}
+            nameOf={humaniseNodeId}
+            crew={crewRun ? crewOverlay : null}
+            runFinished={terminal}
+            selectedId={crewRun && crewLit ? crewLit : (tree.focused?.path ?? null)}
+            onSelect={selectOnMap}
+          />
+        ) : crewRun ? (
+          <CrewTimeline
+            className="bg-surface"
+            bars={crewBars}
+            selectedId={crewOpen && crewOpen.runId === crewTurnId ? crewOpen.stepId : null}
+            onSelect={selectBar}
+          />
+        ) : (
+          <RunTimeline
+            className="bg-surface"
+            steps={steps}
+            label={stepLabel}
+            /* The axis's right-hand mark — the design's `.tl-axis`, which
+               labels the span the bars are drawn against. Without it a bar
+               two thirds of the way along the track is a proportion of
+               nothing a reader can name. */
+            totalLabel={formatDuration(runDurationMs(run))}
+            selectedNodeId={selectedStep?.node_id ?? null}
+            onSelect={selectByNodeId}
+          />
+        )}
+        {/* The design's `.legend`: a strip on the panel's bottom edge, and
+            the same strip whichever view is showing. */}
+        <RunMapFoot>
+          {showingMap ? (
+            <RunMapLegend states={mapStates} runFinished={terminal} crew={crewMap} />
+          ) : crewRun ? (
+            <span>
+              Gaps are time nobody spent working.
+              {/* The turn's span, off its bars: a picked turn is not this
+                  run, and the run's wall clock would be another turn's. */}
+              {crewSpan > 0 && ` The turn took ${formatDuration(crewSpan)} in all.`}
+            </span>
+          ) : (
+            <span>
+              Gaps are time nobody spent working. The run took{' '}
+              {formatDuration(runDurationMs(run))} in all.
+            </span>
+          )}
+        </RunMapFoot>
+      </div>
+    ) : null;
+  const mapViewTabs = canMap ? (
+    <SegmentedTabs aria-label="View" value={mapView} onChange={setMapView} options={MAP_VIEW_OPTIONS} />
+  ) : null;
+
   return (
     <div className={RUN_PAGE_FRAME}>
       <div className={RUN_PAGE_WRAPPER}>
@@ -1337,146 +1414,7 @@ export function RunDetailPage() {
         onConfirm={() => cancel.mutate()}
       />
 
-      {steps.length > 0 && (
-        /* §4.2. **Map or Timing, never both stacked** — they are two answers to
-           one question (*what happened where*) and a page that prints both
-           makes the reader choose which to trust. Map is the default because
-           "where in my workflow" is the question somebody who did not write the
-           workflow arrives with; Timing is the specialist follow-up, and it is
-           the view this page has always had.
-
-           The map needs the version that ran, so it is offered only where F2
-           had something to fetch. A draft test run keeps the timeline it always
-           had rather than being shown a map of a workflow that may have been
-           edited since — which would be a picture of something that did not
-           happen. */
-        <Section
-          /* §4.9 — **one title, and the toggle names the view.** It used to
-             swap between *Where the run went* and *Where the time went*, so the
-             heading changed under a reader who had only pressed a segmented
-             control; and a window narrowed below the map's width changed it
-             without anyone pressing anything. The map and the timeline are two
-             answers to one question, and the question is the heading. */
-          icon={Workflow}
-          title="The run, start to finish"
-          /* The map and the timeline each draw their own panel — see the map's
-             `className` for why. */
-          frame={false}
-          /* §4.2's teaching sentence, in the prop that exists for it. It used
-             to ride in `actions` behind a `hidden sm:inline` — the page said so
-             at this line, on the belief that `Section` draws `actions` instead
-             of `description`. That is true of `density="compact"` and this
-             section is `page`, which draws both. */
-          description={
-            showingMap
-              ? crewMap
-                ? 'The crew as the editor draws it. A member with a tick was asked in this turn, and the label on its line says how many times — click one to read what it did, below.'
-                : 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
-              : crewRun
-                ? 'Each bar is one thing the crew did — a model call, a tool, a member asked — drawn to scale against the turn.'
-                : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
-          }
-          /* §4.2's legend, as small print under the picture rather than as a row
-             taken out of it. Only the states this run actually put on the map —
-             a legend of seven entries teaches a reader six things they cannot
-             see. */
-          /* No `footnote`: the legend is the design's `.legend`, a strip
-             *inside* the panel's bottom edge, and it is drawn with the picture
-             below — see `RunMapFoot`. */
-          actions={
-            canMap ? (
-              /* The design's `.viewtabs` — a tinted tray with the showing view
-                 lifted out of it as a white card. It had been two bare buttons
-                 with the chosen one tinted, which is the same pixels the tray
-                 is made of arranged so that nothing says the two are
-                 alternatives. */
-              <SegmentedTabs
-                aria-label="View"
-                value={mapView}
-                onChange={setMapView}
-                options={MAP_VIEW_OPTIONS}
-              />
-            ) : undefined
-          }
-        >
-          {/* **One box, with the picture and its key inside it** — the
-              design's `.panel`, which wraps `#mapbody` and `.legend` together.
-              `overflow-hidden` so the map's dotted field stops at the radius
-              rather than squaring off the corners of the frame around it.
-
-              The section draws no frame of its own (`frame={false}`) because
-              of the **interior**: the design's map is a field of its own inside
-              the box (`.map-wrap{background:<dots>,var(--nested)}`), and a
-              picture on the same white as the page has no edge to speak of no
-              matter what its border is. `border-line` and `rounded` are the
-              workspace panel's own, so the two boxes on this page are one box
-              drawn twice rather than two designs. */}
-          <div className="overflow-hidden rounded border border-line bg-surface">
-            {showingMap ? (
-              <RunMap
-                /* No height here: `RunMap` sizes its own box to the picture
-                   inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
-                   measured the *window*, so a five-step run in a straight line
-                   was centred in 360px of panel with two thirds of it dotted
-                   background. */
-                className="bg-nested"
-                definition={ranDefinition as FlowDefinition}
-                graph={tree.graph}
-                passes={loopPasses(tree.root)}
-                /* §4.2: how long each step took, under its tile. Off the tree,
-                   which already rolled a loop's passes and a sub-flow's rows
-                   into one duration per step. */
-                durations={stepDurations(tree.root)}
-                manifestOf={(type) => manifests.get(type)}
-                nameOf={humaniseNodeId}
-                crew={crewRun ? crewOverlay : null}
-                runFinished={terminal}
-                selectedId={crewRun && crewLit ? crewLit : (tree.focused?.path ?? null)}
-                onSelect={selectOnMap}
-              />
-            ) : crewRun ? (
-              <CrewTimeline
-                className="bg-surface"
-                bars={crewBars}
-                selectedId={crewOpen && crewOpen.runId === crewTurnId ? crewOpen.stepId : null}
-                onSelect={selectBar}
-              />
-            ) : (
-              <RunTimeline
-                className="bg-surface"
-                steps={steps}
-                label={stepLabel}
-                /* The axis's right-hand mark — the design's `.tl-axis`, which
-                   labels the span the bars are drawn against. Without it a bar
-                   two thirds of the way along the track is a proportion of
-                   nothing a reader can name. */
-                totalLabel={formatDuration(runDurationMs(run))}
-                selectedNodeId={selectedStep?.node_id ?? null}
-                onSelect={selectByNodeId}
-              />
-            )}
-            {/* The design's `.legend`: a strip on the panel's bottom edge, and
-                the same strip whichever view is showing. */}
-            <RunMapFoot>
-              {showingMap ? (
-                <RunMapLegend states={mapStates} runFinished={terminal} crew={crewMap} />
-              ) : crewRun ? (
-                <span>
-                  Gaps are time nobody spent working.
-                  {/* The turn's span, off its bars: a picked turn is not this
-                      run, and the run's wall clock would be another turn's. */}
-                  {crewSpan > 0 && ` The turn took ${formatDuration(crewSpan)} in all.`}
-                </span>
-              ) : (
-                <span>
-                  Gaps are time nobody spent working. The run took{' '}
-                  {formatDuration(runDurationMs(run))} in all.
-                </span>
-              )}
-            </RunMapFoot>
-          </div>
-        </Section>
-      )}
+      {/* C6: the map is no longer a section of its own — see `mapPanel`. */}
 
       {/* A crew segment writes no StepRecord of its own, so its trace has no
           step to hang off. Without this the agent's whole story would be
@@ -1502,6 +1440,8 @@ export function RunDetailPage() {
           }
           frame={false}
           actions={
+            <>
+            {!workspaceExpanded && mapViewTabs}
             <Button
               variant="secondary"
               size="sm"
@@ -1517,12 +1457,15 @@ export function RunDetailPage() {
             >
               {workspaceExpanded ? 'Shrink' : 'Expand'}
             </Button>
+            </>
           }
         >
           <div
-            className="overflow-hidden rounded border border-line bg-surface"
-            style={{ height: workspaceExpanded ? WORKSPACE_EXPANDED_H : WORKSPACE_RESTING_H }}
+            className="flex flex-col overflow-hidden rounded border border-line bg-surface"
+            style={{ height: workspaceHeight(workspaceExpanded, Boolean(mapPanel)) }}
           >
+            {!workspaceExpanded && mapPanel}
+            <div className="min-h-0 flex-1">
             <CrewRunBody
               key={run.id}
               runId={run.id}
@@ -1536,6 +1479,7 @@ export function RunDetailPage() {
               openStep={crewOpen}
               actions={(picked) => <CrewStepActions key={`${picked.runId}:${picked.node.id}`} {...picked} />}
             />
+            </div>
           </div>
         </Section>
       ) : isConversationRun(steps.length, traceEvents) && (
@@ -1602,6 +1546,8 @@ export function RunDetailPage() {
           /* The one control that has to cross the boundary — it belongs on this
              row and the height it changes belongs to the panel, so the state is
              the page's and the panel takes it as a prop. */
+          <>
+          {!workspaceExpanded && mapViewTabs}
           <Button
             /* The design's `.btn.sm` — a bordered 28px button, not a ghost.
                Beside a section heading with nothing else on the row, a
@@ -1621,12 +1567,14 @@ export function RunDetailPage() {
           >
             {workspaceExpanded ? 'Shrink' : 'Expand'}
           </Button>
+          </>
         }
       >
       <RunWorkspace
         runId={run.id}
         tree={tree}
         expanded={workspaceExpanded}
+        header={mapPanel}
         /* F2: the wiring of the version that ran, so the pane can say *where*
            a step's input came from. Empty while it loads, and empty for good
            if the version is gone — which is what the pane already degraded to

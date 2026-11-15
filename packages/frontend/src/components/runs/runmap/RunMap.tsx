@@ -78,6 +78,8 @@ export interface RunMapProps extends RunMapInput {
   selectedId?: string | null;
   onSelect: (nodeId: string) => void;
   className?: string;
+  /** A lower ceiling than `MAP_MAX_H`, for a map docked over the step pane. */
+  maxHeight?: number;
 }
 
 /** `fitViewOptions.padding`, as the fraction it is — shared with the height
@@ -99,14 +101,31 @@ const CREW_FIT_MIN_ZOOM = 0.8;
 const MAP_MIN_H = 200;
 const MAP_MAX_H = 460;
 
-export function RunMap({ runFinished, selectedId, onSelect, className, ...input }: RunMapProps) {
+/** C6: the run page's map, docked on top of the step pane. Short enough that
+ *  the map and the pane it selects into fit one screen together. A workflow
+ *  is a row of tiles, and a branch's labels need 280px; a crew is a column, and below
+ *  360px its lead and the members it asked no longer fit at a readable zoom
+ *  (`CREW_FIT_MIN_ZOOM`). */
+export const MAP_DOCKED_MAX_H = { workflow: 280, crew: 360 } as const;
+
+export function RunMap({
+  runFinished,
+  selectedId,
+  onSelect,
+  className,
+  maxHeight = MAP_MAX_H,
+  ...input
+}: RunMapProps) {
   const cards = useMemo(
     () => runMapCards(input),
     [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, input.crew],
   );
 
   const height = Math.round(
-    Math.min(MAP_MAX_H, Math.max(MAP_MIN_H, mapContentHeight(cards) * (1 + 2 * FIT_PADDING))),
+    Math.min(
+      maxHeight,
+      Math.max(Math.min(MAP_MIN_H, maxHeight), mapContentHeight(cards) * (1 + 2 * FIT_PADDING)),
+    ),
   );
 
   const nodes = useMemo<RunMapFlowNode[]>(

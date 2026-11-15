@@ -38,6 +38,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Undo2,
+  Spool,
 } from 'lucide-react';
 import {
   useCallback,
@@ -57,6 +58,7 @@ import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { ConversationPanel } from '../components/runs/CrewTranscript';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { runUsage } from '../components/runs/run-usage';
 import { hasAgentTrace } from '../components/runs/AgentTracePanel';
@@ -454,6 +456,10 @@ export { isEditableTarget };
  * tab order and for a screen reader — the left-hand panel read last.
  */
 export interface EditorChatDockProps {
+  /** A viewed crew run's conversation, which holds the dock in place of both
+   *  chats: beside a past run there is no draft to configure or talk to, and
+   *  the turns it belongs to are what the column is for. */
+  conversation?: ReactNode;
   /** Crew editor: the dock carries a **Configure | Try it** strip, Try it being
    *  the crew chat. A pipeline has only the Composer and no strip. */
   showCrewChat: boolean;
@@ -806,25 +812,28 @@ function CollapsedDockButton({
 }: {
   onClick: () => void;
   /** Swaps the generic panel icon for the occupant's own badge so the strip
-   *  reads as "Composer" rather than anonymous chrome. */
-  collapsedBrand?: 'composer';
+   *  reads as "Composer" (or "Thread") rather than anonymous chrome. */
+  collapsedBrand?: 'composer' | 'thread';
   children?: ReactNode;
 }) {
   const composer = collapsedBrand === 'composer';
+  const thread = collapsedBrand === 'thread';
   return (
     <button
       type="button"
       data-testid="dock-handle"
       data-brand={collapsedBrand}
       aria-expanded={false}
-      title={composer ? 'Show the Composer (⌘\\)' : 'Show the panel (⌘\\)'}
+      title={
+        composer ? 'Show the Composer (⌘\\)' : thread ? 'Show the thread (⌘\\)' : 'Show the panel (⌘\\)'
+      }
       onClick={onClick}
       className={cn(
         // `pt-3` sits on the button, not the rail around it: the badge still
         // shares the floating run pill's top edge, and the padding above it is
         // part of the hit area rather than an inert 12px lip.
         'group z-30 flex min-h-0 flex-1 flex-col items-center gap-2.5 pt-3 transition-colors',
-        composer ? 'hover:bg-compose-soft' : 'hover:bg-surface-2',
+        composer ? 'hover:bg-compose-soft' : thread ? 'hover:bg-dry-run-soft' : 'hover:bg-surface-2',
       )}
     >
       {/* Soft, not solid. The rail is a closed door, not an action — a filled
@@ -839,16 +848,22 @@ function CollapsedDockButton({
           'grid shrink-0 place-items-center',
           composer
             ? 'h-[34px] w-[34px] rounded-xl border border-compose-ring bg-compose-soft text-compose group-hover:bg-compose-soft-2'
-            : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
+            : thread
+              ? 'h-[34px] w-[34px] rounded-xl border border-dry-run/30 bg-dry-run-soft text-dry-run-ink'
+              : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
         )}
       >
         {composer ? (
           <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} />
+        ) : thread ? (
+          <Spool className="h-[17px] w-[17px]" strokeWidth={2.25} />
         ) : (
           <PanelLeftOpen className="h-4 w-4" />
         )}
       </span>
-      <span className="sr-only">{composer ? 'Show the Composer' : 'Show the panel'}</span>
+      <span className="sr-only">
+        {composer ? 'Show the Composer' : thread ? 'Show the thread' : 'Show the panel'}
+      </span>
       {children}
     </button>
   );
@@ -981,6 +996,7 @@ const CREW_PANEL_TABS = [
  * `EditorChatDockProps` for why `order` was not enough.
  */
 export function EditorChatDock({
+  conversation,
   showCrewChat,
   onCrewChatLive,
   showComposer,
@@ -1013,8 +1029,11 @@ export function EditorChatDock({
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
   /** The badge on T4.4's collapsed strip — Composer when that is what hides
    *  behind the dock, generic panel chrome otherwise (crew Try your crew). */
-  const collapsedBrand =
-    showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
+  const collapsedBrand = conversation
+    ? ('thread' as const)
+    : showComposer && (!tabbed || panelTab === 'build')
+      ? ('composer' as const)
+      : undefined;
 
   // The header's "Try your crew" control names the Test panel, so it has to reach
   // it: focusing an input inside a CSS-hidden tab — or a collapsed dock —
@@ -1075,7 +1094,9 @@ export function EditorChatDock({
   /* The three chat arrangements are mutually exclusive by construction
      (`tabbed` is exactly "both"), so they are one cell with one occupant — and
      one place for T4.4's collapse affordance rather than three. */
-  const chatCell = tabbed ? (
+  const chatCell = conversation ? (
+    conversation
+  ) : tabbed ? (
     /* `grid-cols-[minmax(0,1fr)]`: the implicit column is `auto`, which
        refuses to shrink below its content's min-content width — and the
        Composer's footer (a `<select>` as wide as its longest model name, plus
@@ -1171,6 +1192,19 @@ export function EditorChatDock({
                 className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
               >
                 {composerBusy ? 'Working…' : 'Composer'}
+              </span>
+            </div>
+          )}
+          {collapsedBrand === 'thread' && (
+            /* The Composer's own arrangement: the name, read bottom-to-top,
+               centred in what the rail has left below the badge. The badge is
+               the mark; a second one beside the name only repeated it. */
+            <div className="my-auto flex flex-col items-center">
+              <span
+                aria-hidden
+                className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
+              >
+                Thread
               </span>
             </div>
           )}
@@ -5756,6 +5790,10 @@ function FlowCanvasInner({
      the *draft*, so beside a past run it is a conversation with something the
      canvas is not showing — the dock and the member drawer's chat both go. */
   const crewChatOffered = showCrewChat && editorRun.mode !== 'view';
+  /* What takes the dock beside a viewed crew run instead: the conversation the
+     run is a turn of, read-only. Picking a turn there pins its run, so the
+     drawer below is about one run and the dock is how you move between them. */
+  const runConversationShown = isCrew && !crewChatOffered && Boolean(pinnedRunId);
 
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
@@ -7000,6 +7038,9 @@ function FlowCanvasInner({
           conversation={isCrew}
           /* F1: and the conversation it is a turn of, read whole. */
           conversationId={pinnedRun.data?.conversation_id ?? null}
+          /* Its turns are in the dock's conversation panel when that is shown;
+             the drawer then lists this run's steps alone. */
+          crewTurns={runConversationShown ? 'own' : 'all'}
           onCrewFocus={onCrewFocus}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
@@ -7092,12 +7133,12 @@ function FlowCanvasInner({
              so opening it moves the canvas by the dock's width and no more. */
           '--editor-cols': editorGridColumns({
             chatDockOpen: dockOpen,
-            crew: crewChatOffered,
+            crew: crewChatOffered || runConversationShown,
             /* Nothing docks right any more: the step panel and the member
                drawer float, and the agent drawer that did dock was removed. */
             rightDock: false,
             // `EditorChatDock` renders nothing with neither chat to show.
-            noDock: readOnly && !crewChatOffered,
+            noDock: readOnly && !crewChatOffered && !runConversationShown,
           }),
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
@@ -7120,6 +7161,17 @@ function FlowCanvasInner({
           you are describing — the canvas and the step panel are both to its
           right and neither displaces it. */}
       <EditorChatDock
+        conversation={
+          runConversationShown && pinnedRunId ? (
+            <ConversationPanel
+              conversationId={pinnedRun.data?.conversation_id ?? null}
+              runId={pinnedRunId}
+              runStatus={runTree.context.runStatus}
+              events={runEvents.data?.items}
+              onOpenRun={(id) => editorRun.pin(id)}
+            />
+          ) : undefined
+        }
         onCrewChatLive={onDockChatLive}
         showCrewChat={crewChatOffered}
         /* A viewed run is not a draft: there is nothing for the Composer to

@@ -24,6 +24,9 @@ export interface StepNode {
   kind: StepKind;
   /** 0 for the turn, 1 for the lead's steps, 2 for a member's. */
   depth: 0 | 1 | 2;
+  /** The turn's own name, `Turn 2`, once the host knows its place in the
+   *  conversation. Without one the turn is `This turn`. */
+  label?: string;
   /** Who did it: `null` is the lead. A delegation's is the member it asked. */
   member: string | null;
   /** The event for a model call, a thought, a reply, or anything else. */
@@ -92,6 +95,17 @@ function nodeOfItem(item: TraceItem, depth: 1 | 2): StepNode | null {
   }
   if (item.kind === 'event') return nodeOfEvent(item.event, depth);
   return null;
+}
+
+/** The tree with its turn named by its place in the conversation. */
+export function numberedTree(tree: TurnTree, number: number | null): TurnTree {
+  if (number === null) return tree;
+  return {
+    ...tree,
+    nodes: tree.nodes.map((node) =>
+      node.kind === 'turn' ? { ...node, label: `Turn ${number}` } : node,
+    ),
+  };
 }
 
 export function turnTree(events: readonly RunEventOut[]): TurnTree {
@@ -330,7 +344,7 @@ export function stepTitle(node: StepNode): string {
   const who = node.member ?? 'lead';
   switch (node.kind) {
     case 'turn':
-      return 'This turn';
+      return node.label ?? 'This turn';
     case 'call':
       return `Model call · ${who}`;
     case 'tool':
@@ -350,7 +364,9 @@ export function stepTitle(node: StepNode): string {
 
 /** Where a step sits: `Turn › lead › Fact Checker`. */
 export function stepPath(node: StepNode): string {
-  if (node.kind === 'turn') return 'Turn';
+  // The turn is the root: its heading already names it, and a path of one
+  // word under it ("Turn 2", then "Turn") only repeated it.
+  if (node.kind === 'turn') return '';
   const owner = node.depth === 2 || node.kind === 'delegation' ? node.member : null;
   return owner ? `Turn › lead › ${owner}` : 'Turn › lead';
 }

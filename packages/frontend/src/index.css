@@ -53,7 +53,7 @@
      eyebrow wants --ink-2 (9.5:1). The hairline the band draws underneath
      itself is --line (#ecf0f5), one step darker again, so it stays visible.
 
-     Dark mode is unchanged at #0d1526 — a step from --page toward --surface,
+     Dark mode sits at #222223 — a step from --page toward --surface,
      which there means upward. Both dark blocks carry it bare, because
      `tokens.test.ts` holds them byte-identical — the reasoning lives here. */
   --band: #f1f5f9;
@@ -386,25 +386,25 @@
 /* ── Dark: OS preference (an explicit light choice still wins) ─────────────── */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --page: #0b1120;
-    --surface: #0f172a;
+    --page: #1e1e1e;
+    --surface: #252526;
     --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
-    --surface-2: #1e293b;
-    --nested: #0b1120;
-    --popover: #1e293b;
-    --overlay: rgba(2, 6, 16, 0.62);
-    --band: #0d1526;
+    --surface-2: #2d2d2d;
+    --nested: #1e1e1e;
+    --popover: #2d2d2d;
+    --overlay: rgba(0, 0, 0, 0.6);
+    --band: #222223;
 
-    --ink: #f1f5f9;
-    --ink-2: #cbd5e1;
-    --ink-3: #94a3b8;
-    --ink-inv: #0b1120;
+    --ink: #e7e7e7;
+    --ink-2: #cccccc;
+    --ink-3: #9d9d9d;
+    --ink-inv: #1e1e1e;
 
-    --line: #192335;
-    --line-2: #334155;
-    --line-strong: #475569;
+    --line: #333333;
+    --line-2: #474747;
+    --line-strong: #6b6b6b;
 
-    --grid: #1e293b;
+    --grid: #2d2d2d;
 
     --brand: #f97316;
     --brand-solid: #f97316;
@@ -441,25 +441,25 @@
     --mode-case-accent: #8a3b0b;
     --mode-case-frame: #f59e0b;
 
-    --focus: #60a5fa;
-    --focus-ring: rgba(96, 165, 250, 0.28);
+    --focus: #007fd4;
+    --focus-ring: rgba(0, 127, 212, 0.35);
 
-    --good: #2eb47c;
-    --good-soft: rgba(46, 180, 124, 0.16);
-    --good-ink: #5fd3a1;
+    --good: #4caf6e;
+    --good-soft: rgba(76, 175, 110, 0.16);
+    --good-ink: #89d185;
 
-    --warn: #d99417;
-    --warn-soft: rgba(217, 148, 23, 0.16);
-    --warn-ink: #f0b752;
+    --warn: #cca700;
+    --warn-soft: rgba(204, 167, 0, 0.16);
+    --warn-ink: #e2c08d;
 
-    --danger: #e4636d;
-    --danger-soft: rgba(228, 99, 109, 0.16);
-    --danger-ink: #f2919a;
-    --danger-ring: rgba(228, 99, 109, 0.42);
+    --danger: #f14c4c;
+    --danger-soft: rgba(241, 76, 76, 0.16);
+    --danger-ink: #f48771;
+    --danger-ring: rgba(241, 76, 76, 0.42);
 
-    --running: #4f9de8;
-    --running-soft: rgba(79, 157, 232, 0.16);
-    --running-ink: #85bdf2;
+    --running: #3794ff;
+    --running-soft: rgba(55, 148, 255, 0.16);
+    --running-ink: #75beff;
     --dry-run: #2dd4bf;
     --dry-run-soft: rgba(45, 212, 191, 0.14);
     --dry-run-ink: #5eead4;
@@ -470,10 +470,10 @@
     --sending: var(--danger);
     --sending-soft: var(--danger-soft);
     --sending-ink: var(--danger-ink);
-    --sending-rgb: 228, 99, 109;
+    --sending-rgb: 241, 76, 76;
 
-    --neutral-soft: #1e293b;
-    --neutral-ink: #cbd5e1;
+    --neutral-soft: #2d2d2d;
+    --neutral-ink: #cccccc;
 
     --live: #94d326;
     --live-soft: rgba(148, 211, 38, 0.16);
@@ -485,12 +485,12 @@
     --series-4: #a98cf8;
     --series-5: #e685a6;
 
-    --code-kw: #b794f6;
-    --code-str: #4fc24f;
-    --code-num: #77aef0;
-    --code-com: #64748b;
-    --code-fn: #f472b6;
-    --code-type: #38bdf8;
+    --code-kw: #569cd6;
+    --code-str: #ce9178;
+    --code-num: #b5cea8;
+    --code-com: #6a9955;
+    --code-fn: #dcdcaa;
+    --code-type: #4ec9b0;
 
     --identity-0-soft: #38281e;
     --identity-0-ink: #db7a43; /* 4.63:1 */
@@ -533,25 +533,25 @@
 
 /* ── Dark: explicit choice (identical values to the block above) ───────────── */
 :root[data-theme='dark'] {
-  --page: #0b1120;
-  --surface: #0f172a;
+  --page: #1e1e1e;
+  --surface: #252526;
   --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
-  --surface-2: #1e293b;
-  --nested: #0b1120;
-  --popover: #1e293b;
-  --overlay: rgba(2, 6, 16, 0.62);
-  --band: #0d1526;
+  --surface-2: #2d2d2d;
+  --nested: #1e1e1e;
+  --popover: #2d2d2d;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --band: #222223;
 
-  --ink: #f1f5f9;
-  --ink-2: #cbd5e1;
-  --ink-3: #94a3b8;
-  --ink-inv: #0b1120;
+  --ink: #e7e7e7;
+  --ink-2: #cccccc;
+  --ink-3: #9d9d9d;
+  --ink-inv: #1e1e1e;
 
-  --line: #192335;
-  --line-2: #334155;
-  --line-strong: #475569;
+  --line: #333333;
+  --line-2: #474747;
+  --line-strong: #6b6b6b;
 
-  --grid: #1e293b;
+  --grid: #2d2d2d;
 
   --brand: #f97316;
   --brand-solid: #f97316;
@@ -588,25 +588,25 @@
   --mode-case-accent: #8a3b0b;
   --mode-case-frame: #f59e0b;
 
-  --focus: #60a5fa;
-  --focus-ring: rgba(96, 165, 250, 0.28);
+  --focus: #007fd4;
+  --focus-ring: rgba(0, 127, 212, 0.35);
 
-  --good: #2eb47c;
-  --good-soft: rgba(46, 180, 124, 0.16);
-  --good-ink: #5fd3a1;
+  --good: #4caf6e;
+  --good-soft: rgba(76, 175, 110, 0.16);
+  --good-ink: #89d185;
 
-  --warn: #d99417;
-  --warn-soft: rgba(217, 148, 23, 0.16);
-  --warn-ink: #f0b752;
+  --warn: #cca700;
+  --warn-soft: rgba(204, 167, 0, 0.16);
+  --warn-ink: #e2c08d;
 
-  --danger: #e4636d;
-  --danger-soft: rgba(228, 99, 109, 0.16);
-  --danger-ink: #f2919a;
-  --danger-ring: rgba(228, 99, 109, 0.42);
+  --danger: #f14c4c;
+  --danger-soft: rgba(241, 76, 76, 0.16);
+  --danger-ink: #f48771;
+  --danger-ring: rgba(241, 76, 76, 0.42);
 
-  --running: #4f9de8;
-  --running-soft: rgba(79, 157, 232, 0.16);
-  --running-ink: #85bdf2;
+  --running: #3794ff;
+  --running-soft: rgba(55, 148, 255, 0.16);
+  --running-ink: #75beff;
   --dry-run: #2dd4bf;
   --dry-run-soft: rgba(45, 212, 191, 0.14);
   --dry-run-ink: #5eead4;
@@ -617,10 +617,10 @@
   --sending: var(--danger);
   --sending-soft: var(--danger-soft);
   --sending-ink: var(--danger-ink);
-  --sending-rgb: 228, 99, 109;
+  --sending-rgb: 241, 76, 76;
 
-  --neutral-soft: #1e293b;
-  --neutral-ink: #cbd5e1;
+  --neutral-soft: #2d2d2d;
+  --neutral-ink: #cccccc;
 
   --live: #94d326;
   --live-soft: rgba(148, 211, 38, 0.16);
@@ -632,12 +632,12 @@
   --series-4: #a98cf8;
   --series-5: #e685a6;
 
-  --code-kw: #b794f6;
-  --code-str: #4fc24f;
-  --code-num: #77aef0;
-  --code-com: #64748b;
-  --code-fn: #f472b6;
-  --code-type: #38bdf8;
+  --code-kw: #569cd6;
+  --code-str: #ce9178;
+  --code-num: #b5cea8;
+  --code-com: #6a9955;
+  --code-fn: #dcdcaa;
+  --code-type: #4ec9b0;
 
   --identity-0-soft: #38281e;
   --identity-0-ink: #db7a43; /* 4.63:1 */

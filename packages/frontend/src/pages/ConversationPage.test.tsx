@@ -31,6 +31,23 @@ const turn = (n: number, overrides: Partial<StudioRun> = {}): StudioRun => ({
   ...overrides,
 });
 
+/** A turn's trace: the lead asked one member, and one check acted (N2). */
+const ev = (seq: number, event: string, payload: Record<string, unknown>) => ({
+  seq,
+  event,
+  member: null,
+  iteration: 1,
+  step_id: event === 'human_message' ? null : 'crew',
+  created_at: `2026-07-06T10:00:0${seq}Z`,
+  payload,
+});
+const TRACE = [
+  ev(1, 'human_message', { content: 'Where is my order?' }),
+  ev(2, 'act', { act_type: 'delegate', target: 'Fact Checker', call_id: 'task-1' }),
+  ev(3, 'observe', { summary: 'Shipped.', call_id: 'task-1' }),
+  ev(4, 'guardrail', { rule: 'policy' }),
+];
+
 /** The plan's done-when: three turns, one failed and one parked. */
 const conversation = (overrides: Partial<StudioConversation> = {}): StudioConversation => ({
   conversation_id: CHAT,
@@ -144,19 +161,62 @@ describe('ConversationPage (A7)', () => {
     );
     expect(screen.queryByText(/Waiting for/)).toBeNull();
 
-    const markers = screen.getAllByRole('link', { name: /open this run/ });
-    expect(markers.map((marker) => marker.getAttribute('href'))).toEqual([
-      '/runs/run-1',
-      '/runs/run-2',
-      '/runs/run-3',
+    // N2: every turn ends on a real Run details button, closed to start with.
+    const details = screen.getAllByRole('button', { name: /show run details/ });
+    expect(details.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Turn 1, succeeded: show run details',
+      'Turn 2, failed: show run details',
+      'Turn 3, succeeded: show run details',
     ]);
+    expect(details.every((button) => button.getAttribute('aria-expanded') === 'false')).toBe(true);
   });
 
-  it('opens a turn from its marker', async () => {
-    stubApi(() => ({ status: 200, body: conversation() }));
+  it('opens a turn’s run in place, one at a time, with the full page a click on (N1)', async () => {
+    stubApi((url) => {
+      if (url.includes('/events')) return { status: 200, body: { items: TRACE } };
+      if (url.includes('/steps')) return { status: 200, body: { items: [] } };
+      if (url.includes('/api/runs')) return { status: 200, body: { items: [] } };
+      return { status: 200, body: conversation() };
+    });
     mount();
-    fireEvent.click(await screen.findByRole('link', { name: /Turn 2, failed/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Turn 2, failed: show/ }));
+
+    const full = await screen.findByRole('link', { name: 'Open full page' });
+    expect(full).toHaveAttribute('href', '/runs/run-2');
+    expect(screen.getByRole('button', { name: /Turn 2, failed: hide/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    // Opening another turn closes the first.
+    fireEvent.click(screen.getByRole('button', { name: /Turn 3, succeeded: show/ }));
+    expect(await screen.findByRole('link', { name: 'Open full page' })).toHaveAttribute(
+      'href',
+      '/runs/run-3',
+    );
+    expect(screen.getAllByRole('link', { name: 'Open full page' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('link', { name: 'Open full page' }));
     expect(await screen.findByText('run page')).toBeInTheDocument();
+  });
+
+  it('gives each turn a facts strip: who was asked, steps, tokens, time, checks (N2)', async () => {
+    stubApi((url) => {
+      if (url.includes('/events')) return { status: 200, body: { items: TRACE } };
+      return {
+        status: 200,
+        body: conversation({ turns: [turn(1, { tokens_in: 1200, tokens_out: 34 }), turn(2), turn(3)] }),
+      };
+    });
+    mount();
+    const facts = await screen.findByRole('list', { name: 'Turn 1 facts' });
+    await within(facts).findByText('Asked Fact Checker');
+    expect(within(facts).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Asked Fact Checker',
+      '2 steps',
+      '1,234 tokens',
+      '2.0 s',
+      '1 check',
+      '$0.01',
+    ]);
   });
 
   it('totals every turn in the rail, and lists the turns oldest first (N5)', async () => {
@@ -199,7 +259,7 @@ describe('ConversationPage (A7)', () => {
     expect(screen.queryByText('free')).toBeNull();
     // The rail's total, and one marker per turn.
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
-    const marker = screen.getByRole('link', { name: /Turn 1, succeeded/ });
+    const marker = screen.getByRole('list', { name: 'Turn 1 facts' });
     expect(within(marker).getByTitle('2 steps made calls that could not be priced')).toHaveTextContent(
       '—',
     );

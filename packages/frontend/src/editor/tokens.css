@@ -184,11 +184,11 @@
    Durations and easings are theme-independent and so appear in neither. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --edge: #5a6b85;
-    --edge-done: #7c8ba1;
-    --canvas-dot: #2c3947;
-    --canvas-bg: #0a0f1a;
-    --port-in: #7c8698;
+    --edge: #6b6b6b;
+    --edge-done: #8a8a8a;
+    --canvas-dot: #383838;
+    --canvas-bg: #1b1b1b;
+    --port-in: #858585;
     /* --node-ai is `var(--brand)` in both theme blocks above, so it already
        resolves to the dark brand value — no redefinition needed here. The
        other eight get a lighter/brighter step, the same shift `--identity-*`
@@ -210,11 +210,11 @@
   }
 }
 :root[data-theme='dark'] {
-  --edge: #5a6b85;
-  --edge-done: #7c8ba1;
-  --canvas-dot: #2c3947;
-  --canvas-bg: #0a0f1a;
-  --port-in: #7c8698;
+  --edge: #6b6b6b;
+  --edge-done: #8a8a8a;
+  --canvas-dot: #383838;
+  --canvas-bg: #1b1b1b;
+  --port-in: #858585;
   --node-triggers: #2eb961;
   --node-logic: #9991e3;
   --node-data: #7ca8de;

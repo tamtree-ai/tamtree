@@ -19,16 +19,27 @@
  * arrive and the conversation is refetched when it ends.
  */
 
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { Gauge, GitBranch, MessagesSquare } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Gauge,
+  GitBranch,
+  MessagesSquare,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+import { TurnRunPane } from '../components/runs/TurnRunPane';
 import { costLabel, costNote } from '../components/runs/run-usage';
+import { turnStrip, turnTree } from '../components/runs/step-tree';
+import { turnFacts } from '../components/runs/turn-facts';
 import {
   Badge,
   Button,
+  buttonClass,
   DETAIL_COLUMN,
   DETAIL_GRID,
   DETAIL_PAGE_FRAME,
@@ -51,18 +62,21 @@ import {
   RunBanner,
   UserBubble,
 } from '../editor/chat/ChatBubbles';
+import { isRunInFlight } from '../editor/use-editor-run';
 import { useRunStream } from '../hooks/useRunStream';
 import { usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { retryConversationTurn } from '../lib/conversations';
 import {
   getConversation,
+  getRunEvents,
   type StudioConversation,
   type StudioRun,
   type TranscriptEntry,
 } from '../lib/flows';
-import { formatDuration, relativeTime, runDurationMs } from '../lib/format';
+import { relativeTime } from '../lib/format';
 import { chatTurnsLabel, conversationCrumb, turnLabel } from '../lib/run-grouping';
+import { TrustStatusBadge, hasTrustBadge } from '../trust/TrustStatusBadge';
 
 const MOVING = new Set(['queued', 'running']);
 
@@ -157,6 +171,10 @@ function ConversationView({
   const byRun = groupByRun(transcript);
   const retry = useTurnRetry(head.conversation_id, onTurnEnded);
   const who = head.end_user_name ?? (head.end_user_id ? 'End user' : 'Manual test');
+  /* N1: the turn whose run is open in place. One at a time: each pane is the
+     height of a run page's step pane, and two open would push the transcript
+     they explain off the screen. */
+  const [openTurn, setOpenTurn] = useState<string | null>(null);
 
   return (
     <div className={DETAIL_PAGE_FRAME}>
@@ -206,7 +224,7 @@ function ConversationView({
               density="page"
               icon={MessagesSquare}
               title="Transcript"
-              description="What was said, turn by turn. Each turn is one run; its marker opens that run."
+              description="What was said, turn by turn. Each turn is one run; Run details opens its steps here."
               count={<>· {head.turn_count === 1 ? '1 turn' : `${head.turn_count} turns`}</>}
             >
               <div className="flex flex-col gap-2.5 p-5">
@@ -235,6 +253,8 @@ function ConversationView({
                     trimmed={trimmed.has(run.id)}
                     streamed={run.id === live?.id ? streamed : null}
                     retry={run === latest && run.status === 'failed' ? retry : undefined}
+                    open={openTurn === run.id}
+                    onToggle={() => setOpenTurn((current) => (current === run.id ? null : run.id))}
                   />
                 ))}
               </div>
@@ -316,12 +336,16 @@ function TurnBlock({
   trimmed,
   streamed,
   retry,
+  open,
+  onToggle,
 }: {
   run: StudioRun;
   entries: TranscriptEntry[];
   trimmed: boolean;
   streamed: string | null;
   retry?: TurnRetry;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const turn = run.turn ?? 0;
   const answered = entries.some((entry) => entry.kind === 'answer');
@@ -348,7 +372,8 @@ function TurnBlock({
           This turn’s answer wasn’t kept — it finished before answers were saved.
         </p>
       )}
-      <TurnMarker run={run} />
+      <TurnFooter run={run} open={open} onToggle={onToggle} />
+      {open && <TurnRunPane run={run} />}
     </div>
   );
 }
@@ -413,26 +438,90 @@ function decisionLabel(decision: string): string {
   return decision;
 }
 
-/** "Turn 3 · Done · $0.02 · 4.1s →", linking to the turn's own run page. */
-function TurnMarker({ run }: { run: StudioRun }) {
+/** N2: a turn's foot. Its number, how it went, and the facts a reader scans a
+ *  chat for (who was asked, steps, tokens, time, checks, cost), then a real
+ *  **Run details** button that opens the turn's steps in place (N1), with
+ *  "Open full page" beside it while they are open. Before,
+ *  this was a grey `Open run →` link and the turn said only status, cost and
+ *  duration. */
+function TurnFooter({
+  run,
+  open,
+  onToggle,
+}: {
+  run: StudioRun;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const moving = MOVING.has(run.status);
+  const strip = useTurnStrip(run);
+  const facts = turnFacts(run, strip);
+  const label = turnLabel(run.turn) ?? 'Turn';
   return (
-    <Link
-      to={`/runs/${run.id}`}
-      className="flex items-center gap-2 self-stretch border-t border-line pt-2 text-xs text-ink-3 hover:text-ink"
-      aria-label={`${turnLabel(run.turn) ?? 'Turn'}, ${run.status} — open this run`}
-    >
-      <span className="font-semibold text-ink-2">{turnLabel(run.turn)}</span>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 self-stretch border-t border-line pt-2 text-xs text-ink-3">
+      <span className="font-semibold text-ink-2">{label}</span>
       <RunStatusBadge dense status={run.status} />
-      {!moving && (
-        <span className="tabular-nums" title={costNote(run)}>
-          {costLabel(run)}
-        </span>
-      )}
-      {!moving && <span className="tabular-nums">{formatDuration(runDurationMs(run))}</span>}
-      <span className="ml-auto">{startedByLabel(run)} · Open run →</span>
-    </Link>
+      {hasTrustBadge(run.trust_status) && <TrustStatusBadge status={run.trust_status} />}
+      <ul className="contents" aria-label={`${label} facts`}>
+        {facts.map((fact) => (
+          <li key={fact.key} className="tabular-nums before:mr-2 before:content-['·']">
+            {fact.text}
+          </li>
+        ))}
+        {!moving && (
+          <li className="tabular-nums before:mr-2 before:content-['·']" title={costNote(run)}>
+            {costLabel(run)}
+          </li>
+        )}
+      </ul>
+      <span className="ml-auto flex items-center gap-2">
+        {startedByLabel(run)}
+        {open && (
+          <Link to={`/runs/${run.id}`} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+            <ExternalLink className="h-4 w-4" aria-hidden />
+            Open full page
+          </Link>
+        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-expanded={open}
+          aria-label={`${label}, ${run.status}: ${open ? 'hide' : 'show'} run details`}
+          icon={
+            open ? (
+              <ChevronDown className="h-4 w-4" aria-hidden />
+            ) : (
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            )
+          }
+          onClick={onToggle}
+        >
+          Run details
+        </Button>
+      </span>
+    </div>
   );
+}
+
+/** Who a turn asked and what its checks did, from its trace (`turnStrip`, as
+ *  the run page's crew tile reads it). Null until the trace is read. Polled
+ *  while the turn moves, and read once more when it stops, so the last
+ *  delegation and the closing checks are in it. */
+function useTurnStrip(run: StudioRun) {
+  const moving = isRunInFlight(run.status);
+  const events = useQuery({
+    queryKey: ['run-events', run.id],
+    queryFn: () => getRunEvents(run.id),
+    refetchInterval: moving ? 5_000 : false,
+  });
+  const wasMoving = useRef(moving);
+  const { refetch } = events;
+  useEffect(() => {
+    if (wasMoving.current && !moving) void refetch();
+    wasMoving.current = moving;
+  }, [moving, refetch]);
+  const items = events.data?.items;
+  return useMemo(() => (Array.isArray(items) ? turnStrip(turnTree(items)) : null), [items]);
 }
 
 /** The rail's turns, oldest first: one row each with its number, when it

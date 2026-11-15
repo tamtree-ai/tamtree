@@ -1129,11 +1129,12 @@ def _complete(run_id: str) -> RunCompleteEvent:
 
 async def _crew_step_count(admin_engine: AsyncEngine, run_id: str) -> int | None:
     async with admin_engine.begin() as conn:
-        return (
+        value = (
             await conn.execute(
                 text("SELECT crew_step_count FROM runs WHERE id = :run"), {"run": run_id}
             )
         ).scalar_one()
+    return None if value is None else int(value)
 
 
 async def test_a_finished_crew_run_stores_its_step_trees_count(

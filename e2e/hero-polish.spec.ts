@@ -24,12 +24,42 @@ async function strays(page: Page) {
   );
 }
 
-async function eyebrowLines(page: Page) {
+async function toTop(page: Page) {
+  await page.evaluate(() =>
+    document.querySelectorAll('*').forEach((el) => {
+      if (el.scrollTop > 0) el.scrollTop = 0;
+    }),
+  );
+  await page.waitForTimeout(500);
+}
+
+/** The hero's box and its title row's, for the condensed bar's height. */
+async function bar(page: Page) {
   return page.evaluate(() => {
-    const sep = document.querySelector<HTMLElement>('header [data-sep]');
-    const row = sep?.parentElement?.parentElement;
+    const header = document.querySelector('header:has(h1)')!.getBoundingClientRect();
+    const title = document.querySelector('header h1')!.parentElement!.getBoundingClientRect();
+    return { height: Math.round(header.height), titleTop: Math.round(title.top - header.top) };
+  });
+}
+
+async function eyebrowLines(page: Page) {
+  // The run's own eyebrow row (the trust badge nests a MetaBar of its own),
+  // counted the way MetaBar decides a wrap: a fact starting below the bottom
+  // of the one before it. Raw tops differ by a pixel or two between a badge
+  // and plain text on the same line.
+  return page.evaluate(() => {
+    const started = Array.from(document.querySelectorAll<HTMLElement>('header span')).find((s) =>
+      s.textContent?.startsWith('Started by'),
+    );
+    const row = started?.parentElement;
     if (!row) return 0;
-    return new Set(Array.from(row.children).map((c) => Math.round((c as HTMLElement).offsetTop))).size;
+    const facts = Array.from(row.children) as HTMLElement[];
+    let lines = facts.length ? 1 : 0;
+    facts.forEach((fact, i) => {
+      const prev = facts[i - 1];
+      if (prev && fact.getBoundingClientRect().top >= prev.getBoundingClientRect().bottom) lines += 1;
+    });
+    return lines;
   });
 }
 
@@ -43,14 +73,15 @@ test('the eyebrow spans the hero and never leads a line with a separator', async
 
   await page.goto(`/runs/${TURN}`);
   await expect(page.getByText(/steps? ran in/).first()).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(400);
+  await toTop(page);
+  console.log('rest |', JSON.stringify(await bar(page)));
   expect(await eyebrowLines(page)).toBe(1);
   expect(await strays(page)).toBe(0);
   await page.screenshot({ path: `${SHOTS}/37-hero-eyebrow-wide.png`, clip: { x: 0, y: 0, width: 1440, height: 420 } });
 
   // Narrow enough that the eyebrow itself has to wrap.
   await page.setViewportSize({ width: 760, height: 900 });
-  await page.waitForTimeout(400);
+  await toTop(page);
   expect(await eyebrowLines(page)).toBeGreaterThan(1);
   expect(await strays(page)).toBe(0);
   await page.screenshot({ path: `${SHOTS}/38-hero-eyebrow-narrow.png`, clip: { x: 0, y: 0, width: 760, height: 520 } });
@@ -62,5 +93,6 @@ test('the eyebrow spans the hero and never leads a line with a separator', async
     if (main) main.scrollTop = 900;
   });
   await page.waitForTimeout(600);
+  console.log('condensed |', JSON.stringify(await bar(page)));
   await page.screenshot({ path: `${SHOTS}/39-hero-condensed.png`, clip: { x: 0, y: 0, width: 1440, height: 200 } });
 });

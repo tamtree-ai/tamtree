@@ -1108,10 +1108,12 @@ export function RunDetailPage() {
               formatTimestamp(run.created_at),
               /* One unit, so the short id never wraps away from its copy
                  control. The control copies the full id: the short one is for
-                 reading, and nothing can be looked up by it. */
-              <span key="id" className="inline-flex items-center gap-1 whitespace-nowrap">
+                 reading, and nothing can be looked up by it. Icon only: a
+                 labelled button pushed the line past the column beside the
+                 action cluster and wrapped the id onto a second line. */
+              <span key="id" className="inline-flex items-center gap-0.5 whitespace-nowrap">
                 <span className="font-mono">run_{run.id.slice(0, 8)}</span>
-                <CopyButton label="Copy ID" title="Copy the full run ID" value={run.id} />
+                <CopyButton iconOnly label="Copy the full run ID" value={run.id} />
               </span>,
             ]}
           />

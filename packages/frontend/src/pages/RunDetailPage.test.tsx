@@ -359,7 +359,7 @@ describe('run detail usage and timeline', () => {
 
     await screen.findByRole('heading', { name: 'Support Assistant' });
     expect(screen.getByText(`run_${RUN_ID.slice(0, 8)}`)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy ID' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the full run ID' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(RUN_ID));
   });
 

@@ -198,6 +198,25 @@ describe('ConversationPage (A7)', () => {
     expect(await screen.findByText('run page')).toBeInTheDocument();
   });
 
+  it('opens a turn’s run from the rail, and a second click keeps it open', async () => {
+    stubApi((url) => {
+      if (url.includes('/events')) return { status: 200, body: { items: TRACE } };
+      if (url.includes('/steps')) return { status: 200, body: { items: [] } };
+      if (url.includes('/api/runs')) return { status: 200, body: { items: [] } };
+      return { status: 200, body: conversation() };
+    });
+    mount();
+    await screen.findByText('Refund issued.');
+    const row = screen
+      .getAllByRole('link')
+      .find((link) => link.getAttribute('href') === '#turn-2') as HTMLElement;
+
+    fireEvent.click(row);
+    expect(await screen.findByRole('link', { name: 'Open full page' })).toHaveAttribute('href', '/runs/run-2');
+    fireEvent.click(row);
+    expect(screen.getByRole('button', { name: /Turn 2, failed: hide/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('gives each turn a facts strip: who was asked, steps, tokens, time, checks (N2)', async () => {
     stubApi((url) => {
       if (url.includes('/events')) return { status: 200, body: { items: TRACE } };

@@ -1072,7 +1072,7 @@ export function RunDetailPage() {
                was centred in 360px of panel with two thirds of it dotted
                background. */
             className="bg-nested"
-            maxHeight={MAP_DOCKED_MAX_H[crewRun ? 'crew' : 'workflow']}
+            maxHeight={MAP_DOCKED_MAX_H}
             definition={ranDefinition as FlowDefinition}
             graph={tree.graph}
             passes={loopPasses(tree.root)}

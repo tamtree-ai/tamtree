@@ -98,15 +98,18 @@ const FIT_PADDING = 0.15;
  *  one is read for its shape first. */
 const CREW_FIT_MIN_ZOOM = 0.8;
 
+/** The same floor for a crew docked over the step pane (C6), where the strip
+ *  is short: a smaller crew that shows the lead and whom it asked beats a
+ *  readable one with the lead cut off. Names still read at this size. */
+const CREW_DOCKED_FIT_MIN_ZOOM = 0.65;
+
 const MAP_MIN_H = 200;
 const MAP_MAX_H = 460;
 
 /** C6: the run page's map, docked on top of the step pane. Short enough that
- *  the map and the pane it selects into fit one screen together. A workflow
- *  is a row of tiles, and a branch's labels need 280px; a crew is a column, and below
- *  360px its lead and the members it asked no longer fit at a readable zoom
- *  (`CREW_FIT_MIN_ZOOM`). */
-export const MAP_DOCKED_MAX_H = { workflow: 280, crew: 360 } as const;
+ *  the map and the pane it selects into fit one screen together: a branch's
+ *  labels need 280px, and a crew fits it at `CREW_DOCKED_FIT_MIN_ZOOM`. */
+export const MAP_DOCKED_MAX_H = 280;
 
 export function RunMap({
   runFinished,
@@ -214,7 +217,11 @@ export function RunMap({
         fitViewOptions={{
           padding: FIT_PADDING,
           maxZoom: 1,
-          minZoom: crew ? CREW_FIT_MIN_ZOOM : undefined,
+          minZoom: crew
+            ? maxHeight < MAP_MAX_H
+              ? CREW_DOCKED_FIT_MIN_ZOOM
+              : CREW_FIT_MIN_ZOOM
+            : undefined,
           nodes: fitNodes,
         }}
         proOptions={{ hideAttribution: true }}

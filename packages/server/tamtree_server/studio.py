@@ -5192,7 +5192,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
                     " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
-                    " s.findings,"
+                    " s.findings, s.output_preview,"
                     " s.origin, s.source, s.source_run_id, s.stale,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
@@ -5233,6 +5233,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         variables=row.variables,
         logs=row.logs,
         findings=row.findings,
+        output_preview=row.output_preview,
         origin=row.origin,
         source=row.source,
         source_run_id=str(row.source_run_id) if row.source_run_id is not None else None,

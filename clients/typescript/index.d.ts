@@ -9314,6 +9314,10 @@ export interface components {
             node_id: string | null;
             /** Node Type */
             node_type: string;
+            /** Output Preview */
+            output_preview?: {
+                [key: string]: unknown;
+            } | null;
             /** Output Ref */
             output_ref: string | null;
             /** Status */
@@ -9931,6 +9935,10 @@ export interface components {
              * @default executed
              */
             origin: string;
+            /** Output Preview */
+            output_preview?: {
+                [key: string]: unknown;
+            } | null;
             /** Output Ref */
             output_ref: string | null;
             /** Ports */

@@ -384,6 +384,11 @@ class PostgresRunStore:
                 "sent": (_as_json(record.sent) if record.sent is not None else None),
                 # 2.8.0 (B2): what the step found. Same rule as `logs`.
                 "findings": (_as_json(record.findings) if record.findings is not None else None),
+                # run-detail-usefulness W2: the first item's fields. Same rule as
+                # `logs`: unset on the opening write, so the COALESCE keeps it.
+                "output_preview": (
+                    _as_json(record.output_preview) if record.output_preview is not None else None
+                ),
                 # Insert-only, like `node_type`: the write that creates the row
                 # knows whether the step executed or replayed pinned data.
                 "origin": record.origin,
@@ -467,6 +472,7 @@ class PostgresRunStore:
                     " logs = COALESCE(CAST(:logs AS jsonb), logs),"
                     " sent = COALESCE(CAST(:sent AS jsonb), sent),"
                     " findings = COALESCE(CAST(:findings AS jsonb), findings),"
+                    " output_preview = COALESCE(CAST(:output_preview AS jsonb), output_preview),"
                     " iteration = COALESCE(:iteration, iteration), updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
@@ -479,14 +485,15 @@ class PostgresRunStore:
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd, cost_source, model,"
                         " items_in, items_out, ports, variables, logs, sent, findings,"
-                        " iteration, origin, source, source_run_id, stale)"
+                        " output_preview, iteration, origin, source, source_run_id, stale)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
                         " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
                         " CAST(:variables AS jsonb), CAST(:logs AS jsonb), CAST(:sent AS jsonb),"
-                        " CAST(:findings AS jsonb), :iteration, :origin,"
+                        " CAST(:findings AS jsonb), CAST(:output_preview AS jsonb),"
+                        " :iteration, :origin,"
                         " :source, CAST(:source_run_id AS uuid), :stale)"
                     ),
                     params,

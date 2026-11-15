@@ -201,6 +201,25 @@ describe('RunTree', () => {
       expect(within(enrich as HTMLElement).getByText('Done')).toBeTruthy();
     });
 
+    it('says what the step produced before what kind of step it is (W2)', () => {
+      const PREVIEWED: RunNode = {
+        ...NAMED,
+        children: [
+          node('fetch', {
+            stepId: 'fetch',
+            displayName: 'Fetch orders',
+            description: 'Reads new orders from the store',
+            outputPreview: 'order: A-17 · total: 42',
+          }),
+        ],
+      };
+      mount({ rows: visibleRows(PREVIEWED, { overrides: {} }), subtitles: true });
+      const line = screen.getByText('order: A-17 · total: 42');
+      // The whole preview on hover, since the row cuts it at its width.
+      expect(line.getAttribute('title')).toBe('order: A-17 · total: 42');
+      expect(screen.queryByText('Reads new orders from the store')).toBeNull();
+    });
+
     /* **W3: one row, at one scale, whatever the mount.** This component had
        carried three type scales and three fixed heights for one list — 14px on
        the page, 13 expanded, 11 docked — with `text-xs` as the base and the

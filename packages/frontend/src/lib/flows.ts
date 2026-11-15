@@ -215,6 +215,14 @@ export interface StepOut {
    * nothing, as for `logs`. Absent on a server that predates the field.
    */
   findings?: StepFinding[] | null;
+  /**
+   * run-detail-usefulness W2: a few fields of the first item the step produced
+   * (at most 8, long strings clipped server-side), so a row can say what came
+   * out without fetching the output. `null` for a step that produced nothing,
+   * a row still running, or a run recorded before the field shipped; absent on
+   * a server that predates it.
+   */
+  output_preview?: Record<string, unknown> | null;
 }
 
 /** One finding on a step (SDK `EnvelopeFinding`). */

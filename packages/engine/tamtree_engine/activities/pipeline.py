@@ -157,6 +157,7 @@ from tamtree_engine.models import (
     WorkflowPlan,
     capped_findings,
     capped_logs,
+    capped_output_preview,
     capped_variables,
 )
 from tamtree_engine.polling import (
@@ -1436,6 +1437,7 @@ class PipelineActivities:
                 duration_ms=0,
                 items_out=items_out,
                 ports=ports,
+                output_preview=capped_output_preview(doc),
                 # Its zero cost means "not re-run", not "free": whatever these
                 # items cost was paid by the run they were pinned from.
                 origin="pinned",
@@ -2605,13 +2607,11 @@ class PipelineActivities:
         await self._revoke_tokens(inp.run.workspace_id, exec_ctx.prepared_tokens)
         activity.heartbeat()
         ref = self._output_key(inp.run, inp.node_id)
-        await self._store().put_json(
-            ref,
-            {
-                port: [item.model_dump(mode="json", by_alias=True) for item in items]
-                for port, items in outputs.items()
-            },
-        )
+        stored = {
+            port: [item.model_dump(mode="json", by_alias=True) for item in items]
+            for port, items in outputs.items()
+        }
+        await self._store().put_json(ref, stored)
         duration_ms = int((time.monotonic() - started) * 1000)
         usage = await self._price_usage(exec_ctx.usage)
         # S2: the same dict `emitted_ports` is derived from, counted instead of
@@ -2646,6 +2646,7 @@ class PipelineActivities:
                 logs=capped_logs(exec_ctx.logs),
                 sent=exec_ctx.sent_record(),
                 findings=capped_findings(exec_ctx.findings),
+                output_preview=capped_output_preview(stored),
             )
         )
         await self._publish(

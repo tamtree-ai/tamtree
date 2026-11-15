@@ -1549,6 +1549,11 @@ class StepRecord(BaseModel):
     # is never reported, `[]` a step that checked and found nothing. Capped by
     # `capped_findings` before it gets here.
     findings: list[dict[str, Any]] | None = None
+    # run-detail-usefulness W2: a few fields of the first item the step
+    # produced, for the run tree's one-line "what came out". Capped by
+    # `capped_output_preview`. `None` on the opening `running` write and for a
+    # step that produced nothing; COALESCEd like `logs`.
+    output_preview: dict[str, Any] | None = None
     # `pinned`: the step replayed pinned data and never executed, so its zero
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.
@@ -2756,3 +2761,46 @@ def capped_findings(findings: Sequence[Mapping[str, Any]] | None) -> list[dict[s
             }
         )
     return kept
+
+
+# run-detail-usefulness W2: the storage cap on a step's output preview. A row
+# in the run tree has one line to say what the step produced, so a few fields
+# of the first item is all a preview can show; the whole output stays in the
+# object store behind `output_ref`, one click away.
+MAX_PREVIEW_FIELDS = 8
+MAX_PREVIEW_VALUE_CHARS = 120
+
+
+def capped_output_preview(
+    outputs: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, Any] | None:
+    """The first item a step produced, trimmed to what one row can show (W2).
+
+    Taken from `main` when it has items, else from the first port that does
+    (in name order, so the same output always previews the same item). Only
+    the item's `json` is kept: an attachment has no line to print.
+
+    A long string is clipped with `…`, because a cut string is still a string;
+    a nested value too big for the cap becomes `TRUNCATION_MARKER`, because
+    half an object is not an object (the `capped_variables` rule). Fields past
+    `MAX_PREVIEW_FIELDS` are dropped: one line never reaches them.
+
+    Written per step, so it is computed from the document already in memory
+    rather than read back from the store. `None` when nothing was produced, or
+    when the first item carries no fields.
+    """
+    port = "main" if outputs.get("main") else next((p for p in sorted(outputs) if outputs[p]), None)
+    if port is None:
+        return None
+    fields = outputs[port][0].get("json") or {}
+    if not isinstance(fields, Mapping) or not fields:
+        return None
+    preview: dict[str, Any] = {}
+    for name, value in list(fields.items())[:MAX_PREVIEW_FIELDS]:
+        if isinstance(value, str):
+            if len(value) > MAX_PREVIEW_VALUE_CHARS:
+                value = value[: MAX_PREVIEW_VALUE_CHARS - 1] + "…"
+        elif _too_big(value, MAX_PREVIEW_VALUE_CHARS):
+            value = TRUNCATION_MARKER
+        preview[str(name)] = value
+    return preview

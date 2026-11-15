@@ -313,6 +313,7 @@ async def test_step_logs_survive_the_terminal_write(
                 "duration_ms": 4,
                 "logs": ["fetched 3", "done"],
                 "findings": [{"level": "warning", "message": "slow"}],
+                "output_preview": {"total": 3},
             }
         )
     )
@@ -321,7 +322,8 @@ async def test_step_logs_survive_the_terminal_write(
         row = (
             await conn.execute(
                 text(
-                    "SELECT logs, findings FROM run_steps WHERE run_id = :r AND node_id = 'crunch'"
+                    "SELECT logs, findings, output_preview FROM run_steps"
+                    " WHERE run_id = :r AND node_id = 'crunch'"
                 ),
                 {"r": run_id},
             )
@@ -329,6 +331,8 @@ async def test_step_logs_survive_the_terminal_write(
     assert row.logs == ["fetched 3", "done"]
     # 2.8.0 (B2): findings coalesce the same way.
     assert row.findings == [{"level": "warning", "message": "slow"}]
+    # W2: and so does the output preview.
+    assert row.output_preview == {"total": 3}
 
 
 async def test_a_node_that_runs_no_code_leaves_logs_null(

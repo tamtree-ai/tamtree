@@ -508,19 +508,26 @@ function TreeRow({
         >
           {name}
         </span>
-        {/* The status where there is no description, which is not a filler: a
-            row whose second line is blank on some steps and prose on others is
-            a ragged tree, and *what this row is doing* is the one thing always
-            worth saying in that space. The prototype does the same. */}
+        {/* W2: what the step produced comes first, then the type's blurb for a
+            step with no preview. The status where there is neither, which is
+            not a filler: a row whose second line is blank on some steps and
+            prose on others is a ragged tree, and *what this row is doing* is
+            the one thing always worth saying in that space. The prototype does
+            the same. */}
         {subtitles && (
-          <span className="truncate text-xs leading-tight text-ink-3">
+          <span
+            className="truncate text-xs leading-tight text-ink-3"
+            /* The line is cut at the row's width; the whole preview on hover. */
+            title={node.outputPreview || undefined}
+          >
             {/* A row that never ran has no description and no duration, so
                 `|| status` printed its status twice — once here and once in the
                 column beside it. What it has instead is a reason, which is the
                 only thing about such a row worth a second line. Capitalised
                 because this one starts a line; the pane's sentence uses the
                 same clause mid-sentence. */}
-            {node.description ||
+            {node.outputPreview ||
+              node.description ||
               (node.kind === 'never-ran'
                 ? upperFirst(skippedReason(node))
                 : status)}

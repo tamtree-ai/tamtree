@@ -126,6 +126,8 @@ import {
   spliceEdges,
   type EdgeInsertTarget,
 } from './edge-insert';
+import { bridgeEdges } from './delete-heal';
+import { replaceEligibility, replaceNode } from './replace-node';
 import { edgePortLabel } from './edge-run-state';
 import {
   clearInspectorWidth,
@@ -686,6 +688,7 @@ export interface EditorSidePanelProps {
    *  when no run is in view, which is what the chip reads as "not run yet". */
   selectedRunFinished?: boolean;
   onDuplicateNode?: () => void;
+  onReplaceNode?: () => void;
   onDeleteNode?: () => void;
   /** Draft history: open the selected step's Settings history. */
   onSettingsHistory?: () => void;
@@ -1318,6 +1321,7 @@ export function EditorSidePanel({
   selectedRunState,
   selectedRunFinished,
   onDuplicateNode,
+  onReplaceNode,
   onDeleteNode,
   onSettingsHistory,
   stepHistory,
@@ -1509,6 +1513,7 @@ export function EditorSidePanel({
       runState={selectedRunState}
       runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
+      onReplace={onReplaceNode}
       onDelete={onDeleteNode}
       onSettingsHistory={onSettingsHistory}
       stepHistory={stepHistory}
@@ -2073,6 +2078,11 @@ function FlowCanvasInner({
   historyRef.current = history;
   const replaying = useRef(false);
   const undoRef = useRef<() => void>(() => {});
+  /* What the next commit's toast should say instead of the generic removal
+     notice. A replace removes a step by design, and "Deleted step b" beside
+     "Replaced b with …" reads as two things having happened. Set by
+     `replaceStep`, read once by the effect below. */
+  const commitNotice = useRef<string | null>(null);
   const previousPresent = useRef(history.present);
   useEffect(() => {
     const before = previousPresent.current;
@@ -2082,7 +2092,8 @@ function FlowCanvasInner({
       return;
     }
     if (before === history.present) return;
-    const notice = removalNotice(before[flowId], history.present[flowId]);
+    const notice = commitNotice.current ?? removalNotice(before[flowId], history.present[flowId]);
+    commitNotice.current = null;
     if (!notice) return;
     const committed = history.present;
     toast(notice, 'info', {
@@ -2994,6 +3005,9 @@ function FlowCanvasInner({
      step rather than after whatever happened to be selected. Null for every
      other route into the dialog, which keeps their behaviour unchanged. */
   const [addAfterId, setAddAfterId] = useState<string | null>(null);
+  /* "Replace step…": the step the picker is choosing a stand-in for. Same
+     dialog as every other add (T4.3), titled for the question it is asking. */
+  const [replaceId, setReplaceId] = useState<string | null>(null);
   /* Search text the picker opens with — ⌘K hands over a query that matched no
      command rather than dead-ending on it. Cleared with the picker. */
   const [pickerQuery, setPickerQuery] = useState<string | undefined>(undefined);
@@ -3024,7 +3038,8 @@ function FlowCanvasInner({
   /* "Some catalogue is open", for the shortcut guards. They stand aside for one
      rather than stacking a second search on top of the first, and none of them
      needs to know which flow type it is on. */
-  const catalogueOpen = pickerOpen || memberPickerOpen || insertTarget !== null;
+  const catalogueOpen =
+    pickerOpen || memberPickerOpen || insertTarget !== null || replaceId !== null;
   /* "This step has more than one output — connect one to continue." Set by a
      splice that could only wire its upstream half; cleared as soon as the step
      has an outgoing connection, by any route. */
@@ -6333,6 +6348,64 @@ function FlowCanvasInner({
     pendingCommit.current = true;
   }, [panelId, setNodes, frozen]);
 
+  /* Replace: swap the panel's step for one of another kind, as one undo entry.
+     `replace-node.ts` owns every decision — the fresh id, which connections
+     move, which config carries — and this owns the state, the way
+     `insertIntoEdge` does for a splice. The selection follows onto the new
+     step in the same render, as a rename's does, so the open panel shows it.
+     Pinned output stays behind: it was the old step's shape, not the new one's.
+
+     Whatever could not come across is said, not left to be discovered: a
+     connection with nowhere to land, and the steps whose references now point
+     at a step with a different output. */
+  const onReplaceNode = useCallback(() => {
+    if (!panelId || frozen) return;
+    /* The panel steps aside while the picker asks its question. The catalogue
+       is a canvas overlay and the workbench covers the canvas, so left open it
+       would bury the picker it just asked for; closing it also lets you watch
+       the tile swap. `replaceStep` opens the panel again, on the new step. */
+    closePanelNow();
+    setReplaceId(panelId);
+  }, [panelId, frozen, closePanelNow]);
+
+  const replaceStep = useCallback(
+    (oldId: string, manifest: NodeManifest) => {
+      if (frozen) return;
+      const result = replaceNode(nodes, edges, oldId, manifest);
+      if (!result) return;
+      setNodes(result.nodes);
+      setEdges(result.edges);
+      setPinnedData((current) => {
+        if (!(oldId in current)) return current;
+        const rest = { ...current };
+        delete rest[oldId];
+        return rest;
+      });
+      /* Selected directly, as a rename does: `selectNodeById` checks the id
+         against this render's `nodes`, where the new step is not yet. The
+         reopen counter then brings the panel back, on the new step. */
+      setSelectedId(result.newId);
+      setSelectedIds([result.newId]);
+      setInspectorReopen((n) => n + 1);
+      pendingCommit.current = true;
+
+      const notes: string[] = [];
+      if (result.dropped.length > 0) {
+        notes.push(
+          `${result.dropped.length === 1 ? 'A connection' : `${result.dropped.length} connections`} couldn’t move across (${result.dropped.join(', ')}) — reconnect ${result.dropped.length === 1 ? 'it' : 'them'}.`,
+        );
+      }
+      if (result.readers.length > 0) {
+        notes.push(
+          `${result.readers.join(', ')} ${result.readers.length === 1 ? 'reads' : 'read'} from it — check the fields still exist.`,
+        );
+      }
+      // Said by the commit's own toast, which carries the Undo.
+      commitNotice.current = `Replaced ${oldId} with ${result.newId}.${notes.length > 0 ? ` ${notes.join(' ')}` : ''}`;
+    },
+    [frozen, nodes, edges, setNodes, setEdges, setPinnedData, setSelectedIds],
+  );
+
   /* Delete: the same thing Backspace does, said out loud. The keyboard route
      is undiscoverable and unavailable to anyone who can't reach that key.
 
@@ -6343,9 +6416,12 @@ function FlowCanvasInner({
   const onDeleteNode = useCallback(() => {
     if (!panelId || frozen) return;
     setNodes((current) => current.filter((node) => node.id !== panelId));
-    setEdges((current) =>
-      current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
-    );
+    /* The chain through it stays joined (`delete-heal.ts`): the same rule the
+       Backspace route applies in `onNodesDeleteHealed`. */
+    setEdges((current) => [
+      ...current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
+      ...bridgeEdges(current, new Set([panelId])),
+    ]);
     pendingCommit.current = true;
   }, [panelId, setNodes, setEdges, frozen]);
 
@@ -6577,6 +6653,29 @@ function FlowCanvasInner({
       pendingCommit.current = true;
     },
     [historySnapshot],
+  );
+
+  /* Backspace / the Delete key: React Flow has already removed the steps and
+     every edge touching them by the time this fires, so the bridges are worked
+     out from `edges` as this render saw it — the graph before the delete — and
+     added in the same batch, which keeps the delete and its rejoin one undo
+     entry. A child's steps are not in `edges` (IC1), so a delete inside an open
+     frame is left as it was. */
+  const onNodesDeleteHealed = useCallback(
+    (deleted: { id: string }[]) => {
+      const own = deleted.filter((node) => !isProjectedId(node.id));
+      if (own.length > 0) {
+        const bridges = bridgeEdges(edges, new Set(own.map((node) => node.id)));
+        if (bridges.length > 0) {
+          setEdges((current) => {
+            const present = new Set(current.map((edge) => edge.id));
+            return [...current, ...bridges.filter((edge) => !present.has(edge.id))];
+          });
+        }
+      }
+      onDeleteCommit(deleted);
+    },
+    [edges, setEdges, onDeleteCommit],
   );
 
   /* ------------------------------------------------------------------ T3.1 --
@@ -7508,7 +7607,7 @@ function FlowCanvasInner({
           reconnectRadius={18}
           onNodeDragStop={onNodeDragStop}
           onBeforeDelete={onBeforeDelete}
-          onNodesDelete={onDeleteCommit}
+          onNodesDelete={onNodesDeleteHealed}
           onEdgesDelete={onDeleteCommit}
           onSelectionChange={onSelectionChange}
           /* T3.1: right-click on a step, on a multi-node selection, or on the
@@ -7730,24 +7829,31 @@ function FlowCanvasInner({
           second browsing UI for the second question is how you end up with two
           things to learn and two places for a bug to live. */}
       <AddStepDialog
-        open={pickerOpen || insertTarget !== null || addAfterId !== null}
+        open={pickerOpen || insertTarget !== null || addAfterId !== null || replaceId !== null}
         onClose={() => {
           setPickerOpen(false);
           setPickerQuery(undefined);
           setInsertTarget(null);
           setAddAfterId(null);
+          setReplaceId(null);
         }}
         manifests={manifests}
         excludeTypes={CREW_LEAD_TYPES}
         initialQuery={pickerQuery}
         title={
-          insertTarget
-            ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
-            : undefined
+          replaceId
+            ? `Replace ${replaceId} with…`
+            : insertTarget
+              ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
+              : undefined
         }
-        eligibility={insertTarget ? insertEligibility : undefined}
+        eligibility={
+          replaceId ? replaceEligibility(edges, replaceId) : insertTarget ? insertEligibility : undefined
+        }
         onPick={
-          insertTarget
+          replaceId
+            ? (manifest) => replaceStep(replaceId, manifest)
+            : insertTarget
             ? (manifest) => insertIntoEdge(insertTarget, manifest)
             : addAfterId
               ? (manifest) => addAfterStep(addAfterId, manifest)
@@ -7924,6 +8030,7 @@ function FlowCanvasInner({
            hides the controls rather than offering three buttons that would
            write to the wrong document. */
         onDuplicateNode={panelId && !selectedChild ? onDuplicateNode : undefined}
+        onReplaceNode={panelId && !selectedChild && !isCrew ? onReplaceNode : undefined}
         onDeleteNode={panelId && !selectedChild ? onDeleteNode : undefined}
         /* Draft history is per flow; a child's step has its own flow's history,
            which this canvas's restore would write to the wrong document. */

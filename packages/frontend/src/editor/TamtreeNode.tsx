@@ -108,6 +108,14 @@ import { PortHandle, StepTile } from './step-tile';
 export { PortHandle };
 import { TONE_DOT, healthBadge } from './trigger-health';
 
+/** The trailing `+`'s distance from the tile's right edge, where its stub
+ *  starts, and the height both sit at. Lifted off the centre line, where the
+ *  output port is, to the upper part of the edge — below the corner status
+ *  badge — so the port reads as its own control rather than the stub's start. */
+const APPEND_GAP = 36;
+const APPEND_STUB_FROM = 2;
+const APPEND_Y = 18;
+
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by
  *  the run outcome and the selection ring, and this has to be readable over
@@ -737,7 +745,30 @@ export const TamtreeNode = memo(function TamtreeNode({
           Size stays the W2.5 deviation (28px / 44px on coarse pointers, not
           the mock's literal 22px) — under the touch floor is still under the
           touch floor regardless of what asked for the pixel back. Counter-
-          scaled like every other canvas control (F1). */}
+          scaled like every other canvas control (F1).
+
+          Stood off on a dashed stub, *above* the port rather than beside it.
+          At 10px the `+` and its pulse ring sat on top of the output port, so
+          the two read as one control: people took the port for part of the
+          button, a drag started a few pixels too far right pressed the `+`
+          instead, and nothing said the port could be dragged to a step that
+          already exists. On the centre line, even a stub still read as the
+          port's own line. So the `+` leaves from the upper part of the edge,
+          and the port keeps the centre to itself (still hover-revealed, like
+          every port). Dashed and brand-tinted like the
+          button, and inert, so a drag from the port is never caught by it. */}
+      {onAddAfter && hasMainOut && isDeadEnd && !collapsed && (
+        <span
+          aria-hidden
+          data-testid="add-after-stub"
+          className="pointer-events-none absolute z-[3] border-t-[1.5px] border-dashed border-[color-mix(in_srgb,var(--brand)_45%,transparent)]"
+          style={{
+            left: TILE_SIZE + APPEND_STUB_FROM,
+            width: APPEND_GAP - APPEND_STUB_FROM,
+            top: APPEND_Y - 0.75,
+          }}
+        />
+      )}
       {onAddAfter && hasMainOut && isDeadEnd && !collapsed && (
         <button
           type="button"
@@ -750,8 +781,8 @@ export const TamtreeNode = memo(function TamtreeNode({
           }}
           {...canvasTapProps(() => onAddAfter(nodeId))}
           style={{
-            left: TILE_SIZE + 10,
-            top: TILE_SIZE / 2 - 14,
+            left: TILE_SIZE + APPEND_GAP,
+            top: APPEND_Y - 14,
             ...counterScaleStyle(counter, 'left center'),
           }}
           className={cn(

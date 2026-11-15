@@ -1827,6 +1827,8 @@ export interface ParamPanelProps {
   runFinished?: boolean;
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
+  /** Swap this step for one of another kind, in place (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
   /** Draft history: this step's saved settings, ready to restore. */
   onSettingsHistory?: () => void;
@@ -1938,6 +1940,7 @@ export function ParamPanel({
   onEditVariables,
   onDeclareVariable,
   onDuplicate,
+  onReplace,
   onDelete,
   onSettingsHistory,
   stepHistory,
@@ -2933,6 +2936,7 @@ export function ParamPanel({
         }
         heading={isCrewLead && leadAgentName ? `Lead · ${leadAgentName}` : undefined}
         onDuplicate={inWorkbench ? onDuplicate : undefined}
+        onReplace={inWorkbench ? onReplace : undefined}
         onDelete={inWorkbench ? onDelete : undefined}
       />
 
@@ -3415,6 +3419,7 @@ export function ParamPanel({
         runState={runState}
         onScopeHover={onRunScopeHover}
         onDuplicate={inWorkbench ? undefined : onDuplicate}
+        onReplace={inWorkbench ? undefined : onReplace}
         onDelete={inWorkbench ? undefined : onDelete}
         onSettingsHistory={readOnly ? undefined : onSettingsHistory}
         requiredNote={inWorkbench ? manifest.params.some((field) => field.required) : undefined}

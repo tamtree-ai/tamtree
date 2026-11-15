@@ -175,6 +175,22 @@ function ConversationView({
      height of a run page's step pane, and two open would push the transcript
      they explain off the screen. */
   const [openTurn, setOpenTurn] = useState<string | null>(null);
+  /* The rail's turn row opens that turn's run in place and brings it into
+     view. A bare `#turn-n` jump did nothing visible whenever the turn was
+     already on screen — always, on a one-turn chat — so the click read as
+     broken; it only moved the page once an open pane had made it taller.
+     Opens, never toggles: a row that closes an open pane on its second click
+     reads as the same bug. */
+  const openTurnFromRail = useCallback((run: StudioRun) => {
+    setOpenTurn(run.id);
+    // After the pane has rendered, so the scroll lands on the turn's final layout.
+    requestAnimationFrame(() => {
+      const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      document
+        .getElementById(turnAnchor(run.turn ?? 0))
+        ?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    });
+  }, []);
 
   return (
     <div className={DETAIL_PAGE_FRAME}>
@@ -286,7 +302,7 @@ function ConversationView({
               {turns.length === 0 ? (
                 <RailEmpty>No turns yet</RailEmpty>
               ) : (
-                <TurnList turns={turns} />
+                <TurnList turns={turns} onOpen={openTurnFromRail} />
               )}
             </RailWidget>
           </div>
@@ -525,17 +541,24 @@ function useTurnStrip(run: StudioRun) {
 }
 
 /** The rail's turns, oldest first: one row each with its number, when it
- *  started and how it went, jumping to the turn in the transcript. N5: this
+ *  started and how it went, opening the turn's run in the transcript. N5: this
  *  was one coloured dot per turn, which named nothing until hovered. */
-function TurnList({ turns }: { turns: StudioRun[] }) {
+function TurnList({ turns, onOpen }: { turns: StudioRun[]; onOpen: (run: StudioRun) => void }) {
   return (
     <div>
       {turns.map((run) => (
         <RailStat
           key={run.id}
           label={
+            /* Still a real link to the anchor, so a modified click or "copy link"
+               behaves as one; a plain click opens the turn's run (`onOpen`). */
             <a
               href={`#${turnAnchor(run.turn ?? 0)}`}
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                onOpen(run);
+              }}
               className="font-medium text-ink hover:text-brand-ink hover:underline"
             >
               {turnLabel(run.turn) ?? 'Turn'}

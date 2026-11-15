@@ -42,9 +42,8 @@ import {
 import {
   Button,
   EmptyState,
-  FilterButton,
+  FilterBar,
   FilterChip,
-  FilterRow,
   Input,
   Pager,
   Table,
@@ -117,7 +116,6 @@ export function RunListView({
   canTestRun = false,
 }: RunListViewProps) {
   const { filters } = list;
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const toggleExpanded = (id: string) =>
     setExpanded((open) => {
@@ -147,14 +145,7 @@ export function RunListView({
           store `/runs` uses — prefixed here (`?runStatus=`…) so a filtered
           drawer is still a link, and so none of them can collide with `?run=`
           or `?node=`. */}
-      <div className="flex h-[30px] shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-2.5">
-        <FilterButton
-          dense
-          open={filtersOpen}
-          onToggle={() => setFiltersOpen((open) => !open)}
-          count={activeCount}
-          controls="editor-run-filters"
-        />
+      <div className="flex min-h-[30px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2.5 py-1">
         {list.grouped && (
           <Input
             type="search"
@@ -165,48 +156,67 @@ export function RunListView({
             className="h-[22px] max-w-[16rem] flex-1 px-2 text-xs"
           />
         )}
+        {/* Status pinned; Checks and Time range behind `+ Filter`, as on
+            `/runs` — and shown whenever the URL has them set. */}
+        <FilterBar
+          dense
+          onClear={activeCount > 0 ? filters.clear : undefined}
+          more={[
+            {
+              id: 'trust',
+              label: 'Checks',
+              active: Boolean(filters.trust),
+              onRemove: () => filters.setTrust(''),
+              chip: (
+                <FilterChip
+                  dense
+                  label={
+                    RUN_TRUST_CHOICES.find((choice) => choice.value === filters.trust)?.label ??
+                    'Checks'
+                  }
+                  options={RUN_TRUST_CHOICES}
+                  selected={filters.trust || undefined}
+                  defaultValue=""
+                  onSelect={filters.setTrust}
+                />
+              ),
+            },
+            {
+              id: 'since',
+              label: 'Time range',
+              active: filters.since !== RUN_WINDOW_DEFAULT_DAYS,
+              onRemove: () => filters.setSince(String(RUN_WINDOW_DEFAULT_DAYS)),
+              chip: (
+                <FilterChip
+                  dense
+                  label={
+                    RUN_WINDOWS.find((entry) => entry.days === filters.since)?.label ?? 'Time range'
+                  }
+                  options={RUN_WINDOWS.map((entry) => ({
+                    value: entry.days === null ? '' : String(entry.days),
+                    label: entry.label,
+                  }))}
+                  selected={filters.since === null ? '' : String(filters.since)}
+                  // 30 days is the resting window, so the chip only lights when you move it.
+                  defaultValue={String(RUN_WINDOW_DEFAULT_DAYS)}
+                  onSelect={filters.setSince}
+                />
+              ),
+            },
+          ]}
+        >
+          <FilterChip
+            dense
+            label={
+              RUN_STATUS_CHOICES.find((choice) => choice.value === filters.status)?.label ?? 'Status'
+            }
+            options={RUN_STATUS_CHOICES}
+            selected={filters.status || undefined}
+            defaultValue=""
+            onSelect={filters.setStatus}
+          />
+        </FilterBar>
       </div>
-
-      <FilterRow
-        dense
-        id="editor-run-filters"
-        open={filtersOpen}
-        onClear={activeCount > 0 ? filters.clear : undefined}
-        className="mt-0 shrink-0 rounded-none border-x-0 border-t-0"
-      >
-        <FilterChip
-          dense
-          label={
-            RUN_STATUS_CHOICES.find((choice) => choice.value === filters.status)?.label ?? 'Status'
-          }
-          options={RUN_STATUS_CHOICES}
-          selected={filters.status || undefined}
-          defaultValue=""
-          onSelect={filters.setStatus}
-        />
-        <FilterChip
-          dense
-          label={
-            RUN_TRUST_CHOICES.find((choice) => choice.value === filters.trust)?.label ?? 'Checks'
-          }
-          options={RUN_TRUST_CHOICES}
-          selected={filters.trust || undefined}
-          defaultValue=""
-          onSelect={filters.setTrust}
-        />
-        <FilterChip
-          dense
-          label={RUN_WINDOWS.find((entry) => entry.days === filters.since)?.label ?? 'Time range'}
-          options={RUN_WINDOWS.map((entry) => ({
-            value: entry.days === null ? '' : String(entry.days),
-            label: entry.label,
-          }))}
-          selected={filters.since === null ? '' : String(filters.since)}
-          // 30 days is the resting window, so the chip only lights when you move it.
-          defaultValue={String(RUN_WINDOW_DEFAULT_DAYS)}
-          onSelect={filters.setSince}
-        />
-      </FilterRow>
 
       <div className="min-h-0 flex-1 overflow-auto">
         {/* An error keeps whatever rows it had. Blanking the table because one

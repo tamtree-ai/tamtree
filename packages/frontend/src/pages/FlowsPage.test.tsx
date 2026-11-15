@@ -149,11 +149,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** Folder and Tag live behind the Filters disclosure now. */
-function openFilters() {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-}
-
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 }
@@ -314,7 +309,6 @@ describe('FlowsPage organize dialog', () => {
     await screen.findByText('Unfiled flow');
     expect(screen.getByText('Filed flow')).toBeTruthy();
 
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Folder/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Operations' }));
 
@@ -1200,7 +1194,6 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Untagged flow');
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Tag/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'production' }));
 
@@ -1218,7 +1211,6 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Nightly pipeline');
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Type/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
 
@@ -1237,7 +1229,6 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Draft flow');
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Status/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Blocked' }));
 
@@ -1256,7 +1247,6 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Nightly pipeline');
-    openFilters();
     openMenu(screen.getByRole('button', { name: /^Type/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
     openMenu(screen.getByRole('button', { name: /^Status/ }));

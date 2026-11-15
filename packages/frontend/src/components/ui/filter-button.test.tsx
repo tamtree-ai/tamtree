@@ -1,75 +1,71 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { FilterButton, FilterRow } from './filter-button';
+import { FilterBar } from './filter-button';
+import { FilterChip } from './filter-chip';
 
-describe('FilterButton', () => {
-  it('wires the disclosure to the row it reveals', () => {
-    render(<FilterButton open={false} onToggle={() => {}} count={0} controls="thing-filters" />);
-    const button = screen.getByRole('button', { name: /Filters/ });
-    expect(button).toHaveAttribute('aria-expanded', 'false');
-    expect(button).toHaveAttribute('aria-controls', 'thing-filters');
-  });
+describe('FilterBar', () => {
+  const open = (name: RegExp) =>
+    fireEvent.pointerDown(screen.getByRole('button', { name }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
 
-  /* The count is what stops a hidden active filter from looking like an empty
-     result — it is the reason the button carries a badge at all. */
-  it('shows the active count, and shows nothing at zero', () => {
-    const { rerender } = render(
-      <FilterButton open onToggle={() => {}} count={0} controls="f" />,
+  function more(active: boolean, onRemove = vi.fn()) {
+    return [
+      {
+        id: 'checks',
+        label: 'Checks',
+        active,
+        onRemove,
+        chip: <FilterChip label="Any checks" options={[{ value: 'x', label: 'X' }]} />,
+      },
+    ];
+  }
+
+  it('shows pinned chips, and offers the rest behind + Filter', () => {
+    render(
+      <FilterBar more={more(false)}>
+        <FilterChip label="Status" options={[{ value: 'a', label: 'A' }]} />
+      </FilterBar>,
     );
-    expect(screen.getByRole('button', { name: /Filters/ })).toHaveTextContent(/^Filters$/);
+    expect(screen.getByRole('group', { name: 'Filters' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Status/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Any checks/ })).toBeNull();
 
-    rerender(<FilterButton open onToggle={() => {}} count={2} controls="f" />);
-    expect(screen.getByRole('button', { name: /Filters/ })).toHaveTextContent('2');
+    open(/^\+ Filter/);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Checks' }));
+    expect(screen.getByRole('button', { name: /^Any checks/ })).toBeTruthy();
+    // Nothing left to offer, so the menu chip goes.
+    expect(screen.queryByRole('button', { name: /^\+ Filter/ })).toBeNull();
   });
 
-  it('toggles on click and reflects open in aria-expanded', () => {
-    const onToggle = vi.fn();
-    render(<FilterButton open onToggle={onToggle} count={1} controls="f" />);
-    const button = screen.getByRole('button', { name: /Filters/ });
-    expect(button).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(button);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('FilterRow', () => {
-  /* The row owns `open` rather than leaving a `{open && …}` at the call site,
-     so the id that pairs it with the button cannot be written in one place and
-     forgotten in the other. */
-  it('renders nothing while closed, and carries the id when open', () => {
-    const { container, rerender } = render(
-      <FilterRow id="thing-filters" open={false}>
-        <span>chip</span>
-      </FilterRow>,
+  /* An active filter is never out of sight — that is what lets the bar carry
+     no count. */
+  it('always shows an active extra, and its ✕ resets it', () => {
+    const onRemove = vi.fn();
+    render(
+      <FilterBar more={more(true, onRemove)}>
+        <FilterChip label="Status" options={[{ value: 'a', label: 'A' }]} />
+      </FilterBar>,
     );
-    expect(container).toBeEmptyDOMElement();
-
-    rerender(
-      <FilterRow id="thing-filters" open>
-        <span>chip</span>
-      </FilterRow>,
-    );
-    expect(document.getElementById('thing-filters')).toBeInTheDocument();
-    expect(screen.getByText('Filter by')).toBeInTheDocument();
-    expect(screen.getByText('chip')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Any checks/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Checks filter' }));
+    expect(onRemove).toHaveBeenCalledOnce();
   });
 
-  it('offers Clear filters only when given an onClear', () => {
+  it('Clear filters calls onClear and sends added extras back to the menu', () => {
     const onClear = vi.fn();
-    const { rerender } = render(
-      <FilterRow id="f" open>
-        <span>chip</span>
-      </FilterRow>,
+    render(
+      <FilterBar onClear={onClear} more={more(false)}>
+        <FilterChip label="Status" options={[{ value: 'a', label: 'A' }]} />
+      </FilterBar>,
     );
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
-
-    rerender(
-      <FilterRow id="f" open onClear={onClear}>
-        <span>chip</span>
-      </FilterRow>,
-    );
+    open(/^\+ Filter/);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Checks' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(onClear).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: /^Any checks/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^\+ Filter/ })).toBeTruthy();
   });
 });

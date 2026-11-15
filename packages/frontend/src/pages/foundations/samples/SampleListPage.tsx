@@ -44,10 +44,10 @@ import {
   CardGrid,
   EmptyState,
   EntityCardSkeleton,
-  FilterButton,
+  FilterBar,
   FilterChip,
   FilterChipGroup,
-  FilterRow,
+ 
   LIST_PAGE_FRAME,
   ListToolbar,
   PageHeader,
@@ -138,7 +138,6 @@ export function SampleListPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Only what the revealed row holds. The search box is always on screen and
   // the tabs are their own control, so counting either would put a number on
@@ -310,12 +309,6 @@ export function SampleListPage() {
             }}
             trailing={
               <>
-                <FilterButton
-                  open={filtersOpen}
-                  onToggle={() => setFiltersOpen((open) => !open)}
-                  count={activeFilters}
-                  controls="sample-filters"
-                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
@@ -323,7 +316,7 @@ export function SampleListPage() {
                   withLabels
                   aria-label="Records view"
                 />
-                {/* Sort stays out from behind Filters: an ordering choice never
+                {/* Sort sits apart from the filters: an ordering choice never
                     causes an empty result, so it is the one control here that is
                     safe to leave in view.
                     `defaultValue` is what stops it shouting. Sort always has a
@@ -339,26 +332,22 @@ export function SampleListPage() {
                 />
               </>
             }
-          />
-
-          <FilterRow
-            id="sample-filters"
-            open={filtersOpen}
-            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
-              <FilterChip
-                label="Model"
-                options={[
-                  { value: ANY_MODEL, label: 'Any model' },
-                  ...SAMPLE_MODELS.map((m) => ({ value: m, label: m })),
-                ]}
-                selected={model || undefined}
-                onSelect={(value) => {
-                  setModel(value);
-                  setPage(1);
-                }}
-              />
-          </FilterRow>
+            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+                <FilterChip
+                  label="Model"
+                  options={[
+                    { value: ANY_MODEL, label: 'Any model' },
+                    ...SAMPLE_MODELS.map((m) => ({ value: m, label: m })),
+                  ]}
+                  selected={model || undefined}
+                  onSelect={(value) => {
+                    setModel(value);
+                    setPage(1);
+                  }}
+                />
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"

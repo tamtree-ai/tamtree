@@ -30,7 +30,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -103,11 +103,6 @@ export function RunsPage() {
     else next.set(key, value);
     setSearchParams(next, { replace: false });
   };
-
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  /** Only what the revealed row holds — "Only runs that failed" is on screen. */
-  const activeFilters =
-    (flowId ? 1 : 0) + (effectiveStatus ? 1 : 0) + (trustStatus ? 1 : 0) + (since !== 30 ? 1 : 0);
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const [groupChats, setGroupChats] = useGroupChats();
@@ -211,77 +206,90 @@ export function RunsPage() {
           `setParam` stays the store and the chips are only its face. That is
           also why `useListPipeline` is not here: the query is keyset-paginated
           server-side and there is no honest total to page against. */}
-      <div className="mt-5 flex flex-wrap items-center gap-2" data-testid="run-filters">
-        <FilterButton
-          open={filtersOpen}
-          onToggle={() => setFiltersOpen((open) => !open)}
-          count={activeFilters}
-          controls="run-filters-row"
-        />
-        <Checkbox
-          label="Only runs that failed"
-          checked={failuresOnly}
-          onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
-        />
-        <Checkbox
-          label="Group chats"
-          checked={groupChats}
-          onChange={(event) => setGroupChats(event.target.checked)}
-        />
-      </div>
-
-      <FilterRow
-        id="run-filters-row"
-        open={filtersOpen}
-        onClear={activeFilters > 0 ? () => void navigate('/runs') : undefined}
-      >
-        <FilterChip
-          label={
-            flowId
-              ? (flows.data?.items ?? []).find((flow) => flow.id === flowId)?.name ?? 'Workflow'
-              : 'Workflow'
-          }
-          options={[
-            { value: '', label: 'All workflows' },
-            ...(flows.data?.items ?? []).map((flow) => ({ value: flow.id, label: flow.name })),
+      <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="run-filters">
+        {/* Workflow and Status are pinned; Checks and Time range wait behind
+            `+ Filter` until picked — or until the URL sets them, since an
+            active filter is always shown. */}
+        <FilterBar
+          more={[
+            {
+              id: 'trust',
+              label: 'Checks',
+              active: Boolean(trustStatus),
+              onRemove: () => setParam('trust', null),
+              chip: (
+                <FilterChip
+                  label={TRUST_CHOICES.find((choice) => choice.value === trustStatus)?.label ?? 'Checks'}
+                  options={TRUST_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+                  selected={trustStatus || undefined}
+                  defaultValue=""
+                  onSelect={(value) => setParam('trust', value || null)}
+                />
+              ),
+            },
+            {
+              id: 'since',
+              label: 'Time range',
+              active: since !== 30,
+              onRemove: () => setParam('since', null),
+              chip: (
+                <FilterChip
+                  label={WINDOWS.find((entry) => entry.days === since)?.label ?? 'Time range'}
+                  options={WINDOWS.map((entry) => ({
+                    value: entry.days === null ? '' : String(entry.days),
+                    label: entry.label,
+                  }))}
+                  selected={since === null ? '' : String(since)}
+                  // 30 days is the resting window, so the chip only lights when you move it.
+                  defaultValue="30"
+                  onSelect={(value) => setParam('since', value === '' ? '' : value)}
+                />
+              ),
+            },
           ]}
-          selected={flowId || undefined}
-          defaultValue=""
-          onSelect={(value) => setParam('flow', value || null)}
-        />
-        {/* Both the label and the selection read `effectiveStatus`, never the
-            raw param: "only runs that failed" is a shortcut over this same
-            filter, and a chip reading "Succeeded" while the server was asked
-            for `failed` is the disagreement the old disabled-select prevented
-            by other means. */}
-        <FilterChip
-          label={
-            STATUS_CHOICES.find((choice) => choice.value === effectiveStatus)?.label ?? 'Status'
-          }
-          options={STATUS_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
-          selected={effectiveStatus || undefined}
-          defaultValue=""
-          onSelect={(value) => setParam('status', value || null)}
-        />
-        <FilterChip
-          label={TRUST_CHOICES.find((choice) => choice.value === trustStatus)?.label ?? 'Checks'}
-          options={TRUST_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
-          selected={trustStatus || undefined}
-          defaultValue=""
-          onSelect={(value) => setParam('trust', value || null)}
-        />
-        <FilterChip
-          label={WINDOWS.find((entry) => entry.days === since)?.label ?? 'Time range'}
-          options={WINDOWS.map((entry) => ({
-            value: entry.days === null ? '' : String(entry.days),
-            label: entry.label,
-          }))}
-          selected={since === null ? '' : String(since)}
-          // 30 days is the resting window, so the chip only lights when you move it.
-          defaultValue="30"
-          onSelect={(value) => setParam('since', value === '' ? '' : value)}
-        />
-      </FilterRow>
+        >
+          <FilterChip
+            label={
+              flowId
+                ? (flows.data?.items ?? []).find((flow) => flow.id === flowId)?.name ?? 'Workflow'
+                : 'Workflow'
+            }
+            options={[
+              { value: '', label: 'All workflows' },
+              ...(flows.data?.items ?? []).map((flow) => ({ value: flow.id, label: flow.name })),
+            ]}
+            selected={flowId || undefined}
+            defaultValue=""
+            onSelect={(value) => setParam('flow', value || null)}
+          />
+          {/* Both the label and the selection read `effectiveStatus`, never the
+              raw param: "only runs that failed" is a shortcut over this same
+              filter, and a chip reading "Succeeded" while the server was asked
+              for `failed` is the disagreement the old disabled-select prevented
+              by other means. */}
+          <FilterChip
+            label={
+              STATUS_CHOICES.find((choice) => choice.value === effectiveStatus)?.label ?? 'Status'
+            }
+            options={STATUS_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+            selected={effectiveStatus || undefined}
+            defaultValue=""
+            onSelect={(value) => setParam('status', value || null)}
+          />
+        </FilterBar>
+        <div className="ml-auto flex flex-wrap items-center gap-4">
+          <Checkbox
+            label="Only runs that failed"
+            checked={failuresOnly}
+            onChange={(event) => setParam('failures', event.target.checked ? '1' : null)}
+          />
+          <Checkbox
+            label="Group chats"
+            checked={groupChats}
+            onChange={(event) => setGroupChats(event.target.checked)}
+          />
+        </div>
+      </div>
 
       <AttentionQueue
         className="mt-6"

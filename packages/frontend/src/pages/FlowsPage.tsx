@@ -30,7 +30,7 @@ import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterButton, FilterChip, FilterRow, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -1085,7 +1085,6 @@ export function FlowsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('flows');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
@@ -1377,12 +1376,6 @@ export function FlowsPage() {
             }}
             trailing={
               <>
-                <FilterButton
-                  open={filtersOpen}
-                  onToggle={() => setFiltersOpen((open) => !open)}
-                  count={activeFilters}
-                  controls="flow-filters"
-                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
@@ -1399,59 +1392,55 @@ export function FlowsPage() {
                 />
               </>
             }
-          />
-
-          <FilterRow
-            id="flow-filters"
-            open={filtersOpen}
-            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
-            <FilterChip
-              label="Folder"
-              options={[
-                { value: '', label: 'Any folder' },
-                ...(folders.data?.items ?? []).map((folder) => ({
-                  value: folder.id,
-                  label: folder.name,
-                })),
-              ]}
-              selected={folderFilter || undefined}
-              onSelect={(value) => {
-                setFolderFilter(value);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Tag"
-              options={[
-                { value: '', label: 'Any tag' },
-                ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
-              ]}
-              selected={tagFilter || undefined}
-              onSelect={(value) => {
-                setTagFilter(value);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Type"
-              options={TYPE_OPTIONS}
-              selected={typeFilter || undefined}
-              onSelect={(value) => {
-                setTypeFilter(value as TypeFilter);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Status"
-              options={STATUS_OPTIONS}
-              selected={statusFilter || undefined}
-              onSelect={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setPage(1);
-              }}
-            />
-          </FilterRow>
+            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+              <FilterChip
+                label="Folder"
+                options={[
+                  { value: '', label: 'Any folder' },
+                  ...(folders.data?.items ?? []).map((folder) => ({
+                    value: folder.id,
+                    label: folder.name,
+                  })),
+                ]}
+                selected={folderFilter || undefined}
+                onSelect={(value) => {
+                  setFolderFilter(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Tag"
+                options={[
+                  { value: '', label: 'Any tag' },
+                  ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
+                ]}
+                selected={tagFilter || undefined}
+                onSelect={(value) => {
+                  setTagFilter(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Type"
+                options={TYPE_OPTIONS}
+                selected={typeFilter || undefined}
+                onSelect={(value) => {
+                  setTypeFilter(value as TypeFilter);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Status"
+                options={STATUS_OPTIONS}
+                selected={statusFilter || undefined}
+                onSelect={(value) => {
+                  setStatusFilter(value as StatusFilter);
+                  setPage(1);
+                }}
+              />
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"

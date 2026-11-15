@@ -364,16 +364,14 @@ describe('AssetsPage', () => {
     stubApi(skitFiles, 'editor', [skitGroup]);
     mount();
     await screen.findByRole('link', { name: /The Plant/ });
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    expect(screen.queryByLabelText('Source')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Source/ })).toBeNull();
   });
 
   it('offers Source once an upload exists', async () => {
     stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    expect(screen.getByLabelText('Source')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Source/ })).toBeTruthy();
   });
 
   it('heads each run of outputs with its date', async () => {

@@ -63,7 +63,7 @@ export interface FilterChipProps {
    */
   defaultValue?: string;
   onSelect?: (value: string) => void;
-  /** Match the `FilterRow` this sits in. */
+  /** The run drawer's scale — match the `FilterBar` this sits in. */
   dense?: boolean;
   className?: string;
 }

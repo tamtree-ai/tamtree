@@ -25,7 +25,7 @@ import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-re
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { formatTimestamp } from '../lib/format';
@@ -97,7 +97,6 @@ export function KnowledgePage() {
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [tab, setTab] = useState<TabKey>('all');
   const [view, setView] = useListView('knowledge');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<KnowledgeBase | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('knowledge');
@@ -256,12 +255,6 @@ export function KnowledgePage() {
         }}
         trailing={
           <>
-            <FilterButton
-              open={filtersOpen}
-              onToggle={() => setFiltersOpen((open) => !open)}
-              count={activeFilters}
-              controls="knowledge-filters"
-            />
             <ViewToggle
               value={view}
               onChange={setView}
@@ -278,32 +271,28 @@ export function KnowledgePage() {
             />
           </>
         }
-      />
-
-      <FilterRow
-        id="knowledge-filters"
-        open={filtersOpen}
-        onClear={activeFilters > 0 ? clearFilters : undefined}
       >
-        <FilterChip
-          label="Storage"
-          options={storeOptions}
-          selected={store || undefined}
-          onSelect={(value) => {
-            setStore(value);
-            setPage(1);
-          }}
-        />
-        <FilterChip
-          label="Schedule"
-          options={syncOptions}
-          selected={sync || undefined}
-          onSelect={(value) => {
-            setSync(value);
-            setPage(1);
-          }}
-        />
-      </FilterRow>
+        <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+          <FilterChip
+            label="Storage"
+            options={storeOptions}
+            selected={store || undefined}
+            onSelect={(value) => {
+              setStore(value);
+              setPage(1);
+            }}
+          />
+          <FilterChip
+            label="Schedule"
+            options={syncOptions}
+            selected={sync || undefined}
+            onSelect={(value) => {
+              setSync(value);
+              setPage(1);
+            }}
+          />
+        </FilterBar>
+      </ListToolbar>
 
       <Tabs
         className="mt-3"

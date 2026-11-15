@@ -108,26 +108,16 @@ test.describe('the retrofit, in the browser', () => {
     expect(problems, problems.join('\n')).toEqual([]);
   });
 
-  test('W3 — filters hide behind the disclosure, and the count is what gives them away', async ({
-    page,
-  }) => {
+  test('W3 — filters sit in the toolbar, always in view', async ({ page }) => {
     await page.goto('/agents');
     await page.getByRole('heading', { level: 1, name: 'Agents' }).waitFor();
 
-    const filters = page.getByRole('button', { name: /Filters/ });
-    await expect(filters).toHaveAttribute('aria-expanded', 'false');
-    await expect(filters).toHaveText('Filters'); // no badge at rest
-
-    // The pairing the primitive exists to enforce: the button names a row id,
-    // and that row is not in the DOM until it is pressed.
-    const rowId = await filters.getAttribute('aria-controls');
-    expect(rowId).toBeTruthy();
-    await expect(page.locator(`#${rowId}`)).toHaveCount(0);
-
-    await filters.click();
-    await expect(filters).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.locator(`#${rowId}`)).toBeVisible();
-    await expect(page.locator(`#${rowId}`)).toContainText('Filter by');
+    // No disclosure: the chips share the toolbar row with search and sort.
+    await expect(page.getByRole('button', { name: /^Filters/ })).toHaveCount(0);
+    const group = page.getByRole('group', { name: 'Filters' });
+    await expect(group).toBeVisible();
+    await expect(group.getByRole('button', { name: /Model/ })).toBeVisible();
+    await expect(group.getByRole('button', { name: /Capabilities/ })).toBeVisible();
   });
 
   test('W3 — a filtered-empty listing is visibly not an empty workspace', async ({ page }) => {

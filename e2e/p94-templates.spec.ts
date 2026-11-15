@@ -81,9 +81,8 @@ async function assertACardPerEntry(page: Page, entries: CatalogEntry[]) {
 }
 
 async function openReadinessFilter(page: Page) {
-  if (!(await page.locator('#template-filters').isVisible())) {
-    await page.getByRole('button', { name: 'Filters' }).click();
-  }
+  // The filter chips are always in the toolbar now — nothing to open first.
+  await page.getByRole('group', { name: 'Filters' }).waitFor();
 }
 
 async function selectReadiness(page: Page, label: string) {

@@ -213,22 +213,16 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   await expect(rows.nth(0)).toContainText('Done');
   await expect(rows.nth(1)).toContainText('Failed');
 
-  // -- 5. B6: a run that starts while you are reading is offered, not inserted
+  // -- 5. a run that starts elsewhere goes straight into the list ----------
+  /* B6 used to hold it behind a "1 new run" banner; 6ae49954 dropped that,
+     because in practice it hid the run the reader had just started. */
   const runC = await fireRunOutOfBand(page, flowId);
-  const newerBanner = listRegion.getByRole('status').filter({ hasText: /new run/ });
-  await expect(newerBanner).toBeVisible({ timeout: 30_000 });
-  await expect(newerBanner).toContainText(`#${short(runC)}`);
-  /* The point of the banner: until it is clicked the list has not moved. A
-     list that reflows under the cursor is the same silent substitution as
-     defect 1, one surface down. */
-  await expect(rows.nth(0)).toContainText(`#${short(runB)}`);
-  await expect(rows).toHaveCount(2);
-  await newerBanner.click();
-  await expect(rows.nth(0)).toContainText(`#${short(runC)}`);
-  await expect(newerBanner).toHaveCount(0);
+  await expect(rows.nth(0)).toContainText(`#${short(runC)}`, { timeout: 30_000 });
+  await expect(rows).toHaveCount(3);
+  await expect(listRegion.getByRole('status').filter({ hasText: /new run/ })).toHaveCount(0);
 
   // -- 6. filter to failed, and open the one that failed --------------------
-  await listRegion.getByRole('button', { name: 'Status' }).click();
+  await listRegion.getByRole('button', { name: /^Any status/ }).click();
   await page.getByRole('menuitem', { name: 'Failed' }).click();
   // B3: a filtered drawer is still a link.
   await expect(page).toHaveURL(/runStatus=failed/);

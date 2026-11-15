@@ -101,7 +101,7 @@ test.describe('the retrofit, in the browser', () => {
       // heading. Four routes carry a crumb that differs from the page title on
       // purpose (the crumb is the nav label), so this asserts it is *present and
       // not a heading* rather than asserting the words.
-      const crumb = page.locator('header span > b').first();
+      const crumb = page.locator('header nav[aria-label="Breadcrumb"] b').first();
       if ((await crumb.count()) === 0) problems.push(`${route}: no breadcrumb in the shell bar`);
     }
 
@@ -178,7 +178,9 @@ test.describe('the retrofit, in the browser', () => {
     await page.locator('a[href^="/agents/"]').first().click();
     await page.waitForURL(/\/agents\/[0-9a-f-]+$/);
 
-    const save = page.getByRole('button', { name: 'Save' });
+    // Exact: the usage popover's trigger ("… edits apply everywhere after you
+    // save") is a button whose name also contains the word.
+    const save = page.getByRole('button', { name: 'Save', exact: true });
     await expect(save).toBeVisible();
     await expect(save).toBeDisabled(); // on screen before the first edit, not after
 
@@ -206,7 +208,8 @@ test.describe('the retrofit, in the browser', () => {
         scroller.scrollTop = target;
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         // The rail is the grid's second child — a real handle, not a class guess.
-        const rail = document.querySelector('div.grid')!.children[1] as HTMLElement;
+        const rail = document.querySelector('[class*="@container/detail"] > div.grid')!
+          .children[1] as HTMLElement;
         return {
           hero: el.getBoundingClientRect().top,
           scroller: scroller.getBoundingClientRect().top,
@@ -255,7 +258,9 @@ test.describe('the retrofit, in the browser', () => {
     await page.locator('a[href^="/agents/"]').first().click();
     await page.waitForURL(/\/agents\/[0-9a-f-]+$/);
 
-    const grid = page.locator('div.grid').first();
+    // The detail grid itself — a bare `div.grid` also matches icon tiles in the
+    // shell and hero, which sit earlier in the document.
+    const grid = page.locator('[class*="@container/detail"] > div.grid').first();
     const columnsAt = async () =>
       grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
 

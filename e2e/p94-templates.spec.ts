@@ -192,9 +192,10 @@ test('P9.4 second-install collision: the Names step', async ({ page }) => {
   await registerFreshUser(page, 'collision');
 
   async function installSupportCrew() {
-    // A fresh navigation each call — any filter/tab state from a previous
-    // call resets, so the card is always on page 1 of the default view.
+    // A fresh navigation each call, then search it by name: the catalog has
+    // outgrown one page, and alphabetically "Support crew" is on page 2.
     await page.goto('/templates');
+    await page.getByLabel('Search templates').fill('Support crew');
     const card = page
       .getByRole('link', { name: 'Support crew', exact: true })
       .locator('xpath=ancestor::div[contains(@class, "rounded")][1]');

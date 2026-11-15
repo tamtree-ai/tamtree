@@ -1196,10 +1196,10 @@ export function EditorChatDock({
             </div>
           )}
           {collapsedBrand === 'thread' && (
-            /* The Composer's own arrangement: centred in what the rail has left
-               below the badge, a mark over the name read bottom-to-top. */
-            <div className="my-auto flex flex-col items-center gap-3">
-              <Spool aria-hidden className="h-4 w-4 text-dry-run-ink" strokeWidth={2.25} />
+            /* The Composer's own arrangement: the name, read bottom-to-top,
+               centred in what the rail has left below the badge. The badge is
+               the mark; a second one beside the name only repeated it. */
+            <div className="my-auto flex flex-col items-center">
               <span
                 aria-hidden
                 className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"

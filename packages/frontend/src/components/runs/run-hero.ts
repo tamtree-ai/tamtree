@@ -82,6 +82,13 @@ export interface RunHeroInput {
    *  Without it the hero said "nothing needs your attention" over a run whose
    *  checks never looked. */
   checks?: { total: number; errored: number; trust: string } | null;
+  /** C4 (decision 3): a workflow's steps the run has no row for yet, off the
+   *  definition that ran, as the map judges them: `idle` still to come,
+   *  `skipped` a branch went the other way. With them a run in flight counts
+   *  against the definition's steps, not the rows written so far, so the hero
+   *  cannot say "step 3 of 3" on a five-step map. Ones that already have a row
+   *  are ignored; a finished run's skipped steps are rows already (B8). */
+  ahead?: readonly { id: string; name: string; state: 'idle' | 'skipped' }[] | null;
 }
 
 /** C1: the guardrail verdicts that leave a person something to do. */
@@ -154,13 +161,19 @@ function segmentState(node: RunNode, waitingStepId?: string | null): RunOverallS
  * model — the editor holds a tree and a waiting step, and it does not hold a
  * hero's input (W6). Callers passing the full thing still fit.
  */
-export function runProgress(input: Pick<RunHeroInput, 'root' | 'waitingStepId'>): RunProgress {
+export function runProgress(
+  input: Pick<RunHeroInput, 'root' | 'waitingStepId' | 'ahead'>,
+): RunProgress {
   const rows = topLevel(input.root);
   const segments = rows.map((node) => ({
     id: node.id,
     name: nodeName(node),
     state: segmentState(node, input.waitingStepId),
   }));
+  const drawn = new Set(rows.map((node) => node.stepId ?? node.path));
+  for (const step of input.ahead ?? []) {
+    if (!drawn.has(step.id)) segments.push({ id: step.id, name: step.name, state: step.state });
+  }
   const done = segments.filter((segment) => segment.state === 'succeeded').length;
   const total = segments.length;
   return {

@@ -1072,6 +1072,23 @@ export function RunDetailPage() {
       : null,
     /* C1: the same counts Run details' Safety checks widget prints. */
     checks: { ...checkCounts(traceEvents), trust: run.trust_status },
+
+    /* C4: a workflow counts against the steps of the definition that ran, as
+       the map judges them, not only the rows written so far. A crew's map is
+       its members, not steps, so it has none. */
+    ahead: crewRun
+      ? null
+      : ranNodeIds.flatMap((nodeId) => {
+          const state = tree.graph.nodes[nodeId];
+          if (state !== 'queued' && state !== 'skipped') return [];
+          return [
+            {
+              id: nodeId,
+              name: humaniseNodeId(nodeId),
+              state: state === 'queued' ? ('idle' as const) : ('skipped' as const),
+            },
+          ];
+        }),
   };
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);

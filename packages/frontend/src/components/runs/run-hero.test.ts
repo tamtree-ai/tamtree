@@ -330,3 +330,37 @@ describe('the hero hears the safety checks (C1)', () => {
     expect(result(failed).tone).toBe('danger');
   });
 });
+
+describe('a workflow counts against its definition (C4)', () => {
+  const running = [
+    node({ id: 'schedule', displayName: 'Schedule' }),
+    node({ id: 'fetch_orders', displayName: 'Fetch orders' }),
+    node({ id: 'route', displayName: 'Route', status: 'running' }),
+  ];
+  const ahead = [
+    { id: 'route', name: 'Route', state: 'idle' as const },
+    { id: 'notify', name: 'Notify', state: 'idle' as const },
+    { id: 'refund', name: 'Refund', state: 'skipped' as const },
+  ];
+
+  it('adds the steps still to come, so three rows on a five-step map is not "3 of 3"', () => {
+    const progress = runProgress({ root: root(running), ahead });
+    expect(progress.total).toBe(5);
+    expect(progress.label).toBe('2 of 5 steps');
+    expect(progress.segments.map((segment) => segment.state)).toEqual([
+      'succeeded',
+      'succeeded',
+      'running',
+      'idle',
+      'skipped',
+    ]);
+    expect(runLede(input({ status: 'running', root: root(running), ahead }))).toMatch(
+      /^It is on step 3 of 5, “Route”/,
+    );
+  });
+
+  it('ignores a step that already has a row, and changes nothing without the definition', () => {
+    expect(runProgress({ root: root(running), ahead: ahead.slice(0, 1) }).total).toBe(3);
+    expect(runProgress({ root: root(running) }).label).toBe('2 of 3 steps');
+  });
+});

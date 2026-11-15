@@ -541,6 +541,9 @@ class TestStepShapeOnTheWire:
         assert (running.status, running.items_in) == ("running", 0)
         assert (done.items_in, done.items_out) == (0, 3)
         assert done.ports == {"main": 3}
+        # W2: the first item's fields, for the row's "what came out" line.
+        assert running.output_preview is None
+        assert done.output_preview == {"n": 0}
 
         complete = events.events[-1]
         assert complete.event == "step_complete"

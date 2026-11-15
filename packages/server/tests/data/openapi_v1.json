@@ -20200,6 +20200,18 @@
             "title": "Node Type",
             "type": "string"
           },
+          "output_preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Preview"
+          },
           "output_ref": {
             "anyOf": [
               {
@@ -21735,6 +21747,18 @@
             "default": "executed",
             "title": "Origin",
             "type": "string"
+          },
+          "output_preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Preview"
           },
           "output_ref": {
             "anyOf": [

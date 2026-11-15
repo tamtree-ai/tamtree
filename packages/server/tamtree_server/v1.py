@@ -472,6 +472,12 @@ class StepOut(BaseModel):
     # three-way reading as `logs`; capped at 100, with a closing `info` finding
     # saying how many more there were.
     findings: list[dict[str, Any]] | None = None
+    # run-detail-usefulness W2: a few fields of the first item this step
+    # produced (8 at most, long strings clipped), so a list of steps can say
+    # what came out without fetching each output. Additive and defaulted.
+    # `None` is a run recorded before this shipped, a row still `running`, or
+    # a step that produced nothing; the whole output is behind `output_ref`.
+    output_preview: dict[str, Any] | None = None
 
 
 class StepPage(BaseModel):
@@ -963,7 +969,7 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
             await conn.execute(
                 text(
                     "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error, variables, logs, findings"
+                    " duration_ms, error, variables, logs, findings, output_preview"
                     " FROM run_steps WHERE run_id = :id"
                     " ORDER BY step_index"
                 ),

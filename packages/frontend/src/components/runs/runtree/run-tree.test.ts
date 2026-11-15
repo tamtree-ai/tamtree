@@ -8,6 +8,7 @@ import {
   parseSegment,
   humaniseNodeId,
   nodeName,
+  outputPreviewLine,
   settleRunningRows,
   siblingsOf,
   worstStatus,
@@ -660,3 +661,26 @@ describe('the $vars snapshot on a row', () => {
   });
 });
 
+
+describe('a step’s output preview (W2)', () => {
+  it('prints the first item’s fields on one line, text as written', () => {
+    expect(outputPreviewLine({ name: 'Ada', total: 3, tags: ['a'], ok: null })).toBe(
+      'name: Ada · total: 3 · tags: ["a"] · ok: null',
+    );
+  });
+
+  it('is empty for no preview, so the row falls back to the blurb', () => {
+    expect(outputPreviewLine(null)).toBe('');
+    expect(outputPreviewLine(undefined)).toBe('');
+    expect(outputPreviewLine({})).toBe('');
+  });
+
+  it('lands on the node from the step row', () => {
+    const tree = buildRunTree([step('fetch', { output_preview: { order: 'A-17' } }), step('send')], {
+      nodes: [{ id: 'fetch' }, { id: 'send' }],
+    });
+    const [fetch, send] = tree.children ?? [];
+    expect(fetch.outputPreview).toBe('order: A-17');
+    expect(send.outputPreview).toBeUndefined();
+  });
+});

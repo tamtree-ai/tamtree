@@ -82,6 +82,10 @@ export interface RunNode {
    *  half of plain language a rename cannot buy: a name says which step this
    *  is, a description says what it was for. */
   description?: string;
+  /** W2: what this run's step produced, as one line (`outputPreviewLine`).
+   *  The row prints it in place of `description`: the blurb says what kind of
+   *  step this is, which the name and icon already say; this says what it did. */
+  outputPreview?: string;
   /**
    * The node **type** behind the row — `tamtree.set_fields`, `crew.delegate`.
    * Straight off the `run_steps` row, so a group reached only as somebody's
@@ -368,6 +372,18 @@ export type DescribeStep = (node: {
 }) => { name?: string; description?: string } | undefined;
 
 /**
+ * W2: a step's output preview as one line — `name: Ada · total: 3`. Text as
+ * written, anything else as JSON; the row truncates, so nothing is clipped
+ * here. Empty for no preview, so a caller can fall back with `||`.
+ */
+export function outputPreviewLine(preview: Record<string, unknown> | null | undefined): string {
+  if (!preview) return '';
+  return Object.entries(preview)
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join(' · ');
+}
+
+/**
  * The row's **human** name, falling back to its technical one.
  *
  * Every reader of a row's name goes through here rather than reaching for
@@ -632,6 +648,8 @@ function fillFromStep(
   if (step.ports !== null) node.ports = step.ports;
   if (step.error !== null) node.error = step.error;
   if (step.output_ref !== null) node.outputRef = step.output_ref;
+  const preview = outputPreviewLine(step.output_preview);
+  if (preview) node.outputPreview = preview;
   /* §2.2. Not guarded on `!== null` like the fields around it: the server sends
      numbers here, never nulls, and a row that spent nothing sends zeros. */
   node.tokensIn = step.tokens_in;

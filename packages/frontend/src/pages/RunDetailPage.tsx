@@ -388,7 +388,7 @@ function CrewStepActions({ runId, status, node }: CrewPicked) {
   const target = crewProposalTarget(node);
   return (
     <div data-testid="crew-step-actions" className="mt-3 border-t border-line pt-3">
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
         Suggest a fix
       </Button>
       {open && <SuggestFixDialog runId={runId} target={target} onClose={() => setOpen(false)} />}
@@ -405,11 +405,11 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
+        <Button variant="secondary" size="sm" onClick={() => setAction('case')}>
           Add to eval suite
         </Button>
         {fixTarget && (
-          <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
+          <Button variant="secondary" size="sm" onClick={() => setAction('fix')}>
             Suggest a fix
           </Button>
         )}

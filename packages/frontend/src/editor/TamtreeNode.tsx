@@ -114,7 +114,7 @@ import { TONE_DOT, healthBadge } from './trigger-health';
  *  badge — so the port reads as its own control rather than the stub's start. */
 const APPEND_GAP = 36;
 const APPEND_STUB_FROM = 2;
-const APPEND_Y = 12;
+const APPEND_Y = 18;
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by

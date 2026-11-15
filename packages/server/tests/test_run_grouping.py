@@ -774,3 +774,57 @@ async def test_a_conversation_says_which_channel_it_runs_on(
 async def test_an_unknown_conversation_is_a_404(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/conversations/{uuid.uuid4()}")).status_code == 404
     assert (await api.get("/api/conversations/not-a-uuid")).status_code == 422
+
+
+async def test_a_chat_says_why_its_total_is_what_it_is(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """run-detail-usefulness C3: the group row and the conversation carry the
+    step counts behind their total, summed over every turn, so a zero can be
+    worded "No spend" or "—" instead of `free`."""
+    crew = await _flow(api, "pricing crew")
+    ws = await _workspace_of(admin_engine, crew["id"])
+    async with admin_engine.begin() as conn:
+        seed = Seed(conn, ws)
+        chat = await seed.conversation(crew["id"])
+        t1 = await seed.run(crew["id"], at=1, conversation_id=chat)
+        t2 = await seed.run(crew["id"], at=2, conversation_id=chat)
+        steps = [
+            (t1, "lead", 0, "listed", "executed"),
+            (t1, "ask", 1, "unpriced", "executed"),
+            (t2, "lead", 0, "unpriced", "executed"),
+            (t2, "fetch", 1, None, "pinned"),
+            (t2, "set", 2, None, "executed"),
+        ]
+        for run_id, node_id, index, cost_source, origin in steps:
+            await conn.execute(
+                text(
+                    "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
+                    " node_type, status, cost_source, origin)"
+                    " VALUES (:run, :ws, :i, :node, 'crew.lead', 'succeeded', :src, :origin)"
+                ),
+                {
+                    "run": run_id,
+                    "ws": ws,
+                    "i": index,
+                    "node": node_id,
+                    "src": cost_source,
+                    "origin": origin,
+                },
+            )
+        bare = await seed.conversation(crew["id"])
+        await seed.run(crew["id"], at=3, conversation_id=bare)
+
+    expected = {"pinned_steps": 1, "metered_steps": 3, "unpriced_steps": 2}
+    body = (await api.get(f"/api/conversations/{chat}")).json()
+    assert {key: body[key] for key in expected} == expected
+
+    page = (await api.get("/api/runs/grouped")).json()
+    groups = {
+        item["conversation"]["conversation_id"]: item["conversation"]
+        for item in page["items"]
+        if item["kind"] == "conversation"
+    }
+    assert {key: groups[chat][key] for key in expected} == expected
+    # A chat whose turns recorded no steps is a measured nothing, not missing.
+    assert {key: groups[bare][key] for key in expected} == dict.fromkeys(expected, 0)

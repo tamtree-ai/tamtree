@@ -16,7 +16,14 @@
  */
 
 import type { StepOut, StudioRun } from '../../lib/flows';
-import { weakestCostSource, type CostSource } from '../../lib/format';
+import {
+  formatRunCost,
+  formatUsd,
+  runCostNote,
+  weakestCostSource,
+  type CostSource,
+  type RunCostBasis,
+} from '../../lib/format';
 
 /** A run that has stopped moving. `awaiting_human` is not here on purpose: a
  *  parked run is still going, and its steps are still the better sum. */
@@ -75,4 +82,45 @@ export function runUsage(
     source: weakestCostSource(steps.map((step) => step.cost_source)),
     ...basis,
   };
+}
+
+/**
+ * What a list payload says about a total: a run's own row, or a chat's turns
+ * summed (C3). Both carry the same three counts beside the figure.
+ */
+export interface CostCounts {
+  total_cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  metered_steps?: number;
+  pinned_steps?: number;
+  unpriced_steps?: number;
+}
+
+/** The counts behind a total, or `null` from a server that predates them. */
+export function costBasisOf(row: CostCounts): RunCostBasis | null {
+  if (row.metered_steps === undefined) return null;
+  return {
+    meteredSteps: row.metered_steps,
+    pinnedSteps: row.pinned_steps ?? 0,
+    unpricedSteps: row.unpriced_steps ?? 0,
+    tokens: row.tokens_in + row.tokens_out,
+  };
+}
+
+/**
+ * A total worded by `formatRunCost`, so a pinned replay or a chat that metered
+ * nothing never reads `free`, and an unpriced call reads `—` or a floor. The
+ * bare `formatUsd` only where the server sent no counts to word it by.
+ */
+export function costLabel(row: CostCounts): string {
+  const basis = costBasisOf(row);
+  return basis ? formatRunCost(row.total_cost_usd, basis) : formatUsd(row.total_cost_usd);
+}
+
+/** The reason beside `costLabel`, for a `title`; `undefined` for a plain total
+ *  or a server that sent no counts. */
+export function costNote(row: CostCounts): string | undefined {
+  const basis = costBasisOf(row);
+  return basis ? runCostNote(basis) : undefined;
 }

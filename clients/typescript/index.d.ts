@@ -9563,6 +9563,16 @@ export interface components {
             /** Matching Turns */
             matching_turns: number;
             /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
+            /**
              * Rated Down
              * @default 0
              */
@@ -9582,6 +9592,11 @@ export interface components {
             total_cost_usd: number;
             /** Turns */
             turns: number;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /**
          * StudioConversationOut
@@ -9616,8 +9631,18 @@ export interface components {
              * Format: date-time
              */
             last_active_at: string;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
             /** Next Before Turn */
             next_before_turn: number | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
             /**
              * Preview Untrusted
              * @default false
@@ -9637,6 +9662,11 @@ export interface components {
             turn_count: number;
             /** Turns */
             turns: components["schemas"]["StudioRunOut"][];
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /** StudioFlowCreate */
         StudioFlowCreate: {

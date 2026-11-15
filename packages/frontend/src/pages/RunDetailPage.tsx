@@ -47,7 +47,7 @@ import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadg
 import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../components/runs/run-hero';
 import { RunProgressTrack } from '../components/runs/RunProgressTrack';
 import { RunSwitcher } from '../components/runs/RunSwitcher';
-import { TrustStatusBadge } from '../trust/TrustStatusBadge';
+import { TrustStatusBadge, hasTrustBadge } from '../trust/TrustStatusBadge';
 import { CrewTimeline, crewTimelineSpan, RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
@@ -57,6 +57,7 @@ import { readCrewLayout } from '../editor/editor-prefs';
 import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
+  CopyButton,
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
   Field,
@@ -1089,8 +1090,12 @@ export function RunDetailPage() {
               <RunStatusBadge key="status" status={run.status} />,
               /* OB2-T8: what the checks did to this run, next to how it ended —
                  the two are independent, and a blocked run that still succeeded
-                 is exactly the case a single badge would misreport. */
-              <TrustStatusBadge key="trust" status={run.trust_status} />,
+                 is exactly the case a single badge would misreport. Asked
+                 first, because a clean run's badge is an element that draws
+                 nothing, and the row would put a separator around it. */
+              hasTrustBadge(run.trust_status) ? (
+                <TrustStatusBadge key="trust" status={run.trust_status} />
+              ) : null,
               `Started by ${startedByLabel(run)}`,
               /* A5: a chat turn says which, and links to the chat it is in. */
               run.conversation_id ? (
@@ -1101,8 +1106,12 @@ export function RunDetailPage() {
                 />
               ) : null,
               formatTimestamp(run.created_at),
-              <span key="id" className="font-mono">
-                run_{run.id.slice(0, 8)}
+              /* One unit, so the short id never wraps away from its copy
+                 control. The control copies the full id: the short one is for
+                 reading, and nothing can be looked up by it. */
+              <span key="id" className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="font-mono">run_{run.id.slice(0, 8)}</span>
+                <CopyButton label="Copy ID" title="Copy the full run ID" value={run.id} />
               </span>,
             ]}
           />

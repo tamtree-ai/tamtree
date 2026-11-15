@@ -339,6 +339,30 @@ describe('run detail usage and timeline', () => {
     expect(screen.getByText('Nothing was flagged on this run.')).toBeTruthy();
   });
 
+  it('draws no separator around a clean run\'s missing badge (C5)', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    const header = (await screen.findByRole('heading', { name: 'Support Assistant' })).closest(
+      'header',
+    );
+    // The badge is an element that renders nothing for `clean`; left in the
+    // row it would sit between two dots: `Done · · Started by …`.
+    expect(header?.textContent?.replace(/\s/g, '')).not.toContain('··');
+  });
+
+  it('copies the full run id, not the short one it shows (C5)', async () => {
+    stubApi(baseRoutes());
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    mount();
+
+    await screen.findByRole('heading', { name: 'Support Assistant' });
+    expect(screen.getByText(`run_${RUN_ID.slice(0, 8)}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy ID' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(RUN_ID));
+  });
+
   it('draws no timeline at all when the run recorded no steps', async () => {
     // A crew chat run is the real case: it writes no `run_steps` rows, so
     // there is no wall-clock to apportion and the strip must stay away.

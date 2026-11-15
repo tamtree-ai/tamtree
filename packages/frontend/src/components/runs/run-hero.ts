@@ -89,6 +89,10 @@ export interface RunHeroInput {
    *  cannot say "step 3 of 3" on a five-step map. Ones that already have a row
    *  are ignored; a finished run's skipped steps are rows already (B8). */
   ahead?: readonly { id: string; name: string; state: 'idle' | 'skipped' }[] | null;
+  /** C4 (decision 3): a crew's steps, as its step tree lists them
+   *  (`crewStepSegments`). With them the track and the sentences count these,
+   *  in place of the run's `run_steps` rows (one usage row per agent). */
+  crewSteps?: readonly RunProgressSegment[] | null;
 }
 
 /** C1: the guardrail verdicts that leave a person something to do. */
@@ -162,8 +166,9 @@ function segmentState(node: RunNode, waitingStepId?: string | null): RunOverallS
  * hero's input (W6). Callers passing the full thing still fit.
  */
 export function runProgress(
-  input: Pick<RunHeroInput, 'root' | 'waitingStepId' | 'ahead'>,
+  input: Pick<RunHeroInput, 'root' | 'waitingStepId' | 'ahead' | 'crewSteps'>,
 ): RunProgress {
+  if (input.crewSteps) return tally([...input.crewSteps]);
   const rows = topLevel(input.root);
   const segments = rows.map((node) => ({
     id: node.id,
@@ -174,6 +179,10 @@ export function runProgress(
   for (const step of input.ahead ?? []) {
     if (!drawn.has(step.id)) segments.push({ id: step.id, name: step.name, state: step.state });
   }
+  return tally(segments);
+}
+
+function tally(segments: RunProgressSegment[]): RunProgress {
   const done = segments.filter((segment) => segment.state === 'succeeded').length;
   const total = segments.length;
   return {

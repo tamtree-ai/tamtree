@@ -364,3 +364,25 @@ describe('a workflow counts against its definition (C4)', () => {
     expect(runProgress({ root: root(running) }).label).toBe('2 of 3 steps');
   });
 });
+
+describe('a crew counts its step tree’s work rows (C4)', () => {
+  const crewSteps = [
+    { id: '2', name: 'Model call · lead', state: 'succeeded' as const },
+    { id: '3', name: 'Asked Fact Checker', state: 'succeeded' as const },
+    { id: '5', name: 'web_fetch', state: 'succeeded' as const },
+    { id: '10', name: 'Model call · lead', state: 'succeeded' as const },
+  ];
+
+  it('in place of the run_steps rows', () => {
+    const crew = input({ crewSteps, crew: { asked: ['Fact Checker'], total: 2 } });
+    expect(runProgress(crew).label).toBe('4 of 4 steps');
+    expect(runLede(crew)).toMatch(/^All 4 steps ran in 4\.2 s/);
+  });
+
+  it('names the step a failed crew stopped at', () => {
+    const failed = crewSteps.slice(0, 2).map((step, i) => (i === 1 ? { ...step, state: 'failed' as const } : step));
+    expect(runHeroTiles(input({ status: 'failed', crewSteps: failed }))[0]).toEqual(
+      expect.objectContaining({ value: 'Stopped at step 2', detail: '“Asked Fact Checker” failed' }),
+    );
+  });
+});

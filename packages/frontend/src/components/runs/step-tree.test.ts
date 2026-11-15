@@ -10,6 +10,7 @@ import {
   stepTitle,
   idleShare,
   turnReply,
+  crewStepSegments,
   turnStrip,
   turnTimeline,
   turnTree,
@@ -246,5 +247,29 @@ describe('where the time went (F6)', () => {
 
   it('is empty when no step says how long it took', () => {
     expect(turnTimeline(turnTree([event({ event: 'llm_call', seq: 2 })]))).toEqual([]);
+  });
+});
+
+describe('crewStepSegments (C4)', () => {
+  it('counts the tree’s work rows at every depth: calls, delegations and tools, not what was said', () => {
+    const segments = crewStepSegments(turnTree(EVENTS), 'succeeded');
+    expect(segments.map((segment) => segment.name)).toEqual([
+      'Model call · lead',
+      'Asked Fact Checker',
+      'Model call · Fact Checker',
+      'web_fetch',
+      'Model call · Fact Checker',
+      'Model call · lead',
+    ]);
+    expect(segments.every((segment) => segment.state === 'succeeded')).toBe(true);
+  });
+
+  it('a step still out is running while the run is, and failed once it is over', () => {
+    const open = turnTree(EVENTS.slice(0, 7));
+    const states = (status: string) => crewStepSegments(open, status).map((s) => s.state);
+    // The delegation never came back; its member's last call did finish.
+    expect(states('running')[1]).toBe('running');
+    expect(states('failed')[1]).toBe('failed');
+    expect(states('cancelled')[1]).toBe('cancelled');
   });
 });

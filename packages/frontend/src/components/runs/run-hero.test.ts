@@ -280,3 +280,109 @@ describe('runHeroTiles on a crew (K3)', () => {
     expect(tiles[2].label).toBe('Items held');
   });
 });
+
+describe('the hero hears the safety checks (C1)', () => {
+  const checks = (total: number, errored: number, trust = 'clean') => ({ total, errored, trust });
+  const result = (overrides: Partial<RunHeroInput>) => runHeroTiles(input(overrides))[0];
+
+  it('says nothing is owed only when the checks leave nothing owed', () => {
+    expect(runLede(input({ checks: checks(2, 0) }))).toMatch(/nothing needs your attention\.$/);
+    expect(result({ checks: checks(2, 0) }).value).toBe('Finished');
+    expect(result({ checks: checks(2, 0) }).tone).toBeUndefined();
+    // A guardrail that fixed something itself leaves no one anything to do.
+    expect(runLede(input({ checks: checks(1, 0, 'redacted') }))).toMatch(/nothing needs your attention/);
+  });
+
+  it('a run whose checks never looked went out unchecked, in the lede and the Result tile', () => {
+    expect(runLede(input({ checks: checks(2, 2) }))).toBe(
+      'All 6 steps ran in 4.2 s, producing 128 items, but its safety checks couldn’t run, so it went out unchecked.',
+    );
+    expect(result({ checks: checks(2, 2) })).toEqual({
+      label: 'Result',
+      value: 'Finished unchecked',
+      detail: '2 checks couldn’t run',
+      tone: 'alert',
+    });
+  });
+
+  it('a partly checked run says how many could not run', () => {
+    expect(runLede(input({ checks: checks(3, 1) }))).toMatch(
+      /but 1 of its 3 safety checks couldn’t run\.$/,
+    );
+    expect(result({ checks: checks(3, 1) })).toEqual(
+      expect.objectContaining({ value: 'Finished', detail: '1 of 3 checks couldn’t run', tone: 'alert' }),
+    );
+  });
+
+  it('a flagged, escalated or blocked run is owed a look', () => {
+    expect(runLede(input({ checks: checks(1, 0, 'flagged') }))).toMatch(
+      /but a check flagged something to look at\.$/,
+    );
+    expect(result({ checks: checks(1, 0, 'blocked') })).toEqual(
+      expect.objectContaining({ detail: 'a guardrail blocked content', tone: 'alert' }),
+    );
+    expect(runLede(input({ checks: checks(1, 0, 'escalated') }))).toMatch(/a person to decide\.$/);
+  });
+
+  it('leaves a failed run’s wording to the failure', () => {
+    const failed = { status: 'failed' as const, checks: checks(1, 1) };
+    expect(runLede(input(failed))).not.toMatch(/unchecked/);
+    expect(result(failed).tone).toBe('danger');
+  });
+});
+
+describe('a workflow counts against its definition (C4)', () => {
+  const running = [
+    node({ id: 'schedule', displayName: 'Schedule' }),
+    node({ id: 'fetch_orders', displayName: 'Fetch orders' }),
+    node({ id: 'route', displayName: 'Route', status: 'running' }),
+  ];
+  const ahead = [
+    { id: 'route', name: 'Route', state: 'idle' as const },
+    { id: 'notify', name: 'Notify', state: 'idle' as const },
+    { id: 'refund', name: 'Refund', state: 'skipped' as const },
+  ];
+
+  it('adds the steps still to come, so three rows on a five-step map is not "3 of 3"', () => {
+    const progress = runProgress({ root: root(running), ahead });
+    expect(progress.total).toBe(5);
+    expect(progress.label).toBe('2 of 5 steps');
+    expect(progress.segments.map((segment) => segment.state)).toEqual([
+      'succeeded',
+      'succeeded',
+      'running',
+      'idle',
+      'skipped',
+    ]);
+    expect(runLede(input({ status: 'running', root: root(running), ahead }))).toMatch(
+      /^It is on step 3 of 5, “Route”/,
+    );
+  });
+
+  it('ignores a step that already has a row, and changes nothing without the definition', () => {
+    expect(runProgress({ root: root(running), ahead: ahead.slice(0, 1) }).total).toBe(3);
+    expect(runProgress({ root: root(running) }).label).toBe('2 of 3 steps');
+  });
+});
+
+describe('a crew counts its step tree’s work rows (C4)', () => {
+  const crewSteps = [
+    { id: '2', name: 'Model call · lead', state: 'succeeded' as const },
+    { id: '3', name: 'Asked Fact Checker', state: 'succeeded' as const },
+    { id: '5', name: 'web_fetch', state: 'succeeded' as const },
+    { id: '10', name: 'Model call · lead', state: 'succeeded' as const },
+  ];
+
+  it('in place of the run_steps rows', () => {
+    const crew = input({ crewSteps, crew: { asked: ['Fact Checker'], total: 2 } });
+    expect(runProgress(crew).label).toBe('4 of 4 steps');
+    expect(runLede(crew)).toMatch(/^All 4 steps ran in 4\.2 s/);
+  });
+
+  it('names the step a failed crew stopped at', () => {
+    const failed = crewSteps.slice(0, 2).map((step, i) => (i === 1 ? { ...step, state: 'failed' as const } : step));
+    expect(runHeroTiles(input({ status: 'failed', crewSteps: failed }))[0]).toEqual(
+      expect.objectContaining({ value: 'Stopped at step 2', detail: '“Asked Fact Checker” failed' }),
+    );
+  });
+});

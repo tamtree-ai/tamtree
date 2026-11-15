@@ -403,3 +403,30 @@ export function turnStrip(tree: TurnTree): TurnStrip {
   const errored = tree.checks.filter((check) => isTraceCheckError(check.payload)).length;
   return { members, tools, checksActed: tree.checks.length - errored, checksErrored: errored };
 }
+
+/**
+ * C4 (decision 3): what a crew run counts as a step: the work rows of its step
+ * tree, at every depth (each model call, each delegation, each tool call).
+ * Not its thoughts and replies, which are what the work said, and not its
+ * `run_steps` rows, which are one usage row per agent and counted "4" over a
+ * tree of eight. The server stores the same count on the run when it ends
+ * (`runs.crew_step_count`), so the list, the hero and the tree agree.
+ */
+export const CREW_STEP_KINDS: ReadonlySet<StepKind> = new Set(['call', 'delegation', 'tool']);
+
+/** A crew step as a hero track segment: done, still out, or never answered. */
+export function crewStepSegments(
+  tree: TurnTree,
+  runStatus: string,
+): { id: string; name: string; state: 'succeeded' | 'running' | 'failed' | 'cancelled' }[] {
+  const moving = ['queued', 'running', 'awaiting_human'].includes(runStatus);
+  const unanswered = moving ? 'running' : runStatus === 'cancelled' ? 'cancelled' : 'failed';
+  return tree.nodes
+    .filter((node) => CREW_STEP_KINDS.has(node.kind))
+    .map((node) => {
+      const out =
+        (node.kind === 'delegation' && node.delegation?.open === true) ||
+        (node.kind === 'tool' && node.call?.result === null);
+      return { id: node.id, name: stepTitle(node), state: out ? unanswered : 'succeeded' };
+    });
+}

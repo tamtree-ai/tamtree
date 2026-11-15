@@ -40,7 +40,7 @@ import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunResult } from '../components/runs/RunResult';
 import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
-import { RunDetailsFold } from '../components/runs/RunDetailsFold';
+import { RunDetailsFold, checkCounts } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 /* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
    are arithmetic over the run, in a module of their own, because four states of
@@ -53,7 +53,7 @@ import { CrewTimeline, crewTimelineSpan, RunTimeline } from '../components/runs/
 import { MAP_DOCKED_MAX_H, RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
 import { crewMapOverlay } from '../components/runs/runmap/crew-map';
-import { turnStrip, turnTimeline, turnTree } from '../components/runs/step-tree';
+import { crewStepSegments, turnStrip, turnTimeline, turnTree } from '../components/runs/step-tree';
 import { readCrewLayout } from '../editor/editor-prefs';
 import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
@@ -1070,6 +1070,31 @@ export function RunDetailPage() {
           total: crewOverlay?.members.length ?? 0,
         }
       : null,
+    /* C1: the same counts Run details' Safety checks widget prints. */
+    checks: { ...checkCounts(traceEvents), trust: run.trust_status },
+
+    /* C4: a workflow counts against the steps of the definition that ran, as
+       the map judges them, not only the rows written so far. A crew's map is
+       its members, not steps, so it has none. */
+    /* C4: a crew's steps are its step tree's work rows. A trace retention has
+       pruned has none, and the rows are then all there is to count. */
+    crewSteps:
+      crewRun && traceEvents.length > 0
+        ? crewStepSegments(turnTree(traceEvents), run.status)
+        : null,
+    ahead: crewRun
+      ? null
+      : ranNodeIds.flatMap((nodeId) => {
+          const state = tree.graph.nodes[nodeId];
+          if (state !== 'queued' && state !== 'skipped') return [];
+          return [
+            {
+              id: nodeId,
+              name: humaniseNodeId(nodeId),
+              state: state === 'queued' ? ('idle' as const) : ('skipped' as const),
+            },
+          ];
+        }),
   };
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);

@@ -77,6 +77,60 @@ export interface RunHeroInput {
   /** K3: on a crew run, the members the lead asked (by name, first ask first)
    *  and how many it has. A crew moves no items, so this takes the third tile. */
   crew?: { asked: readonly string[]; total: number } | null;
+  /** C1: what the safety checks did, as Run details' Safety checks widget
+   *  reads it (`checkCounts` over the trace, plus the run's `trust_status`).
+   *  Without it the hero said "nothing needs your attention" over a run whose
+   *  checks never looked. */
+  checks?: { total: number; errored: number; trust: string } | null;
+  /** C4 (decision 3): a workflow's steps the run has no row for yet, off the
+   *  definition that ran, as the map judges them: `idle` still to come,
+   *  `skipped` a branch went the other way. With them a run in flight counts
+   *  against the definition's steps, not the rows written so far, so the hero
+   *  cannot say "step 3 of 3" on a five-step map. Ones that already have a row
+   *  are ignored; a finished run's skipped steps are rows already (B8). */
+  ahead?: readonly { id: string; name: string; state: 'idle' | 'skipped' }[] | null;
+  /** C4 (decision 3): a crew's steps, as its step tree lists them
+   *  (`crewStepSegments`). With them the track and the sentences count these,
+   *  in place of the run's `run_steps` rows (one usage row per agent). */
+  crewSteps?: readonly RunProgressSegment[] | null;
+}
+
+/** C1: the guardrail verdicts that leave a person something to do. */
+const TRUST_OWED: Record<string, { clause: string; detail: string }> = {
+  blocked: { clause: 'a guardrail blocked content on it', detail: 'a guardrail blocked content' },
+  escalated: {
+    clause: 'a check handed something to a person to decide',
+    detail: 'a check needs a person',
+  },
+  flagged: { clause: 'a check flagged something to look at', detail: 'a check flagged something' },
+};
+
+/** C1: what the checks leave owed on a finished run, as a clause for the lede
+ *  and a line for the Result tile. Null when they leave nothing: all passed,
+ *  or a guardrail fixed something on its own (redacted, regenerated), which
+ *  Run details says and no one has to act on. Wording follows the Safety
+ *  checks widget, so the hero and the widget say one thing. */
+function checksOwed(
+  checks: RunHeroInput['checks'],
+): { clause: string; detail: string; unchecked: boolean } | null {
+  if (!checks) return null;
+  const { total, errored, trust } = checks;
+  const acted = TRUST_OWED[trust];
+  if (acted) return { ...acted, unchecked: false };
+  if (errored === 0) return null;
+  if (errored === total) {
+    const which = total === 1 ? 'its safety check' : 'its safety checks';
+    return {
+      clause: `${which} couldn’t run, so it went out unchecked`,
+      detail: `${total === 1 ? '1 check' : `${total} checks`} couldn’t run`,
+      unchecked: true,
+    };
+  }
+  return {
+    clause: `${errored} of its ${total} safety checks couldn’t run`,
+    detail: `${errored} of ${total} checks couldn’t run`,
+    unchecked: false,
+  };
 }
 
 /** K3: the asked members as a tile's detail line: two names, then a count. */
@@ -111,13 +165,24 @@ function segmentState(node: RunNode, waitingStepId?: string | null): RunOverallS
  * model — the editor holds a tree and a waiting step, and it does not hold a
  * hero's input (W6). Callers passing the full thing still fit.
  */
-export function runProgress(input: Pick<RunHeroInput, 'root' | 'waitingStepId'>): RunProgress {
+export function runProgress(
+  input: Pick<RunHeroInput, 'root' | 'waitingStepId' | 'ahead' | 'crewSteps'>,
+): RunProgress {
+  if (input.crewSteps) return tally([...input.crewSteps]);
   const rows = topLevel(input.root);
   const segments = rows.map((node) => ({
     id: node.id,
     name: nodeName(node),
     state: segmentState(node, input.waitingStepId),
   }));
+  const drawn = new Set(rows.map((node) => node.stepId ?? node.path));
+  for (const step of input.ahead ?? []) {
+    if (!drawn.has(step.id)) segments.push({ id: step.id, name: step.name, state: step.state });
+  }
+  return tally(segments);
+}
+
+function tally(segments: RunProgressSegment[]): RunProgress {
   const done = segments.filter((segment) => segment.state === 'succeeded').length;
   const total = segments.length;
   return {
@@ -243,6 +308,13 @@ export function runLede(input: RunHeroInput): string {
         : `${progress.done} of ${progress.total} steps ran`;
   const inTime = took ? ` in ${took}` : '';
   const made = out && out.count > 0 ? `, producing ${out.count.toLocaleString()} item${out.count === 1 ? '' : 's'}` : '';
+  /* C1: the reassurance only when the checks leave nothing owed. */
+  const owed = checksOwed(input.checks);
+  if (owed) {
+    return ranAll
+      ? `${all}${inTime}${made}, but ${owed.clause}.`
+      : `${all}${inTime}${made}; the flow branched past the rest, but ${owed.clause}.`;
+  }
   /* Two em dashes in one sentence is one too many, so the branch clause takes
      the semicolon and the closing dash stays with the reassurance. */
   return ranAll
@@ -315,6 +387,17 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
         label: 'Result',
         value: statusWord(status, false),
         detail: at ? `on step ${at.index} of ${progress.total}` : 'starting up',
+      };
+    }
+    /* C1: a finished run its checks left something on is not plainly
+       "Finished". Amber, as a parked run is: it is owed a look. */
+    const owed = checksOwed(input.checks);
+    if (owed) {
+      return {
+        label: 'Result',
+        value: owed.unchecked ? 'Finished unchecked' : 'Finished',
+        detail: owed.detail,
+        tone: 'alert',
       };
     }
     return {

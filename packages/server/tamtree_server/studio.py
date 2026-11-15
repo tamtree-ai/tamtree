@@ -1112,7 +1112,10 @@ _STUDIO_RUN_SELECT = (
     " COALESCE(r.end_user_id,"
     " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
     " AS end_user_id,"
-    " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
+    # C4 (decision 3): a crew run's steps are its step tree's rows, stored on
+    # the run when it ends; any other run's are its `run_steps` rows.
+    " COALESCE(r.crew_step_count, sc.step_count) AS step_count,"
+    " sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
     # One pass over the run's steps for every count the list needs. The three
     # cost counts are what let a zero total say *why* it is zero — pinned,
@@ -4950,7 +4953,7 @@ async def _conversation_rollups(
                 "SELECT c.id, c.flow_id, f.name AS flow_name, c.created_at, c.last_active_at,"
                 " c.end_user_id, agg.*, first_message.title, last_said.last_reply,"
                 " rated.rated_up, rated.rated_down,"
-                " cost_basis.step_count, cost_basis.pinned_steps, cost_basis.metered_steps,"
+                " turn_steps.step_count, cost_basis.pinned_steps, cost_basis.metered_steps,"
                 " cost_basis.unpriced_steps"
                 " FROM conversations c JOIN flows f ON f.id = c.flow_id"
                 " CROSS JOIN LATERAL (SELECT count(*) AS turns,"
@@ -5005,6 +5008,14 @@ async def _conversation_rollups(
                 " FROM runs sr JOIN run_steps s ON s.run_id = sr.id"
                 " WHERE sr.workspace_id = c.workspace_id AND sr.conversation_id = c.id"
                 " AND s.workspace_id = c.workspace_id) cost_basis"
+                # C4: each turn's steps as its run row counts them (a crew's
+                # stored tree count, else its rows), so the chat's total is the
+                # sum of what its turns say.
+                " CROSS JOIN LATERAL (SELECT COALESCE(SUM(COALESCE(sr.crew_step_count,"
+                " (SELECT count(*) FROM run_steps s WHERE s.run_id = sr.id"
+                " AND s.workspace_id = sr.workspace_id))), 0) AS step_count"
+                " FROM runs sr WHERE sr.workspace_id = c.workspace_id"
+                " AND sr.conversation_id = c.id) turn_steps"
                 " WHERE c.workspace_id = :ws AND c.id = ANY(CAST(:ids AS uuid[]))"
                 " AND agg.turns > 0"
             ),

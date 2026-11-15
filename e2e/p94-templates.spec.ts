@@ -220,8 +220,12 @@ test('P9.4 second-install collision: the Names step', async ({ page }) => {
   await expect(continueButton).toBeEnabled();
   await continueButton.click();
 
-  // -- the Names step: 3 collisions (persona, skill, agent), default = rename -
-  await expect(page.getByText(/3 things in this template share a name/)).toBeVisible();
+  // -- the Names step: 4 collisions (persona, skill, agent, test suite), -----
+  //    default = rename
+  await expect(page.getByText(/4 things in this template share a name/)).toBeVisible();
+  await expect(page.getByLabel('New name for support-crew-tests')).toHaveValue(
+    'Support crew tests (copy)',
+  );
   await expect(page.getByText(/You already have .Escalation basics./)).toBeVisible();
   const agentNameField = page.getByLabel('New name for support-agent');
   await expect(agentNameField).toHaveValue('Support agent (copy)');

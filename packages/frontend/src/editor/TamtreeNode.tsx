@@ -754,8 +754,8 @@ export const TamtreeNode = memo(function TamtreeNode({
           instead, and nothing said the port could be dragged to a step that
           already exists. On the centre line, even a stub still read as the
           port's own line. So the `+` leaves from the upper part of the edge,
-          and the port below it stays visible at rest (`resting`) — two
-          controls, each where it can be seen. Dashed and brand-tinted like the
+          and the port keeps the centre to itself (still hover-revealed, like
+          every port). Dashed and brand-tinted like the
           button, and inert, so a drag from the port is never caught by it. */}
       {onAddAfter && hasMainOut && isDeadEnd && !collapsed && (
         <span
@@ -987,7 +987,6 @@ export const TamtreeNode = memo(function TamtreeNode({
              node, keep the newly added ones." */
           labeled={false}
           ink={tile.ink}
-          resting={Boolean(onAddAfter) && hasMainOut && isDeadEnd && !collapsed && port.name === 'main'}
         />
       ))}
       {aiIn.map((port, index) => (

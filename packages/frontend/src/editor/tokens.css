@@ -261,11 +261,7 @@
 .tamtree-port:hover,
 .tamtree-port:focus-visible,
 .tamtree-port.connectingfrom,
-.tamtree-port-connecting.connectionindicator,
-/* A dead end's output port, shown at rest beside the trailing `+` (which sits
-   above it on its own stub): the step where you are most likely to drag a
-   connection is the one where the `+` used to hide that you could. */
-.tamtree-port.tamtree-port-resting {
+.tamtree-port-connecting.connectionindicator {
   opacity: 1;
 }
 

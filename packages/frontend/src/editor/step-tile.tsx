@@ -255,7 +255,6 @@ export function PortHandle({
    *  from them and nothing can land on them, so they never resolve on hover
    *  and never light up mid-connection. */
   decorative = false,
-  resting = false,
 }: {
   port: PortSpec;
   index: number;
@@ -267,9 +266,6 @@ export function PortHandle({
    *  neutral `PORT_COLORS.main` they always had. */
   ink?: string;
   decorative?: boolean;
-  /** Visible at rest, not only on hover — a dead end's output port, which
-   *  sits beside the trailing `+` (`TamtreeNode.tsx`). */
-  resting?: boolean;
 }) {
   /* A boolean selector, not the whole connection object: this subscribes every
      port on the canvas, and anything finer-grained would re-render all of them
@@ -335,7 +331,6 @@ export function PortHandle({
            without lighting every port on the canvas the rest of the time. */
         className={cn(
           !decorative && 'tamtree-port',
-          !decorative && resting && 'tamtree-port-resting',
           !decorative && connecting && 'tamtree-port-connecting',
           /* A picture of a finished run has no ports to offer, only anchors
              for its lines. Drawing the dot would put a control on a surface

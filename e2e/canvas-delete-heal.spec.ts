@@ -78,8 +78,8 @@ async function expectChain(page: Page, healed: boolean) {
 test('the trailing + stands off the port on a stub, and the port still drags', async ({ page }) => {
   await openFixture(page);
   const c = tile(page, 'c');
-  // A dead end's port is visible at rest, before any hover.
-  await expect(c.locator('.react-flow__handle[data-handleid="out-main"]')).toHaveCSS('opacity', '1');
+  // Ports stay hover-revealed: hidden at rest, shown on hovering the step.
+  await expect(c.locator('.react-flow__handle[data-handleid="out-main"]')).toHaveCSS('opacity', '0');
   await c.hover();
   const port = c.locator('.react-flow__handle[data-handleid="out-main"]');
   const stub = c.getByTestId('add-after-stub');

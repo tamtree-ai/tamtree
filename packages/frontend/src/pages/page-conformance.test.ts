@@ -397,6 +397,8 @@ const ALLOW: Record<string, string[]> = {
     'src/components/templates/ImportSourceDialog.tsx',
     'src/components/upload/Dropzone.tsx',
     'src/editor/CommandPalette.tsx',
+    // The global ⌘K palette's borderless query line, the same as the editor's.
+    'src/layouts/GlobalSearch.tsx',
     'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
     'src/editor/NodeSettingsSection.tsx',

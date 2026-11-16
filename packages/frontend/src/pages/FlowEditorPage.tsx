@@ -54,6 +54,7 @@ import {
 } from '../components/ui';
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
+import { useRecordOpen } from '../lib/search';
 import {
   AUTOSAVE_DEBOUNCE_MS,
   AUTOSAVE_ENABLED,
@@ -279,6 +280,7 @@ const EMPTY_DRIFT: readonly AgentDrift[] = [];
 
 export function FlowEditorPage() {
   const { id = '' } = useParams();
+  useRecordOpen('flow', id || undefined);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();

@@ -32,6 +32,7 @@ import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
+import { useRecordOpen } from '../lib/search';
 import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
 import { AgentUsagePopover } from './AgentUsagePopover';
@@ -142,6 +143,7 @@ function AgentDetailPageSkeleton() {
 
 export function AgentDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
+  useRecordOpen('agent', id || undefined);
   const { toast } = useToast();
   const { form, set, toggle, attach, picked, discard, save, restore, agentQuery, dirty } =
     useAgentEditor(id);

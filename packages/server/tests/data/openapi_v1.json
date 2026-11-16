@@ -18457,6 +18457,61 @@
         "title": "RetentionPreview",
         "type": "object"
       },
+      "RolePermissionOut": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "area",
+          "description",
+          "roles"
+        ],
+        "title": "RolePermissionOut",
+        "type": "object"
+      },
+      "RolesOut": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/RolePermissionOut"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles",
+          "permissions"
+        ],
+        "title": "RolesOut",
+        "type": "object"
+      },
       "RolloutOut": {
         "properties": {
           "components": {

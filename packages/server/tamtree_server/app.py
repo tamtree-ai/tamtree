@@ -577,7 +577,7 @@ def create_app(
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
         organization_router,  # projects/folders/tags CRUD (P9.3)
-        authz_router,  # POST /api/authz/check (authz A6)
+        authz_router,  # POST /api/authz/check (A6), GET /api/authz/roles (A10)
         model_collections_router,  # ordered model-profile collections (WS3 §5)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         guardrail_events_router,  # guardrail decision log feed (P7.1)

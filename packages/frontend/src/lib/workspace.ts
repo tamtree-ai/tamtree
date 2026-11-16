@@ -13,6 +13,14 @@ export type Role = 'viewer' | 'editor' | 'admin' | 'owner';
  *  screens; the core's member screen shows it but never offers it. */
 export type MemberRole = Role | 'none';
 
+export const ROLE_LABELS: Record<MemberRole, string> = {
+  none: 'Project access only',
+  viewer: 'Viewer',
+  editor: 'Editor',
+  admin: 'Admin',
+  owner: 'Owner',
+};
+
 export interface Workspace {
   id: string;
   name: string;
@@ -72,6 +80,19 @@ export const updateWorkspace = (body: { name?: string; agents_may_run_code?: boo
   api<Workspace>('/api/workspaces', { method: 'PATCH', body });
 
 export const listMembers = () => api<{ items: Member[] }>('/api/workspaces/members');
+
+/** One catalogue permission and the fixed roles that hold it (authz A10). */
+export interface RolePermission {
+  name: string;
+  area: string;
+  description: string;
+  roles: Role[];
+}
+
+/** The fixed-role reference behind "Compare roles": the same for every
+ *  member, because it describes the role table, not the caller. */
+export const listRolePermissions = () =>
+  api<{ roles: Role[]; permissions: RolePermission[] }>('/api/authz/roles');
 
 export const addMember = (body: { email: string; role: Role }) =>
   api<Member>('/api/workspaces/members', { method: 'POST', body });

@@ -13,6 +13,11 @@ permission is held at all.
 
 One project query per resource type, `= ANY(:ids)`, whatever the number of
 items (at most 200).
+
+`GET /api/authz/roles` (authz A10) is the fixed-role reference the studio's
+"Compare roles" dialog draws: every catalogue permission, in catalogue order,
+with the roles whose default grants hold it. It describes the role table, not
+the caller, and is the same for every workspace, so any member may read it.
 """
 
 import uuid
@@ -27,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import RESOURCE_TYPES, Authz, AuthzDep, ResourceRef
-from tamtree_server.permissions import CATALOGUE
+from tamtree_server.permissions import CATALOGUE, FIXED_ROLES, ROLE_PERMISSIONS
 from tamtree_server.v1 import DepsDep, V1Deps
 
 __all__ = ["authz_router"]
@@ -144,4 +149,34 @@ async def check_access(
             _answer(authz, item, found.get((item.resource_type, item.resource_id)))
             for item in body.items
         ]
+    )
+
+
+class RolePermissionOut(BaseModel):
+    name: str
+    area: str
+    description: str
+    #: The fixed roles that hold it, lowest first.
+    roles: list[str]
+
+
+class RolesOut(BaseModel):
+    #: The fixed roles, lowest first. `none` is never offered, so not listed.
+    roles: list[str]
+    permissions: list[RolePermissionOut]
+
+
+@authz_router.get("/authz/roles")
+async def list_roles() -> RolesOut:
+    return RolesOut(
+        roles=list(FIXED_ROLES),
+        permissions=[
+            RolePermissionOut(
+                name=perm.name,
+                area=perm.area,
+                description=perm.description,
+                roles=[role for role in FIXED_ROLES if name in ROLE_PERMISSIONS[role]],
+            )
+            for name, perm in CATALOGUE.items()
+        ],
     )

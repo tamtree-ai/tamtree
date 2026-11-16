@@ -284,6 +284,7 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("GET", "/api/projects"): Rule("read:workspace"),
     # authz A6: answers about the caller's own grants only.
     ("POST", "/api/authz/check"): _ANY,
+    ("GET", "/api/authz/roles"): _ANY,
     ("POST", "/api/projects"): Rule("organize:workspace"),
     ("DELETE", "/api/projects/{project_id}"): Rule("organize:workspace"),
     ("PATCH", "/api/projects/{project_id}"): Rule("organize:workspace"),

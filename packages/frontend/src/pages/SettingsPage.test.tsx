@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,6 +64,13 @@ function stubApi(role: string) {
         );
       }
       if (path === '/api/workspaces/invites') return json({ items: [] });
+      if (path === '/api/authz/roles')
+        return json({
+          roles: ['viewer', 'editor', 'admin', 'owner'],
+          permissions: [
+            { name: 'run:flow', area: 'Runs', description: 'Start runs.', roles: ['editor', 'admin', 'owner'] },
+          ],
+        });
       if (path === '/api/keys' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { name: string; scopes: string[] };
         return json(
@@ -216,6 +223,13 @@ describe('SettingsPage', () => {
     const select = (await screen.findByLabelText('Role for the new member')) as HTMLSelectElement;
     const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(['Viewer', 'Editor', 'Admin', 'Owner']);
+  });
+
+  it('opens the role comparison from the Members section', async () => {
+    mount('admin', '/settings/members');
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare roles' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Compare roles' });
+    expect(await within(dialog).findByText('Start runs.')).toBeInTheDocument();
   });
 
   it('reveals an invite link exactly once after creating an invite', async () => {

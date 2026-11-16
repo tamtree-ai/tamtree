@@ -6656,7 +6656,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
             /** User Id */
             user_id: string;
         };
@@ -6666,7 +6666,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
         };
         /** MemoryOut */
         MemoryOut: {

@@ -13949,6 +13949,7 @@
           },
           "role": {
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",
@@ -13976,6 +13977,7 @@
         "properties": {
           "role": {
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",

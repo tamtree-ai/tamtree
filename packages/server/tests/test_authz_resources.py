@@ -95,15 +95,13 @@ def policy() -> OneProjectPolicy:
 
 
 @pytest.fixture
-def scoped_app(
-    engine_role_engine: AsyncEngine, app_engine: AsyncEngine, policy: OneProjectPolicy
-) -> FastAPI:
+def scoped_app(app_engine: AsyncEngine, policy: OneProjectPolicy) -> FastAPI:
     registry = PluginRegistry()
     registry.discover()
     registry.register_hook("authorization_policy", policy)
     return create_app(
         V1Deps(
-            db=engine_role_engine,
+            db=app_engine,  # invites and members need the app role
             registry=registry,
             workspace_id=str(uuid.uuid4()),
             object_store=InMemoryObjectStore(),

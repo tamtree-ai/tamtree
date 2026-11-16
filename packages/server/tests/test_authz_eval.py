@@ -229,3 +229,54 @@ def test_a_plugin_cannot_register_the_policy() -> None:
     registrar = _Registrar(PluginRegistry(), plugin="sneaky")
     with pytest.raises(PluginRefusedError, match="application hook"):
         registrar.register_hook("authorization_policy", RoleTablePolicy())
+
+
+# -- register_routes (contract 3.7) -------------------------------------------
+
+
+@pytest.fixture
+def open_route_table(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], Any]:
+    """A private copy of the route table, with registration still open."""
+    from tamtree_server import authz, permissions
+
+    table = dict(authz.ROUTE_TABLE)
+    monkeypatch.setattr(authz, "ROUTE_TABLE", table)
+    monkeypatch.setattr(permissions, "is_frozen", lambda: False)
+    monkeypatch.setattr(authz, "is_frozen", lambda: False)
+    return table
+
+
+def test_register_routes_adds_rows(open_route_table: dict[tuple[str, str], Any]) -> None:
+    from tamtree_server.authz import Rule, register_routes
+
+    key = ("GET", "/api/ee/roles")
+    register_routes({key: Rule("write:settings", wide=True)})
+    assert open_route_table[key] == Rule("write:settings", wide=True)
+
+
+def test_register_routes_refuses_bad_rows(open_route_table: dict[tuple[str, str], Any]) -> None:
+    from tamtree_server.authz import Rule, register_routes
+
+    before = dict(open_route_table)
+    with pytest.raises(ValueError, match="already defined"):
+        register_routes({("GET", "/api/flows"): Rule("read:workspace")})
+    with pytest.raises(ValueError, match="already defined"):
+        register_routes({("GET", "/api/health"): Rule("read:workspace")})
+    with pytest.raises(ValueError, match="unknown permissions"):
+        register_routes(
+            {
+                ("GET", "/api/ee/a"): Rule("read:workspace"),
+                ("GET", "/api/ee/b"): Rule("bogus:thing"),
+            }
+        )
+    assert open_route_table == before  # all or nothing
+
+
+def test_register_routes_after_freeze_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tamtree_server import authz
+    from tamtree_server.authz import Rule, register_routes
+    from tamtree_server.permissions import CatalogueFrozenError
+
+    monkeypatch.setattr(authz, "is_frozen", lambda: True)
+    with pytest.raises(CatalogueFrozenError):
+        register_routes({("GET", "/api/ee/roles"): Rule("write:settings")})

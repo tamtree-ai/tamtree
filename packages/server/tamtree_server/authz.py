@@ -47,7 +47,13 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 
 from tamtree_server.auth import ApiKeyAuth, require_workspace
-from tamtree_server.permissions import ANY_MEMBER, CATALOGUE, ROLE_PERMISSIONS
+from tamtree_server.permissions import (
+    ANY_MEMBER,
+    CATALOGUE,
+    ROLE_PERMISSIONS,
+    CatalogueFrozenError,
+    is_frozen,
+)
 from tamtree_server.v1 import ApiError
 
 __all__ = [
@@ -67,6 +73,7 @@ __all__ = [
     "enforce_studio_authz",
     "key_is_wildcard",
     "policy_of",
+    "register_routes",
     "resolve_grants",
 ]
 
@@ -694,6 +701,25 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
     ("PATCH", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
 }
+
+
+def register_routes(rows: Mapping[tuple[str, str], Rule]) -> None:
+    """Add `/api` route rows for a trusted extension's routes (contract 3.7).
+
+    Called before `freeze()`, which `create_app` runs before plugins load, so
+    no plugin can widen the table. Refuses a key already in the table or
+    exempt from it, and a permission the catalogue does not know; nothing is
+    added unless every row is valid."""
+    if is_frozen():
+        raise CatalogueFrozenError("the route table is frozen")
+    rows = dict(rows)
+    taken = sorted(key for key in rows if key in ROUTE_TABLE or key in STUDIO_AUTHZ_EXEMPT)
+    if taken:
+        raise ValueError(f"route rows already defined: {taken}")
+    unknown = sorted({rule.permission for rule in rows.values()} - CATALOGUE.keys() - {ANY_MEMBER})
+    if unknown:
+        raise ValueError(f"route rows name unknown permissions: {unknown}")
+    ROUTE_TABLE.update(rows)
 
 
 #: Path parameter -> resource type (a `RESOURCE_TYPES` key) or `None` (not a

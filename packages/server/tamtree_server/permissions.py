@@ -40,6 +40,7 @@ __all__ = [
     "PermissionKind",
     "expand",
     "freeze",
+    "is_frozen",
     "register_permissions",
 ]
 
@@ -398,3 +399,8 @@ def register_permissions(perms: Iterable[Permission], *, min_role: str | None = 
 def freeze() -> None:
     """Close the process catalogue; `create_app` calls this."""
     _DEFAULT.freeze()
+
+
+def is_frozen() -> bool:
+    """Whether `freeze()` has run: extension registration is closed."""
+    return _DEFAULT.frozen

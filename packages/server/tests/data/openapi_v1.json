@@ -2852,6 +2852,44 @@
         "title": "AuditPage",
         "type": "object"
       },
+      "AvatarOut": {
+        "properties": {
+          "kind": {
+            "default": "initials",
+            "enum": [
+              "photo",
+              "preset",
+              "initials"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "AvatarOut",
+        "type": "object"
+      },
       "AwsSetup": {
         "properties": {
           "cli_command": {
@@ -3075,6 +3113,20 @@
           "file"
         ],
         "title": "Body_upload_asset_api_assets_post",
+        "type": "object"
+      },
+      "Body_upload_avatar_api_auth_me_avatar_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_avatar_api_auth_me_avatar_put",
         "type": "object"
       },
       "BudgetEnvelope": {
@@ -7146,6 +7198,208 @@
           "allow_full"
         ],
         "title": "EgressPolicyOut",
+        "type": "object"
+      },
+      "EmailChangeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "maxLength": 1024,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_email": {
+            "maxLength": 254,
+            "title": "New Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_email",
+          "current_password"
+        ],
+        "title": "EmailChangeBody",
+        "type": "object"
+      },
+      "EmailChangeOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "sent": {
+            "default": true,
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "EmailChangeOut",
+        "type": "object"
+      },
+      "EmailConfirmBody": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 256,
+            "minLength": 16,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "EmailConfirmBody",
+        "type": "object"
+      },
+      "EmailSettingsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "from_address": {
+            "maxLength": 254,
+            "title": "From Address",
+            "type": "string"
+          },
+          "from_name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "From Name",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "security": {
+            "default": "starttls",
+            "enum": [
+              "starttls",
+              "ssl",
+              "none"
+            ],
+            "title": "Security",
+            "type": "string"
+          },
+          "username": {
+            "default": "",
+            "maxLength": 320,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "from_address"
+        ],
+        "title": "EmailSettingsBody",
+        "type": "object"
+      },
+      "EmailSettingsOut": {
+        "properties": {
+          "allowed_ports": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Allowed Ports",
+            "type": "array"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "from_address": {
+            "default": "",
+            "title": "From Address",
+            "type": "string"
+          },
+          "from_name": {
+            "default": "",
+            "title": "From Name",
+            "type": "string"
+          },
+          "has_password": {
+            "default": false,
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "host": {
+            "default": "",
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "default": 587,
+            "title": "Port",
+            "type": "integer"
+          },
+          "security": {
+            "default": "starttls",
+            "title": "Security",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "EmailSettingsOut",
+        "type": "object"
+      },
+      "EmailTestOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "title": "EmailTestOut",
         "type": "object"
       },
       "EndUserMerge": {
@@ -13821,6 +14075,11 @@
       },
       "MeCapabilities": {
         "properties": {
+          "can_change_email": {
+            "default": false,
+            "title": "Can Change Email",
+            "type": "boolean"
+          },
           "can_create_workspace": {
             "title": "Can Create Workspace",
             "type": "boolean"
@@ -13834,6 +14093,12 @@
       },
       "MeOut": {
         "properties": {
+          "avatar": {
+            "$ref": "#/components/schemas/AvatarOut",
+            "default": {
+              "kind": "initials"
+            }
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -13852,13 +14117,54 @@
             "title": "Id",
             "type": "string"
           },
+          "job_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Title"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences",
+            "default": {
+              "notifications_enabled": true,
+              "start_page": "dashboard",
+              "time_format": "auto"
+            }
+          },
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           },
           "workspace_id": {
             "title": "Workspace Id",
@@ -13922,6 +14228,12 @@
       },
       "MemberOut": {
         "properties": {
+          "avatar": {
+            "$ref": "#/components/schemas/AvatarOut",
+            "default": {
+              "kind": "initials"
+            }
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -13930,6 +14242,17 @@
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "job_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Title"
           },
           "name": {
             "title": "Name",
@@ -16817,6 +17140,58 @@
         "title": "PollSampleOut",
         "type": "object"
       },
+      "Preferences": {
+        "additionalProperties": false,
+        "description": "Per-account look-and-feel choices. `extra=\"forbid\"` so a typo'd key is\na 422, not a silently stored no-op.",
+        "properties": {
+          "notifications_enabled": {
+            "default": true,
+            "title": "Notifications Enabled",
+            "type": "boolean"
+          },
+          "start_page": {
+            "default": "dashboard",
+            "enum": [
+              "dashboard",
+              "flows",
+              "runs",
+              "agents",
+              "knowledge",
+              "assets"
+            ],
+            "title": "Start Page",
+            "type": "string"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "time_format": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "12h",
+              "24h"
+            ],
+            "title": "Time Format",
+            "type": "string"
+          }
+        },
+        "title": "Preferences",
+        "type": "object"
+      },
       "PrepIn": {
         "additionalProperties": false,
         "description": "P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between\nparse and chunk. Every field defaulted, so `{}` means \"prepare nothing\" \u2014\nwhich is what every knowledge base created before this says.",
@@ -17198,6 +17573,86 @@
           "ok"
         ],
         "title": "ProbeResult",
+        "type": "object"
+      },
+      "ProfilePatch": {
+        "additionalProperties": false,
+        "description": "Partial update: a field left out is untouched; an explicit null clears\na nullable field. `preferences` is merged key by key.",
+        "properties": {
+          "avatar_preset": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Preset"
+          },
+          "job_title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Title"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "preferences": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferences"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "title": "ProfilePatch",
         "type": "object"
       },
       "ProjectIn": {

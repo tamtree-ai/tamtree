@@ -29,9 +29,11 @@ from tamtree_server.profile import Preferences
 
 __all__ = [
     "ALLOWED_PORTS",
+    "DEV_PORTS",
     "MailError",
     "MailNotConfigured",
     "SmtpConfig",
+    "allowed_ports",
     "build_message",
     "email_configured",
     "load_smtp",
@@ -44,6 +46,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 ALLOWED_PORTS: frozenset[int] = frozenset({25, 465, 587, 2525})
+# The port local mail catchers listen on (Mailpit in `make infra`, MailHog).
+# Offered outside production only, so the dev stack can send to its own inbox.
+DEV_PORTS: frozenset[int] = frozenset({1025})
+
+
+def allowed_ports(env: str) -> frozenset[int]:
+    return ALLOWED_PORTS if env == "prod" else ALLOWED_PORTS | DEV_PORTS
+
+
 SMTP_TIMEOUT_S = 15.0
 
 Security = Literal["starttls", "ssl", "none"]
@@ -137,7 +148,7 @@ class _PinnedSMTPSSL(smtplib.SMTP_SSL):
 
 
 def _send_blocking(config: SmtpConfig, message: EmailMessage) -> None:
-    if config.port not in ALLOWED_PORTS:
+    if config.port not in ALLOWED_PORTS | DEV_PORTS:
         raise MailError("That mail server port is not allowed")
     pinned = _resolve(config.host, config.port)
     context = ssl.create_default_context()

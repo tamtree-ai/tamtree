@@ -11,14 +11,15 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep
 from tamtree_server.credentials import EnvelopeEncryptionProvider
-from tamtree_server.mailer import ALLOWED_PORTS, MailError, config_from, send_with
+from tamtree_server.mailer import MailError, allowed_ports, config_from, send_with
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["EMAIL_RE", "email_settings_router", "smtp_provider"]
@@ -60,6 +61,8 @@ class EmailSettingsOut(BaseModel):
     from_name: str = ""
     from_address: str = ""
     updated_at: datetime | None = None
+    #: The ports this deployment accepts, for the form's picker.
+    allowed_ports: list[int] = []
 
 
 class EmailTestOut(BaseModel):
@@ -67,12 +70,17 @@ class EmailTestOut(BaseModel):
     message: str
 
 
-def _validate(body: EmailSettingsBody) -> None:
+def _ports(request: Request) -> list[int]:
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    return sorted(allowed_ports(settings.env))
+
+
+def _validate(body: EmailSettingsBody, ports: list[int]) -> None:
     if not _HOST_RE.match(body.host.strip()):
         raise ApiError(422, "validation_error", "Host must be a server name like smtp.example.com")
-    if body.port not in ALLOWED_PORTS:
-        ports = ", ".join(str(port) for port in sorted(ALLOWED_PORTS))
-        raise ApiError(422, "validation_error", f"Port must be one of {ports}")
+    if body.port not in ports:
+        listed = ", ".join(str(port) for port in ports)
+        raise ApiError(422, "validation_error", f"Port must be one of {listed}")
     if not EMAIL_RE.match(body.from_address.strip()):
         raise ApiError(422, "validation_error", "From address must be an email address")
     if "\n" in body.from_name or "\r" in body.from_name:
@@ -95,10 +103,10 @@ async def _row(deps: V1Deps, workspace_id: str):  # type: ignore[no-untyped-def]
         ).one_or_none()
 
 
-async def _out(deps: V1Deps, workspace_id: str) -> EmailSettingsOut:
+async def _out(deps: V1Deps, workspace_id: str, ports: list[int]) -> EmailSettingsOut:
     row = await _row(deps, workspace_id)
     if row is None:
-        return EmailSettingsOut(configured=False)
+        return EmailSettingsOut(configured=False, allowed_ports=ports)
     data = await smtp_provider(deps).get(workspace_id, str(row.credential_id))
     return EmailSettingsOut(
         configured=True,
@@ -110,19 +118,23 @@ async def _out(deps: V1Deps, workspace_id: str) -> EmailSettingsOut:
         from_name=row.from_name or "",
         from_address=str(row.from_address),
         updated_at=row.updated_at,
+        allowed_ports=ports,
     )
 
 
 @email_settings_router.get("/settings/email")
-async def get_email_settings(deps: DepsDep, ctx: WorkspaceDep) -> EmailSettingsOut:
-    return await _out(deps, ctx.workspace_id)
+async def get_email_settings(
+    request: Request, deps: DepsDep, ctx: WorkspaceDep
+) -> EmailSettingsOut:
+    return await _out(deps, ctx.workspace_id, _ports(request))
 
 
 @email_settings_router.put("/settings/email")
 async def put_email_settings(
-    body: EmailSettingsBody, deps: DepsDep, ctx: WorkspaceDep
+    body: EmailSettingsBody, request: Request, deps: DepsDep, ctx: WorkspaceDep
 ) -> EmailSettingsOut:
-    _validate(body)
+    ports = _ports(request)
+    _validate(body, ports)
     provider = smtp_provider(deps)
     existing = await _row(deps, ctx.workspace_id)
     password = body.password
@@ -178,7 +190,7 @@ async def put_email_settings(
             target_id=ctx.workspace_id,
             metadata={"host": data["host"], "port": body.port, "security": body.security},
         )
-    return await _out(deps, ctx.workspace_id)
+    return await _out(deps, ctx.workspace_id, ports)
 
 
 @email_settings_router.delete("/settings/email", status_code=204)

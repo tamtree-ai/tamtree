@@ -70,7 +70,7 @@ import {
 import { formatInZone } from '../lib/format';
 import { identityClasses, monogram } from '../lib/identity';
 import { useSession, type SessionUser } from '../lib/session';
-import { START_PAGES, startPath } from '../lib/start-pages';
+import { START_PAGES } from '../lib/start-pages';
 import { currentChoice, setThemeChoice, type ThemeChoice } from '../lib/theme';
 import { cn } from '../lib/utils';
 
@@ -504,7 +504,9 @@ export function AccountPage() {
     onError: (cause) => toast(errorText(cause, 'Could not sign out other devices.'), 'error'),
   });
 
-  usePageHeader({ title: 'Your account', icon: UserRound, back: startPath(user) });
+  // Back is always Home, not the user's start page: the account is not a
+  // child of Runs just because Runs is where this user chose to land.
+  usePageHeader({ title: 'Your account', icon: UserRound, back: '/dashboard' });
 
   const guardLeave = dirty
     ? (event: React.MouseEvent) => {
@@ -545,14 +547,13 @@ export function AccountPage() {
   const invalid = nameError !== null || phoneError !== null || zoneError !== null;
   const canChangeEmail = user.capabilities?.can_change_email === true;
   const isAdmin = user.role === 'admin' || user.role === 'owner';
-  const home = startPath(user);
 
   return (
     <div className={DETAIL_PAGE_FRAME_STICKY}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           sticky
-          back={{ to: home, label: 'Home', onClick: guardLeave ?? undefined }}
+          back={{ to: '/dashboard', label: 'Home', onClick: guardLeave ?? undefined }}
           eyebrow={
             <MetaBar
               items={[

@@ -195,6 +195,16 @@ async def test_settings_reject_bad_input(api: httpx.AsyncClient, patch: dict[str
     assert response.status_code == 422
 
 
+async def test_the_dev_mail_catcher_port_is_offered_outside_production(
+    api: httpx.AsyncClient,
+) -> None:
+    await _register(api)
+    assert 1025 in (await api.get("/api/settings/email")).json()["allowed_ports"]
+    saved = await api.put("/api/settings/email", json=SMTP | {"port": 1025}, headers=CSRF)
+    assert saved.status_code == 200
+    assert mailer.allowed_ports("prod") == mailer.ALLOWED_PORTS
+
+
 # -- changing email ------------------------------------------------------------
 
 

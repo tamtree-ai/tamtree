@@ -115,6 +115,7 @@ export function EmailSection() {
     mutationFn: deleteEmailSettings,
     onSuccess: () => {
       adopt({
+        allowed_ports: settings.data?.allowed_ports,
         configured: false,
         host: '',
         port: 587,
@@ -183,7 +184,10 @@ export function EmailSection() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {SMTP_PORTS.map((port) => (
+                {(settings.data.allowed_ports?.length
+                  ? settings.data.allowed_ports
+                  : SMTP_PORTS
+                ).map((port) => (
                   <SelectItem key={port} value={String(port)}>
                     {port}
                   </SelectItem>

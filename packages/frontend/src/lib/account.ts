@@ -160,6 +160,8 @@ export interface EmailSettings {
   from_name: string;
   from_address: string;
   updated_at: string | null;
+  /** The ports this deployment accepts (a dev stack adds its mail catcher's). */
+  allowed_ports?: number[];
 }
 
 export interface EmailSettingsInput {

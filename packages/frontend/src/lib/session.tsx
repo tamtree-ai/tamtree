@@ -44,6 +44,12 @@ interface WorkspaceMembershipList {
   current_workspace_id: string;
 }
 
+/* A deliberate sign-out is not a deep link. Without this, signing out on
+   `/settings` made `RequireSession` record `/settings` as the page to return
+   to, so the next sign-in went there instead of the account's start page.
+   Set by `logout`, cleared by the next sign-in. */
+let signedOutOnPurpose = false;
+
 export function useSession() {
   return useQuery<SessionUser | null>({
     queryKey: ['session'],
@@ -112,6 +118,7 @@ export function useSessionActions() {
       // Seed the cache directly: invalidateQueries only refetches *active*
       // queries, and the session query isn't mounted on /login — navigating
       // would race the redirect guard against a stale cached null.
+      signedOutOnPurpose = false;
       queryClient.setQueryData(['session'], user);
       return user;
     },
@@ -129,6 +136,7 @@ export function useSessionActions() {
     },
     async logout(): Promise<void> {
       await api('/api/auth/logout', { method: 'POST' });
+      signedOutOnPurpose = true;
       queryClient.setQueryData(['session'], null);
     },
     async switchWorkspace(workspaceId: string): Promise<void> {
@@ -180,7 +188,13 @@ export function RequireSession() {
     );
   }
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={signedOutOnPurpose ? null : { from: location.pathname + location.search }}
+      />
+    );
   }
   return <Outlet />;
 }

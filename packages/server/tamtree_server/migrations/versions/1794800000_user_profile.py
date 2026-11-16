@@ -9,6 +9,10 @@ needs no migration.
 `users` is account-wide (no workspace RLS), so a profile is the same in every
 workspace the account belongs to. `email_change_requests` is account-wide for
 the same reason; only the token's hash is stored.
+
+`workspace_email_settings` names the workspace's own mail server: an `smtp`
+credential (encrypted like any other) plus the From identity. One row per
+workspace, tenant-isolated; deleting the credential removes the row.
 """
 
 from alembic import op
@@ -47,8 +51,30 @@ def upgrade() -> None:
     op.execute("CREATE INDEX email_change_requests_user_id_idx ON email_change_requests (user_id)")
     op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON email_change_requests TO tamtree_app")
 
+    op.execute(
+        """
+        CREATE TABLE workspace_email_settings (
+          workspace_id uuid PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+          credential_id uuid NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+          from_name text,
+          from_address text NOT NULL,
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          updated_by uuid
+        )
+        """
+    )
+    # §10.3 RLS template (tenant_isolation on workspace_id, ENABLE + FORCE).
+    op.execute("ALTER TABLE workspace_email_settings ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE workspace_email_settings FORCE ROW LEVEL SECURITY")
+    op.execute(
+        "CREATE POLICY tenant_isolation ON workspace_email_settings USING "
+        "(workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)"
+    )
+    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_email_settings TO tamtree_app")
+
 
 def downgrade() -> None:
+    op.execute("DROP TABLE IF EXISTS workspace_email_settings")
     op.execute("DROP TABLE IF EXISTS email_change_requests")
     op.execute(
         """

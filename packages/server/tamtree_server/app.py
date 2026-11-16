@@ -58,6 +58,7 @@ from tamtree_server.db import (
     ensure_default_workspace,
     require_non_superuser,
 )
+from tamtree_server.email_settings_api import email_settings_router
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
 from tamtree_server.functions_api import aws_setup_router, functions_router
@@ -546,6 +547,7 @@ def create_app(
         personas_router,  # personas CRUD (P4.7)
         policies_router,  # policies CRUD (P4.7)
         code_egress_router,  # workspace Code-node egress policy (D-CN8)
+        email_settings_router,  # workspace mail server (user-profile)
         app_runtime_router,  # per-workspace App Runtime status + provisioning (D16)
         apps_router,  # the deployable unit: Apps and their immutable versions (D16 batch 6)
         composer_router,  # workflow-composer chat turns (§20.3)

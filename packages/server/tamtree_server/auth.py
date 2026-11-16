@@ -689,6 +689,9 @@ class MeCapabilities(BaseModel):
     # (/me, /login, /register); None on the re-mint responses, whose callers
     # refetch /me anyway.
     can_create_workspace: bool
+    # user-profile: the current workspace has a mail server, so a verification
+    # link can be sent. False on /register (a new workspace has none).
+    can_change_email: bool = False
 
 
 class MeOut(ProfileFields):
@@ -743,6 +746,18 @@ def _capabilities(request: Request) -> MeCapabilities:
     settings the create endpoint gates on (app.state at boot, else env)."""
     settings = getattr(request.app.state, "settings", None) or Settings()
     return MeCapabilities(can_create_workspace=settings.allow_workspace_create)
+
+
+async def _session_capabilities(
+    request: Request, deps: "AuthDeps", workspace_id: str
+) -> MeCapabilities:
+    """`_capabilities` plus the flags that depend on the current workspace."""
+    from tamtree_server.mailer import email_configured
+
+    capabilities = _capabilities(request)
+    async with deps.db.begin() as conn:
+        capabilities.can_change_email = await email_configured(conn, workspace_id)
+    return capabilities
 
 
 async def _create_workspace(conn: Any, name: str, owner_user_id: str) -> tuple[str, str]:
@@ -1045,7 +1060,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         workspace_id=str(membership.workspace_id),
         workspace_name=str(membership.workspace_name),
         role=str(membership.role),
-        capabilities=_capabilities(request),
+        capabilities=await _session_capabilities(request, deps, str(membership.workspace_id)),
         **profile_from_row(str(user.id), user).model_dump(),
     )
 
@@ -1183,7 +1198,7 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         workspace_id=context.workspace_id,
         workspace_name=str(row.workspace_name),
         role=context.role or "",
-        capabilities=_capabilities(request),
+        capabilities=await _session_capabilities(request, deps, context.workspace_id),
         **profile_from_row(user_id, row).model_dump(),
     )
 

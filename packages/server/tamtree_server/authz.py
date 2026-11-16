@@ -90,6 +90,8 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/auth/me/avatar"),
         ("DELETE", "/api/auth/me/avatar"),
         ("POST", "/api/auth/sessions/revoke-others"),
+        ("POST", "/api/auth/email/change"),
+        ("POST", "/api/auth/email/confirm"),
         ("GET", "/api/users/{user_id}/avatar"),
     }
 )
@@ -308,6 +310,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/code-egress-policy"): _ADMIN,
     ("PUT", "/api/code-egress-policy"): _ADMIN,
     ("DELETE", "/api/code-egress-policy"): _ADMIN,
+    # -- workspace mail server (user-profile): holds an SMTP password ----------
+    ("GET", "/api/settings/email"): _ADMIN,
+    ("PUT", "/api/settings/email"): _ADMIN,
+    ("DELETE", "/api/settings/email"): _ADMIN,
+    ("POST", "/api/settings/email/test"): _ADMIN,
     # D16 App Runtime: reading the tier is operational transparency — an editor
     # whose Code step just failed should be able to see that the runtime is
     # `provisioning` without filing a ticket. Asking for one spends money and

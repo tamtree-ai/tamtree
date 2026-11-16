@@ -211,6 +211,9 @@ async def test_listings_show_the_members_projects_only(scoped: dict[str, Any]) -
     assert await ids("/api/projects") == {scoped["project_a"]}
     # Narrowing to B's project returns nothing rather than B's flow.
     assert await ids(f"/api/flows?project_id={scoped['project_b']}") == set()
+    # A9: the rollup is scoped like the listing, not refused as wide.
+    rollup = (await member.get("/api/flows/rollup")).json()
+    assert {entry["flow_id"] for entry in rollup["items"]} == {scoped["flow_a"]}
 
 
 async def test_shared_reads_pass_and_wide_routes_refuse(scoped: dict[str, Any]) -> None:
@@ -218,7 +221,7 @@ async def test_shared_reads_pass_and_wide_routes_refuse(scoped: dict[str, Any]) 
     for shared in ("/api/agents", "/api/tags", "/api/node-types", "/api/models"):
         response = await member.get(shared)
         assert response.status_code == 200, (shared, response.text)
-    for wide in ("/api/digests", "/api/flows/rollup", "/api/guardrail-events"):
+    for wide in ("/api/digests", "/api/feedback", "/api/guardrail-events"):
         response = await member.get(wide)
         assert response.status_code == 403, (wide, response.text)
     # Not classified for partial holders yet (assets, Q1): refused.

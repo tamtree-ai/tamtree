@@ -9,13 +9,11 @@ describe('nav-map', () => {
     expect(NAV_GROUPS.slice(1).every((g) => g.collapsible)).toBe(true);
   });
 
-  it('puts Assets right after Trust and keeps Templates off the rail', () => {
+  it('puts Assets right after Trust and Templates first in Library', () => {
     const main = NAV_GROUPS[0]!.items.map((i) => i.label);
     expect(main).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust', 'Assets']);
-    const labels = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label));
-    expect(labels).not.toContain('Templates');
-    expect(labels).toHaveLength(16);
-    // Templates still wears its hero icon.
+    expect(NAV_GROUPS[1]!.items[0]!.label).toBe('Templates');
+    expect(NAV_GROUPS.flatMap((g) => g.items)).toHaveLength(17);
     expect(navIconFor('/templates')).not.toBeNull();
   });
 

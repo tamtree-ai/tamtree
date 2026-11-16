@@ -286,8 +286,7 @@ describe('AppShell sidebar', () => {
     expect(screen.queryByRole('link', { name: 'Evaluations' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Personas' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Connections' })).toBeNull();
-    // Templates left the rail: it is reached from New workflow.
-    expect(screen.queryByRole('link', { name: 'Templates' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Templates' })).toBeNull(); // folded in Library
   });
 
   it('orders the core loop Home, Runs, Workflows, Agents, Trust, Assets', async () => {
@@ -330,7 +329,7 @@ describe('AppShell sidebar', () => {
     mountShell('/dashboard');
     const text = (name: string) => screen.getByRole('button', { name }).textContent;
     await screen.findByRole('button', { name: 'Library' });
-    expect(text('Library')).toMatch(/Library\s*4$/);
+    expect(text('Library')).toMatch(/Library\s*5$/);
     expect(text('Set up')).toMatch(/Set up\s*4$/);
     expect(text('Improve')).toMatch(/Improve\s*2$/);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));

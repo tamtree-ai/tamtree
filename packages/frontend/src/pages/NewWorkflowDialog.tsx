@@ -122,13 +122,18 @@ export function NewWorkflowDialog({
                   Browse →
                 </span>
               </button>
-              <div className="flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-ink-3">
-                <span className="h-px flex-1 bg-line" />
-                or build from scratch
-                <span className="h-px flex-1 bg-line" />
-              </div>
             </>
           )}
+          <section
+            aria-labelledby="new-workflow-scratch"
+            className="space-y-4 rounded border border-line bg-surface-2/40 p-4"
+          >
+            <div>
+              <h3 id="new-workflow-scratch" className="text-base font-semibold text-ink">
+                Build from scratch
+              </h3>
+              <p className="text-sm text-ink-3">Name it, then pick the kind you are building.</p>
+            </div>
           <Field htmlFor="new-workflow-name" label="Name" error={error}>
             {(field) => (
               <Input
@@ -146,7 +151,7 @@ export function NewWorkflowDialog({
           <div>
             {/* Not a `Field`: a group of buttons, not one focusable input. */}
             <Label as="span" className="mb-2 block">
-              How should it work?
+              Kind of workflow
             </Label>
             <div className="grid grid-cols-2 gap-2">
               {CARDS.map((card) => (
@@ -173,6 +178,7 @@ export function NewWorkflowDialog({
               ))}
             </div>
           </div>
+          </section>
         </div>
         <div className="flex items-center gap-2 border-t border-line px-5 py-3">
           {/* Starts as a draft: publish gates triggers and production chat, not

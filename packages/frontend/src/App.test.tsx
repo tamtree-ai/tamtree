@@ -157,7 +157,7 @@ describe('App', () => {
       expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
     }
     for (const [group, labels] of [
-      ['Library', ['Skills', 'Knowledge', 'Personas', 'Memory']],
+      ['Library', ['Templates', 'Skills', 'Knowledge', 'Personas', 'Memory']],
       ['Set up', ['Connections', 'Models', 'Extensions', 'Widgets']],
       ['Improve', ['Feedback', 'Evaluations']],
     ] as const) {

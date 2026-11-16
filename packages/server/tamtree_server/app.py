@@ -42,7 +42,7 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
-from tamtree_server.authz import enforce_studio_authz
+from tamtree_server.authz import RoleTablePolicy, enforce_studio_authz
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.callbacks import callbacks_v1_router
 from tamtree_server.change_proposals_api import change_proposals_router
@@ -295,6 +295,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
+    # authz-framework A2: the fixed-role table, unless an extension's boot
+    # entry point already registered a policy (that one must not be replaced).
+    if registry.authorization_policy() is None:
+        registry.register_hook("authorization_policy", RoleTablePolicy())
     # The audit_log-table sink replaces the sdk logging default (P9.5,
     # SEC-H1), then records the SEC-G1 boot plugin inventory through it.
     audit_sink = PgAuditSink(engine)

@@ -9,6 +9,7 @@ Requires the `testing` extra (`pip install tamtree-kernel[testing]`).
 from tamtree_kernel.testing.contracts import (
     AssetStoreContract,
     AuditSinkContract,
+    AuthorizationPolicyContract,
     AuthProviderContract,
     EntitlementGateContract,
     IdempotencyStoreContract,
@@ -20,6 +21,7 @@ __all__ = [
     "AssetStoreContract",
     "AuditSinkContract",
     "AuthProviderContract",
+    "AuthorizationPolicyContract",
     "EntitlementGateContract",
     "FakeRunContext",
     "IdempotencyStoreContract",

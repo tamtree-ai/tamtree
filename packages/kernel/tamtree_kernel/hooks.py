@@ -8,7 +8,7 @@ OSS defaults otherwise — see P0.6 `tamtree_kernel.registry`).
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, Request
@@ -57,3 +57,31 @@ class EntitlementGate(Protocol):
 @runtime_checkable
 class AuditSink(Protocol):
     async def record(self, entry: AuditEntry) -> None: ...  # OSS default: audit_log table
+
+
+class Grants(BaseModel):
+    """What one member holds in one workspace (authz-framework, ruling R1).
+
+    Built by the `AuthorizationPolicy`, read only by the core's evaluator. The
+    policy says *what* a member holds; the core decides every request from it,
+    so a policy can never build a decision or a list filter of its own."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Permission names held on every resource in the workspace.
+    workspace: frozenset[str]
+    #: Project id -> permission names held there in addition. Only
+    #: `project`-kind names count; the core strips the rest.
+    by_project: dict[str, frozenset[str]] = Field(default_factory=dict)
+
+
+@runtime_checkable
+class AuthorizationPolicy(Protocol):
+    """Supplies a member's grants (authz-framework). OSS default: the server's
+    fixed-role table. An application hook, never a plugin one."""
+
+    #: False when grants never vary by project: the core then skips every
+    #: project lookup, so the default policy costs no query.
+    resource_scoped: bool
+
+    async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Grants: ...

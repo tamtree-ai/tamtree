@@ -30,23 +30,38 @@ gate (owner/admin + audit) is stricter than this matrix's `editor` minimum
 for `/api/policies` mutations.
 """
 
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
-from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 
 from tamtree_server.auth import require_workspace
+from tamtree_server.permissions import CATALOGUE, ROLE_PERMISSIONS
 from tamtree_server.v1 import ApiError
 
 __all__ = [
+    "RESOURCE_TYPES",
     "ROLE_ORDER",
     "STUDIO_AUTHZ_EXEMPT",
     "STUDIO_AUTHZ_MATRIX",
+    "Authz",
+    "ListScope",
+    "ResourceRef",
+    "ResourceType",
+    "RoleTablePolicy",
     "enforce_studio_authz",
+    "policy_of",
     "require_role",
+    "resolve_grants",
     "role_at_least",
 ]
+
+logger = logging.getLogger(__name__)
 
 ROLE_ORDER: dict[str, int] = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 
@@ -704,3 +719,187 @@ async def enforce_studio_authz(
         request.state.authz_denied = True
         raise ApiError(403, "forbidden", f"This action requires the {minimum} role")
     return ctx
+
+
+# -- authz-framework A2: grants and their evaluation ---------------------------
+#
+# The policy (a hook) says what a member holds; everything below decides from
+# that. Nothing calls this yet: A3 moves the route gates onto it.
+
+
+class RoleTablePolicy:
+    """The OSS policy: a member holds their fixed role's permissions on the
+    whole workspace. No I/O, and grants never vary by project."""
+
+    resource_scoped = False
+
+    async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Grants:
+        return Grants(workspace=ROLE_PERMISSIONS.get(role or "", frozenset()))
+
+
+_ROLE_TABLE_POLICY = RoleTablePolicy()
+
+
+def policy_of(registry: PluginRegistry | None) -> AuthorizationPolicy:
+    """The registered policy, or the fixed-role table when none is."""
+    policy = registry.authorization_policy() if registry is not None else None
+    return policy if policy is not None else _ROLE_TABLE_POLICY
+
+
+_UNKNOWN_LOGGED: set[str] = set()
+
+
+def _known(names: frozenset[str], where: str) -> frozenset[str]:
+    unknown = names - CATALOGUE.keys()
+    for name in sorted(unknown - _UNKNOWN_LOGGED):
+        _UNKNOWN_LOGGED.add(name)
+        logger.warning(
+            "authorization policy granted unknown permission %r (%s); ignored", name, where
+        )
+    return names - unknown if unknown else names
+
+
+def _sanitize(grants: Grants) -> Grants:
+    """Drop names the catalogue does not know, `workspace`-kind names from
+    project sets (R2), and project entries left empty."""
+    workspace = _known(frozenset(grants.workspace), "workspace")
+    by_project: dict[str, frozenset[str]] = {}
+    for project_id, names in grants.by_project.items():
+        kept = frozenset(
+            name
+            for name in _known(frozenset(names), "project")
+            if CATALOGUE[name].kind == "project"
+        )
+        if kept:
+            by_project[str(project_id)] = kept
+    return Grants(workspace=workspace, by_project=by_project)
+
+
+async def resolve_grants(
+    policy: AuthorizationPolicy, workspace_id: str, user_id: str, role: str | None
+) -> Grants:
+    """The one way to ask a policy: call it, then sanitize. A policy that
+    raises, or returns something other than `Grants`, fails the request with
+    503 (R6): never a silent fallback to a wider or narrower answer."""
+    try:
+        grants = await policy.grants(workspace_id, user_id, role)
+    except Exception:
+        logger.exception("authorization policy failed for workspace %s", workspace_id)
+        raise ApiError(
+            503, "authz_unavailable", "Access control is unavailable; try again shortly"
+        ) from None
+    if not isinstance(grants, Grants):
+        logger.error("authorization policy returned %s, not Grants", type(grants).__name__)
+        raise ApiError(503, "authz_unavailable", "Access control is unavailable; try again shortly")
+    return _sanitize(grants)
+
+
+@dataclass(frozen=True)
+class ResourceType:
+    name: str
+    #: The permission that makes a resource of this type visible.
+    read: str
+    #: SQL returning `project_id` for `:id`; `None` for a shared type.
+    project_sql: str | None = None
+
+    @property
+    def project_bearing(self) -> bool:
+        return self.project_sql is not None
+
+
+#: Every resource type a route can address. Filled in A5 from `03-catalogue.md`;
+#: empty in phase 1, where `resource_scoped` is false and nothing reads it.
+RESOURCE_TYPES: dict[str, ResourceType] = {}
+
+
+@dataclass(frozen=True)
+class ResourceRef:
+    type: str  # a key of RESOURCE_TYPES
+    id: str
+    project_id: str | None  # None: not in a project
+
+
+@dataclass(frozen=True)
+class ListScope:
+    """What a listing may return. Built only by `Authz.list_scope`."""
+
+    all: bool
+    project_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Authz:
+    """One principal's grants in one workspace, and the only place access is
+    decided from them. `grants` must come from `resolve_grants`."""
+
+    ctx: WorkspaceContext
+    grants: Grants
+    resource_scoped: bool
+    request: Request | None = None
+    resource_types: Mapping[str, ResourceType] | None = None
+
+    def _types(self) -> Mapping[str, ResourceType]:
+        return RESOURCE_TYPES if self.resource_types is None else self.resource_types
+
+    def wide(self, permission: str) -> bool:
+        """Held on the whole workspace."""
+        return permission in CATALOGUE and permission in self.grants.workspace
+
+    def can(self, permission: str) -> bool:
+        """Held anywhere: workspace-wide, or (project kind) on some project."""
+        perm = CATALOGUE.get(permission)
+        if perm is None:
+            return False
+        if permission in self.grants.workspace:
+            return True
+        return perm.kind == "project" and any(
+            permission in names for names in self.grants.by_project.values()
+        )
+
+    def can_on(self, permission: str, ref: ResourceRef) -> bool:
+        """Held for this target. An unknown resource type is refused."""
+        perm = CATALOGUE.get(permission)
+        if perm is None:
+            return False
+        if permission in self.grants.workspace:
+            return True
+        if perm.kind == "workspace":
+            return False
+        rtype = self._types().get(ref.type)
+        if rtype is None:
+            return False
+        if not rtype.project_bearing:
+            return self.can(permission)
+        if ref.project_id is None:
+            return False
+        return permission in self.grants.by_project.get(ref.project_id, frozenset())
+
+    def list_scope(self, permission: str) -> ListScope:
+        if self.wide(permission):
+            return ListScope(all=True, project_ids=())
+        if permission not in CATALOGUE or CATALOGUE[permission].kind != "project":
+            return ListScope(all=False, project_ids=())
+        held = sorted(p for p, names in self.grants.by_project.items() if permission in names)
+        return ListScope(all=False, project_ids=tuple(held))
+
+    def _deny(self, status: int, code: str, message: str) -> ApiError:
+        if self.request is not None:
+            self.request.state.authz_denied = True  # the P9.5 audit sweep records it
+        return ApiError(status, code, message)
+
+    def require(self, permission: str, ref: ResourceRef | None = None) -> None:
+        """Raise unless `permission` is held (for `ref`, when given). A target
+        the principal cannot even read answers 404, so its existence does not
+        leak; one they can read but not act on answers 403 (R6)."""
+        if ref is None:
+            if self.can(permission):
+                return
+            raise self._deny(
+                403, "forbidden", f"This action requires the '{permission}' permission"
+            )
+        if self.can_on(permission, ref):
+            return
+        rtype = self._types().get(ref.type)
+        if rtype is None or not self.can_on(rtype.read, ref):
+            raise self._deny(404, "not_found", f"{ref.type} {ref.id} not found")
+        raise self._deny(403, "forbidden", f"This action requires the '{permission}' permission")

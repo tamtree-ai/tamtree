@@ -76,8 +76,10 @@ from tamtree_kernel.guardrails import (
 from tamtree_kernel.hooks import (
     AuditEntry,
     AuditSink,
+    AuthorizationPolicy,
     AuthProvider,
     EntitlementGate,
+    Grants,
     WorkspaceContext,
     WorkspaceResolver,
 )
@@ -148,6 +150,7 @@ __all__ = [
     "AuditEntry",
     "AuditSink",
     "AuthProvider",
+    "AuthorizationPolicy",
     "AwaitingHumanEvent",
     "CitationsEvent",
     "ComposerDoneEvent",
@@ -166,6 +169,7 @@ __all__ = [
     "FlowDefinition",
     "FlowEditEvent",
     "FlowSettings",
+    "Grants",
     "GuardrailDecision",
     "GuardrailEvent",
     "GuardrailEventRecord",

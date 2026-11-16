@@ -397,7 +397,7 @@ on self-host or a verified image, never on Cloud.
 
 ## The `ee/` hooks
 
-Four **application** hooks, registered by the application with
+Five **application** hooks, registered by the application with
 `registry.register_hook(...)` rather than by family. Same boot check, same
 presence-not-shape caveat. Since contracts 2.0, when the SDK was separated from the kernel, they are not part of the plugin contract: their Protocols live in the kernel (`tamtree_kernel.hooks`), their
 contract bases in `tamtree_kernel.testing`, and a plugin's registrar refuses
@@ -410,6 +410,7 @@ implement them in the application.
 | `workspace_resolver` | `WorkspaceResolver` | `resolve` | `WorkspaceResolverContract` |
 | `entitlement_gate` | `EntitlementGate` | `check` | `EntitlementGateContract` |
 | `audit_sink` | `AuditSink` | `record` | `AuditSinkContract` |
+| `authorization_policy` | `AuthorizationPolicy` | `grants`, `resource_scoped` | `AuthorizationPolicyContract` |
 
 ```python
 # AuthProvider
@@ -424,7 +425,16 @@ async def check(self, workspace_id: str, feature: str) -> bool: ...  # OSS defau
 
 # AuditSink
 async def record(self, entry: AuditEntry) -> None: ...               # OSS default: audit_log
+
+# AuthorizationPolicy
+resource_scoped: bool                                                # False: grants never vary by project
+async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Grants: ...
+                                                                     # OSS default: the fixed-role table
 ```
+
+`AuthorizationPolicy` only says what a member holds. The core evaluates every
+request from the `Grants` it returns, so a policy cannot widen a decision the
+evaluator would refuse.
 
 > The member lists in both tables are checked against the live Protocols by
 > `packages/server/tests/test_docs_interface_reference.py`, so this page fails CI

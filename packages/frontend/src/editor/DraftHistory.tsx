@@ -18,14 +18,14 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, Skeleton } from '../components/ui';
+import { Button, Skeleton, Timestamp } from '../components/ui';
 import {
   getDraftRevision,
   listDraftRevisions,
   type DraftPublishMarker,
   type DraftRevision,
 } from '../lib/flows';
-import { formatTimestamp } from '../lib/format';
+import { daysAgo, formatTimestamp, formatWeekdayDate } from '../lib/format';
 import { cn } from '../lib/utils';
 import { diffDefinitions, isEmptyDiff } from './diff';
 import { DiffList } from './DiffList';
@@ -48,12 +48,10 @@ type Entry =
 
 /** "Today", "Yesterday", or the date — the list's day headings. */
 export function dayLabel(iso: string, now = new Date()): string {
-  const day = new Date(iso);
-  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((start(now) - start(day)) / 86_400_000);
+  const days = daysAgo(iso, now);
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
-  return day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return formatWeekdayDate(iso);
 }
 
 /** Revisions and publish markers in one newest-first list. A revision is
@@ -182,7 +180,7 @@ export function DraftHistory({ flowId, currentDraft, managedByCode, onRestore }:
                 >
                   <span className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-ink">
-                      {formatTimestamp(entry.revision.updated_at)}
+                      <Timestamp iso={entry.revision.updated_at} />
                     </span>
                     {entry.revision.source !== 'editor' && (
                       <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-ink-2">

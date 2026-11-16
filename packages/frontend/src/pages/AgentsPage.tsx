@@ -27,13 +27,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
 import { type Agent, deleteAgent, listAgents } from '../lib/agents';
-import { formatTimestamp } from '../lib/format';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePinned } from '../lib/pinned';
 import { cn } from '../lib/utils';
@@ -354,7 +353,7 @@ function AgentsTable({
                 />
               </Td>
               <Td className="text-ink-2">v{agent.version}</Td>
-              <Td className="text-ink-2">{formatTimestamp(agent.updated_at)}</Td>
+              <Td className="text-ink-2"><Timestamp iso={agent.updated_at} /></Td>
               <Td numeric onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu
                   agent={agent}

@@ -67,7 +67,7 @@ import {
   type ProfilePatch,
   type TimeFormat,
 } from '../lib/account';
-import { formatInZone } from '../lib/format';
+import { deviceTimeZone, formatInZone } from '../lib/format';
 import { identityClasses, monogram } from '../lib/identity';
 import { useSession, type SessionUser } from '../lib/session';
 import { START_PAGES } from '../lib/start-pages';
@@ -136,14 +136,6 @@ const TIME_FORMAT_OPTIONS: { value: TimeFormat; name: string; description: strin
   { value: '12h', name: '12-hour', description: '6:42 PM' },
   { value: '24h', name: '24-hour', description: '18:42' },
 ];
-
-function deviceZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
 
 function zoneOptions(): { value: string; label: string }[] {
   let zones: string[] = [];
@@ -522,7 +514,7 @@ export function AccountPage() {
   }, [dirty]);
 
   const zones = useMemo(zoneOptions, []);
-  const device = useMemo(deviceZone, []);
+  const device = useMemo(deviceTimeZone, []);
 
   if (session.isError) {
     return (

@@ -11,8 +11,7 @@
  */
 import { TriangleAlert } from 'lucide-react';
 
-import { Button } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
+import { Button, Timestamp } from '../components/ui';
 import { SOURCE_LABEL } from './draft-summary';
 import type { DraftSource } from '../lib/flows';
 
@@ -45,7 +44,7 @@ export function StaleDraftBand({
       <span className="min-w-0 flex-1">
         <span className="font-semibold">
           {who}
-          {changedAt && <> {formatTimestamp(changedAt)}</>}
+          {changedAt && <> <Timestamp iso={changedAt} /></>}
         </span>
         {changedBy && how && <span> · {how}</span>}
         <span> — your changes aren’t saved yet.</span>

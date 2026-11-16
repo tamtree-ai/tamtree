@@ -8,6 +8,7 @@
  */
 
 import type { Asset } from './assets';
+import { daysAgo, formatWith, zoneDay } from './format';
 
 export type FileRole =
   | 'video'
@@ -163,28 +164,26 @@ export function snippetLines(text: string, name: string, max = 6): string[] {
   return kept.slice(0, max);
 }
 
-const MONTH = new Intl.DateTimeFormat('en', { month: 'long' });
-const MONTH_YEAR = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' });
-
-const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
 /** Which date heading an item sits under: Today, Yesterday, This week (since
  *  Monday), This month, then the month's name, with the year once it is not
  *  this year's. Buckets only get older, so a newest-first list stays in order. */
 export function dateSection(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso);
-  const today = startOfDay(now);
-  const day = startOfDay(date);
-  const daysAgo = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-  if (daysAgo <= 0) return 'Today';
-  if (daysAgo === 1) return 'Yesterday';
-  const weekStart = new Date(today);
-  weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-  if (day >= weekStart) return 'This week';
-  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
-    return 'This month';
-  }
-  return date.getFullYear() === now.getFullYear() ? MONTH.format(date) : MONTH_YEAR.format(date);
+  // Every boundary is a calendar day in the display timezone (the account's),
+  // so the headings agree with the times shown on the rows under them.
+  const ago = daysAgo(iso, now);
+  if (ago <= 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  const today = zoneDay(now);
+  const day = zoneDay(iso);
+  // Days since Monday, from the weekday of today's calendar date.
+  const sinceMonday =
+    (new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay() + 6) % 7;
+  if (ago <= sinceMonday) return 'This week';
+  if (day.year === today.year && day.month === today.month) return 'This month';
+  return day.year === today.year
+    ? formatWith(iso, { month: 'long' }, { locale: 'en' })
+    : formatWith(iso, { month: 'long', year: 'numeric' }, { locale: 'en' });
 }
 
 export interface DateSection<T> {

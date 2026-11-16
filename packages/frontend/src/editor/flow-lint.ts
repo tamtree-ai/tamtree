@@ -18,6 +18,7 @@ import {
 import { memberNodeId, type MemberRecord } from './members-projection';
 import { inputArgs } from './steppanel/code-input-rows';
 import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
+import { isValidTimeZone } from '../lib/format';
 
 export interface FlowLintIssue {
   /** The node the issue anchors to, or null for a flow-level issue. */
@@ -728,15 +729,6 @@ function cronProblem(raw: string): string | null {
   return null;
 }
 
-function isTimeZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A schedule trigger's cron and time zone that cannot work, by param. A blank
  *  cron is not one of them — `requiredParamLint` already warns about that, and
  *  a just-dropped trigger should not open in red. A blank zone means UTC. */
@@ -750,7 +742,7 @@ export function scheduleTriggerProblems(
     if (problem) problems.cron = problem;
   }
   const zone = typeof params?.timezone === 'string' ? params.timezone.trim() : '';
-  if (zone && !isTimeZone(zone)) problems.timezone = SCHEDULE_TRIGGER_COPY.timezone(zone);
+  if (zone && !isValidTimeZone(zone)) problems.timezone = SCHEDULE_TRIGGER_COPY.timezone(zone);
   return problems;
 }
 

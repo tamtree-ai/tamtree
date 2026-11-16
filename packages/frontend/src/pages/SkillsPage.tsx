@@ -33,11 +33,10 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
-import { formatTimestamp } from '../lib/format';
 import { usePinned } from '../lib/pinned';
 import {
   anyScanPending,
@@ -343,7 +342,7 @@ function SkillsTable({
                 </div>
               </Td>
               <Td className="text-ink-2">v{skill.version}</Td>
-              <Td className="text-ink-2">{formatTimestamp(skill.updated_at)}</Td>
+              <Td className="text-ink-2"><Timestamp iso={skill.updated_at} /></Td>
               <Td numeric onClick={(event) => event.stopPropagation()}>
                 <SkillActionsMenu
                   skill={skill}

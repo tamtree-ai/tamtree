@@ -32,8 +32,8 @@ import {
   Th,
   Tr,
   useToast,
+  Timestamp,
 } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
 import { deletePersona, listPersonas, type Persona } from '../lib/personas';
 
 export function PersonasPage() {
@@ -113,7 +113,7 @@ export function PersonasPage() {
                     </Link>
                   </TdTitle>
                   <Td className="text-ink-2">v{persona.version}</Td>
-                  <Td className="text-ink-2">{formatTimestamp(persona.updated_at)}</Td>
+                  <Td className="text-ink-2"><Timestamp iso={persona.updated_at} /></Td>
                   <RowActions>
                     <RowActionButton
                       label={`Edit ${persona.name}`}

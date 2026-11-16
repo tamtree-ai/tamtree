@@ -31,6 +31,7 @@ import { TILE_SIZE } from './tiles';
 import { DEFAULT_NODE_SETTINGS } from './types';
 import type { TileRunState } from './run-graph';
 import type { RunWaiting } from './run';
+import { displayTimeZone } from '../lib/format';
 
 export interface TamtreeNodeData {
   instance: NodeInstance;
@@ -137,6 +138,8 @@ export interface TamtreeNodeData {
 }
 
 export type CanvasNode = Node<TamtreeNodeData, 'tamtree'>;
+
+const SCHEDULE_TRIGGER_TYPE = 'tamtree.schedule_trigger';
 
 export function edgeId(connection: Connection): string {
   const { from_node, from_port, to_node, to_port } = connection;
@@ -497,6 +500,13 @@ export function newNodeInstance(
   const params: Record<string, unknown> = {};
   for (const param of manifest.params) {
     if (param.default !== undefined && param.default !== null) params[param.name] = param.default;
+  }
+  // user-profile: a new schedule starts in the author's own timezone (the one
+  // on their account, else the device's) rather than the manifest's UTC,
+  // because "every day at 9" almost always means 9 where the author is.
+  // Only at creation: an existing trigger's zone is never touched.
+  if (manifest.name === SCHEDULE_TRIGGER_TYPE && 'timezone' in params) {
+    params.timezone = displayTimeZone();
   }
   // H3: a new webhook's URL is its authorisation until a signature is set, so
   // it starts unguessable (`hook-<16 random chars>`); the author can still

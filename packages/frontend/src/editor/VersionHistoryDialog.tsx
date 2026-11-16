@@ -54,7 +54,7 @@ import {
   type FlowVersion,
   type VersionFilter,
 } from '../lib/flows';
-import { formatTimestamp } from '../lib/format';
+import { formatDayMonth, formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
 import { diffDefinitions, isEmptyDiff } from './diff';
 import { DiffList } from './DiffList';
@@ -101,7 +101,7 @@ function versionsPhrase(numbers: number[]): string {
 /** "3 Oct – 20 Oct", or one date when the runs share a day. */
 function datesPhrase(first: string | null, last: string | null): string {
   const day = (iso: string) =>
-    new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    formatDayMonth(iso);
   if (!first || !last) return '';
   return day(first) === day(last) ? day(first) : `${day(first)} – ${day(last)}`;
 }

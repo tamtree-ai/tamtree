@@ -132,6 +132,14 @@ test('account page, mail server, email change and start page', async ({ page }) 
   await expect(page.getByText('· Support lead')).toBeVisible();
   await shot(page, '06-members');
 
+  // -- times follow the account: 24-hour clock, zone named on hover ------------
+  await page.goto('/settings/audit');
+  const stamp = page.locator('time[title]').first();
+  await expect(stamp).toBeVisible();
+  await expect(stamp).not.toContainText(/AM|PM/);
+  expect(await stamp.getAttribute('title')).toMatch(/\d{2}:\d{2} \S+/);
+  await shot(page, '06b-audit-times');
+
   // -- change the email, through the mailed link -------------------------------
   await page.goto('/account');
   await page.getByRole('button', { name: 'Change', exact: true }).click();

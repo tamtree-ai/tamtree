@@ -39,6 +39,7 @@ import { UserAvatar } from '../components/UserAvatar';
 import { saveThemeChoice } from '../lib/account';
 import { ApiError } from '../lib/api';
 import { DOCS_BASE } from '../lib/docs';
+import { setDisplayPreferences } from '../lib/format';
 import { cn } from '../lib/utils';
 import {
   useSession,
@@ -652,6 +653,13 @@ export function AppShell() {
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  // Times across the studio follow the account's timezone and clock. Set
+  // during render, not in an effect, so the pages below format with the
+  // right zone on their very first paint.
+  setDisplayPreferences({
+    timezone: user?.timezone,
+    timeFormat: user?.preferences?.time_format,
+  });
   // The account's stored theme wins over this browser's cached one, so the
   // choice follows the user to another device (user-profile).
   const accountTheme = user?.preferences?.theme;

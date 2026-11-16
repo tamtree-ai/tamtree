@@ -19,7 +19,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, TableSkeleton, Textarea, Tooltip } from '../components/ui';
+import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, TableSkeleton, Textarea, Tooltip, Timestamp } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
@@ -362,7 +362,7 @@ function VersionHistory({
               </span>
               <span className="flex items-center gap-3">
                 <span className="text-xs text-ink-3">
-                  {formatTimestamp(entry.created_at)}
+                  <Timestamp iso={entry.created_at} />
                 </span>
                 {!entry.is_active && (
                   <button

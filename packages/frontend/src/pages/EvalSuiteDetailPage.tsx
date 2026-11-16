@@ -26,7 +26,7 @@ import { Check, ExternalLink, ListChecks, MoreHorizontal, Play, ShieldCheck, Sli
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { Badge, Button, ConfirmDialog, CountChip, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, EmptyState, Field, IdentityTile, Input, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Row, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, TableSkeleton, Tooltip, useToast } from '../components/ui';
+import { Badge, Button, ConfirmDialog, CountChip, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, EmptyState, Field, IdentityTile, Input, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Row, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, TableSkeleton, Tooltip, useToast, Timestamp } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import {
   TERMINAL_EVAL_RUN,
@@ -51,7 +51,7 @@ import {
   type EvalTarget,
 } from '../lib/evals';
 import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '../lib/flows';
-import { formatRunVersion, formatTimestamp } from '../lib/format';
+import { formatRunVersion } from '../lib/format';
 import { RunTargetSelect } from '../components/evals/RunTargetSelect';
 import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
@@ -256,7 +256,7 @@ export function EvalSuiteDetailPage() {
                 <>
                   <RailStat label="Score" value={scoreLabel(latest)} />
                   <RailStat label="Version tested" value={`v${latest.flow_version}`} />
-                  <RailStat label="When" value={formatTimestamp(latest.created_at)} />
+                  <RailStat label="When" value={<Timestamp iso={latest.created_at} />} />
                 </>
               ) : (
                 /* Never zeroes: a suite that has not run has no score, and
@@ -554,7 +554,7 @@ function RunsSection({
                     Child workflows ran their live version, not v{run.flow_version}’s.
                   </span>
                 )}
-                <span className="block text-sm text-ink-3">{formatTimestamp(run.created_at)}</span>
+                <span className="block text-sm text-ink-3"><Timestamp iso={run.created_at} /></span>
               </span>
               {/* `poor === null` is a run with no score to judge — neither good
                   news nor bad, so it takes neither colour. */}

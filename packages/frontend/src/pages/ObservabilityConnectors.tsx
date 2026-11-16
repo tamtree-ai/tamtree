@@ -32,6 +32,7 @@ import {
   type ConnectorPreset,
   type TestTraceResult,
 } from '../lib/observability';
+import { formatDateTime } from '../lib/format';
 
 /** A 404/402 from this surface is an answer, not a failure — see the header. */
 function unavailable(error: unknown): boolean {
@@ -51,7 +52,7 @@ function healthLine(health: ConnectorHealth | undefined): string {
   if (!health) return 'No spans sent from this server yet.';
   if (health.last_ok === null) return 'No spans sent from this server yet.';
   const when = health.last_export_at
-    ? new Date(health.last_export_at * 1000).toLocaleString()
+    ? formatDateTime(health.last_export_at * 1000)
     : 'just now';
   return health.last_ok
     ? `Last export ${when} · ${health.spans_exported} spans`

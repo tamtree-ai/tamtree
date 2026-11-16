@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp } from '../components/ui';
 import { PricingPanel } from '../components/models/PricingPanel';
 import { UserAvatar } from '../components/UserAvatar';
 import { ApiError } from '../lib/api';
@@ -19,7 +19,7 @@ import {
   getCodeEgressPolicy,
   setCodeEgressPolicy,
 } from '../lib/codeEgress';
-import { formatTimestamp, relativeTime } from '../lib/format';
+import { formatDate, formatTimestamp, relativeTime } from '../lib/format';
 import {
   DEFAULT_KEY_SCOPES,
   KEY_SCOPES,
@@ -754,7 +754,7 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
                     <span className="text-sm font-medium text-ink">{invite.email}</span>
                     <span className="ml-2 text-sm text-ink-3">
                       {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
-                      {new Date(invite.expires_at).toLocaleDateString()}
+                      {formatDate(invite.expires_at)}
                     </span>
                   </div>
                   <Button
@@ -1436,7 +1436,7 @@ function AuditPanel() {
                         {entry.outcome}
                       </span>
                     </Td>
-                    <Td>{formatTimestamp(entry.created_at)}</Td>
+                    <Td><Timestamp iso={entry.created_at} /></Td>
                   </Tr>
                 ))}
               </tbody>

@@ -2,14 +2,160 @@
  * Shared display formatting (plain-language copy per the design
  * conventions — "Today 6:42 PM", "1.8 s", "2 m 04 s", "just now").
  * `now` parameters exist so tests stay deterministic.
+ *
+ * **Every date and time on screen is formatted here** (user-profile). The
+ * signed-in user picks a timezone and a 12/24-hour clock on their account;
+ * `setDisplayPreferences` records them and every helper below applies them.
+ * Formatting a date anywhere else (`toLocaleDateString`, a private
+ * `Intl.DateTimeFormat`) silently ignores that choice, so an ESLint rule bans
+ * it outside this file.
  */
+
+export type ClockFormat = 'auto' | '12h' | '24h';
+export type DateInput = string | number | Date;
+
+let activeZone: string | undefined; // undefined follows the device
+let activeClock: ClockFormat = 'auto';
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The device's own IANA timezone. */
+export function deviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+export function isValidTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Record the account's timezone and clock (called by the shell whenever the
+ *  session loads or changes). A missing or unknown zone follows the device. */
+export function setDisplayPreferences(preferences: {
+  timezone?: string | null;
+  timeFormat?: ClockFormat | null;
+}): void {
+  const zone = preferences.timezone || undefined;
+  activeZone = zone && isValidTimeZone(zone) ? zone : undefined;
+  activeClock = preferences.timeFormat ?? 'auto';
+}
+
+/** The timezone times are shown in right now. */
+export function displayTimeZone(): string {
+  return activeZone ?? deviceTimeZone();
+}
+
+function toDate(input: DateInput): Date {
+  return input instanceof Date ? input : new Date(input);
+}
+
+/**
+ * The one formatter. `options` is what to show; the timezone and the clock
+ * come from the account unless `override` names its own — which is only for
+ * something that belongs to a different zone by nature, like a schedule's
+ * next fire time in the schedule's zone.
+ */
+export function formatWith(
+  input: DateInput,
+  options: Intl.DateTimeFormatOptions,
+  override: { timeZone?: string; clock?: ClockFormat; locale?: string } = {},
+): string {
+  const timeZone = override.timeZone ?? activeZone;
+  const clock = override.clock ?? activeClock;
+  const key = `${override.locale ?? ''}|${timeZone ?? ''}|${clock}|${JSON.stringify(options)}`;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    const showsHour = options.hour !== undefined || options.timeStyle !== undefined;
+    formatter = new Intl.DateTimeFormat(override.locale, {
+      ...options,
+      ...(timeZone ? { timeZone } : {}),
+      ...(showsHour && clock !== 'auto' ? { hour12: clock === '12h' } : {}),
+    });
+    formatters.set(key, formatter);
+  }
+  return formatter.format(toDate(input));
+}
+
+/** "11/16/2026" — the locale's short date. */
+export function formatDate(input: DateInput): string {
+  return formatWith(input, { year: 'numeric', month: 'numeric', day: 'numeric' });
+}
+
+/** "6:42 PM" / "18:42". */
+export function formatTime(input: DateInput): string {
+  return formatWith(input, { hour: 'numeric', minute: '2-digit' });
+}
+
+/** "11/16/2026, 6:42 PM" — a full moment where "Today" would be wrong or vague. */
+export function formatDateTime(input: DateInput): string {
+  return formatWith(input, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** "16 Nov". */
+export function formatDayMonth(input: DateInput): string {
+  return formatWith(input, { day: 'numeric', month: 'short' });
+}
+
+/** "Mon, 16 Nov". */
+export function formatWeekdayDate(input: DateInput): string {
+  return formatWith(input, { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** "Mon, 16 Nov, 6:42 PM GMT+5:30" — for a tooltip: the whole moment, with
+ *  the zone named so a shared screenshot is unambiguous. */
+export function formatFullMoment(input: DateInput): string {
+  return formatWith(input, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
+
+/** The calendar day a moment falls on **in the display timezone**, as
+ *  year / month (1–12) / day. What "Today" has to be measured against. */
+export function zoneDay(input: DateInput): { year: number; month: number; day: number } {
+  const parts = formatWith(
+    input,
+    { year: 'numeric', month: 'numeric', day: 'numeric' },
+    { locale: 'en-US-u-nu-latn-ca-gregory' },
+  ).split('/');
+  return { month: Number(parts[0]), day: Number(parts[1]), year: Number(parts[2]) };
+}
+
+/** Whole calendar days from `input` to `now`, in the display timezone: 0 is
+ *  today, 1 yesterday. Counted on the calendar, so a 23- or 25-hour day at a
+ *  daylight-saving change is still one day. */
+export function daysAgo(input: DateInput, now: DateInput = new Date()): number {
+  const a = zoneDay(input);
+  const b = zoneDay(now);
+  return Math.round(
+    (Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / 86_400_000,
+  );
+}
 
 export function relativeTime(iso: string, now = Date.now()): string {
   const seconds = Math.max(0, (now - new Date(iso).getTime()) / 1000);
   if (seconds < 60) return 'just now';
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
   if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
-  return new Date(iso).toLocaleDateString();
+  return formatDate(iso);
 }
 
 /** A list row's age, as short as it can be read: `now`, `5m`, `3h`, `2d`,
@@ -21,19 +167,18 @@ export function compactAge(iso: string, now = Date.now()): string {
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
   if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
   if (minutes < 365 * 24 * 60) return `${Math.floor(minutes / (7 * 24 * 60))}w`;
-  return new Date(iso).toLocaleDateString();
+  return formatDate(iso);
 }
 
 export function formatTimestamp(iso: string, now = new Date()): string {
-  const when = new Date(iso);
-  const time = when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfYesterday = new Date(startOfToday);
-  startOfYesterday.setDate(startOfYesterday.getDate() - 1);
-  if (when >= startOfToday) return `Today ${time}`;
-  if (when >= startOfYesterday) return `Yesterday ${time}`;
-  return `${when.toLocaleDateString()} ${time}`;
+  const time = formatTime(iso);
+  // Today and Yesterday are calendar days in the display timezone, not in the
+  // browser's: someone reading in Colombo on a laptop set to London would
+  // otherwise get the wrong "Today" for five and a half hours a day.
+  const days = daysAgo(iso, now);
+  if (days === 0) return `Today ${time}`;
+  if (days === 1) return `Yesterday ${time}`;
+  return `${formatDate(iso)} ${time}`;
 }
 
 /** Which definition a run executed, as a run list labels it: `v3` for a
@@ -215,24 +360,24 @@ export function runDurationMs(
 
 /** A moment as a given account setting would show it: in `timeZone` (an IANA
  *  name; undefined follows the device) with the chosen clock. Used by the
- *  account page's live preview. */
+ *  account page's live preview, which shows the form's values, not the saved
+ *  ones. Empty for an unknown zone name. */
 export function formatInZone(
   when: Date,
   timeZone: string | undefined,
-  timeFormat: 'auto' | '12h' | '24h' = 'auto',
+  timeFormat: ClockFormat = 'auto',
 ): string {
-  try {
-    return new Intl.DateTimeFormat(undefined, {
+  if (timeZone && !isValidTimeZone(timeZone)) return '';
+  return formatWith(
+    when,
+    {
       weekday: 'short',
       day: 'numeric',
       month: 'short',
       hour: 'numeric',
       minute: '2-digit',
       timeZoneName: 'short',
-      ...(timeZone ? { timeZone } : {}),
-      ...(timeFormat === 'auto' ? {} : { hour12: timeFormat === '12h' }),
-    }).format(when);
-  } catch {
-    return ''; // an unknown zone name: the caller shows its own error
-  }
+    },
+    { timeZone: timeZone ?? deviceTimeZone(), clock: timeFormat },
+  );
 }

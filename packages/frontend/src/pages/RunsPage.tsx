@@ -30,7 +30,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
+import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
@@ -46,7 +46,6 @@ import {
 import {
   formatDuration,
   formatRunVersion,
-  formatTimestamp,
   runDurationMs,
 } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
@@ -461,7 +460,7 @@ function RunRow({
         <TrustStatusBadge status={run.trust_status} />
       </Td>
       <Td className="text-ink-2">{startedByLabel(run)}</Td>
-      <Td className="text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td className="text-ink-3"><Timestamp iso={run.created_at} /></Td>
       <Td className="text-right tabular-nums text-ink-2">{run.step_count}</Td>
       <Td className="text-right tabular-nums text-ink-3">{formatDuration(runDurationMs(run))}</Td>
       <Td
@@ -539,7 +538,7 @@ function ConversationRow({
       </Td>
       <Td className="text-ink-2">{startedByLabel(latest)}</Td>
       <Td className="text-ink-3">
-        {formatTimestamp(group.last_active_at)}
+        <Timestamp iso={group.last_active_at} />
         <div className="text-xs">last active</div>
       </Td>
       {/* N4: the chat's turns summed, the way its cost is. This reverses the

@@ -69,6 +69,7 @@ import {
   type Invite,
   type InviteCreated,
   type Member,
+  type MemberRole,
   type Role,
 } from '../lib/workspace';
 
@@ -220,7 +221,8 @@ const HUB_CARDS: HubCard[] = [
   },
 ];
 
-const ROLE_LABELS: Record<Role, string> = {
+const ROLE_LABELS: Record<MemberRole, string> = {
+  none: 'Project access only',
   viewer: 'Viewer',
   editor: 'Editor',
   admin: 'Admin',
@@ -285,7 +287,7 @@ function SecretReveal({
   );
 }
 
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: MemberRole }) {
   // A member's role, coloured for display: not an access decision.
   const tone =
     // eslint-disable-next-line no-restricted-syntax -- describes a member's role
@@ -438,7 +440,7 @@ function RoleSelect({
   onChange,
   label,
 }: {
-  value: Role;
+  value: MemberRole;
   roles: Role[];
   disabled?: boolean;
   onChange: (role: Role) => void;
@@ -452,6 +454,12 @@ function RoleSelect({
       disabled={disabled}
       onChange={(event) => onChange(event.target.value as Role)}
     >
+      {/* `none` is shown for the member who has it, never offered (A5). */}
+      {value === 'none' && (
+        <option value="none" disabled>
+          {ROLE_LABELS.none}
+        </option>
+      )}
       {roles.map((role) => (
         <option key={role} value={role}>
           {ROLE_LABELS[role]}

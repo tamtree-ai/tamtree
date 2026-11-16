@@ -379,3 +379,26 @@ async def test_audit_target_type_filter(
 
     unfiltered = await studio.get("/api/audit")
     assert "workspace_invite" in {e["target_type"] for e in unfiltered.json()["items"]}
+
+
+async def test_none_role_is_refused_under_the_default_policy(
+    ws_app: FastAPI, owner: tuple[httpx.AsyncClient, str]
+) -> None:
+    """authz A5 (AD8): `none` is a stored role for project-only members, so the
+    core's fixed-role policy, which has no projects to grant, refuses it."""
+    studio, _ = owner
+    email = _email("plain")
+    invite = await _invite(studio, email, role="editor")
+    async with _client(ws_app) as joiner:
+        me = await _register(joiner, "Plain", email, token=invite["token"])
+    refused = await studio.patch(
+        f"/api/workspaces/members/{me['id']}", json={"role": "none"}, headers=CSRF
+    )
+    assert refused.status_code == 422, refused.text
+    members = (await studio.get("/api/workspaces/members")).json()["items"]
+    assert {m["role"] for m in members if m["email"] == email} == {"editor"}
+    # Invites never carry it, under any policy.
+    invited = await studio.post(
+        "/api/workspaces/invites", json={"email": _email("n"), "role": "none"}, headers=CSRF
+    )
+    assert invited.status_code == 422, invited.text

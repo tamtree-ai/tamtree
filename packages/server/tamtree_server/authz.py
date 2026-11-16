@@ -608,6 +608,10 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("POST", "/api/runs/{run_id}/cancel"): Rule("run:flow"),
     ("GET", "/api/runs/{run_id}/steps"): Rule("read:runs"),
     ("GET", "/api/runs/{run_id}/stream"): Rule("read:runs"),
+    # -- global search (search-box S2) — a read across the indexed content;
+    # the handler narrows workflows and runs by project (`list_scope`) and
+    # only looks runs up for a principal holding `read:runs`.
+    ("GET", "/api/search"): Rule("read:workspace"),
     # -- skills (P4.8) ----------------------------------------------------------
     ("GET", "/api/skills"): Rule("read:workspace"),
     ("POST", "/api/skills"): Rule("write:skills"),

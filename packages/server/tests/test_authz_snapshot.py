@@ -21,6 +21,14 @@ from .test_api_keys import _v1_api_routes
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json").read_text())
 
+# Routes added after the snapshot was frozen, with the roles each must reach.
+# The golden file stays untouched; a new route is reviewed here instead, so
+# who may call it is still a deliberate, visible decision.
+ADDED_SINCE_SNAPSHOT: dict[str, list[str]] = {
+    "GET /api/search": ["viewer", "editor", "admin", "owner"],  # search-box S2
+}
+EXPECTED_API: dict[str, list[str]] = {**SNAPSHOT["api"], **ADDED_SINCE_SNAPSHOT}
+
 
 def _authz(role: str) -> Authz:
     ctx = WorkspaceContext(workspace_id="ws", principal="user:u", role=role, scopes=[])
@@ -28,7 +36,7 @@ def _authz(role: str) -> Authz:
 
 
 def test_the_route_table_has_the_snapshots_keys() -> None:
-    assert {f"{m} {p}" for m, p in ROUTE_TABLE} == set(SNAPSHOT["api"])
+    assert {f"{m} {p}" for m, p in ROUTE_TABLE} == set(EXPECTED_API)
 
 
 @pytest.mark.parametrize("role", FIXED_ROLES)
@@ -37,7 +45,7 @@ def test_each_role_reaches_exactly_the_routes_it_did(role: str) -> None:
     drift: list[str] = []
     for (method, path), rule in ROUTE_TABLE.items():
         allowed = rule.permission == ANY_MEMBER or authz.can(rule.permission)
-        if allowed != (role in SNAPSHOT["api"][f"{method} {path}"]):
+        if allowed != (role in EXPECTED_API[f"{method} {path}"]):
             drift.append(f"{method} {path}: {rule.permission} -> {allowed}")
     assert not drift, "\n".join(drift)
 
@@ -45,7 +53,7 @@ def test_each_role_reaches_exactly_the_routes_it_did(role: str) -> None:
 def test_any_member_is_only_where_every_role_was_allowed() -> None:
     for (method, path), rule in ROUTE_TABLE.items():
         if rule.permission == ANY_MEMBER:
-            assert SNAPSHOT["api"][f"{method} {path}"] == list(FIXED_ROLES)
+            assert EXPECTED_API[f"{method} {path}"] == list(FIXED_ROLES)
         assert not rule.wide, "phase 1 marks no route wide (A6 does)"
 
 

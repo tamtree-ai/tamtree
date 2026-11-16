@@ -83,6 +83,7 @@ from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
 from tamtree_server.records_api import records_router
 from tamtree_server.resume_route import resume_router
+from tamtree_server.search_api import search_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
@@ -587,6 +588,7 @@ def create_app(
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
         plugin_set_router,  # declared plugin set + rollout convergence (H11, O2)
+        search_router,  # global search over search_documents (search-box S2)
     ]
     if models_router is not None:
         studio_routers.append(models_router)  # model profiles + price book (P4.1)

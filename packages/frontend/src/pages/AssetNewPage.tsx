@@ -38,7 +38,7 @@ import {
 } from '../components/ui';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
-import { useSession } from '../lib/session';
+import { useSession, useCan } from '../lib/session';
 import { uploadAsset } from '../lib/assets';
 import { AssetRailEmpty } from './AssetRail';
 
@@ -55,7 +55,7 @@ export function AssetNewPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const canWrite = useCan('write:assets');
 
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [tags, setTags] = useState('');

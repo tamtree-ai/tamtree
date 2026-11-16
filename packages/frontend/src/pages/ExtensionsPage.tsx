@@ -78,7 +78,7 @@ import {
   type ScaffoldFamilyPage,
   type ScaffoldTier,
 } from '../lib/scaffolds';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 const FAMILY_LABEL: Record<string, string> = {
   nodes: 'Nodes',
@@ -919,8 +919,7 @@ export function ExtensionsPage() {
   // admin, hide unconditionally rather than guess; only an admin/owner account
   // actually reaches `_refuse_on_hosted()` server-side, so only for them is
   // `not_available` a reliable signal.
-  const session = useSession();
-  const isAdminOrOwner = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const isAdminOrOwner = useCan('write:settings'); // reading the plugin set
 
   // The tab is withheld until that first response has settled rather than shown
   // optimistically and pulled: a hosted operator must never get as far as
@@ -939,7 +938,7 @@ export function ExtensionsPage() {
   // the GET is admin — so an admin can legitimately read this tab and not
   // write to it. Disabling the form beats a 403 on submit; the server is still
   // the boundary.
-  const canDeclare = session.data?.role === 'owner';
+  const canDeclare = useCan('declare:plugins');
 
   // Static reference content, fetched only once the tab is opened: it is a
   // documentation surface nobody lands on, and unlike the plugin set its

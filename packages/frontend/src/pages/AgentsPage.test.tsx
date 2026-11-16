@@ -10,6 +10,7 @@ import type { AgentRollup, AgentRollupEntry } from '../lib/agent-rollup';
 import type { Agent } from '../lib/agents';
 import { AgentsPage } from './AgentsPage';
 import { HeaderHarness } from '../test/header-harness';
+import { withPermissions } from '../test/permissions';
 
 // Radix Tabs (task 6.1) switches on mousedown, not click.
 function selectTab(name: RegExp) {
@@ -111,14 +112,14 @@ function stubApi({
       if (url.startsWith('/api/auth/me')) {
         return Promise.resolve(
           new Response(
-            JSON.stringify({
+            JSON.stringify(withPermissions({
               id: 'u1',
               email: 'a@example.com',
               name: 'A',
               workspace_id: 'ws-1',
               workspace_name: 'Acme',
               role: 'admin',
-            }),
+            })),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           ),
         );

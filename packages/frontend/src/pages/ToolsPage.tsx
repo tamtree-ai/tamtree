@@ -38,7 +38,7 @@ import {
 } from '../lib/mcp-server-card';
 import { getMcpServersRollup, type McpServerRollupItem, type McpServerRollupTotals } from '../lib/mcp-rollup';
 import { usePinned } from '../lib/pinned';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { comesFrom } from '../lib/tool-display';
 import {
   approveMcpServer,
@@ -520,8 +520,7 @@ export function ToolsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const session = useSession();
-  const canGovern = session.data?.role === 'owner' || session.data?.role === 'admin';
+  const canGovern = useCan('write:tools');
 
   const servers = useQuery({ queryKey: ['mcp-servers'], queryFn: listMcpServers });
   const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7) });

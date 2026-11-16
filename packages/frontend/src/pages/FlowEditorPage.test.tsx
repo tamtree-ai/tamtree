@@ -9,6 +9,7 @@ import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
 import type { StudioFlow } from '../lib/flows';
 import { FlowEditorPage } from './FlowEditorPage';
+import { withPermissions } from '../test/permissions';
 
 const MANIFESTS: NodeManifest[] = [
   {
@@ -159,6 +160,8 @@ function stubApi(
           }),
         );
       if (url.endsWith('/api/node-types')) return json({ items: MANIFESTS });
+      // An editor: the canvas takes the edit lock only for `draft:flows`.
+      if (url.endsWith('/api/auth/me')) return json(withPermissions({ id: 'u1', role: 'editor' }));
       if (url.includes('/api/runs?'))
         return json({ items: runs?.runs ?? [], next_cursor: null });
       const other = others.find((candidate) => url.endsWith(`/api/flows/${candidate.id}`));

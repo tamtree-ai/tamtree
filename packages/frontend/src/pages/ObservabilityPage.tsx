@@ -18,7 +18,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { Button, Input, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Tr } from '../components/ui';
-import { useSession } from '../lib/session';
+import { useCan, useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
   getObservabilityConfig,
@@ -69,8 +69,8 @@ function testTraceMessage(result: TestTraceResult): string {
 
 export function ObservabilityPage() {
   const queryClient = useQueryClient();
-  const { data: user, isLoading: sessionLoading } = useSession();
-  const canEdit = user?.role === 'admin' || user?.role === 'owner';
+  const { isLoading: sessionLoading } = useSession();
+  const canEdit = useCan('write:settings');
   // Until the session answers we know neither way, and flashing "only an admin
   // can change these" at an admin is worse than showing nothing for a moment.
   const roleKnown = !sessionLoading;

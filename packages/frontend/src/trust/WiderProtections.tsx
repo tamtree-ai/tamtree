@@ -22,11 +22,10 @@ import { IconChip, Section } from '../components/ui';
 import { getCodeEgressPolicy } from '../lib/codeEgress';
 import { listEvalSuites } from '../lib/evals';
 import { CODE_EGRESS_ICON, QUALITY_GATES_ICON } from '../lib/icons';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 export function WiderProtections() {
-  const { data: session } = useSession();
-  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const canGovern = useCan('write:settings'); // the egress policy route
 
   const suites = useQuery({ queryKey: ['eval-suites'], queryFn: listEvalSuites });
   // Admin-only route — asking as a non-admin just 403s, so don't ask.

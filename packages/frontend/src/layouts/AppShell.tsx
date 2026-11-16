@@ -38,12 +38,7 @@ import { TamtreeMark } from '../components/brand/TamtreeMark';
 import { ApiError } from '../lib/api';
 import { DOCS_BASE } from '../lib/docs';
 import { cn } from '../lib/utils';
-import {
-  useSession,
-  useSessionActions,
-  useWorkspaceGuard,
-  useWorkspaces,
-} from '../lib/session';
+import { useSession, useSessionActions, useWorkspaceGuard, useWorkspaces, useCan } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
 import { NAV_GROUPS, isItemActive, type NavGroup, type NavItem } from './nav-map';
 import { useTheme } from '../lib/theme';
@@ -501,7 +496,7 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
   const [leaving, setLeaving] = useState(false);
 
   const others = (workspaces.data ?? []).filter((w) => w.id !== user?.workspace_id);
-  const canManage = user?.role === 'admin' || user?.role === 'owner';
+  const canManage = useCan('write:settings');
   const canCreate = user?.capabilities?.can_create_workspace ?? false;
 
   async function onSwitch(id: string) {

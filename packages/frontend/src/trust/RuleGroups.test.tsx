@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GuardrailRule, GuardrailStats } from '../lib/guardrails';
 import type { Policy } from '../lib/policies';
 import { RuleGroups, firedCopy, groupStatus, voiceGroupStatus } from './RuleGroups';
+import { withPermissions } from '../test/permissions';
 
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
   tier: 'inline',
@@ -95,14 +96,14 @@ function stubApi(stub: Stub = {}) {
       return json(rule({ detector: 'pii', overridden: true }));
     }
     if (url.startsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'a@example.com',
         name: 'Admin',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (url.startsWith('/api/guardrails/stats')) return json(stats);
     if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: judge });

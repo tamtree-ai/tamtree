@@ -77,7 +77,7 @@ import { DiffList } from '../editor/DiffList';
 import { EditLockBand } from '../editor/EditLockBand';
 import { StaleDraftBand } from '../editor/StaleDraftBand';
 import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { LiveStatusChip } from '../editor/LiveStatusChip';
 import { ModeChip } from '../editor/ModeChip';
 import { liveTriggerNames } from '../editor/live-triggers';
@@ -644,9 +644,10 @@ export function FlowEditorPage() {
      a viewed run is read-only anyway, and a viewer never edits. While someone
      else holds it the canvas is read-only; when it comes back, the canvas
      remounts on the latest draft (`lockEpoch`), which is whatever they saved. */
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
-  const isWorkspaceAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canWrite = useCan('draft:flows');
+  const canRun = useCan('run:flow');
+  const canDeleteFlow = useCan('write:flows');
+  const isWorkspaceAdmin = useCan('override:edit-lock');
   const [lockEpoch, setLockEpoch] = useState(0);
   const onLockRegained = useCallback(() => {
     if (autosaveTimer.current) {
@@ -2275,7 +2276,7 @@ export function FlowEditorPage() {
            viewed run switches to its data first; only the draft runs. */
         resumeFrom={resumeNodeId ?? undefined}
         onResume={
-          resumeNodeId && canWrite && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
+          resumeNodeId && canRun && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
             ? () => {
                 if (viewing) editorRun.setMode('edit');
                 openRunPanel('resume', resumeNodeId);
@@ -2590,7 +2591,7 @@ export function FlowEditorPage() {
           onRestoreVersion={onRestoreVersion}
           draftHasChanges={changeCount !== 0}
           hasChildren={flow!.sub_workflow_ids.length > 0}
-          canDelete={canWrite}
+          canDelete={canDeleteFlow}
           onViewVersion={(version) => {
             setHistoryOpen(false);
             setHistoryTab('published');

@@ -15,7 +15,12 @@ export interface SessionUser {
   name: string;
   workspace_id: string;
   workspace_name: string;
-  role: string;
+  role: string; // for display only: decide from `permissions` (useCan)
+  // Every permission the caller holds in this workspace, sorted (authz A7).
+  // Every response written into the ['session'] cache carries it.
+  permissions: string[];
+  // The policy grants per project, so a permission may hold on some only.
+  resource_scoped: boolean;
   // Instance capability flags (D-WM2); present on the /me + login/register
   // responses, absent on the re-mint responses (which trigger a /me refetch).
   capabilities?: { can_create_workspace: boolean };
@@ -51,6 +56,16 @@ export function useSession() {
       }
     },
   });
+}
+
+/**
+ * authz A7: whether the caller holds `permission` in this workspace, from the
+ * list the server sent. False while the session is loading or signed out. The
+ * studio decides its controls with this, never by comparing role names.
+ */
+export function useCan(permission: string): boolean {
+  const { data: user } = useSession();
+  return user?.permissions?.includes(permission) ?? false;
 }
 
 /** WM8: the workspaces this account can switch between (sidebar switcher). */

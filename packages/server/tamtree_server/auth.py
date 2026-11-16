@@ -35,7 +35,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -722,8 +722,50 @@ class MeOut(BaseModel):
     name: str
     workspace_id: str
     workspace_name: str
+    #: For display only; the studio decides from `permissions`.
     role: str
+    #: Every permission held anywhere in this workspace, sorted (authz A7).
+    permissions: list[str] = Field(default_factory=list)
+    #: The policy grants per project: `permissions` may hold only on some.
+    resource_scoped: bool = False
     capabilities: MeCapabilities | None = None
+
+
+async def build_me(
+    request: Request,
+    *,
+    user_id: str,
+    email: str,
+    name: str,
+    workspace_id: str,
+    workspace_name: str,
+    role: str,
+    capabilities: MeCapabilities | None = None,
+) -> MeOut:
+    """The one builder of every `MeOut` (`/me`, register, login, switch, invite
+    accept, workspace create and leave): each is written into the studio's
+    session cache, so none may lack the permission list. Grants are resolved
+    for the workspace and role being returned, which after a switch or a
+    re-mint is not the request's own."""
+    from tamtree_server.authz import Authz, policy_of, resolve_grants
+
+    policy = policy_of(getattr(request.app.state, "registry", None))
+    grants = await resolve_grants(policy, workspace_id, user_id, role)
+    context = WorkspaceContext(
+        workspace_id=workspace_id, principal=f"user:{user_id}", role=role, scopes=[]
+    )
+    authz = Authz(context, grants, policy.resource_scoped)
+    return MeOut(
+        id=user_id,
+        email=email,
+        name=name,
+        workspace_id=workspace_id,
+        workspace_name=workspace_name,
+        role=role,
+        permissions=authz.held(),
+        resource_scoped=authz.resource_scoped,
+        capabilities=capabilities,
+    )
 
 
 class WorkspaceMembershipOut(BaseModel):
@@ -895,8 +937,9 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
         deps, user_id=str(row.id), ws=workspace_id, role=role, tv=row.token_version
     )
     _set_session_cookie(response, deps, token)
-    return MeOut(
-        id=str(row.id),
+    return await build_me(
+        request,
+        user_id=str(row.id),
         email=body.email,
         name=body.name,
         workspace_id=workspace_id,
@@ -1060,8 +1103,9 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         tv=user.token_version,
     )
     _set_session_cookie(response, deps, token)
-    return MeOut(
-        id=str(user.id),
+    return await build_me(
+        request,
+        user_id=str(user.id),
         email=str(user.email),
         name=str(user.display_name or ""),
         workspace_id=str(membership.workspace_id),
@@ -1196,8 +1240,9 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
                 {"id": user_id, "ws": context.workspace_id},
             )
         ).one()
-    return MeOut(
-        id=user_id,
+    return await build_me(
+        request,
+        user_id=user_id,
         email=str(row.email),
         name=str(row.display_name or ""),
         workspace_id=context.workspace_id,
@@ -1301,8 +1346,9 @@ async def switch_workspace(
         tv=int(membership.token_version),
     )
     _set_session_cookie(response, deps, token)
-    return MeOut(
-        id=user_id,
+    return await build_me(
+        request,
+        user_id=user_id,
         email=str(membership.email),
         name=str(membership.display_name or ""),
         workspace_id=target,
@@ -1395,8 +1441,9 @@ async def accept_invite(
         tv=int(user.token_version),
     )
     _set_session_cookie(response, deps, token)
-    return MeOut(
-        id=user_id,
+    return await build_me(
+        request,
+        user_id=user_id,
         email=str(user.email),
         name=str(user.display_name or ""),
         workspace_id=invite.workspace_id,

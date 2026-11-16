@@ -8,6 +8,7 @@ import { ToastProvider } from '../components/ui';
 
 import { TrustPage } from './TrustPage';
 import { HeaderHarness } from '../test/header-harness';
+import { withPermissions } from '../test/permissions';
 
 function json(body: unknown) {
   return Promise.resolve(
@@ -19,14 +20,14 @@ function stubApi({ byBucket = [] as unknown[] } = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'a@example.com',
         name: 'Admin',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role: 'admin',
-      });
+      }));
     }
     if (url.startsWith('/api/guardrails/judge-profile')) return json({ profile_name: null });
     if (url.startsWith('/api/guardrails/stats')) {

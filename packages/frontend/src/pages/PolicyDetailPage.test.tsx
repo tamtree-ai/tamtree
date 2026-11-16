@@ -7,6 +7,7 @@ import type { EvalSuite } from '../lib/evals';
 import type { GuardrailRule } from '../lib/guardrails';
 import type { Policy, PolicyVersion } from '../lib/policies';
 import { PolicyDetailPage } from './PolicyDetailPage';
+import { withPermissions } from '../test/permissions';
 
 const POLICY_ID = '01980000-0000-7000-8000-000000000001';
 
@@ -87,14 +88,14 @@ function stubApi(stub: Stub = {}) {
     const url = String(input);
     if (init?.method === 'PATCH') return json(policy({ version: 5 }));
     if (url.startsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'a@example.com',
         name: 'Admin',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (/\/versions\/\d+$/.test(url)) return json({ ...version(3, false), content_md: restored });
     if (url.includes('/versions')) return json({ items: versions });

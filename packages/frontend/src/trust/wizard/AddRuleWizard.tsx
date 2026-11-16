@@ -18,7 +18,7 @@ import { Button, Modal } from '../../components/ui';
 import { guardedClose } from '../../lib/guarded-close';
 import { createPolicy, type PolicyEnforcement } from '../../lib/policies';
 import { upsertGuardrail } from '../../lib/guardrails';
-import { useSession } from '../../lib/session';
+import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { KindStep, type WizardKind } from './KindStep';
 import { PickChecksStep } from './PickChecksStep';
@@ -62,8 +62,7 @@ export interface AddRuleWizardProps {
 
 export function AddRuleWizard({ isOpen, onClose, initialKind }: AddRuleWizardProps) {
   const queryClient = useQueryClient();
-  const { data: session } = useSession();
-  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const canGovern = useCan('enforce:policies'); // mandatory rules
 
   const [kind, setKind] = useState<WizardKind | null>(initialKind ?? null);
   const [stepIndex, setStepIndex] = useState(initialKind ? 1 : 0);

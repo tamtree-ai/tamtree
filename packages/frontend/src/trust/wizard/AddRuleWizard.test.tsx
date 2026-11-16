@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GuardrailRule } from '../../lib/guardrails';
 import type { ModelProfile } from '../../lib/models';
 import { AddRuleWizard } from './AddRuleWizard';
+import { withPermissions } from '../../test/permissions';
 
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
   tier: 'inline',
@@ -68,14 +69,14 @@ function stubApi(stub: Stub = {}) {
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
 
     if (url.startsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'a@example.com',
         name: 'Admin',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (method === 'POST' && url.startsWith('/api/policies/preview')) {
       // Judge-aware: once a judge gets set mid-test (the one-click default

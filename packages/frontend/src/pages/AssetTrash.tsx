@@ -48,7 +48,7 @@ import {
 import { DeletesIn } from '../components/assets/DeletesIn';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 const PAGE_SIZE = 50;
 
@@ -58,8 +58,7 @@ const RETENTION_CHOICES = [30, 60, 90, 180, 365];
 function RetentionPanel() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const session = useSession();
-  const canAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canAdmin = useCan('write:settings'); // the retention route
   const current = useQuery({ queryKey: ['asset-retention'], queryFn: () => getRetention() });
   const [draft, setDraft] = useState<number | null | undefined>(undefined);
   const chosen = draft === undefined ? (current.data?.retention_days ?? null) : draft;

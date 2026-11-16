@@ -40,6 +40,7 @@ from tamtree_server.auth import (
     _create_workspace,
     _mint_session,
     _set_session_cookie,
+    build_me,
     generate_invite_token,
     require_workspace,
 )
@@ -319,8 +320,12 @@ class LeftWorkspace(BaseModel):
     workspaces_remaining: int
 
 
-def _remint_or_clear(
-    response: Response, auth_deps: AuthDeps, user_id: str, landing: Any | None
+async def _remint_or_clear(
+    request: Request,
+    response: Response,
+    auth_deps: AuthDeps,
+    user_id: str,
+    landing: Any | None,
 ) -> MeOut | LeftWorkspace:
     """Shared tail of leave/delete: re-mint the one session into the landing
     workspace (MeOut), or clear the cookie when the account has none left
@@ -336,8 +341,9 @@ def _remint_or_clear(
         tv=int(landing.token_version),
     )
     _set_session_cookie(response, auth_deps, token)
-    return MeOut(
-        id=user_id,
+    return await build_me(
+        request,
+        user_id=user_id,
         email=str(landing.email),
         name=str(landing.display_name or ""),
         workspace_id=str(landing.workspace_id),
@@ -376,8 +382,9 @@ async def create_workspace(
         auth_deps, user_id=user_id, ws=workspace_id, role="owner", tv=int(user.token_version)
     )
     _set_session_cookie(response, auth_deps, token)
-    return MeOut(
-        id=user_id,
+    return await build_me(
+        request,
+        user_id=user_id,
         email=str(user.email),
         name=str(user.display_name or ""),
         workspace_id=workspace_id,
@@ -415,7 +422,7 @@ async def leave_workspace(
         )
         await _revoke_sessions(conn, user_id)
         landing = await _land_after_removal(conn, user_id)
-    return _remint_or_clear(response, auth_deps, user_id, landing)
+    return await _remint_or_clear(request, response, auth_deps, user_id, landing)
 
 
 class WorkspaceDelete(BaseModel):
@@ -568,7 +575,7 @@ async def delete_workspace(
         # is already NULL here — the landing picks their oldest remaining.
         landing = await _land_after_removal(conn, user_id)
     await _cleanup_deleted_workspace(deps, ws, conversation_ids, schedule_ids)
-    return _remint_or_clear(response, auth_deps, user_id, landing)
+    return await _remint_or_clear(request, response, auth_deps, user_id, landing)
 
 
 # -- members --------------------------------------------------------------------

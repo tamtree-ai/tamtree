@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EvalSuite } from '../lib/evals';
 import { WiderProtections } from './WiderProtections';
+import { withPermissions } from '../test/permissions';
 
 const suite = (overrides: Partial<EvalSuite> & { id: string }): EvalSuite => ({
   name: 'Suite',
@@ -33,7 +34,7 @@ function stubApi(stub: Stub = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/auth/me')) {
-      return json({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role });
+      return json(withPermissions({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role }));
     }
     if (url.startsWith('/api/eval-suites')) return json({ items: suites });
     if (url.startsWith('/api/code-egress-policy')) {

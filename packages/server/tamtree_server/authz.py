@@ -902,6 +902,11 @@ class Authz:
             return False
         return permission in self.grants.by_project.get(ref.project_id, frozenset())
 
+    def held(self) -> list[str]:
+        """Every catalogue permission held anywhere, sorted: what the studio is
+        told (`MeOut.permissions`) and decides its controls from."""
+        return sorted(name for name in CATALOGUE if self.can(name))
+
     def list_scope(self, permission: str) -> ListScope:
         if self.wide(permission):
             return ListScope(all=True, project_ids=())

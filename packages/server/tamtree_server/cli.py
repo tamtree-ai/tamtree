@@ -269,6 +269,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    # search-box S1: the nightly repair of the trigger-maintained search index.
+    from tamtree_server.search_index import PgSearchIndexMaintainer
+
+    search_index = PgSearchIndexMaintainer(db_engine)
     from tamtree_server.app_builds import build_app_build_reconciler
     from tamtree_server.app_deployments import build_app_deployment_reconciler
     from tamtree_server.app_runtime import build_channel_credentials
@@ -417,6 +421,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         events=events,
         traces=traces,  # OB-T1: the daily `run_events` retention sweep
         partitions=partitions,  # OB2-T6: the daily §10.4 partition roll
+        search_index=search_index,  # search-box S1: the nightly index reconcile
         # Same root key as the API (§7): the worker decrypts model credentials
         # sealed by /api/models. With an ephemeral dev key both processes must
         # share TAMTREE_ROOT_KEY for stored keys to resolve.
@@ -958,6 +963,32 @@ def _errors(args: "argparse.Namespace") -> int:
             await engine.dispose()
 
     return asyncio.run(_run())
+
+
+def _search_reindex(kind: str | None) -> int:
+    """search-box S1: rebuild the global search index from scratch, for every
+    workspace (`tamtree search reindex [--kind flow]`). Triggers keep it
+    current; this is for a restore, a botched hand edit, or a changed kind.
+    Runs as the owner URL, like `db upgrade`."""
+    import asyncio
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.search_index import reindex_all
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _run() -> dict[str, int]:
+        engine = create_engine(settings.database_url)
+        try:
+            return await reindex_all(engine, kind)
+        finally:
+            await engine.dispose()
+
+    written = asyncio.run(_run())
+    total = sum(written.values())
+    print(f"reindexed {total} search rows across {len(written)} workspace(s)")
+    return 0
 
 
 def _seed(ollama: bool) -> int:
@@ -3509,6 +3540,17 @@ def build_parser() -> argparse.ArgumentParser:
     seed.add_argument("--dev", action="store_true", required=True, help="confirm dev seeding")
     seed.add_argument("--ollama", action="store_true", help="also add a local Ollama profile")
 
+    search = subparsers.add_parser("search", help="the global search index (search-box)")
+    search_sub = search.add_subparsers(dest="search_command", required=True)
+    search_reindex = search_sub.add_parser(
+        "reindex", help="rebuild the search index from scratch for every workspace"
+    )
+    from tamtree_server.search_index import SEARCH_KINDS
+
+    search_reindex.add_argument(
+        "--kind", default=None, choices=sorted(SEARCH_KINDS), help="rebuild one kind only"
+    )
+
     keys = subparsers.add_parser("keys", help="credential key rotation (SEC-B2)")
     keys_sub = keys.add_subparsers(dest="keys_command", required=True)
     keys_sub.add_parser("rotate-root", help="re-wrap all DEKs under the current root key")
@@ -3928,6 +3970,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     elif args.command == "seed":
         return _seed(args.ollama)
+    elif args.command == "search" and args.search_command == "reindex":
+        return _search_reindex(args.kind)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "app-runtime":

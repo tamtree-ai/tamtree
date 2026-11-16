@@ -114,6 +114,7 @@ __all__ = [
     "RetrievedChunk",
     "Retriever",
     "RunStore",
+    "SearchIndexMaintainer",
     "SegmentRunner",
     "SkillScanGateway",
     "SkillSource",
@@ -1209,6 +1210,18 @@ class PartitionMaintainer(Protocol):
     created, so a steady-state tick reports 0."""
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
+
+
+@runtime_checkable
+class SearchIndexMaintainer(Protocol):
+    """search-box S1: the nightly repair of the `search_documents` index.
+
+    Postgres triggers keep the index current in each write's own transaction;
+    this is the safety net for a write path that slipped past them. Returns
+    `(workspaces, inserted, deleted)` summed over every workspace, so a
+    healthy box reports `(n, 0, 0)`."""
+
+    async def reconcile_all(self) -> tuple[int, int, int]: ...
 
 
 @runtime_checkable

@@ -363,6 +363,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
                     ensure_resume_token_sweep_schedule,
+                    ensure_search_reconcile_schedule,
                     ensure_trace_retention_schedule,
                     sync_app_build_schedule,
                     sync_app_runtime_schedule,
@@ -402,6 +403,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_partition_maintenance_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("partition-maintenance schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_search_reconcile_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("search-reconcile schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_guardrail_drift_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above

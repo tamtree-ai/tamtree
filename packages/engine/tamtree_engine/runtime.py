@@ -42,6 +42,7 @@ from tamtree_engine.stores import (
     ResumeTokenStore,
     Retriever,
     RunStore,
+    SearchIndexMaintainer,
     SegmentRunner,
     SkillScanGateway,
     SkillSource,
@@ -131,6 +132,7 @@ class RuntimeContext:
     errors: ErrorReporter | None = None
     traces: TraceStore | None = None  # OB-T1 persisted-trace retention sweep
     partitions: PartitionMaintainer | None = None  # OB2-T6 §10.4 monthly partition roll
+    search_index: SearchIndexMaintainer | None = None  # search-box S1 nightly reconcile
     models: ModelResolver | None = None  # model-profile source for AI nodes (P4.2)
     crew: SegmentRunner | None = None  # deepagents harness seam (P4.3, §6.4)
     # The Agent step's two reads (`ctx.resolve_agent` / `ctx.skill_versions`):

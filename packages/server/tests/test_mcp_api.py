@@ -562,20 +562,6 @@ async def test_list_tools_ids_cannot_reach_another_workspace(
     assert leaked["total"] == 0
 
 
-def test_require_role_gates_admin_actions() -> None:
-    from tamtree_kernel.hooks import WorkspaceContext
-    from tamtree_server.tools_api import _ADMIN_ROLES, _EDITOR_ROLES, _require_role
-    from tamtree_server.v1 import ApiError
-
-    viewer = WorkspaceContext(workspace_id="w", principal="user:x", role="viewer", scopes=["*"])
-    with pytest.raises(ApiError):
-        _require_role(viewer, _ADMIN_ROLES)
-    editor = WorkspaceContext(workspace_id="w", principal="user:x", role="editor", scopes=["*"])
-    with pytest.raises(ApiError):
-        _require_role(editor, _ADMIN_ROLES)
-    _require_role(editor, _EDITOR_ROLES)  # editor may drive the Inspector
-
-
 @pytest.mark.asyncio
 async def test_patch_tool_flips_risk(
     api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine

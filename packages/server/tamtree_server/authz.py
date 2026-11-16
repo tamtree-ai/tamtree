@@ -53,7 +53,6 @@ from tamtree_server.v1 import ApiError
 __all__ = [
     "PATH_PARAMS",
     "RESOURCE_TYPES",
-    "ROLE_ORDER",
     "ROUTE_TABLE",
     "STUDIO_AUTHZ_EXEMPT",
     "Authz",
@@ -68,14 +67,10 @@ __all__ = [
     "enforce_studio_authz",
     "key_is_wildcard",
     "policy_of",
-    "require_role",
     "resolve_grants",
-    "role_at_least",
 ]
 
 logger = logging.getLogger(__name__)
-
-ROLE_ORDER: dict[str, int] = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 
 
 @dataclass(frozen=True)
@@ -699,23 +694,6 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
     ("PATCH", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
 }
-
-
-def role_at_least(role: str | None, minimum: str) -> bool:
-    """True when `role` meets `minimum` on the viewer<editor<admin<owner ladder.
-    Unknown or missing roles never pass (default deny)."""
-    if role is None:
-        return False
-    level = ROLE_ORDER.get(role)
-    required = ROLE_ORDER.get(minimum)
-    return level is not None and required is not None and level >= required
-
-
-def require_role(ctx: WorkspaceContext, minimum: str) -> None:
-    """In-handler gate for rules finer than the route matrix (e.g. owner-only
-    member-role grants). Raises the §11.1 403 envelope below `minimum`."""
-    if not role_at_least(ctx.role, minimum):
-        raise ApiError(403, "forbidden", f"This action requires the {minimum} role")
 
 
 #: Path parameter -> resource type (a `RESOURCE_TYPES` key) or `None` (not a

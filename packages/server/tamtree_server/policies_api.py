@@ -27,6 +27,7 @@ from tamtree_plugin_sdk import GuardrailContext
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,9 @@ policies_router = APIRouter(prefix="/api/policies", dependencies=[Depends(requir
 
 PolicyEnforcement = Literal["advisory", "mandatory"]
 
-# §7.1 roles that may touch a mandatory policy (P7.2 governance).
-_ADMIN_ROLES = {"owner", "admin"}
+# P7.2 governance: touching a mandatory policy needs `enforce:policies`
+# (admin and owner by default); the route rows need only `write:policies`.
+_ENFORCE = "enforce:policies"
 
 
 @asynccontextmanager
@@ -211,8 +213,10 @@ async def list_policies(ctx: WorkspaceDep, deps: DepsDep) -> PolicyPage:
 
 
 @policies_router.post("", status_code=201)
-async def create_policy(body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep) -> PolicyOut:
-    if body.enforcement == "mandatory" and ctx.role not in _ADMIN_ROLES:
+async def create_policy(
+    body: PolicyCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> PolicyOut:
+    if body.enforcement == "mandatory" and not authz.can(_ENFORCE):
         await _deny_mandatory_change(
             deps,
             ctx,
@@ -336,7 +340,7 @@ async def preview_policy(
 
 @policies_router.patch("/{policy_id}")
 async def update_policy(
-    policy_id: str, body: PolicyUpdate, ctx: WorkspaceDep, deps: DepsDep
+    policy_id: str, body: PolicyUpdate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> PolicyOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
@@ -372,7 +376,7 @@ async def update_policy(
             "old_enabled": was_enabled,
             "new_enabled": was_enabled if body.enabled is None else body.enabled,
         }
-        if touches_mandatory and ctx.role not in _ADMIN_ROLES:
+        if touches_mandatory and not authz.can(_ENFORCE):
             # The denied row commits in its own transaction (this one rolls
             # back empty when the 403 raises).
             await _deny_mandatory_change(
@@ -455,7 +459,9 @@ async def update_policy(
 
 
 @policies_router.delete("/{policy_id}", status_code=204, response_class=Response)
-async def delete_policy(policy_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+async def delete_policy(
+    policy_id: str, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
             await conn.execute(
@@ -466,7 +472,7 @@ async def delete_policy(policy_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Res
         if current is None:
             raise ApiError(404, "not_found", f"policy {policy_id} not found")
         is_mandatory = current.enforcement == "mandatory"
-        if is_mandatory and ctx.role not in _ADMIN_ROLES:
+        if is_mandatory and not authz.can(_ENFORCE):
             await _deny_mandatory_change(
                 deps,
                 ctx,

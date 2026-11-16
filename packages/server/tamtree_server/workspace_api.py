@@ -3,7 +3,7 @@ members, invite links, and the SEC-H1 audit read surface.
 
 Route minimums live in the authz matrix (admin for everything but the
 workspace GET); the **owner rules** the matrix cannot express are enforced
-in-handler with `require_role`:
+in-handler with `authz.require` (`grant:admin`, `delete:workspace`):
 
 - only an owner grants, revokes, or removes the `admin`/`owner` roles
   (invites included — an admin cannot mint an owner invite);
@@ -27,7 +27,6 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
@@ -44,7 +43,7 @@ from tamtree_server.auth import (
     generate_invite_token,
     require_workspace,
 )
-from tamtree_server.authz import require_role
+from tamtree_server.authz import Authz, AuthzDep
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -82,10 +81,12 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
         yield conn
 
 
-def _require_owner_for(ctx: WorkspaceContext, *roles: str | None) -> None:
-    """Only an owner may touch the privileged end of the ladder."""
+def _require_owner_for(authz: Authz, *roles: str | None) -> None:
+    """Only a holder of `grant:admin` (an owner, by default) may touch the
+    privileged end of the ladder. `roles` are the requested or the target's
+    current role: data about the target, not the caller."""
     if any(role in _PRIVILEGED for role in roles if role is not None):
-        require_role(ctx, "owner")
+        authz.require("grant:admin")
 
 
 async def _guard_last_owner(conn: AsyncConnection, workspace_id: str, user_id: str) -> None:
@@ -467,14 +468,19 @@ async def _cleanup_deleted_workspace(
 
 @workspace_router.delete("/workspaces")
 async def delete_workspace(
-    body: WorkspaceDelete, request: Request, response: Response, deps: DepsDep, ctx: WorkspaceDep
+    body: WorkspaceDelete,
+    request: Request,
+    response: Response,
+    deps: DepsDep,
+    ctx: WorkspaceDep,
+    authz: AuthzDep,
 ) -> MeOut | LeftWorkspace:
     """WM9: an owner permanently deletes the workspace (matrix _ADMIN + the
     in-handler owner rule). Irreversible: everything cascades from `workspaces`
     (CP-W3 inventory §1). Guarded by a typed name confirmation and refused while
     runs are live; the acting owner then lands in their next workspace. Ordering
     follows the reviewed inventory."""
-    require_role(ctx, "owner")
+    authz.require("delete:workspace")
     auth_deps = _auth_deps(request)
     user_id = ctx.principal.removeprefix("user:")
     ws = ctx.workspace_id
@@ -596,10 +602,12 @@ async def list_members(deps: DepsDep, ctx: WorkspaceDep) -> MemberList:
 
 
 @workspace_router.post("/workspaces/members", status_code=201)
-async def add_member(body: MemberAdd, deps: DepsDep, ctx: WorkspaceDep) -> MemberOut:
+async def add_member(
+    body: MemberAdd, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> MemberOut:
     """Directly attach an existing account by email (the no-invite path for
     accounts that already exist on this instance)."""
-    _require_owner_for(ctx, body.role)
+    _require_owner_for(authz, body.role)
     async with _tx(deps, ctx.workspace_id) as conn:
         user = (
             await conn.execute(
@@ -642,7 +650,7 @@ async def add_member(body: MemberAdd, deps: DepsDep, ctx: WorkspaceDep) -> Membe
 
 @workspace_router.patch("/workspaces/members/{user_id}")
 async def change_member_role(
-    user_id: str, body: MemberPatch, deps: DepsDep, ctx: WorkspaceDep
+    user_id: str, body: MemberPatch, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
 ) -> MemberOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
@@ -657,7 +665,7 @@ async def change_member_role(
         ).one_or_none()
         if current is None:
             raise ApiError(404, "not_found", "This account is not a member of the workspace")
-        _require_owner_for(ctx, str(current.role), body.role)
+        _require_owner_for(authz, str(current.role), body.role)
         if str(current.role) == "owner" and body.role != "owner":
             await _guard_last_owner(conn, ctx.workspace_id, user_id)
         if body.role != str(current.role):
@@ -687,7 +695,9 @@ async def change_member_role(
 
 
 @workspace_router.delete("/workspaces/members/{user_id}", status_code=204)
-async def remove_member(user_id: str, deps: DepsDep, ctx: WorkspaceDep) -> Response:
+async def remove_member(
+    user_id: str, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
         current = (
             await conn.execute(
@@ -700,7 +710,7 @@ async def remove_member(user_id: str, deps: DepsDep, ctx: WorkspaceDep) -> Respo
         ).one_or_none()
         if current is None:
             raise ApiError(404, "not_found", "This account is not a member of the workspace")
-        _require_owner_for(ctx, str(current.role))
+        _require_owner_for(authz, str(current.role))
         if str(current.role) == "owner":
             await _guard_last_owner(conn, ctx.workspace_id, user_id)
         await conn.execute(
@@ -749,8 +759,10 @@ async def list_invites(deps: DepsDep, ctx: WorkspaceDep) -> InviteList:
 
 
 @workspace_router.post("/workspaces/invites", status_code=201)
-async def create_invite(body: InviteCreate, deps: DepsDep, ctx: WorkspaceDep) -> InviteCreated:
-    _require_owner_for(ctx, body.role)
+async def create_invite(
+    body: InviteCreate, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> InviteCreated:
+    _require_owner_for(authz, body.role)
     token, token_hash = generate_invite_token(ctx.workspace_id)
     invite_id = str(uuid7())
     expires_at = datetime.now(UTC) + timedelta(hours=body.expires_in_hours)

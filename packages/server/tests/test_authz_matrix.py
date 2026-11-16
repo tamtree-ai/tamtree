@@ -28,12 +28,7 @@ from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.authz import (
-    ROLE_ORDER,
-    ROUTE_TABLE,
-    STUDIO_AUTHZ_EXEMPT,
-    role_at_least,
-)
+from tamtree_server.authz import ROUTE_TABLE, STUDIO_AUTHZ_EXEMPT
 from tamtree_server.permissions import ANY_MEMBER, ROLE_PERMISSIONS
 from tamtree_server.v1 import V1Deps
 
@@ -83,15 +78,6 @@ def test_matrix_and_mounted_routes_are_in_bijection() -> None:
     assert not unclassified, f"routes missing from the authz matrix: {sorted(unclassified)}"
     assert not stale, f"stale authz matrix entries (no such route): {sorted(stale)}"
     assert not (set(ROUTE_TABLE) & STUDIO_AUTHZ_EXEMPT)
-
-
-def test_role_ladder() -> None:
-    assert ROLE_ORDER == {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
-    assert role_at_least("owner", "viewer")
-    assert role_at_least("editor", "editor")
-    assert not role_at_least("viewer", "editor")
-    assert not role_at_least(None, "viewer")  # API-key contexts have no role
-    assert not role_at_least("superuser", "viewer")  # unknown roles never pass
 
 
 @pytest.fixture

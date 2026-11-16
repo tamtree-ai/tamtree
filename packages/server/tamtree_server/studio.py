@@ -91,7 +91,7 @@ from tamtree_server.agent_pins import agent_pins, strip_agent_pins
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.authz import role_at_least
+from tamtree_server.authz import AuthzDep
 from tamtree_server.bench_agent import (
     ExplainIn,
     ExplainOut,
@@ -2704,10 +2704,15 @@ async def release_flow_edit_lock(
 
 @studio_flows_router.post("/flows/{flow_id}/edit-lock/take-over")
 async def take_over_flow_edit_lock(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: AuthzDep,
+    edit_session: EditSessionDep = None,
 ) -> EditLockOut:
-    """Take the lock from someone who stopped renewing it (stale), or — as an
-    admin — at any time. 409 while it is live for anyone else. Audited."""
+    """Take the lock from someone who stopped renewing it (stale), or — holding
+    `override:edit-lock` (admin by default) — at any time. 409 while it is live
+    for anyone else. Audited."""
     session = _require_edit_session(edit_session)
     user_id = _require_user(ctx)
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -2718,7 +2723,8 @@ async def take_over_flow_edit_lock(
             flow_id=flow_id,
             user_id=user_id,
             session_id=session,
-            is_admin=role_at_least(ctx.role, "admin"),
+            # Phase 2 (A6) narrows this to `can_on` with the flow's project.
+            is_admin=authz.can("override:edit-lock"),
         )
         await record_audit(
             conn,

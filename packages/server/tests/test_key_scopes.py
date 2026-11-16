@@ -70,9 +70,10 @@ async def test_an_admin_key_is_its_creator_while_the_creator_holds_admin() -> No
 
 
 async def test_an_admin_key_whose_creator_was_demoted_loses_the_wildcard() -> None:
-    """Keeps what an editor holds of its other scopes, nothing else."""
+    """Keeps what an editor holds of its other scopes and what they imply
+    (`write:settings` implies `read:workspace`), nothing else."""
     held = await _held(["admin", "run:flow", "write:settings", "read:runs"], "editor")
-    assert held == {"run:flow", "read:runs"}
+    assert held == {"run:flow", "read:runs", "read:workspace"}
     assert await _held(["admin"], "editor") == set()
 
 

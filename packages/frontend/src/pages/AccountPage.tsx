@@ -628,7 +628,7 @@ export function AccountPage() {
             density="page"
             icon={Clock}
             title="Date and time"
-            description="Every time in Tamtree is shown in this timezone. Nothing stored changes, only how you read it."
+            description="Every time in Tamtree is shown in this timezone."
           >
             <div className="flex flex-col gap-5 p-5">
               <Field

@@ -13,8 +13,7 @@
 import { Bot, History } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { RailEmpty, RailStat, RailWidget } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
+import { RailEmpty, RailStat, RailWidget, Timestamp } from '../components/ui';
 import type { Agent } from '../lib/agents';
 import type { Persona } from '../lib/personas';
 
@@ -43,8 +42,8 @@ export function PersonaRail({
     <div className="flex flex-col gap-4">
       <RailWidget icon={History} label="Version">
         <RailStat label="Current" value={<span className="tabular-nums">v{persona.version}</span>} />
-        <RailStat label="Created" value={formatTimestamp(persona.created_at)} />
-        <RailStat label="Updated" value={formatTimestamp(persona.updated_at)} />
+        <RailStat label="Created" value={<Timestamp iso={persona.created_at} />} />
+        <RailStat label="Updated" value={<Timestamp iso={persona.updated_at} />} />
       </RailWidget>
 
       <RailWidget icon={Bot} label="Spoken by" right="Agents">

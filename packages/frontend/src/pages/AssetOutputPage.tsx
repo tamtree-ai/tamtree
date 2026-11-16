@@ -34,6 +34,7 @@ import {
   RowList,
   Section,
   Skeleton,
+  Timestamp,
 } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
@@ -41,7 +42,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { contentsSummary, fileBadge, outputTitle, primaryAsset } from '../lib/asset-groups';
 import { assetContentUrl, assetKindLabel, formatBytes, listAssets } from '../lib/assets';
 import { getRun } from '../lib/flows';
-import { formatTimestamp, relativeTime } from '../lib/format';
+import { relativeTime } from '../lib/format';
 import { useCan } from '../lib/session';
 
 export function AssetOutputPage() {
@@ -216,7 +217,7 @@ export function AssetOutputPage() {
               ) : (
                 <RailEmpty>The workflow’s name isn’t available</RailEmpty>
               )}
-              <RailStat label="Saved" value={formatTimestamp(newest)} />
+              <RailStat label="Saved" value={<Timestamp iso={newest} />} />
               <RailStat
                 label="Run"
                 value={

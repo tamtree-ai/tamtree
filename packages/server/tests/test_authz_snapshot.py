@@ -21,6 +21,17 @@ from .test_api_keys import _v1_api_routes
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json").read_text())
 
+#: Routes mounted after the A0 baseline, which is never regenerated: each with
+#: the roles that reach it, checked here instead of against the fixture.
+ADDED_AFTER_BASELINE: dict[str, list[str]] = {
+    # user-profile: the workspace mail server holds an SMTP password.
+    "GET /api/settings/email": ["admin", "owner"],
+    "PUT /api/settings/email": ["admin", "owner"],
+    "DELETE /api/settings/email": ["admin", "owner"],
+    "POST /api/settings/email/test": ["admin", "owner"],
+}
+SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
+
 
 def _authz(role: str) -> Authz:
     ctx = WorkspaceContext(workspace_id="ws", principal="user:u", role=role, scopes=[])

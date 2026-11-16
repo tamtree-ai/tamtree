@@ -396,6 +396,8 @@ const ALLOW: Record<string, string[]> = {
     'src/components/skills/SkillImportDialog.tsx',
     'src/components/templates/ImportSourceDialog.tsx',
     'src/components/upload/Dropzone.tsx',
+    // A hidden file picker behind the Upload photo button, as in CaseFileActions.
+    'src/pages/AccountPage.tsx',
     'src/editor/CommandPalette.tsx',
     'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
@@ -409,7 +411,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/ToolDetailDrawer.tsx',
   ],
   'field-class': [
-    'src/pages/AssetsPage.tsx',
     'src/components/templates/ImportWizard.tsx',
     'src/editor/FlowSettingsDialog.tsx',
     /* The same control as the line above it: the variable-type picker, over

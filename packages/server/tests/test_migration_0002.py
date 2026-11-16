@@ -51,6 +51,9 @@ NON_TENANT_TABLES = {
     # named by a hash of the provider and key, with no workspace. Workspaces on
     # the platform's own key share its limit, which is the point.
     "provider_rate_buckets",
+    # user-profile (migration 1794800000): a pending email change belongs to an
+    # account, like `users`, not to any one workspace.
+    "email_change_requests",
 }
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 

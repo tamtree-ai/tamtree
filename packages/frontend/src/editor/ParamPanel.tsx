@@ -169,6 +169,7 @@ import type {
   PinnedItem,
   VariableSpec,
 } from './types';
+import { formatDateTime } from '../lib/format';
 
 
 export { isFieldVisible, parseJsonParam };
@@ -1749,7 +1750,7 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
         {health.next_fire_at && (
           <>
             <dt className="text-ink-3">Next check</dt>
-            <dd className="text-ink-2">{new Date(health.next_fire_at).toLocaleString()}</dd>
+            <dd className="text-ink-2">{formatDateTime(health.next_fire_at)}</dd>
           </>
         )}
       </dl>

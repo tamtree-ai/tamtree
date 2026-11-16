@@ -27,6 +27,7 @@ import {
   sendTestTrace,
   type TestTraceResult,
 } from '../lib/observability';
+import { formatDateTime } from '../lib/format';
 
 /** User guide §8 — docs, not connectors (OB-D3): one mechanism, four endpoints. */
 const RECIPES: Array<{ platform: string; endpoint: string; headers: string }> = [
@@ -217,7 +218,7 @@ export function ObservabilityPage() {
                   <dt className="text-xs uppercase tracking-wide text-ink-3">Last export</dt>
                   <dd className="text-ink-2">
                     {traces?.last_export_at
-                      ? new Date(traces.last_export_at * 1000).toLocaleString()
+                      ? formatDateTime(traces.last_export_at * 1000)
                       : 'Nothing exported yet'}
                     {traces?.last_ok === false && (
                       <span className="ml-1.5 text-danger-ink">— failed</span>

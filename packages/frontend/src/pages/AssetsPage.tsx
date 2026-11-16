@@ -32,7 +32,7 @@ import { CheckSquare, ChevronRight, Folder, Upload } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle } from '../components/ui';
+import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, Timestamp } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { DeletesIn } from '../components/assets/DeletesIn';
@@ -830,7 +830,7 @@ function AssetTable({
             <Td className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
             <Td className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
             <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
-            <Td className="pr-3 text-ink-2">{formatTimestamp(asset.created_at)}</Td>
+            <Td className="pr-3 text-ink-2"><Timestamp iso={asset.created_at} /></Td>
             <Td>
               <DeletesIn at={asset.deletes_at} /> {!asset.deletes_at && <span className="text-ink-3">—</span>}
             </Td>

@@ -14,8 +14,7 @@
 
 import { Bot, Layers, Route } from 'lucide-react';
 
-import { RailEmpty, RailStat, RailWidget } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
+import { RailEmpty, RailStat, RailWidget, Timestamp } from '../components/ui';
 import { collectionDefaultName } from '../lib/collection-card';
 import { cascades, type ModelCollection } from '../lib/model-collections';
 import { modalityLabel } from '../lib/models';
@@ -68,8 +67,8 @@ export function ModelCollectionRail({ collection }: { collection: ModelCollectio
 
       <RailWidget icon={Layers} label="Collection">
         <RailStat label="Purpose" value={modalityLabel(collection.modality)} />
-        <RailStat label="Created" value={formatTimestamp(collection.created_at)} />
-        <RailStat label="Updated" value={formatTimestamp(collection.updated_at)} />
+        <RailStat label="Created" value={<Timestamp iso={collection.created_at} />} />
+        <RailStat label="Updated" value={<Timestamp iso={collection.updated_at} />} />
       </RailWidget>
     </div>
   );

@@ -15,6 +15,7 @@
 import { FlaskConical, History, X } from 'lucide-react';
 
 import { cn } from '../lib/utils';
+import { formatDayMonth } from '../lib/format';
 
 export type CanvasMode =
   | { kind: 'draft' }
@@ -109,7 +110,7 @@ const toneOf = (mode: CanvasMode) =>
 /** "published 12 Oct by Alice" — the parts that are known. */
 function publishedLine(at: string | null, by: string | null): string {
   const when = at
-    ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    ? formatDayMonth(at)
     : null;
   if (when && by) return `published ${when} by ${by}`;
   if (when) return `published ${when}`;

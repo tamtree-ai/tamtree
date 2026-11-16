@@ -45,6 +45,7 @@ from tamtree_server.auth import (
     require_workspace,
 )
 from tamtree_server.authz import Authz, AuthzDep
+from tamtree_server.profile import AvatarOut, avatar_out
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -178,6 +179,8 @@ class MemberOut(BaseModel):
     name: str
     role: Role
     created_at: datetime
+    job_title: str | None = None
+    avatar: AvatarOut = AvatarOut()
 
 
 class MemberList(BaseModel):
@@ -587,7 +590,8 @@ async def list_members(deps: DepsDep, ctx: WorkspaceDep) -> MemberList:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT m.user_id, m.role, m.created_at, u.email, u.display_name"
+                    "SELECT m.user_id, m.role, m.created_at, u.email, u.display_name,"
+                    " u.job_title, u.avatar_key, u.avatar_preset"
                     " FROM workspace_memberships m JOIN users u ON u.id = m.user_id"
                     " WHERE m.workspace_id = :ws ORDER BY m.created_at"
                 ),
@@ -602,6 +606,8 @@ async def list_members(deps: DepsDep, ctx: WorkspaceDep) -> MemberList:
                 name=str(row.display_name or ""),
                 role=row.role,
                 created_at=row.created_at,
+                job_title=row.job_title,
+                avatar=avatar_out(str(row.user_id), row.avatar_key, row.avatar_preset),
             )
             for row in rows
         ]

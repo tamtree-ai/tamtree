@@ -38,10 +38,9 @@ import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, Tooltip, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, Tooltip, useToast, Timestamp } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
-import { formatTimestamp } from '../lib/format';
 import {
   attachmentLabel,
   hasUpdateAvailable,
@@ -426,7 +425,7 @@ function SkillProvenanceWidget({ skill }: { skill: Skill }) {
         <RailStat label="Credential" value={source.credential_name} />
       )}
       {source.last_checked_at && (
-        <RailStat label="Last checked" value={formatTimestamp(source.last_checked_at)} />
+        <RailStat label="Last checked" value={<Timestamp iso={source.last_checked_at} />} />
       )}
       {source.credential_bound && !source.credential_name && (
         <p className="mt-2 text-sm text-danger-ink">

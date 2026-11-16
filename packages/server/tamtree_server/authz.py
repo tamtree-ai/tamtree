@@ -118,6 +118,16 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # uniform 410 hides whether an invite exists (WM7).
         ("POST", "/api/auth/invites/preview"),
         ("POST", "/api/auth/invites/accept"),
+        # The caller's own account (user-profile): each acts only on the
+        # session user's `users` row, so any member may use them. The avatar
+        # read checks current-workspace membership in-handler.
+        ("PATCH", "/api/auth/me"),
+        ("PUT", "/api/auth/me/avatar"),
+        ("DELETE", "/api/auth/me/avatar"),
+        ("POST", "/api/auth/sessions/revoke-others"),
+        ("POST", "/api/auth/email/change"),
+        ("POST", "/api/auth/email/confirm"),
+        ("GET", "/api/users/{user_id}/avatar"),
     }
 )
 
@@ -337,6 +347,11 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("GET", "/api/code-egress-policy"): Rule("write:settings"),
     ("PUT", "/api/code-egress-policy"): Rule("write:settings"),
     ("DELETE", "/api/code-egress-policy"): Rule("write:settings"),
+    # -- workspace mail server (user-profile): holds an SMTP password ----------
+    ("GET", "/api/settings/email"): Rule("write:settings"),
+    ("PUT", "/api/settings/email"): Rule("write:settings"),
+    ("DELETE", "/api/settings/email"): Rule("write:settings"),
+    ("POST", "/api/settings/email/test"): Rule("write:settings"),
     # D16 App Runtime: reading the tier is operational transparency — an editor
     # whose Code step just failed should be able to see that the runtime is
     # `provisioning` without filing a ticket. Asking for one spends money and

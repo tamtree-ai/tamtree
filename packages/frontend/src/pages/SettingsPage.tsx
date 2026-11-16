@@ -10,15 +10,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp } from '../components/ui';
 import { PricingPanel } from '../components/models/PricingPanel';
+import { UserAvatar } from '../components/UserAvatar';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
   getCodeEgressPolicy,
   setCodeEgressPolicy,
 } from '../lib/codeEgress';
-import { formatTimestamp, relativeTime } from '../lib/format';
+import { formatDate, formatTimestamp, relativeTime } from '../lib/format';
 import {
   DEFAULT_KEY_SCOPES,
   KEY_SCOPES,
@@ -40,6 +41,7 @@ import {
   Building2,
   CircleDollarSign,
   KeyRound,
+  Mail,
   LibraryBig,
   List,
   Lock,
@@ -54,6 +56,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { usePageHeader } from '../layouts/AppShell';
+import { EmailSection } from './settings/EmailSection';
 import {
   addMember,
   changeMemberRole,
@@ -84,7 +87,15 @@ interface SettingsSectionDef {
   render: (isOwner: boolean) => ReactNode;
 }
 
-type SectionSlug = 'workspace' | 'members' | 'keys' | 'pricing' | 'code' | 'catalog' | 'audit';
+type SectionSlug =
+  | 'workspace'
+  | 'members'
+  | 'keys'
+  | 'email'
+  | 'pricing'
+  | 'code'
+  | 'catalog'
+  | 'audit';
 
 const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
@@ -104,6 +115,12 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
     lede: 'The Bearer keys that call /v1 for this workspace, each shown once.',
     docs: 'developer-guide/connect/api',
     render: () => <KeysPanel />,
+  },
+  email: {
+    title: 'Email',
+    lede: 'The mail server Tamtree sends through for this workspace. It is yours; Tamtree has none of its own.',
+    docs: 'user-guide/workspace/settings',
+    render: () => <EmailSection />,
   },
   pricing: {
     title: 'Model pricing',
@@ -176,6 +193,13 @@ const HUB_CARDS: HubCard[] = [
     title: 'API keys',
     description: 'Mint and revoke the keys that call the /v1 API.',
     icon: KeyRound,
+    adminOnly: true,
+  },
+  {
+    to: '/settings/email',
+    title: 'Email',
+    description: 'Connect your mail server, so people can change their email address.',
+    icon: Mail,
     adminOnly: true,
   },
   {
@@ -503,8 +527,22 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
             return (
               <Tr key={member.user_id}>
                 <Td>
-                  <div className="font-medium text-ink">{member.name || member.email}</div>
-                  <div className="text-sm text-ink-3">{member.email}</div>
+                  <div className="flex items-center gap-2.5">
+                    <UserAvatar
+                      id={member.user_id}
+                      label={member.name || member.email}
+                      avatar={member.avatar}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium text-ink">
+                        {member.name || member.email}
+                        {member.job_title && (
+                          <span className="font-normal text-ink-3"> · {member.job_title}</span>
+                        )}
+                      </div>
+                      <div className="text-sm text-ink-3">{member.email}</div>
+                    </div>
+                  </div>
                 </Td>
                 <Td>
                   {canManage ? (
@@ -721,7 +759,7 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
                     <span className="text-sm font-medium text-ink">{invite.email}</span>
                     <span className="ml-2 text-sm text-ink-3">
                       {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
-                      {new Date(invite.expires_at).toLocaleDateString()}
+                      {formatDate(invite.expires_at)}
                     </span>
                   </div>
                   <Button
@@ -1403,7 +1441,7 @@ function AuditPanel() {
                         {entry.outcome}
                       </span>
                     </Td>
-                    <Td>{formatTimestamp(entry.created_at)}</Td>
+                    <Td><Timestamp iso={entry.created_at} /></Td>
                   </Tr>
                 ))}
               </tbody>

@@ -12,13 +12,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '../components/ui';
 import { getDigestWaiting, releaseDigest, type DigestWaiting } from '../lib/flows';
+import { formatWith } from '../lib/format';
 
 const POLL_MS = 10_000;
 /** Keys listed before "and N more" — the panel is a dock, not a table. */
 const MAX_KEYS = 8;
 
 function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+  return formatWith(iso, { dateStyle: 'short', timeStyle: 'short' });
 }
 
 export function DigestActivity({ triggerId }: { triggerId: string }) {

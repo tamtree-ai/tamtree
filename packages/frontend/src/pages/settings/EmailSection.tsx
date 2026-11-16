@@ -24,6 +24,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   useToast,
 } from '../../components/ui';
 import {
@@ -134,7 +135,7 @@ export function EmailSection() {
 
   if (settings.isError)
     return <p className="text-sm text-danger-ink">Couldn’t load the email settings.</p>;
-  if (!settings.data || !form || !saved) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (!settings.data || !form || !saved) return <Skeleton className="h-96 w-full max-w-xl" />;
 
   const set = <K extends keyof EmailForm>(key: K, value: EmailForm[K]) =>
     setForm((current) => (current ? { ...current, [key]: value } : current));

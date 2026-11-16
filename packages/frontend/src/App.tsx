@@ -15,7 +15,9 @@ import { AppShell } from './layouts/AppShell';
 // panel's dynamic dropdowns read. Here rather than in `main.tsx` so a test
 // that mounts `App` gets the same dropdowns the app has.
 import './lib/load-options';
-import { RequireSession } from './lib/session';
+import { RequireSession, useSession } from './lib/session';
+import { startPath } from './lib/start-pages';
+import { AccountPage } from './pages/AccountPage';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentNewPage } from './pages/AgentNewPage';
 import { AgentsPage } from './pages/AgentsPage';
@@ -27,6 +29,7 @@ import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialEditPage } from './pages/CredentialEditPage';
 import { CredentialNewPage } from './pages/CredentialNewPage';
 import { CredentialsPage } from './pages/CredentialsPage';
+import { ConfirmEmailPage } from './pages/ConfirmEmailPage';
 import { ConversationPage } from './pages/ConversationPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvalSuiteDetailPage } from './pages/EvalSuiteDetailPage';
@@ -74,6 +77,12 @@ import { WidgetDetailPage } from './pages/WidgetDetailPage';
 import { WidgetNewPage } from './pages/WidgetNewPage';
 import { WidgetsPage } from './pages/WidgetsPage';
 
+/** `/` opens the start page the signed-in user chose for their account. */
+function StartRedirect() {
+  const { data: user } = useSession();
+  return <Navigate to={startPath(user)} replace />;
+}
+
 export function App() {
   return (
     <Routes>
@@ -81,7 +90,7 @@ export function App() {
       <Route path="/register" element={<RegisterPage />} />
       <Route element={<RequireSession />}>
         <Route element={<AppShell />}>
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/" element={<StartRedirect />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
@@ -152,6 +161,8 @@ export function App() {
           {/* Ahead of the `/settings/*` catch-all, which would otherwise
               swallow it — and its own page rather than a Settings tab because
               a viewer may read it while SettingsPage is admin-only (OB-T8). */}
+          <Route path="/account" element={<AccountPage />} />
+          <Route path="/confirm-email" element={<ConfirmEmailPage />} />
           <Route path="/settings/observability" element={<ObservabilityPage />} />
           <Route path="/settings/*" element={<SettingsPage />} />
           {/* The design-system reference, dev only. The guard is a static

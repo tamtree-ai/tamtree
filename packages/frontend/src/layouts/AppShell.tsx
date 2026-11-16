@@ -35,13 +35,17 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
 import { TamtreeMark } from '../components/brand/TamtreeMark';
+import { UserAvatar } from '../components/UserAvatar';
+import { saveThemeChoice } from '../lib/account';
 import { ApiError } from '../lib/api';
 import { DOCS_BASE } from '../lib/docs';
+import { setDisplayPreferences } from '../lib/format';
 import { cn } from '../lib/utils';
 import { useSession, useSessionActions, useWorkspaceGuard, useWorkspaces, useCan } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
+import { startPath } from '../lib/start-pages';
 import { NAV_GROUPS, isItemActive, type NavGroup, type NavItem } from './nav-map';
-import { useTheme } from '../lib/theme';
+import { adoptAccountTheme, useTheme } from '../lib/theme';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -114,6 +118,8 @@ export function useShellMode(mode: ShellMode | null) {
  *  no header, and the listing crumb of every `back` page's breadcrumb. */
 function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
+  if (pathname.startsWith('/account')) return 'Your account';
+  if (pathname.startsWith('/confirm-email')) return 'Confirm email';
   if (pathname.startsWith('/settings/observability')) return 'Observability';
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
@@ -421,6 +427,7 @@ function NavGroupSection({
  */
 function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
   const { createWorkspace } = useSessionActions();
+  const { data: user } = useSession();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -434,7 +441,7 @@ function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
     try {
       await createWorkspace(name.trim());
       onClose(); // the shell stays mounted across this navigation — close explicitly
-      navigate('/dashboard');
+      navigate(startPath(user));
     } catch (cause) {
       setError(
         cause instanceof ApiError ? cause.message : 'Could not create the workspace. Try again.',
@@ -505,7 +512,7 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
     try {
       await switchWorkspace(id);
       setOpen(false);
-      navigate('/dashboard');
+      navigate(startPath(user));
     } catch (cause) {
       // The membership vanished since the menu rendered (another session
       // removed it): drop the stale row and say so in plain language.
@@ -635,11 +642,25 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
 
 export function AppShell() {
   const { data: user } = useSession();
+  const queryClient = useQueryClient();
   const { logout } = useSessionActions();
   useWorkspaceGuard();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  // Times across the studio follow the account's timezone and clock. Set
+  // during render, not in an effect, so the pages below format with the
+  // right zone on their very first paint.
+  setDisplayPreferences({
+    timezone: user?.timezone,
+    timeFormat: user?.preferences?.time_format,
+  });
+  // The account's stored theme wins over this browser's cached one, so the
+  // choice follows the user to another device (user-profile).
+  const accountTheme = user?.preferences?.theme;
+  useEffect(() => {
+    adoptAccountTheme(accountTheme);
+  }, [accountTheme]);
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
@@ -730,15 +751,23 @@ export function AppShell() {
             </div>
           ) : (
             <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-              <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
-                {user ? initialsOf(user.name, user.email) : ''}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-ink">
-                  {user?.name || user?.email}
+              {/* The user block is the way into the account page: the avatar
+                  and the name are one link, sign-out stays its own button. */}
+              <Link
+                to="/account"
+                title="Your account"
+                className="-m-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-1 hover:bg-surface-2"
+              >
+                {user && (
+                  <UserAvatar id={user.id} label={user.name || user.email} avatar={user.avatar} />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-ink">
+                    {user?.name || user?.email}
+                  </span>
+                  <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
                 </span>
-                <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
-              </span>
+              </Link>
               <button
                 type="button"
                 title="Sign out"
@@ -803,7 +832,13 @@ export function AppShell() {
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             className="rounded-btn border border-line-2 bg-surface p-[6px] text-ink-2 hover:bg-surface-2"
-            onClick={toggle}
+            onClick={() => {
+              // Flip this browser now; save to the account in the background.
+              const next = toggle();
+              void saveThemeChoice(next).then((saved) => {
+                if (saved) queryClient.setQueryData(['session'], saved);
+              });
+            }}
           >
             <ThemeIcon className="h-4 w-4" aria-hidden />
             <span className="sr-only">Switch theme</span>

@@ -16,6 +16,7 @@ import {
   type UsageSummary,
 } from '../lib/budgets';
 import { cn } from '../lib/utils';
+import { formatWith } from '../lib/format';
 
 const EMPTY_LIMIT = '';
 
@@ -41,10 +42,13 @@ function formatUsd(value: string | number): string {
 function formatMonth(month: string): string {
   const [year, monthPart] = month.split('-').map(Number);
   if (!year || !monthPart) return month;
-  return new Date(year, monthPart - 1, 1).toLocaleDateString(undefined, {
-    month: 'long',
-    year: 'numeric',
-  });
+  // A calendar month, not a moment: named in UTC so no timezone can shift
+  // the first of the month into the month before.
+  return formatWith(
+    Date.UTC(year, monthPart - 1, 1),
+    { month: 'long', year: 'numeric' },
+    { timeZone: 'UTC' },
+  );
 }
 
 function formatTokens(count: number): string {

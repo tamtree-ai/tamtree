@@ -14,9 +14,8 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { Button, Modal, Skeleton } from '../components/ui';
+import { Button, Modal, Skeleton, Timestamp } from '../components/ui';
 import { getDraftRevision, listDraftRevisions } from '../lib/flows';
-import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
 import { equalValue } from './diff';
 import { SOURCE_LABEL, revisionTouchesStep } from './draft-summary';
@@ -202,7 +201,7 @@ export function StepSettingsHistory({
               )}
             >
               <span className="block text-sm font-semibold text-ink">
-                {formatTimestamp(revision.updated_at)}
+                <Timestamp iso={revision.updated_at} />
               </span>
               <span className="block text-xs text-ink-3">
                 {SOURCE_LABEL[revision.source]}

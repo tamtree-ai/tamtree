@@ -51,6 +51,7 @@ import {
   Td,
   Th,
   Tr,
+  Timestamp,
 } from '../../components/ui';
 import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
@@ -58,7 +59,6 @@ import {
   formatDuration,
   formatTokens,
   formatRunVersion,
-  formatTimestamp,
   formatUsd,
   runDurationMs,
 } from '../../lib/format';
@@ -463,7 +463,7 @@ function ConversationRow({
       >
         {formatRunVersion(latest.flow_version)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(group.last_active_at)}</Td>
+      <Td className="whitespace-nowrap text-ink-3"><Timestamp iso={group.last_active_at} /></Td>
       <Td numeric className="whitespace-nowrap text-ink-2">
         {formatUsd(group.total_cost_usd)}
       </Td>
@@ -562,7 +562,7 @@ function CrewRunRow({
       <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(run.flow_version)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td className="whitespace-nowrap text-ink-3"><Timestamp iso={run.created_at} /></Td>
       <Td numeric className="whitespace-nowrap text-ink-3">
         {formatUsd(run.total_cost_usd)}
       </Td>

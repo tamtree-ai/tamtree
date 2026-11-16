@@ -62,12 +62,15 @@ from .attachment_ref import AttachmentRef
 from .audit_entry_out import AuditEntryOut
 from .audit_entry_out_metadata import AuditEntryOutMetadata
 from .audit_page import AuditPage
+from .avatar_out import AvatarOut
+from .avatar_out_kind import AvatarOutKind
 from .aws_setup import AwsSetup
 from .binary_ref import BinaryRef
 from .bindings_out import BindingsOut
 from .bindings_out_credentials import BindingsOutCredentials
 from .bindings_out_models import BindingsOutModels
 from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
+from .body_upload_avatar_api_auth_me_avatar_put import BodyUploadAvatarApiAuthMeAvatarPut
 from .budget_envelope import BudgetEnvelope
 from .budget_in import BudgetIn
 from .budget_out import BudgetOut
@@ -192,6 +195,13 @@ from .edit_lock_out import EditLockOut
 from .editor_insights import EditorInsights
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
+from .email_change_body import EmailChangeBody
+from .email_change_out import EmailChangeOut
+from .email_confirm_body import EmailConfirmBody
+from .email_settings_body import EmailSettingsBody
+from .email_settings_body_security import EmailSettingsBodySecurity
+from .email_settings_out import EmailSettingsOut
+from .email_test_out import EmailTestOut
 from .end_user_merge import EndUserMerge
 from .end_user_out import EndUserOut
 from .end_user_page import EndUserPage
@@ -547,6 +557,10 @@ from .policy_version_page import PolicyVersionPage
 from .poll_sample_out import PollSampleOut
 from .poll_sample_out_items_item import PollSampleOutItemsItem
 from .poll_sample_out_run_items_item import PollSampleOutRunItemsItem
+from .preferences import Preferences
+from .preferences_start_page import PreferencesStartPage
+from .preferences_theme_type_0 import PreferencesThemeType0
+from .preferences_time_format import PreferencesTimeFormat
 from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
@@ -564,6 +578,8 @@ from .probe_request_config import ProbeRequestConfig
 from .probe_request_item_type_0 import ProbeRequestItemType0
 from .probe_result import ProbeResult
 from .probe_result_capabilities_type_0 import ProbeResultCapabilitiesType0
+from .profile_patch import ProfilePatch
+from .profile_patch_preferences_type_0 import ProfilePatchPreferencesType0
 from .project_in import ProjectIn
 from .project_list import ProjectList
 from .project_out import ProjectOut
@@ -919,12 +935,15 @@ __all__ = (
     "AuditEntryOut",
     "AuditEntryOutMetadata",
     "AuditPage",
+    "AvatarOut",
+    "AvatarOutKind",
     "AwsSetup",
     "BinaryRef",
     "BindingsOut",
     "BindingsOutCredentials",
     "BindingsOutModels",
     "BodyUploadAssetApiAssetsPost",
+    "BodyUploadAvatarApiAuthMeAvatarPut",
     "BudgetEnvelope",
     "BudgetIn",
     "BudgetOut",
@@ -1049,6 +1068,13 @@ __all__ = (
     "EditorInsights",
     "EgressPolicyBody",
     "EgressPolicyOut",
+    "EmailChangeBody",
+    "EmailChangeOut",
+    "EmailConfirmBody",
+    "EmailSettingsBody",
+    "EmailSettingsBodySecurity",
+    "EmailSettingsOut",
+    "EmailTestOut",
     "EndUserMerge",
     "EndUserOut",
     "EndUserPage",
@@ -1404,6 +1430,10 @@ __all__ = (
     "PollSampleOut",
     "PollSampleOutItemsItem",
     "PollSampleOutRunItemsItem",
+    "Preferences",
+    "PreferencesStartPage",
+    "PreferencesThemeType0",
+    "PreferencesTimeFormat",
     "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
@@ -1421,6 +1451,8 @@ __all__ = (
     "ProbeRequestItemType0",
     "ProbeResult",
     "ProbeResultCapabilitiesType0",
+    "ProfilePatch",
+    "ProfilePatchPreferencesType0",
     "ProjectIn",
     "ProjectList",
     "ProjectOut",

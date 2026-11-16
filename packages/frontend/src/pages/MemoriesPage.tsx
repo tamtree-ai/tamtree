@@ -9,8 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button, Input, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
+import { Button, Input, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr, Timestamp } from '../components/ui';
 import {
   deleteMemory,
   listMemories,
@@ -177,7 +176,7 @@ export function MemoriesPage() {
                       {memory.has_embedding ? 'Recall-able' : 'Text only'}
                     </span>
                   </Td>
-                  <Td className="text-ink-2">{formatTimestamp(memory.updated_at)}</Td>
+                  <Td className="text-ink-2"><Timestamp iso={memory.updated_at} /></Td>
                   <RowActions>
                     {editing?.id !== memory.id && (
                       <RowActionButton

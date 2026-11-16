@@ -57,7 +57,7 @@ import {
 } from '../../lib/guardrails';
 import { detectorIcon } from '../../lib/icons';
 import { getObservabilityConfig } from '../../lib/observability';
-import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
+import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import {
   groupChecks,
@@ -68,6 +68,7 @@ import {
   toolCallsOf,
   type ToolCall,
 } from './trace-shape';
+import { Timestamp } from '../ui';
 
 /**
  * Does a step of this **type** have agent internals worth a trace panel?
@@ -455,7 +456,7 @@ function GuardrailGroupRow({ events }: { events: RunEventOut[] }) {
               <span className="text-ink-3">{directionLabel(event.payload.direction)}</span>
             )}
             <span className="ml-auto text-xs tabular-nums text-ink-3">
-              {formatTimestamp(event.created_at)}
+              <Timestamp iso={event.created_at} />
             </span>
           </li>
         ))}

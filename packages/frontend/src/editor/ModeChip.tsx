@@ -22,12 +22,13 @@ import { Link } from 'react-router';
 import { RUN_STATUS_ICON } from '../components/runs/run-status';
 import { cn } from '../lib/utils';
 import type { CanvasMode } from './CanvasModeStrip';
+import { formatDayMonth } from '../lib/format';
 
 export type ModeChipMode = Extract<CanvasMode, { kind: 'run-data' | 'run-view' | 'version-view' }>;
 
 /** "published 12 Oct" — the date only; the band carries who. */
 function publishedOn(at: string | null): string | null {
-  return at ? `published ${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : null;
+  return at ? `published ${formatDayMonth(at)}` : null;
 }
 
 /** The chip's words, exported so the copy is testable without rendering. */

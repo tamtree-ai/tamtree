@@ -2424,6 +2424,19 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /** AvatarOut */
+        AvatarOut: {
+            /**
+             * Kind
+             * @default initials
+             * @enum {string}
+             */
+            kind: "photo" | "preset" | "initials";
+            /** Preset */
+            preset?: string | null;
+            /** Url */
+            url?: string | null;
+        };
         /** AwsSetup */
         AwsSetup: {
             /** Cli Command */
@@ -2495,6 +2508,11 @@ export interface components {
             name?: string | null;
             /** Tags */
             tags?: string | null;
+        };
+        /** Body_upload_avatar_api_auth_me_avatar_put */
+        Body_upload_avatar_api_auth_me_avatar_put: {
+            /** File */
+            file: string;
         };
         /** BudgetEnvelope */
         BudgetEnvelope: {
@@ -4126,6 +4144,109 @@ export interface components {
             updated_at?: string | null;
             /** Updated By */
             updated_by?: string | null;
+        };
+        /** EmailChangeBody */
+        EmailChangeBody: {
+            /** Current Password */
+            current_password: string;
+            /** New Email */
+            new_email: string;
+        };
+        /** EmailChangeOut */
+        EmailChangeOut: {
+            /** Message */
+            message: string;
+            /**
+             * Sent
+             * @default true
+             */
+            sent: boolean;
+        };
+        /** EmailConfirmBody */
+        EmailConfirmBody: {
+            /** Token */
+            token: string;
+        };
+        /** EmailSettingsBody */
+        EmailSettingsBody: {
+            /** From Address */
+            from_address: string;
+            /**
+             * From Name
+             * @default
+             */
+            from_name: string;
+            /** Host */
+            host: string;
+            /** Password */
+            password?: string | null;
+            /** Port */
+            port: number;
+            /**
+             * Security
+             * @default starttls
+             * @enum {string}
+             */
+            security: "starttls" | "ssl" | "none";
+            /**
+             * Username
+             * @default
+             */
+            username: string;
+        };
+        /** EmailSettingsOut */
+        EmailSettingsOut: {
+            /**
+             * Allowed Ports
+             * @default []
+             */
+            allowed_ports: number[];
+            /** Configured */
+            configured: boolean;
+            /**
+             * From Address
+             * @default
+             */
+            from_address: string;
+            /**
+             * From Name
+             * @default
+             */
+            from_name: string;
+            /**
+             * Has Password
+             * @default false
+             */
+            has_password: boolean;
+            /**
+             * Host
+             * @default
+             */
+            host: string;
+            /**
+             * Port
+             * @default 587
+             */
+            port: number;
+            /**
+             * Security
+             * @default starttls
+             */
+            security: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
+        };
+        /** EmailTestOut */
+        EmailTestOut: {
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
         };
         /** EndUserMerge */
         EndUserMerge: {
@@ -6619,20 +6740,39 @@ export interface components {
         };
         /** MeCapabilities */
         MeCapabilities: {
+            /**
+             * Can Change Email
+             * @default false
+             */
+            can_change_email: boolean;
             /** Can Create Workspace */
             can_create_workspace: boolean;
         };
         /** MeOut */
         MeOut: {
+            /** @default {
+             *       "kind": "initials"
+             *     } */
+            avatar: components["schemas"]["AvatarOut"];
             capabilities?: components["schemas"]["MeCapabilities"] | null;
             /** Email */
             email: string;
             /** Id */
             id: string;
+            /** Job Title */
+            job_title?: string | null;
             /** Name */
             name: string;
             /** Permissions */
             permissions?: string[];
+            /** Phone */
+            phone?: string | null;
+            /** @default {
+             *       "notifications_enabled": true,
+             *       "start_page": "dashboard",
+             *       "time_format": "auto"
+             *     } */
+            preferences: components["schemas"]["Preferences"];
             /**
              * Resource Scoped
              * @default false
@@ -6640,6 +6780,8 @@ export interface components {
             resource_scoped: boolean;
             /** Role */
             role: string;
+            /** Timezone */
+            timezone?: string | null;
             /** Workspace Id */
             workspace_id: string;
             /** Workspace Name */
@@ -6663,6 +6805,10 @@ export interface components {
         };
         /** MemberOut */
         MemberOut: {
+            /** @default {
+             *       "kind": "initials"
+             *     } */
+            avatar: components["schemas"]["AvatarOut"];
             /**
              * Created At
              * Format: date-time
@@ -6670,6 +6816,8 @@ export interface components {
             created_at: string;
             /** Email */
             email: string;
+            /** Job Title */
+            job_title?: string | null;
             /** Name */
             name: string;
             /**
@@ -7880,6 +8028,32 @@ export interface components {
             total: number;
         };
         /**
+         * Preferences
+         * @description Per-account look-and-feel choices. `extra="forbid"` so a typo'd key is
+         *     a 422, not a silently stored no-op.
+         */
+        Preferences: {
+            /**
+             * Notifications Enabled
+             * @default true
+             */
+            notifications_enabled: boolean;
+            /**
+             * Start Page
+             * @default dashboard
+             * @enum {string}
+             */
+            start_page: "dashboard" | "flows" | "runs" | "agents" | "knowledge" | "assets";
+            /** Theme */
+            theme?: ("light" | "dark" | "system") | null;
+            /**
+             * Time Format
+             * @default auto
+             * @enum {string}
+             */
+            time_format: "auto" | "12h" | "24h";
+        };
+        /**
          * PrepIn
          * @description P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
          *     parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
@@ -8072,6 +8246,27 @@ export interface components {
              * @description HTTP status of the probe request, when one was made.
              */
             status?: number | null;
+        };
+        /**
+         * ProfilePatch
+         * @description Partial update: a field left out is untouched; an explicit null clears
+         *     a nullable field. `preferences` is merged key by key.
+         */
+        ProfilePatch: {
+            /** Avatar Preset */
+            avatar_preset?: string | null;
+            /** Job Title */
+            job_title?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Preferences */
+            preferences?: {
+                [key: string]: unknown;
+            } | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** ProjectIn */
         ProjectIn: {

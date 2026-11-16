@@ -39,10 +39,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import ObjectStore
 from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
+from tamtree_server.profile import PROFILE_COLUMNS, ProfileFields, profile_from_row
 from tamtree_server.ratelimit import KeyLimits
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
@@ -580,6 +582,8 @@ class AuthDeps:
     jwt_secret: str
     secure_cookies: bool = False
     throttle: LoginThrottle = field(default_factory=LoginThrottle)
+    # Profile pictures (user-profile). None: uploads answer 503, reads 404.
+    object_store: ObjectStore | None = None
 
 
 def _auth_deps(request: Request) -> AuthDeps:
@@ -714,9 +718,15 @@ class MeCapabilities(BaseModel):
     # (/me, /login, /register); None on the re-mint responses, whose callers
     # refetch /me anyway.
     can_create_workspace: bool
+    # user-profile: the current workspace has a mail server, so a verification
+    # link can be sent. False on /register (a new workspace has none).
+    can_change_email: bool = False
 
 
-class MeOut(BaseModel):
+class MeOut(ProfileFields):
+    # The profile fields (timezone, avatar, preferences, …) are filled on the
+    # session-source endpoints (/me, /login); a new account and the re-mint
+    # responses carry the defaults, and the re-mint callers refetch /me.
     id: str
     email: str
     name: str
@@ -741,6 +751,7 @@ async def build_me(
     workspace_name: str,
     role: str,
     capabilities: MeCapabilities | None = None,
+    profile: ProfileFields | None = None,
 ) -> MeOut:
     """The one builder of every `MeOut` (`/me`, register, login, switch, invite
     accept, workspace create and leave): each is written into the studio's
@@ -765,6 +776,7 @@ async def build_me(
         permissions=authz.held(),
         resource_scoped=authz.resource_scoped,
         capabilities=capabilities,
+        **(profile.model_dump() if profile is not None else {}),
     )
 
 
@@ -807,6 +819,18 @@ def _capabilities(request: Request) -> MeCapabilities:
     settings the create endpoint gates on (app.state at boot, else env)."""
     settings = getattr(request.app.state, "settings", None) or Settings()
     return MeCapabilities(can_create_workspace=settings.allow_workspace_create)
+
+
+async def _session_capabilities(
+    request: Request, deps: "AuthDeps", workspace_id: str
+) -> MeCapabilities:
+    """`_capabilities` plus the flags that depend on the current workspace."""
+    from tamtree_server.mailer import email_configured
+
+    capabilities = _capabilities(request)
+    async with deps.db.begin() as conn:
+        capabilities.can_change_email = await email_configured(conn, workspace_id)
+    return capabilities
 
 
 async def _create_workspace(conn: Any, name: str, owner_user_id: str) -> tuple[str, str]:
@@ -1006,7 +1030,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             await conn.execute(
                 text(
                     "SELECT id, email, password_hash, display_name, token_version, "
-                    "last_workspace_id FROM users WHERE email = :email"
+                    f"last_workspace_id, {PROFILE_COLUMNS} FROM users WHERE email = :email"
                 ),
                 {"email": body.email},
             )
@@ -1111,7 +1135,8 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         workspace_id=str(membership.workspace_id),
         workspace_name=str(membership.workspace_name),
         role=str(membership.role),
-        capabilities=_capabilities(request),
+        capabilities=await _session_capabilities(request, deps, str(membership.workspace_id)),
+        profile=profile_from_row(str(user.id), user),
     )
 
 
@@ -1234,7 +1259,8 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         row = (
             await conn.execute(
                 text(
-                    "SELECT u.email, u.display_name, w.name AS workspace_name "
+                    f"SELECT u.email, u.display_name, {PROFILE_COLUMNS}, "
+                    "w.name AS workspace_name "
                     "FROM users u, workspaces w WHERE u.id = :id AND w.id = :ws"
                 ),
                 {"id": user_id, "ws": context.workspace_id},
@@ -1248,7 +1274,8 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         workspace_id=context.workspace_id,
         workspace_name=str(row.workspace_name),
         role=context.role or "",
-        capabilities=_capabilities(request),
+        capabilities=await _session_capabilities(request, deps, context.workspace_id),
+        profile=profile_from_row(user_id, row),
     )
 
 

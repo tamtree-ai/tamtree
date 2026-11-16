@@ -18,8 +18,8 @@ import { ChevronRight, CornerDownRight } from 'lucide-react';
 
 import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
-import { Badge, Td, Tr } from '../../components/ui';
-import { formatDuration, formatRunVersion, formatTimestamp, runDurationMs } from '../../lib/format';
+import { Badge, Td, Tr, Timestamp } from '../../components/ui';
+import { formatDuration, formatRunVersion, runDurationMs } from '../../lib/format';
 import type { StudioRun } from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
 import { turnLabel } from '../../lib/run-grouping';
@@ -93,7 +93,7 @@ export function RunRow({ run, pinned, live = false, onSelect, turnRow = false }:
       <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(run.flow_version)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td className="whitespace-nowrap text-ink-3"><Timestamp iso={run.created_at} /></Td>
       <Td numeric className="text-ink-3">
         {formatDuration(runDurationMs(run))}
       </Td>

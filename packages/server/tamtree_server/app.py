@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.access_log import redact_access_log
+from tamtree_server.account_api import account_router
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.apps_api import apps_router, apps_v1_router
@@ -58,6 +59,7 @@ from tamtree_server.db import (
     ensure_default_workspace,
     require_non_superuser,
 )
+from tamtree_server.email_settings_api import email_settings_router
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
 from tamtree_server.functions_api import aws_setup_router, functions_router
@@ -316,6 +318,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             db=engine,
             jwt_secret=resolve_jwt_secret(settings),
             secure_cookies=settings.env == "prod",
+            object_store=object_store,
         )
     try:
         # Bootstrap runs on the owner connection: on a first boot the default
@@ -532,6 +535,7 @@ def create_app(
     if sync_router is not None:
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
+    app.include_router(account_router)  # the caller's own profile (user-profile)
     if feedback_v1_router is not None:
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     if evals_v1_router is not None:
@@ -553,6 +557,7 @@ def create_app(
         personas_router,  # personas CRUD (P4.7)
         policies_router,  # policies CRUD (P4.7)
         code_egress_router,  # workspace Code-node egress policy (D-CN8)
+        email_settings_router,  # workspace mail server (user-profile)
         app_runtime_router,  # per-workspace App Runtime status + provisioning (D16)
         apps_router,  # the deployable unit: Apps and their immutable versions (D16 batch 6)
         composer_router,  # workflow-composer chat turns (§20.3)

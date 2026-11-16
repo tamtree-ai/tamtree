@@ -36,6 +36,7 @@ import {
 } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { rowsFromSample, schemaFromRows } from './schema-rows';
+import { formatTime } from '../lib/format';
 
 /** How often to ask "has anything arrived". Two seconds is the gate banner's
  *  cadence and is fast enough that the answer feels immediate on a URL you
@@ -226,5 +227,5 @@ function expiryPhrase(expiresAt: string | null): string {
   if (!expiresAt) return 'for a short while';
   const when = new Date(expiresAt);
   if (Number.isNaN(when.getTime())) return 'for a short while';
-  return `until ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return `until ${formatTime(when)}`;
 }

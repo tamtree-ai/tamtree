@@ -127,6 +127,21 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
         ],
         test_url_field="test_url",
     ),
+    # user-profile: a mail server Tamtree sends through. Settings → Email stores
+    # the workspace's own one as a credential of this type (`mailer.py`).
+    "smtp": CredentialTypeSpec(
+        type="smtp",
+        display_name="Mail server (SMTP)",
+        description="An SMTP server Tamtree sends email through.",
+        auth_kind="basic",
+        fields=[
+            CredentialFieldSpec(name="host", label="Host", secret=False),
+            CredentialFieldSpec(name="port", label="Port", secret=False),
+            CredentialFieldSpec(name="security", label="Security", secret=False),
+            CredentialFieldSpec(name="username", label="Username", secret=False, required=False),
+            CredentialFieldSpec(name="password", label="Password", secret=True, required=False),
+        ],
+    ),
     # H3: the secret a webhook trigger checks inbound deliveries against. Never
     # sent anywhere — `auth_kind="api_key"` with no `api_key` field contributes
     # no outbound header — only read by the ingress (`webhook.py`).

@@ -7,8 +7,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 
+import type { Avatar, Preferences } from './account';
 import { api, ApiError } from './api';
 import { checkAccess, type ResourceTarget } from './authz-check';
+import { startPath } from './start-pages';
 
 export interface SessionUser {
   id: string;
@@ -24,7 +26,14 @@ export interface SessionUser {
   resource_scoped: boolean;
   // Instance capability flags (D-WM2); present on the /me + login/register
   // responses, absent on the re-mint responses (which trigger a /me refetch).
-  capabilities?: { can_create_workspace: boolean };
+  capabilities?: { can_create_workspace: boolean; can_change_email?: boolean };
+  // The personal profile (user-profile). Optional: the re-mint responses and
+  // sessions cached by an older build do not carry it.
+  timezone?: string | null;
+  job_title?: string | null;
+  phone?: string | null;
+  avatar?: Avatar;
+  preferences?: Preferences;
 }
 
 type RemintResponse = SessionUser | { workspaces_remaining: number };
@@ -40,6 +49,12 @@ interface WorkspaceMembershipList {
   items: WorkspaceMembership[];
   current_workspace_id: string;
 }
+
+/* A deliberate sign-out is not a deep link. Without this, signing out on
+   `/settings` made `RequireSession` record `/settings` as the page to return
+   to, so the next sign-in went there instead of the account's start page.
+   Set by `logout`, cleared by the next sign-in. */
+let signedOutOnPurpose = false;
 
 export function useSession() {
   return useQuery<SessionUser | null>({
@@ -114,15 +129,17 @@ export function useWorkspaceGuard(): void {
     previous.current = workspaceId;
     if (prior !== null && workspaceId !== null && prior !== workspaceId) {
       queryClient.clear();
-      navigate('/dashboard');
+      navigate(startPath(user));
     }
+    // `user` is read at the moment the workspace changes; it is deliberately
+    // not a dependency, so its other fields changing do not re-run this.
   }, [workspaceId, queryClient, navigate]);
 }
 
 export function useSessionActions() {
   const queryClient = useQueryClient();
   return {
-    async login(email: string, password: string, inviteToken?: string): Promise<void> {
+    async login(email: string, password: string, inviteToken?: string): Promise<SessionUser> {
       const user = await api<SessionUser>('/api/auth/login', {
         method: 'POST',
         body: { email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
@@ -130,7 +147,9 @@ export function useSessionActions() {
       // Seed the cache directly: invalidateQueries only refetches *active*
       // queries, and the session query isn't mounted on /login — navigating
       // would race the redirect guard against a stale cached null.
+      signedOutOnPurpose = false;
       queryClient.setQueryData(['session'], user);
+      return user;
     },
     async register(
       name: string,
@@ -146,6 +165,7 @@ export function useSessionActions() {
     },
     async logout(): Promise<void> {
       await api('/api/auth/logout', { method: 'POST' });
+      signedOutOnPurpose = true;
       queryClient.setQueryData(['session'], null);
     },
     async switchWorkspace(workspaceId: string): Promise<void> {
@@ -197,7 +217,13 @@ export function RequireSession() {
     );
   }
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={signedOutOnPurpose ? null : { from: location.pathname + location.search }}
+      />
+    );
   }
   return <Outlet />;
 }

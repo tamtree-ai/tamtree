@@ -14,21 +14,20 @@ import { useDebouncedValue } from '../../components/attachments/PickerDialog';
 import { ApiError } from '../../lib/api';
 import { previewSchedule } from '../../lib/flows';
 import { CompactEmpty, StepCard } from './StepCard';
+import { formatWith, isValidTimeZone } from '../../lib/format';
 
 /** "Mon 27 Oct, 09:30" in the schedule's own timezone. */
 export function formatFireTime(iso: string, timezone: string): string {
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: timezone,
-    }).format(new Date(iso));
-  } catch {
-    return new Date(iso).toLocaleString();
-  }
+  const options = {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  } as const;
+  // The schedule's zone, not the reader's: this card answers "when does it
+  // fire where it is set to fire". An unknown zone falls back to the reader's.
+  return formatWith(iso, options, isValidTimeZone(timezone) ? { timeZone: timezone } : {});
 }
 
 export function NextRunsCard({

@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { Button, Card, Input, Label } from '../components/ui';
 import { useSessionActions } from '../lib/session';
+import { startPath } from '../lib/start-pages';
 import { authErrorMessage } from './RegisterPage';
 
 export function LoginPage() {
@@ -22,9 +23,11 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password, inviteToken || undefined);
+      const user = await login(email, password, inviteToken || undefined);
+      // A deep link wins: someone sent to sign in from a page goes back to it.
+      // Otherwise they land on the start page they chose for their account.
       const from = (location.state as { from?: string } | null)?.from;
-      navigate(from ?? '/dashboard', { replace: true });
+      navigate(from ?? startPath(user), { replace: true });
     } catch (cause) {
       setError(authErrorMessage(cause));
     } finally {

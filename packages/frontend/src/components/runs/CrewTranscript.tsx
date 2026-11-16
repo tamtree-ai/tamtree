@@ -53,7 +53,7 @@ import {
   type TurnTree,
 } from './step-tree';
 import { isRunInFlight } from '../../editor/use-editor-run';
-import { formatDuration, formatTimestamp, formatTokens } from '../../lib/format';
+import { formatDuration, formatTokens } from '../../lib/format';
 import {
   getRunEvents,
   getRunOutput,
@@ -64,6 +64,7 @@ import {
 import { parseRunFailure } from '../../lib/run-errors';
 import { useInView } from '../../lib/use-in-view';
 import { cn } from '../../lib/utils';
+import { Timestamp } from '../ui';
 
 /** A finished turn's events and output do not change: read once. */
 const SETTLED_MS = 5 * 60_000;
@@ -421,7 +422,7 @@ export function TurnSection({
         </span>
         {current && !onOpen && <Badge tone="brand">This run</Badge>}
         {run.created_at && (
-          <span className="ml-auto shrink-0 tabular-nums">{formatTimestamp(run.created_at)}</span>
+          <span className="ml-auto shrink-0 tabular-nums"><Timestamp iso={run.created_at} /></span>
         )}
       </p>
       {asked !== null && (

@@ -24,8 +24,8 @@ import logging
 from alembic import op
 from sqlalchemy import text
 
-revision = "1794800000"
-down_revision = "1794700000"
+revision = "1794900000"
+down_revision = "1794800000"
 branch_labels = None
 depends_on = None
 

@@ -16,6 +16,7 @@
 import { useState, type KeyboardEvent } from 'react';
 
 import type { GuardrailBucketOut } from '../lib/guardrails';
+import { formatWith } from '../lib/format';
 
 export interface TrustTimelineProps {
   points: GuardrailBucketOut[];
@@ -66,17 +67,15 @@ const OUTCOME_SEGMENTS: { key: 'redacted' | 'blocked' | 'to_human'; label: strin
 ];
 
 function bucketLabel(iso: string, bucket: 'hour' | 'day'): string {
-  const date = new Date(iso);
   return bucket === 'hour'
-    ? date.toLocaleTimeString('en-US', { hour: 'numeric' })
-    : date.toLocaleDateString('en-US', { weekday: 'short' });
+    ? formatWith(iso, { hour: 'numeric' }, { locale: 'en-US' })
+    : formatWith(iso, { weekday: 'short' }, { locale: 'en-US' });
 }
 
 function bucketFullLabel(iso: string, bucket: 'hour' | 'day'): string {
-  const date = new Date(iso);
   return bucket === 'hour'
-    ? date.toLocaleString('en-US', { weekday: 'short', hour: 'numeric' })
-    : date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    ? formatWith(iso, { weekday: 'short', hour: 'numeric' }, { locale: 'en-US' })
+    : formatWith(iso, { weekday: 'short', month: 'short', day: 'numeric' }, { locale: 'en-US' });
 }
 
 function outcomeBreakdown(point: GuardrailBucketOut): string {

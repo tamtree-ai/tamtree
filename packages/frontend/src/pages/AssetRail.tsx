@@ -15,9 +15,8 @@
 import { FileDigit, Hash, Upload } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { Identifier, RailEmpty, RailStat, RailWidget } from '../components/ui';
+import { Identifier, RailEmpty, RailStat, RailWidget, Timestamp } from '../components/ui';
 import { assetKindLabel, assetSourceLabel, formatBytes, type Asset } from '../lib/assets';
-import { formatTimestamp } from '../lib/format';
 
 export function AssetRail({ asset }: { asset: Asset }) {
   return (
@@ -36,7 +35,7 @@ export function AssetRail({ asset }: { asset: Asset }) {
           label="Size"
           value={<span className="tabular-nums">{formatBytes(asset.size_bytes)}</span>}
         />
-        <RailStat label="Added" value={formatTimestamp(asset.created_at)} />
+        <RailStat label="Added" value={<Timestamp iso={asset.created_at} />} />
       </RailWidget>
 
       <RailWidget icon={Upload} label="Where it came from">

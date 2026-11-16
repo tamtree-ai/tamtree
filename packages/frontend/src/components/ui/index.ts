@@ -117,6 +117,7 @@ export type { TagInputProps } from './tag-input';
 export { Textarea } from './textarea';
 export { Timeline, TimelineItem } from './timeline';
 export type { TimelineItemProps, TimelineTone } from './timeline';
+export { Timestamp, type TimestampProps } from './timestamp';
 export { ToastProvider, useToast } from './toast';
 export type { ToastVariant } from './toast';
 export { ToolRiskIndicator } from './tool-risk-indicator';

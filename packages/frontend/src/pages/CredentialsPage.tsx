@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -50,7 +50,6 @@ import {
   type Credential,
   type TestConnectionResult,
 } from '../lib/credentials';
-import { formatTimestamp } from '../lib/format';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { usePinned } from '../lib/pinned';
@@ -453,7 +452,7 @@ export function CredentialsPage() {
                   <span className="shrink-0 text-ink-3">
                     {row.has_secret ? 'Secret saved' : 'No secret'}
                   </span>
-                  <span className="shrink-0 tabular-nums">{formatTimestamp(row.created_at)}</span>
+                  <span className="shrink-0 tabular-nums"><Timestamp iso={row.created_at} /></span>
                 </>
               }
               pin={
@@ -526,7 +525,7 @@ export function CredentialsPage() {
                           : '—'}
                     </Td>
                     <Td>{probe ? (probe.ok ? (probeDetail(probe) ?? 'Working') : probe.message) : '—'}</Td>
-                    <Td>{formatTimestamp(row.created_at)}</Td>
+                    <Td><Timestamp iso={row.created_at} /></Td>
                     {/* Four actions is the widest cell in the app, and the
                         reason the labels had to go: as text they made the
                         column wider than Type, Secret, Status and Health

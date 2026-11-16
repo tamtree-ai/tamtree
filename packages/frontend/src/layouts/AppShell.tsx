@@ -36,11 +36,18 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { AskDrawer } from '../ask/AskDrawer';
 import { TamtreeMark } from '../components/brand/TamtreeMark';
 import { ApiError } from '../lib/api';
-import { DOCS_BASE } from '../lib/docs';
+import { DOCS_BASE, docsUrl } from '../lib/docs';
 import { cn } from '../lib/utils';
 import { useSession, useSessionActions, useWorkspaceGuard, useWorkspaces, useCan } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
-import { NAV_GROUPS, isItemActive, type NavGroup, type NavItem } from './nav-map';
+import {
+  NAV_GROUPS,
+  activeGroupLabel,
+  isItemActive,
+  visibleGroups,
+  type NavGroup,
+  type NavItem,
+} from './nav-map';
 import { useTheme } from '../lib/theme';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
@@ -118,6 +125,8 @@ function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
+  if (pathname.startsWith('/model-collections')) return 'Model collections';
+  if (pathname.startsWith('/proposals')) return 'Suggested fixes';
   // The foundations pages carry their own in-page <h1> (they don't call
   // `usePageHeader`), so the bar shows where you are and nothing more.
   if (pathname.startsWith('/foundations')) return 'Foundations';
@@ -353,11 +362,14 @@ function NavGroupSection({
   open,
   onToggle,
   railCollapsed,
+  locked,
 }: {
   group: NavGroup;
   open: boolean;
   onToggle: () => void;
   railCollapsed?: boolean;
+  /** The current page is in this group: it stays open and its heading is inert. */
+  locked?: boolean;
 }) {
   const listId = `nav-group-${group.label.toLowerCase().replace(/[^a-z]+/g, '-')}`;
   const items = (
@@ -385,8 +397,8 @@ function NavGroupSection({
 
   if (!group.collapsible) {
     return (
-      <div className="mt-3.5">
-        <div className={GROUP_HEADING}>{group.label}</div>
+      <div className={group.headless ? undefined : 'mt-3.5'}>
+        {!group.headless && <div className={GROUP_HEADING}>{group.label}</div>}
         {items}
       </div>
     );
@@ -399,16 +411,21 @@ function NavGroupSection({
         onClick={onToggle}
         aria-expanded={open}
         aria-controls={listId}
+        aria-disabled={locked || undefined}
+        title={locked ? 'You are on a page in this group' : undefined}
         className={cn(
           GROUP_HEADING,
-          'flex w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-ink-2',
+          'flex w-full items-center gap-1.5 rounded-sm text-left transition-colors',
+          locked ? 'cursor-default' : 'hover:text-ink-2',
         )}
       >
         <span className="min-w-0 flex-1 truncate">{group.label}</span>
-        <ChevronDown
-          aria-hidden
-          className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !open && '-rotate-90')}
-        />
+        {!locked && (
+          <ChevronDown
+            aria-hidden
+            className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !open && '-rotate-90')}
+          />
+        )}
       </button>
       {open && items}
     </div>
@@ -633,6 +650,47 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
   );
 }
 
+/**
+ * Help is a small menu rather than one link to the docs root, so there is room
+ * for the next thing without another button in the bar. Only destinations that
+ * exist are listed — "Send feedback", "Keyboard shortcuts" and "What's new" have
+ * no page or form to point at yet (docs has no changelog page), and a dead menu
+ * line is worse than a missing one.
+ */
+function HelpMenu() {
+  const items = [
+    { label: 'Documentation', href: DOCS_BASE },
+    { label: 'Getting started', href: docsUrl('get-started') },
+  ];
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
+        >
+          <CircleHelp className="h-4 w-4" aria-hidden />
+          Help
+          <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[200px] p-1.5">
+        {items.map((item) => (
+          <a
+            key={item.label}
+            href={item.href}
+            target="_blank"
+            rel="noreferrer"
+            className="block rounded-sm px-2.5 py-2 text-sm text-ink hover:bg-surface-2"
+          >
+            {item.label}
+          </a>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function AppShell() {
   const { data: user } = useSession();
   const { logout } = useSessionActions();
@@ -643,7 +701,9 @@ export function AppShell() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
-  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(DEFAULT_COLLAPSED);
+  const activeGroup = activeGroupLabel(location.pathname);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(DEFAULT_COLLAPSED, activeGroup);
+  const navGroups = visibleGroups(user?.permissions);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
   const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
@@ -687,10 +747,11 @@ export function AppShell() {
       >
         <WorkspaceSwitcher collapsed={railCollapsed} />
         <nav className="flex-1" aria-label="Primary">
-          {NAV_GROUPS.map((group) => (
+          {navGroups.map((group) => (
             <NavGroupSection
               key={group.label}
               group={group}
+              locked={group.label === activeGroup}
               open={!group.collapsible || !collapsed.has(group.label)}
               onToggle={() => toggleGroup(group.label)}
               railCollapsed={railCollapsed}
@@ -808,15 +869,7 @@ export function AppShell() {
             <ThemeIcon className="h-4 w-4" aria-hidden />
             <span className="sr-only">Switch theme</span>
           </button>
-          <a
-            href={DOCS_BASE}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
-          >
-            <CircleHelp className="h-4 w-4" aria-hidden />
-            Help
-          </a>
+          <HelpMenu />
         </header>
         )}
         <main

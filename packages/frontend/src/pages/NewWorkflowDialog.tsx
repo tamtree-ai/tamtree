@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Button, Field, Input, Label } from '../components/ui';
-import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
+import { TemplateThumbnail, WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
 
 const CARDS: { kind: WorkflowKind; title: string; blurb: string }[] = [
@@ -149,18 +149,40 @@ export function NewWorkflowDialog({
               You can combine them later — run a crew as a pipeline step, or hand a pipeline to a
               crew as a tool.
             </p>
-            {onBrowseTemplates && (
-              <div className="mt-3 border-t border-line pt-3">
-                <button
-                  type="button"
-                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
-                  onClick={onBrowseTemplates}
-                >
-                  Or start from a template →
-                </button>
-              </div>
-            )}
           </div>
+          {onBrowseTemplates && (
+            <section aria-label="Start from a template">
+              <div className="mb-3 flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-ink-3">
+                <span className="h-px flex-1 bg-line" />
+                or skip the setup
+                <span className="h-px flex-1 bg-line" />
+              </div>
+              <button
+                type="button"
+                className="group flex w-full items-center gap-3.5 rounded border border-brand/40 bg-brand-soft/30 px-3.5 py-3 text-left transition-colors hover:border-brand hover:bg-brand-soft/60"
+                onClick={onBrowseTemplates}
+              >
+                <span className="w-[92px] shrink-0" aria-hidden>
+                  <TemplateThumbnail />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-ink">
+                    Start from a template
+                  </span>
+                  <span className="mt-1 block text-sm leading-snug text-ink-3">
+                    A ready-made workflow with the steps already wired up. Pick one, connect your
+                    own accounts, and run it.
+                  </span>
+                </span>
+                <span
+                  className="shrink-0 text-sm font-medium text-brand-ink transition-transform group-hover:translate-x-0.5"
+                  aria-hidden
+                >
+                  Browse →
+                </span>
+              </button>
+            </section>
+          )}
         </div>
         <div className="flex items-center gap-2 border-t border-line px-5 py-3.5">
           {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a

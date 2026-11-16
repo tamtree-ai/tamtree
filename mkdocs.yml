@@ -1,4 +1,5 @@
 site_name: Tamtree
+site_url: https://docs.tamtree.io/
 site_description: Agent-first workflow orchestrator. Guides for people who use, build on, run and change Tamtree.
 docs_dir: docs
 repo_url: https://github.com/tamtree/tamtree

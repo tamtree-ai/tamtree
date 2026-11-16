@@ -58,7 +58,11 @@ describe('NewWorkflowDialog', () => {
     expect(screen.queryByRole('button', { name: /start from a template/i })).toBeNull();
     const onBrowseTemplates = vi.fn();
     setup({ onBrowseTemplates });
-    fireEvent.click(screen.getByRole('button', { name: /start from a template/i }));
+    // A card with its own thumbnail and an explanation, not a bare link.
+    const card = screen.getByRole('button', { name: /start from a template/i });
+    expect(card).toHaveTextContent(/ready-made workflow/i);
+    expect(card.querySelector('svg')).not.toBeNull();
+    fireEvent.click(card);
     expect(onBrowseTemplates).toHaveBeenCalledTimes(1);
   });
 

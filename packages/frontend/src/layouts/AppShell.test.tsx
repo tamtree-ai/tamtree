@@ -271,13 +271,13 @@ describe('AppShell sidebar', () => {
     expect(current('Settings')).toBe('page');
   });
 
-  it('opens Overview and Build but folds Quality and Connect on a first visit', async () => {
+  it('shows the core loop open and folds Library, Set up and Improve on a first visit', async () => {
     mountShell('/dashboard');
     expect(await screen.findByRole('link', { name: 'Home' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Workflows' })).toBeInTheDocument();
-    // Trust moved into Build, so it is always visible now.
-    expect(screen.getByRole('link', { name: 'Trust' })).toBeInTheDocument();
-    for (const group of ['Advanced', 'Quality', 'Connect']) {
+    for (const name of ['Runs', 'Workflows', 'Agents', 'Trust']) {
+      expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    }
+    for (const group of ['Library', 'Set up', 'Improve']) {
       expect(screen.getByRole('button', { name: group })).toHaveAttribute(
         'aria-expanded',
         'false',
@@ -285,20 +285,28 @@ describe('AppShell sidebar', () => {
     }
     expect(screen.queryByRole('link', { name: 'Evaluations' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Personas' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Tools & MCP' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Connections' })).toBeNull();
+    // Templates left the rail: it is reached from New workflow.
+    expect(screen.queryByRole('link', { name: 'Templates' })).toBeNull();
   });
 
-  /* Overview and Build are where the work is: always open, with no control to
-     close them and nothing remembered about them. */
-  it('gives Overview and Build no toggle at all', async () => {
+  it('orders the core loop Home, Runs, Workflows, Agents, Trust', async () => {
     mountShell('/dashboard');
     await screen.findByRole('link', { name: 'Home' });
-    expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const labels = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
+    expect(labels).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust']);
   });
 
-  it('keeps Overview and Build open even against stored state claiming otherwise', async () => {
-    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Overview', 'Build']));
+  it('gives the core loop no toggle and no heading', async () => {
+    mountShell('/dashboard');
+    await screen.findByRole('link', { name: 'Home' });
+    expect(screen.queryByRole('button', { name: 'Main' })).toBeNull();
+    expect(screen.queryByText('Main')).toBeNull();
+  });
+
+  it('keeps the core loop open even against stored state claiming otherwise', async () => {
+    localStorage.setItem('tamtree.nav.collapsed.v2', JSON.stringify(['Main']));
     mountShell('/dashboard');
     expect(await screen.findByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Workflows' })).toBeInTheDocument();
@@ -306,50 +314,76 @@ describe('AppShell sidebar', () => {
 
   it('toggles a foldable group and remembers it', async () => {
     const view = mountShell('/dashboard');
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
+    expect(screen.getByRole('link', { name: 'Skills' })).toBeInTheDocument();
 
     view.unmount();
     mountShell('/dashboard');
-    expect(await screen.findByRole('link', { name: 'Models' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Skills' })).toBeInTheDocument();
 
     // And back the other way, which must be remembered too.
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    expect(screen.queryByRole('link', { name: 'Skills' })).toBeNull();
   });
 
-  /* A fold is the user's standing answer: it holds on the routes inside that
-     group too. An earlier cut auto-unfolded the active group *and wrote it
-     back*, so folding Connect while working inside Connect lasted until the
-     next reload. */
-  it('keeps a folded group folded on a route inside it', async () => {
-    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Advanced', 'Connect']));
-    mountShell('/models');
-    await screen.findByRole('link', { name: 'Settings' });
-    expect(screen.getByRole('button', { name: 'Connect' })).toHaveAttribute(
+  it('opens one foldable group at a time', async () => {
+    mountShell('/dashboard');
+    fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
+    expect(screen.getByRole('link', { name: 'Skills' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    expect(screen.getByRole('link', { name: 'Connections' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Skills' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
-    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
-    // And nothing was written back over the stored choice.
-    expect(JSON.parse(localStorage.getItem('tamtree.nav.collapsed')!)).toEqual([
-      'Advanced',
-      'Connect',
-    ]);
   });
 
-  it('unfolds on demand while on a route inside the group, and holds the fold after', async () => {
-    localStorage.setItem('tamtree.nav.collapsed', JSON.stringify(['Connect']));
-    const view = mountShell('/models');
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    expect(current('Models')).toBe('page');
+  it('lists Set up as Connections, Models, Extensions, Widgets, Assets (Assets last)', async () => {
+    mountShell('/dashboard');
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }));
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const labels = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
+    expect(labels.slice(5)).toEqual(['Connections', 'Models', 'Extensions', 'Widgets', 'Assets']);
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
-    view.unmount();
+  /* The group holding the current page is locked open: the active item is never
+     hidden, whatever was stored, and its heading cannot fold it. */
+  it('opens the group holding the current page whatever was stored', async () => {
+    localStorage.setItem(
+      'tamtree.nav.collapsed.v2',
+      JSON.stringify(['Library', 'Set up', 'Improve']),
+    );
     mountShell('/models');
     await screen.findByRole('link', { name: 'Settings' });
-    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Set up' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(current('Models')).toBe('page');
+  });
+
+  it('cannot fold the group you are standing in', async () => {
+    mountShell('/models');
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }));
+    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set up' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('lights the merged entry on the routes of its old pages', async () => {
+    mountShell('/model-collections/abc');
+    await screen.findByRole('link', { name: 'Settings' });
+    expect(current('Models')).toBe('page');
+  });
+
+  it('opening another group leaves the active group open', async () => {
+    mountShell('/models');
+    fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
+    expect(screen.getByRole('link', { name: 'Skills' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
   });
 });
 
@@ -364,7 +398,7 @@ describe('AppShell shell modes', () => {
     expect(rail()).toHaveAttribute('data-shell-mode', 'full');
     expect(rail()?.className).toContain('w-(--rail-w)');
     // The header's own global controls, which the editor route gives up.
-    expect(screen.getByRole('link', { name: /Help/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Help/ })).toBeInTheDocument();
     expect(screen.getByText('Search flows, agents, runs…')).toBeInTheDocument();
   });
 
@@ -374,7 +408,7 @@ describe('AppShell shell modes', () => {
     expect(rail()).toHaveAttribute('data-shell-mode', 'editor');
     expect(rail()?.className).toContain('w-(--rail-w-collapsed)');
     // Gone with the header — the editor's own toolbar carries them now (T4.2).
-    expect(screen.queryByRole('link', { name: /Help/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Help/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Search flows, agents, runs…')).not.toBeInTheDocument();
   });
 

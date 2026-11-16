@@ -631,28 +631,20 @@ export function AccountPage() {
             description="Every time in Tamtree is shown in this timezone. Nothing stored changes, only how you read it."
           >
             <div className="flex flex-col gap-5 p-5">
-              <div className="grid items-end gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <Field
-                  htmlFor="account-zone"
-                  label="Timezone"
-                  hint={`Type a city or region, like Colombo or Europe/London. This device is on ${device.replace(/_/g, ' ')}.`}
-                  error={zoneError}
-                >
-                  <Combobox
-                    id="account-zone"
-                    value={form.timezone}
-                    onChange={(zone) => set('timezone', zone)}
-                    options={zones}
-                    placeholder="Search timezones…"
-                  />
-                </Field>
-                {preview && (
-                  <div className="rounded border border-line-2 bg-page px-4 py-2 sm:self-start sm:mt-[22px]">
-                    <p className="text-xs text-ink-3">Right now</p>
-                    <p className="text-lg font-semibold tabular-nums text-ink">{preview}</p>
-                  </div>
-                )}
-              </div>
+              <Field
+                htmlFor="account-zone"
+                label="Timezone"
+                hint={`Type a city or region, like Colombo or Europe/London. This device is on ${device.replace(/_/g, ' ')}.`}
+                error={zoneError}
+              >
+                <Combobox
+                  id="account-zone"
+                  value={form.timezone}
+                  onChange={(zone) => set('timezone', zone)}
+                  options={zones}
+                  placeholder="Search timezones…"
+                />
+              </Field>
               <RadioGroup
                 legend="Clock"
                 columns={2}

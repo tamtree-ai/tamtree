@@ -33,8 +33,9 @@ def test_the_facade_lists_its_modules() -> None:
 
 def test_reexports_are_the_originals() -> None:
     assert ext_auth.require_workspace is auth.require_workspace
-    assert ext_auth.role_at_least is authz.role_at_least
-    assert ext_auth.require_role is authz.require_role
+    assert ext_auth.Authz is authz.Authz
+    assert ext_auth.AuthzDep is authz.AuthzDep
+    assert ext_auth.ResourceRef is authz.ResourceRef
     assert ext_db.workspace_tx is deps.workspace_tx
     assert ext_db.V1Deps is deps.V1Deps
 

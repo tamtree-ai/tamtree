@@ -13,6 +13,7 @@ membership lookup lives in `auth.api_key_context`.
 from collections.abc import Iterable
 
 from tamtree_server.authz import ROLE_ORDER
+from tamtree_server.permissions import IMPLIED, expand
 
 __all__ = [
     "IMPLIED_SCOPES",
@@ -41,28 +42,13 @@ SCOPE_MIN_ROLE: dict[str, str] = {
     "admin": "admin",
 }
 
-#: Scopes that carry others. `write:flows` predates the split into reading,
-#: drafting and publishing, and its routes (list, get, save) moved to the
-#: narrower scopes; implying them keeps every existing key and CI job working.
-IMPLIED_SCOPES: dict[str, tuple[str, ...]] = {
-    "write:flows": ("draft:flows", "read:workspace"),
-    "draft:flows": ("read:workspace",),
-    "write:skills": ("read:workspace",),
-    "write:credentials": ("read:workspace",),
-    "write:settings": ("read:workspace",),
-}
+#: Scopes that carry others. Moved to `permissions.IMPLIED` (authz-framework
+#: A1); re-exported here until A3 retires this module's role table.
+IMPLIED_SCOPES = IMPLIED
 
 
 def _expand(scopes: Iterable[str]) -> list[str]:
-    out: list[str] = []
-    pending = list(scopes)
-    while pending:
-        scope = pending.pop(0)
-        if scope in out:
-            continue
-        out.append(scope)
-        pending.extend(IMPLIED_SCOPES.get(scope, ()))
-    return out
+    return expand(scopes)
 
 
 def _allowed(scope: str, role: str) -> bool:

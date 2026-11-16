@@ -86,6 +86,7 @@ from tamtree_server.conversation_queue import (
 )
 from tamtree_server.deps import V1Deps, base_deps
 from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
+from tamtree_server.permissions import CATALOGUE
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
 from tamtree_server.run_plan import RunPlanError, resolve_run_options
 from tamtree_server.run_views import (
@@ -209,7 +210,13 @@ class FlowValidationApiError(ApiError):
 # `manage:keys` (list and revoke, never mint) are each opt-in. Additive only:
 # `write:flows` implies `draft:flows` + `read:workspace` (`key_scopes.py`), so
 # every key minted before the split keeps every route it had.
-V1_SCOPES = (
+#
+# authz-framework A1: the scopes are permissions in `permissions.CATALOGUE`
+# (marked `v1_scope`), and this tuple is a view of them. The literal below is
+# the order the OpenAPI document and the key-minting screen have always shown;
+# the assert keeps the view from reordering or growing silently.
+V1_SCOPES: tuple[str, ...] = tuple(p.name for p in CATALOGUE.values() if p.v1_scope)
+assert V1_SCOPES == (
     "run:flow",
     "read:runs",
     "write:flows",
@@ -224,7 +231,7 @@ V1_SCOPES = (
     "write:settings",
     "manage:keys",
     "admin",
-)
+), V1_SCOPES
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:

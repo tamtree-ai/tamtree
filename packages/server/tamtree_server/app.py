@@ -73,6 +73,7 @@ from tamtree_server.oauth_api import oauth_router
 from tamtree_server.observability_api import observability_router
 from tamtree_server.observability_connectors_api import observability_connectors_router
 from tamtree_server.organization_api import organization_router
+from tamtree_server.permissions import freeze as freeze_permissions
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
 from tamtree_server.plugin_set import record_plugin_set_boot
@@ -491,6 +492,10 @@ def create_app(
     *,
     cors_origin: str | None = None,
 ) -> FastAPI:
+    # authz-framework A1: the permission catalogue closes before any plugin
+    # loads (plugins load in `lifespan`, after this). An extension registers
+    # its permissions at its own boot entry point, ahead of the app.
+    freeze_permissions()
     app = FastAPI(title="Tamtree", lifespan=lifespan)
     app.state.v1 = deps
     app.state.auth = auth

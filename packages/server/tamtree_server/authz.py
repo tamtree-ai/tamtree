@@ -83,6 +83,14 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         # uniform 410 hides whether an invite exists (WM7).
         ("POST", "/api/auth/invites/preview"),
         ("POST", "/api/auth/invites/accept"),
+        # The caller's own account (user-profile): each acts only on the
+        # session user's `users` row, so any member may use them. The avatar
+        # read checks current-workspace membership in-handler.
+        ("PATCH", "/api/auth/me"),
+        ("PUT", "/api/auth/me/avatar"),
+        ("DELETE", "/api/auth/me/avatar"),
+        ("POST", "/api/auth/sessions/revoke-others"),
+        ("GET", "/api/users/{user_id}/avatar"),
     }
 )
 

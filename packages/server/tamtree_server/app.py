@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.access_log import redact_access_log
+from tamtree_server.account_api import account_router
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.apps_api import apps_router, apps_v1_router
@@ -310,6 +311,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             db=engine,
             jwt_secret=resolve_jwt_secret(settings),
             secure_cookies=settings.env == "prod",
+            object_store=object_store,
         )
     try:
         # Bootstrap runs on the owner connection: on a first boot the default
@@ -522,6 +524,7 @@ def create_app(
     if sync_router is not None:
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
+    app.include_router(account_router)  # the caller's own profile (user-profile)
     if feedback_v1_router is not None:
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     if evals_v1_router is not None:

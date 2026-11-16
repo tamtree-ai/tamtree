@@ -39,10 +39,12 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import ObjectStore
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
+from tamtree_server.profile import PROFILE_COLUMNS, ProfileFields, profile_from_row
 from tamtree_server.ratelimit import KeyLimits
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
@@ -561,6 +563,8 @@ class AuthDeps:
     jwt_secret: str
     secure_cookies: bool = False
     throttle: LoginThrottle = field(default_factory=LoginThrottle)
+    # Profile pictures (user-profile). None: uploads answer 503, reads 404.
+    object_store: ObjectStore | None = None
 
 
 def _auth_deps(request: Request) -> AuthDeps:
@@ -687,7 +691,10 @@ class MeCapabilities(BaseModel):
     can_create_workspace: bool
 
 
-class MeOut(BaseModel):
+class MeOut(ProfileFields):
+    # The profile fields (timezone, avatar, preferences, …) are filled on the
+    # session-source endpoints (/me, /login); a new account and the re-mint
+    # responses carry the defaults, and the re-mint callers refetch /me.
     id: str
     email: str
     name: str
@@ -934,7 +941,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             await conn.execute(
                 text(
                     "SELECT id, email, password_hash, display_name, token_version, "
-                    "last_workspace_id FROM users WHERE email = :email"
+                    f"last_workspace_id, {PROFILE_COLUMNS} FROM users WHERE email = :email"
                 ),
                 {"email": body.email},
             )
@@ -1039,6 +1046,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         workspace_name=str(membership.workspace_name),
         role=str(membership.role),
         capabilities=_capabilities(request),
+        **profile_from_row(str(user.id), user).model_dump(),
     )
 
 
@@ -1161,7 +1169,8 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         row = (
             await conn.execute(
                 text(
-                    "SELECT u.email, u.display_name, w.name AS workspace_name "
+                    f"SELECT u.email, u.display_name, {PROFILE_COLUMNS}, "
+                    "w.name AS workspace_name "
                     "FROM users u, workspaces w WHERE u.id = :id AND w.id = :ws"
                 ),
                 {"id": user_id, "ws": context.workspace_id},
@@ -1175,6 +1184,7 @@ async def me(request: Request, context: WorkspaceDep) -> MeOut:
         workspace_name=str(row.workspace_name),
         role=context.role or "",
         capabilities=_capabilities(request),
+        **profile_from_row(user_id, row).model_dump(),
     )
 
 

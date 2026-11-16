@@ -67,7 +67,7 @@ import {
   type ProfilePatch,
   type TimeFormat,
 } from '../lib/account';
-import { deviceTimeZone, formatInZone } from '../lib/format';
+import { deviceClock, deviceTimeZone, formatInZone } from '../lib/format';
 import { identityClasses, monogram } from '../lib/identity';
 import { useCan, useSession, type SessionUser } from '../lib/session';
 import { START_PAGES } from '../lib/start-pages';
@@ -93,8 +93,13 @@ function formFrom(user: SessionUser): AccountForm {
     name: user.name,
     jobTitle: user.job_title ?? '',
     phone: user.phone ?? '',
-    timezone: user.timezone ?? '',
-    timeFormat: user.preferences?.time_format ?? 'auto',
+    // No account choice yet: start on what this device uses. Left as it is,
+    // nothing is saved and the account keeps following each device it is on.
+    timezone: user.timezone || deviceTimeZone(),
+    timeFormat:
+      user.preferences?.time_format === '12h' || user.preferences?.time_format === '24h'
+        ? user.preferences.time_format
+        : deviceClock(),
     // No account choice yet: show what this browser is using.
     theme: user.preferences?.theme ?? currentChoice(),
     startPage: user.preferences?.start_page ?? 'dashboard',
@@ -132,7 +137,6 @@ const THEME_OPTIONS: { value: ThemeChoice; name: string; description: string }[]
 ];
 
 const TIME_FORMAT_OPTIONS: { value: TimeFormat; name: string; description: string }[] = [
-  { value: 'auto', name: 'Automatic', description: 'Whatever your language normally uses.' },
   { value: '12h', name: '12-hour', description: '6:42 PM' },
   { value: '24h', name: '24-hour', description: '18:42' },
 ];
@@ -622,6 +626,45 @@ export function AccountPage() {
 
           <Section
             density="page"
+            icon={Clock}
+            title="Date and time"
+            description="Every time in Tamtree is shown in this timezone. Nothing stored changes, only how you read it."
+          >
+            <div className="flex flex-col gap-5 p-5">
+              <div className="grid items-end gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <Field
+                  htmlFor="account-zone"
+                  label="Timezone"
+                  hint={`Type a city or region, like Colombo or Europe/London. This device is on ${device.replace(/_/g, ' ')}.`}
+                  error={zoneError}
+                >
+                  <Combobox
+                    id="account-zone"
+                    value={form.timezone}
+                    onChange={(zone) => set('timezone', zone)}
+                    options={zones}
+                    placeholder="Search timezones…"
+                  />
+                </Field>
+                {preview && (
+                  <div className="rounded border border-line-2 bg-page px-4 py-2 sm:self-start sm:mt-[22px]">
+                    <p className="text-xs text-ink-3">Right now</p>
+                    <p className="text-lg font-semibold tabular-nums text-ink">{preview}</p>
+                  </div>
+                )}
+              </div>
+              <RadioGroup
+                legend="Clock"
+                columns={2}
+                value={form.timeFormat}
+                onChange={(value) => set('timeFormat', value)}
+                options={TIME_FORMAT_OPTIONS}
+              />
+            </div>
+          </Section>
+
+          <Section
+            density="page"
             icon={AtSign}
             title="Contact"
             description="How to reach you. Your email is also what you sign in with; teammates in your workspaces can see both."
@@ -683,50 +726,6 @@ export function AccountPage() {
 
           <Section
             density="page"
-            icon={Clock}
-            title="Date and time"
-            description="Every time in Tamtree is shown in this timezone. Nothing stored changes, only how you read it."
-          >
-            <div className="flex flex-col gap-4 p-5">
-              <SwitchRow
-                id="account-zone-device"
-                label="Follow this device’s timezone"
-                description={`This device is on ${device.replace(/_/g, ' ')}.`}
-                checked={form.timezone === ''}
-                onCheckedChange={(follow) => set('timezone', follow ? '' : device)}
-              />
-              {form.timezone !== '' && (
-                <Field
-                  htmlFor="account-zone"
-                  label="Timezone"
-                  hint="Type a city or region, like Colombo or Europe/London."
-                  error={zoneError}
-                >
-                  <Combobox
-                    id="account-zone"
-                    value={form.timezone}
-                    onChange={(zone) => set('timezone', zone)}
-                    options={zones}
-                    placeholder="Search timezones…"
-                  />
-                </Field>
-              )}
-              <RadioGroup
-                legend="Clock"
-                value={form.timeFormat}
-                onChange={(value) => set('timeFormat', value)}
-                options={TIME_FORMAT_OPTIONS}
-              />
-              {preview && (
-                <p className="text-sm text-ink-2">
-                  Right now this reads <span className="font-medium text-ink">{preview}</span>.
-                </p>
-              )}
-            </div>
-          </Section>
-
-          <Section
-            density="page"
             icon={Palette}
             title="Appearance"
             description="How Tamtree looks and where it opens. These follow your account to any browser you sign in on."
@@ -734,6 +733,7 @@ export function AccountPage() {
             <div className="flex flex-col gap-4 p-5">
               <RadioGroup
                 legend="Theme"
+                columns={3}
                 value={form.theme}
                 onChange={(value) => set('theme', value)}
                 options={THEME_OPTIONS}

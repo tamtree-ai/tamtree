@@ -84,6 +84,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // Trust sits beside what it governs: the policies and guardrails a
       // workflow runs under are authored alongside it, not reviewed after it.
       { to: '/trust', label: 'Trust', icon: ShieldCheck },
+      // Assets: the files runs make and use, checked as often as runs themselves.
+      { to: '/assets', label: 'Assets', icon: Images },
     ],
   },
   {
@@ -111,7 +113,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/models', label: 'Models', icon: Cpu, alsoActive: ['/model-collections'] },
       { to: '/extensions', label: 'Extensions', icon: Boxes },
       { to: '/widgets', label: 'Widgets', icon: MessageCircle },
-      { to: '/assets', label: 'Assets', icon: Images },
     ],
   },
   {

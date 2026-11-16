@@ -420,6 +420,16 @@ function NavGroupSection({
         )}
       >
         <span className="min-w-0 flex-1 truncate">{group.label}</span>
+        {/* How much is inside, only while it is folded: open, the lines
+            themselves say it. Quiet on purpose — a hint, not a badge. */}
+        {!open && (
+          <span
+            aria-hidden
+            className="text-xs font-medium tabular-nums text-ink-3/80 normal-case tracking-normal"
+          >
+            {group.items.length}
+          </span>
+        )}
         {!locked && (
           <ChevronDown
             aria-hidden

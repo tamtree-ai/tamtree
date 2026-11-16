@@ -9,9 +9,9 @@ describe('nav-map', () => {
     expect(NAV_GROUPS.slice(1).every((g) => g.collapsible)).toBe(true);
   });
 
-  it('keeps Assets last in Set up and Templates off the rail', () => {
-    const setUp = NAV_GROUPS.find((g) => g.label === 'Set up')!;
-    expect(setUp.items.at(-1)!.label).toBe('Assets');
+  it('puts Assets right after Trust and keeps Templates off the rail', () => {
+    const main = NAV_GROUPS[0]!.items.map((i) => i.label);
+    expect(main).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust', 'Assets']);
     const labels = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label));
     expect(labels).not.toContain('Templates');
     expect(labels).toHaveLength(16);

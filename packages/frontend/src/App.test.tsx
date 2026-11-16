@@ -153,12 +153,12 @@ describe('App', () => {
     renderAt('/dashboard');
     // The core loop is always expanded; Library, Set up and Improve fold, and
     // start folded (one open at a time), so their destinations arrive when opened.
-    for (const label of ['Workflows', 'Agents', 'Trust', 'Runs', 'Settings']) {
+    for (const label of ['Workflows', 'Agents', 'Trust', 'Assets', 'Runs', 'Settings']) {
       expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
     }
     for (const [group, labels] of [
       ['Library', ['Skills', 'Knowledge', 'Personas', 'Memory']],
-      ['Set up', ['Connections', 'Models', 'Extensions', 'Widgets', 'Assets']],
+      ['Set up', ['Connections', 'Models', 'Extensions', 'Widgets']],
       ['Improve', ['Feedback', 'Evaluations']],
     ] as const) {
       fireEvent.click(screen.getByRole('button', { name: group }));

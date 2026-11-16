@@ -2,30 +2,23 @@
 
 exports[`NewWorkflowDialog > renders the crew selection 1`] = `
 <div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+  class="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
   role="presentation"
 >
   <form
     aria-labelledby="new-workflow-title"
-    class="w-full max-w-lg rounded border border-line bg-surface"
+    class="flex max-h-[100dvh] w-full max-w-xl flex-col rounded-t border border-line bg-surface sm:max-h-[calc(100dvh-2rem)] sm:rounded"
     role="dialog"
   >
     <div
-      class="flex items-start justify-between border-b border-line px-5 py-4"
+      class="flex items-center justify-between border-b border-line px-5 py-3"
     >
-      <div>
-        <h2
-          class="text-lg font-semibold text-ink"
-          id="new-workflow-title"
-        >
-          New workflow
-        </h2>
-        <p
-          class="mt-0.5 text-sm text-ink-3"
-        >
-          You can change all of this later.
-        </p>
-      </div>
+      <h2
+        class="text-lg font-semibold text-ink"
+        id="new-workflow-title"
+      >
+        New workflow
+      </h2>
       <button
         aria-label="Close"
         class="text-ink-3 hover:text-ink"
@@ -35,7 +28,7 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
       </button>
     </div>
     <div
-      class="space-y-4 px-5 py-4"
+      class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -59,16 +52,17 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
           How should it work?
         </span>
         <div
-          class="grid gap-2"
+          class="grid grid-cols-2 gap-2"
         >
           <button
             aria-pressed="false"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-line hover:bg-surface-2"
+            class="flex flex-col gap-2 rounded border px-3 py-2.5 text-left transition-colors border-line hover:bg-surface-2"
+            title="You can combine both later — a crew can run as a pipeline step."
             type="button"
           >
             <span
               aria-hidden="true"
-              class="w-[92px] shrink-0"
+              class="block"
             >
               <svg
                 aria-hidden="true"
@@ -142,20 +136,21 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
                 Step by step
               </span>
               <span
-                class="mt-1 block text-sm leading-snug text-ink-3"
+                class="block text-sm leading-snug text-ink-3"
               >
-                Runs fixed steps in order — best for moving data, notifications, and syncs.
+                Fixed steps in order. For data, alerts and syncs.
               </span>
             </span>
           </button>
           <button
             aria-pressed="true"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-brand bg-brand-soft/40"
+            class="flex flex-col gap-2 rounded border px-3 py-2.5 text-left transition-colors border-brand bg-brand-soft/40"
+            title="You can combine both later — a crew can run as a pipeline step."
             type="button"
           >
             <span
               aria-hidden="true"
-              class="w-[92px] shrink-0"
+              class="block"
             >
               <svg
                 aria-hidden="true"
@@ -268,27 +263,22 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
                 AI crew
               </span>
               <span
-                class="mt-1 block text-sm leading-snug text-ink-3"
+                class="block text-sm leading-snug text-ink-3"
               >
-                An agent figures out the steps as it goes — best for chat, research, and judgement calls.
+                An agent picks the steps. For chat and research.
               </span>
             </span>
           </button>
         </div>
-        <p
-          class="mt-2 text-sm leading-snug text-ink-3"
-        >
-          You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
-        </p>
       </div>
     </div>
     <div
-      class="flex items-center gap-2 border-t border-line px-5 py-3.5"
+      class="flex items-center gap-2 border-t border-line px-5 py-3"
     >
       <p
-        class="text-sm text-ink-3"
+        class="hidden text-sm text-ink-3 sm:block"
       >
-        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
+        Starts as a draft you can test now.
       </p>
       <span
         class="ml-auto"
@@ -312,30 +302,23 @@ exports[`NewWorkflowDialog > renders the crew selection 1`] = `
 
 exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
 <div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+  class="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
   role="presentation"
 >
   <form
     aria-labelledby="new-workflow-title"
-    class="w-full max-w-lg rounded border border-line bg-surface"
+    class="flex max-h-[100dvh] w-full max-w-xl flex-col rounded-t border border-line bg-surface sm:max-h-[calc(100dvh-2rem)] sm:rounded"
     role="dialog"
   >
     <div
-      class="flex items-start justify-between border-b border-line px-5 py-4"
+      class="flex items-center justify-between border-b border-line px-5 py-3"
     >
-      <div>
-        <h2
-          class="text-lg font-semibold text-ink"
-          id="new-workflow-title"
-        >
-          New workflow
-        </h2>
-        <p
-          class="mt-0.5 text-sm text-ink-3"
-        >
-          You can change all of this later.
-        </p>
-      </div>
+      <h2
+        class="text-lg font-semibold text-ink"
+        id="new-workflow-title"
+      >
+        New workflow
+      </h2>
       <button
         aria-label="Close"
         class="text-ink-3 hover:text-ink"
@@ -345,7 +328,7 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
       </button>
     </div>
     <div
-      class="space-y-4 px-5 py-4"
+      class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
     >
       <div
         class="flex flex-col gap-1.5"
@@ -369,16 +352,17 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
           How should it work?
         </span>
         <div
-          class="grid gap-2"
+          class="grid grid-cols-2 gap-2"
         >
           <button
             aria-pressed="true"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-brand bg-brand-soft/40"
+            class="flex flex-col gap-2 rounded border px-3 py-2.5 text-left transition-colors border-brand bg-brand-soft/40"
+            title="You can combine both later — a crew can run as a pipeline step."
             type="button"
           >
             <span
               aria-hidden="true"
-              class="w-[92px] shrink-0"
+              class="block"
             >
               <svg
                 aria-hidden="true"
@@ -452,20 +436,21 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
                 Step by step
               </span>
               <span
-                class="mt-1 block text-sm leading-snug text-ink-3"
+                class="block text-sm leading-snug text-ink-3"
               >
-                Runs fixed steps in order — best for moving data, notifications, and syncs.
+                Fixed steps in order. For data, alerts and syncs.
               </span>
             </span>
           </button>
           <button
             aria-pressed="false"
-            class="flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors border-line hover:bg-surface-2"
+            class="flex flex-col gap-2 rounded border px-3 py-2.5 text-left transition-colors border-line hover:bg-surface-2"
+            title="You can combine both later — a crew can run as a pipeline step."
             type="button"
           >
             <span
               aria-hidden="true"
-              class="w-[92px] shrink-0"
+              class="block"
             >
               <svg
                 aria-hidden="true"
@@ -578,27 +563,22 @@ exports[`NewWorkflowDialog > renders the pipeline selection 1`] = `
                 AI crew
               </span>
               <span
-                class="mt-1 block text-sm leading-snug text-ink-3"
+                class="block text-sm leading-snug text-ink-3"
               >
-                An agent figures out the steps as it goes — best for chat, research, and judgement calls.
+                An agent picks the steps. For chat and research.
               </span>
             </span>
           </button>
         </div>
-        <p
-          class="mt-2 text-sm leading-snug text-ink-3"
-        >
-          You can combine them later — run a crew as a pipeline step, or hand a pipeline to a crew as a tool.
-        </p>
       </div>
     </div>
     <div
-      class="flex items-center gap-2 border-t border-line px-5 py-3.5"
+      class="flex items-center gap-2 border-t border-line px-5 py-3"
     >
       <p
-        class="text-sm text-ink-3"
+        class="hidden text-sm text-ink-3 sm:block"
       >
-        Starts as a draft — you can test it right away. Publish to turn on triggers and production chat.
+        Starts as a draft you can test now.
       </p>
       <span
         class="ml-auto"

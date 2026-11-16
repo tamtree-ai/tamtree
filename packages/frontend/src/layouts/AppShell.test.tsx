@@ -290,12 +290,12 @@ describe('AppShell sidebar', () => {
     expect(screen.queryByRole('link', { name: 'Templates' })).toBeNull();
   });
 
-  it('orders the core loop Home, Runs, Workflows, Agents, Trust', async () => {
+  it('orders the core loop Home, Runs, Workflows, Agents, Trust, Assets', async () => {
     mountShell('/dashboard');
     await screen.findByRole('link', { name: 'Home' });
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     const labels = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
-    expect(labels).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust']);
+    expect(labels).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust', 'Assets']);
   });
 
   it('gives the core loop no toggle and no heading', async () => {
@@ -326,6 +326,17 @@ describe('AppShell sidebar', () => {
     expect(screen.queryByRole('link', { name: 'Skills' })).toBeNull();
   });
 
+  it('hints how many lines a folded group holds, and drops the hint once open', async () => {
+    mountShell('/dashboard');
+    const text = (name: string) => screen.getByRole('button', { name }).textContent;
+    await screen.findByRole('button', { name: 'Library' });
+    expect(text('Library')).toMatch(/Library\s*4$/);
+    expect(text('Set up')).toMatch(/Set up\s*4$/);
+    expect(text('Improve')).toMatch(/Improve\s*2$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    expect(text('Library')).toBe('Library');
+  });
+
   it('opens one foldable group at a time', async () => {
     mountShell('/dashboard');
     fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
@@ -339,12 +350,12 @@ describe('AppShell sidebar', () => {
     );
   });
 
-  it('lists Set up as Connections, Models, Extensions, Widgets, Assets (Assets last)', async () => {
+  it('lists Set up as Connections, Models, Extensions, Widgets', async () => {
     mountShell('/dashboard');
     fireEvent.click(await screen.findByRole('button', { name: 'Set up' }));
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     const labels = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
-    expect(labels.slice(5)).toEqual(['Connections', 'Models', 'Extensions', 'Widgets', 'Assets']);
+    expect(labels.slice(6)).toEqual(['Connections', 'Models', 'Extensions', 'Widgets']);
   });
 
   /* The group holding the current page is locked open: the active item is never

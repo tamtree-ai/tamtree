@@ -1,0 +1,1839 @@
+{
+  "_header": "Generated once by scripts/gen_authz_snapshot.py at the authz-framework branch point (A0). Never regenerate after task A1: it is the parity baseline for test_authz_snapshot.py.",
+  "api": {
+    "DELETE /api/agents/{agent_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/app-runtime": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/assets/{asset_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/budgets": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/code-egress-policy": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/credentials/{credential_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/eval-suites/{suite_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/eval-suites/{suite_id}/cases/{case_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/flows/{flow_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/flows/{flow_id}/edit-lock": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/flows/{flow_id}/gates/{suite_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/flows/{flow_id}/steps/{node_id}/webhook-capture": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/folders/{folder_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/guardrails/{detector}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/keys/{key_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/knowledge-bases/{kb_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/knowledge-bases/{kb_id}/documents/{document_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/mcp-servers/{server_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/memories/{memory_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/model-collections/{collection_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/models/pricing/{pricing_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/models/{profile_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/observability/connectors/{connector_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/personas/{persona_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/policies/{policy_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/projects/{project_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/skills/{skill_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/tags/{tag_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/templates/workspace/{template_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/vector-store-connections/{connection_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/widgets/{widget_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/workspaces": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/workspaces/invites/{invite_id}": [
+      "admin",
+      "owner"
+    ],
+    "DELETE /api/workspaces/members/{user_id}": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/admin/plugin-set": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/admin/plugin-set/rollout": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/builtin-tools": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/rollup": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/{agent_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/{agent_id}/insights": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/{agent_id}/usage": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/{agent_id}/versions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/agents/{agent_id}/versions/{version}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/app-runtime": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/apps": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/apps/{app_id}/versions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/delete-impact": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/facets": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/folders": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/groups": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/retention": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/trash": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/{asset_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/assets/{asset_id}/content": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/audit": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/budgets": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/change-proposals": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/change-proposals/{proposal_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/code-egress-policy": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/conversations/{conversation_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials/types": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials/{credential_id}/authorize": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials/{credential_id}/aws-setup": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials/{credential_id}/fields": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/credentials/{credential_id}/setup/{step_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/digests": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/end-users": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/end-users/{end_user_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/judge-profile": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/online-config": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/{suite_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/{suite_id}/cases": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/{suite_id}/export": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/{suite_id}/runs": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/eval-suites/{suite_id}/runs/{eval_run_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/extensions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/extensions/scaffolds": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/extensions/{family}/{name}/icon": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/feedback": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/rollup": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/agent-drift": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/composer/turns/{turn_id}/stream": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/drafts": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/drafts/{revision_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/eval-suites": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/export": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/gates": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/packages": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/publish-preview": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/publish-status": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/steps/{node_id}/contract": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/steps/{node_id}/webhook-capture": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/test-cases/template": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/triggers": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/versions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/flows/{flow_id}/versions/{version}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/folders": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/functions/aws/setup": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/functions/list": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrail-events": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails/drift-alerts": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails/drift-config": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails/judge-profile": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails/stats": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/guardrails/summary": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/insights/editor": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/insights/summary": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/keys": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/knowledge-bases": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/knowledge-bases/{kb_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/knowledge-bases/{kb_id}/documents": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/knowledge-bases/{kb_id}/indexing-runs": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/knowledge-bases/{kb_id}/metadata-keys": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/mcp-servers": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/mcp-servers/rollup": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/mcp-servers/{server_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/mcp-servers/{server_id}/usage": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/memories": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/memories/{memory_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/model-collections": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/models": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/models/pricing": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/models/pricing/unpriced": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/node-types": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/oauth/callback": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/oauth/callback/{credential_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/config": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/connectors": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/connectors/health": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/presets": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/runs/{run_id}/trace-links": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/observability/status": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/personas": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/plugins": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/policies": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/policies/{policy_id}/versions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/policies/{policy_id}/versions/{version}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/projects": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/grouped": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/approval-attachments/{binary_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/definition": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/events": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/events/{seq}/payload": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/feedback": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/nodes/{node_id}/output": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/output": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/steps": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/stream": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/runs/{run_id}/tries": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/skills": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/skills/{skill_id}/versions": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/skills/{skill_id}/versions/{version}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/tags": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/catalog": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/gallery": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/installs": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/installs/{install_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/origin/{kind}/{resource_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/registry": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/templates/{source}/{name}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/tools": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/triggers/attention": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/triggers/{trigger_id}/digest": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/usage/summary": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/vector-store-connections": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/widgets": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/widgets/{widget_id}": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/workspaces": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "GET /api/workspaces/invites": [
+      "admin",
+      "owner"
+    ],
+    "GET /api/workspaces/members": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/agents/{agent_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/app-runtime": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/assets/{asset_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/credentials/{credential_id}/data": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/eval-suites/{suite_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/eval-suites/{suite_id}/cases/{case_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/folders/{folder_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/knowledge-bases/{kb_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/knowledge-bases/{kb_id}/documents/{document_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/mcp-servers/{server_id}": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/memories/{memory_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/model-collections/{collection_id}": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/observability/connectors/{connector_id}": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/personas/{persona_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/plugins/{plugin_name}": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/policies/{policy_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/projects/{project_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/skills/{skill_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/tools/{tool_id}": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/vector-store-connections/{connection_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/widgets/{widget_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/workspaces": [
+      "admin",
+      "owner"
+    ],
+    "PATCH /api/workspaces/members/{user_id}": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/admin/plugin-set": [
+      "owner"
+    ],
+    "POST /api/agents": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/app-runtime": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/apps": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/apps/{app_id}/sync": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/apps/{app_id}/versions": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/assets": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/assets/bulk-delete": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/assets/trash/empty": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/assets/{asset_id}/restore": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/change-proposals": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/change-proposals/{proposal_id}/apply": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/change-proposals/{proposal_id}/dismiss": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/conversations": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/conversations/{conversation_id}/message": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/conversations/{conversation_id}/turns/{run_id}/retry": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/credentials": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/credentials/{credential_id}/test": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/end-users": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/end-users/{end_user_id}/merge": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/eval-suites": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/eval-suites/{suite_id}/cases": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/eval-suites/{suite_id}/cases/from-run/{run_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/eval-suites/{suite_id}/import": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/eval-suites/{suite_id}/run": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/extensions/{family}/{name}/options/{param}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/extensions/{family}/{name}/probe": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/activate": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/composer/agents": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/composer/message": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/deactivate": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/drafts/{revision_id}/restore": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/drafts/{revision_id}/restore-step": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/duplicate": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/edit-lock": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/edit-lock/take-over": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/explain": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/generate-code": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/infer-output-schema": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/preview": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/propose": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/test-code": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/nodes/{node_id}/test-step": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/publish": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/run-plan": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/schedule-preview": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/steps/{node_id}/poll-sample": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/steps/{node_id}/webhook-capture": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/test-cases": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/test-cases/default-from-pins": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/test-cases/from-run/{run_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/test-run": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/versions/delete": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/versions/{version}/restore": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/flows/{flow_id}/versions/{version}/rollback": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/folders": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/functions/describe": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/guardrail-events/{event_id}/eval-case": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/guardrails/summary": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/keys": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/documents": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/documents/preview": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/documents/{document_id}/reingest": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/golden-set": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/health": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/publish": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/reindex": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/search": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/knowledge-bases/{kb_id}/sync": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/mcp-servers": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/mcp-servers/{server_id}/approve": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/mcp-servers/{server_id}/sync": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/model-collections": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/models": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/models/pricing": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/models/{profile_id}/test": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/observability/connectors": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/observability/connectors/{connector_id}/test": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/observability/test-trace": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/personas": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/policies": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/policies/preview": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/privacy/erase/{end_user_id}": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/projects": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/records/inspect": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/runs/{run_id}/cancel": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/runs/{run_id}/feedback": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/runs/{run_id}/human": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/runs/{run_id}/try-on-draft": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/generate": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/import-source": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/refine": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/{skill_id}/check-upstream": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/{skill_id}/import-update": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/{skill_id}/preview-update": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/skills/{skill_id}/versions/{version}/restore": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/tags": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/templates/import": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/templates/inspect": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/templates/publish": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/tools/{tool_id}/test": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/triggers/{trigger_id}/digest/release": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/vector-store-connections": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/vector-store-connections/{connection_id}/health": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/widgets": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/workspaces": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/workspaces/invites": [
+      "admin",
+      "owner"
+    ],
+    "POST /api/workspaces/leave": [
+      "viewer",
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "POST /api/workspaces/members": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/assets/retention": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/budgets": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/code-egress-policy": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/credentials/{credential_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PUT /api/eval-suites/judge-profile": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/eval-suites/online-config": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/flows/{flow_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PUT /api/flows/{flow_id}/gates/{suite_id}": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PUT /api/flows/{flow_id}/organization": [
+      "editor",
+      "admin",
+      "owner"
+    ],
+    "PUT /api/guardrails/drift-config": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/guardrails/judge-profile": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/guardrails/{detector}": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/model-collections/{collection_id}/members": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/models/pricing/{pricing_id}": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/models/{profile_id}": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/observability/config": [
+      "admin",
+      "owner"
+    ],
+    "PUT /api/templates/registry": [
+      "admin",
+      "owner"
+    ]
+  },
+  "v1": {
+    "DELETE /v1/credentials/{credential_id}": "write:credentials",
+    "DELETE /v1/flows/{flow_id}": "write:flows",
+    "DELETE /v1/flows/{flow_id}/callback": "write:flows",
+    "DELETE /v1/keys/{key_id}": "manage:keys",
+    "GET /v1/approvals": "read:runs",
+    "GET /v1/apps": "read:apps",
+    "GET /v1/apps/{app_id}/versions": "read:apps",
+    "GET /v1/assets": "read:assets",
+    "GET /v1/assets/{asset_id}/content": "read:assets",
+    "GET /v1/conversations/{conversation_id}": "read:runs",
+    "GET /v1/credential-types": "read:workspace",
+    "GET /v1/credentials": "read:workspace",
+    "GET /v1/eval-suites": "read:runs",
+    "GET /v1/eval-suites/{suite_id}/runs": "read:runs",
+    "GET /v1/eval-suites/{suite_id}/runs/{eval_run_id}": "read:runs",
+    "GET /v1/flows": "read:workspace",
+    "GET /v1/flows/{flow_id}": "read:workspace",
+    "GET /v1/flows/{flow_id}/callback": "write:flows",
+    "GET /v1/flows/{flow_id}/draft": "read:workspace",
+    "GET /v1/flows/{flow_id}/drafts": "read:workspace",
+    "GET /v1/keys": "manage:keys",
+    "GET /v1/models": "read:workspace",
+    "GET /v1/node-types": "read:workspace",
+    "GET /v1/node-types/{node_type}": "read:workspace",
+    "GET /v1/openapi.json": null,
+    "GET /v1/runs": "read:runs",
+    "GET /v1/runs/{run_id}": "read:runs",
+    "GET /v1/runs/{run_id}/assets": "read:assets",
+    "GET /v1/runs/{run_id}/events": "read:runs",
+    "GET /v1/runs/{run_id}/output": "read:runs",
+    "GET /v1/runs/{run_id}/steps": "read:runs",
+    "GET /v1/runs/{run_id}/stream": "read:runs",
+    "GET /v1/settings": "read:workspace",
+    "GET /v1/skills": "read:workspace",
+    "GET /v1/skills/{skill_id}": "read:workspace",
+    "GET /v1/sync/export": "admin",
+    "GET /v1/templates": "read:workspace",
+    "GET /v1/usage/summary": "read:usage",
+    "GET /v1/widgets/{widget_id}/config": null,
+    "GET /v1/widgets/{widget_id}/stream": null,
+    "PATCH /v1/flows/{flow_id}/nodes/{node_id}": "draft:flows",
+    "PATCH /v1/plugins/{plugin_name}": "write:settings",
+    "PATCH /v1/skills/{skill_id}": "write:skills",
+    "POST /v1/apps": "admin",
+    "POST /v1/apps/{app_id}/versions": "publish:app",
+    "POST /v1/conversations": "run:flow",
+    "POST /v1/conversations/{conversation_id}/message": "run:flow",
+    "POST /v1/conversations/{conversation_id}/turns/{run_id}/retry": "run:flow",
+    "POST /v1/credentials/setup": "write:credentials",
+    "POST /v1/credentials/{credential_id}/test": "write:credentials",
+    "POST /v1/eval-suites/{suite_id}/run": "run:flow",
+    "POST /v1/flows": "draft:flows",
+    "POST /v1/flows/validate": "draft:flows",
+    "POST /v1/flows/{flow_id}/callback/rotate": "write:flows",
+    "POST /v1/flows/{flow_id}/drafts/{revision_id}/restore": "draft:flows",
+    "POST /v1/flows/{flow_id}/publish": "write:flows",
+    "POST /v1/flows/{flow_id}/run": "run:flow",
+    "POST /v1/flows/{flow_id}/test-run": "run:flow",
+    "POST /v1/runs/{run_id}/cancel": "run:flow",
+    "POST /v1/runs/{run_id}/feedback": "run:flow",
+    "POST /v1/runs/{run_id}/human": "run:flow",
+    "POST /v1/runs/{run_id}/replay": "run:flow",
+    "POST /v1/skills": "write:skills",
+    "POST /v1/skills/import-source": "write:skills",
+    "POST /v1/sync/import": "admin",
+    "POST /v1/templates/install": "draft:flows",
+    "POST /v1/widgets/{widget_id}/cancel": null,
+    "POST /v1/widgets/{widget_id}/conversation": null,
+    "POST /v1/widgets/{widget_id}/message": null,
+    "POST /v1/widgets/{widget_id}/session": null,
+    "POST /v1/widgets/{widget_id}/stream-ticket": null,
+    "POST /v1/widgets/{widget_id}/upload": null,
+    "PUT /v1/budgets": "write:settings",
+    "PUT /v1/flows/{flow_id}": "draft:flows",
+    "PUT /v1/flows/{flow_id}/callback": "write:flows",
+    "PUT /v1/models/default": "write:settings"
+  },
+  "scope_min_role": {
+    "read:workspace": "viewer",
+    "read:runs": "viewer",
+    "read:usage": "viewer",
+    "read:assets": "viewer",
+    "read:apps": "viewer",
+    "draft:flows": "editor",
+    "run:flow": "editor",
+    "write:flows": "editor",
+    "write:skills": "editor",
+    "write:credentials": "editor",
+    "publish:app": "editor",
+    "write:settings": "admin",
+    "manage:keys": "admin",
+    "admin": "admin"
+  },
+  "implied": {
+    "write:flows": [
+      "draft:flows",
+      "read:workspace"
+    ],
+    "draft:flows": [
+      "read:workspace"
+    ],
+    "write:skills": [
+      "read:workspace"
+    ],
+    "write:credentials": [
+      "read:workspace"
+    ],
+    "write:settings": [
+      "read:workspace"
+    ]
+  }
+}

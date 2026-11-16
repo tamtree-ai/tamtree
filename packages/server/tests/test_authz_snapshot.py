@@ -38,6 +38,7 @@ SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json
 #: the roles that reach it, checked here instead of against the fixture.
 ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     "POST /api/authz/check": list(FIXED_ROLES),  # A6: any member, about their own grants
+    "GET /api/authz/roles": list(FIXED_ROLES),  # A10: the fixed-role reference
     # user-profile: the workspace mail server holds an SMTP password.
     "GET /api/settings/email": ["admin", "owner"],
     "PUT /api/settings/email": ["admin", "owner"],

@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router, translating
 
 __all__ = ["Summary", "summarize_document"]
 
@@ -69,10 +69,11 @@ async def summarize_document(
         return Summary(text=f"Summary: {first}"[:2000], truncated=truncated)
 
     router = build_router([resolved])
-    response = await router.acompletion(
-        model=resolved.name,
-        messages=[{"role": "system", "content": prompt}, {"role": "user", "content": body}],
-    )
+    with translating(resolved.name, resolved.provider):
+        response = await router.acompletion(
+            model=resolved.name,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": body}],
+        )
     summary = str(response.choices[0].message.content or "").strip()
     if not summary:
         # An empty summary would replace the document with nothing and index a

@@ -1,7 +1,7 @@
 """CN7 codegen endpoint gates (T4.1): `POST …/nodes/{node_id}/generate-code`.
 
 Per-role authorization is covered generically by the authz-matrix suite via the
-route's `STUDIO_AUTHZ_MATRIX` entry. Here: validation, the no-model refusal, the
+route's `ROUTE_TABLE` entry. Here: validation, the no-model refusal, the
 rate limit, the sanitized provider error (TI-7), and — the one that matters —
 that a successful generation returns *text* and never executes anything (ST-7).
 

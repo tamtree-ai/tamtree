@@ -17,6 +17,7 @@ resolve outside the request's workspace; downloads are served attachment-only
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -99,6 +100,13 @@ class AssetOut(BaseModel):
     updated_at: datetime
     deleted_at: datetime | None = None  # set while the asset is in the trash
     last_used_at: datetime | None = None  # last save or dedupe hit by a run
+    #: H1: the folder it sits in; None is the library's top level.
+    folder: str | None = None
+    #: H1: when it leaves the library on its own (a knowledge upload's 24 hours).
+    expires_at: datetime | None = None
+    #: H1: when it is next deleted without anyone asking — moved to the trash by
+    #: its expiry or by retention, or purged from the trash. None: it stays.
+    deletes_at: datetime | None = None
 
 
 class AssetPage(BaseModel):
@@ -215,9 +223,46 @@ class AssetFacetsOut(BaseModel):
 class AssetPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
     metadata: dict[str, Any] | None = None
+    #: H1: move to this folder; send `null` for the top level.
+    folder: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 
 
-def _out(record: AssetRecord) -> AssetOut:
+class AssetFolderOut(BaseModel):
+    name: str
+    files: int
+    size_bytes: int
+    updated_at: datetime
+    #: The soonest a file in it leaves on its own; None when none expire.
+    next_expiry: datetime | None
+    #: True for a folder Tamtree manages (`knowledge`): files arrive there from
+    #: a feature, not by hand, and leave on a clock.
+    managed: bool
+
+
+class AssetFolderPage(BaseModel):
+    items: list[AssetFolderOut]
+
+
+# H1: the same rule as the database CHECK, said before the insert so the caller
+# reads a sentence instead of a constraint name.
+_FOLDER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
+
+
+def _folder_or_422(folder: str | None) -> str | None:
+    if folder is None or folder == "":
+        return None
+    folder = folder.strip()
+    if not _FOLDER_PATTERN.match(folder):
+        raise ApiError(
+            422,
+            "validation_error",
+            "a folder name is 1-64 letters, digits, spaces, '.', '_' or '-',"
+            " starting with a letter or digit",
+        )
+    return folder
+
+
+def _out(record: AssetRecord, *, retention_days: int | None = None) -> AssetOut:
     return AssetOut(
         id=record.id,
         name=record.name,
@@ -232,6 +277,11 @@ def _out(record: AssetRecord) -> AssetOut:
         updated_at=record.updated_at,
         deleted_at=record.deleted_at,
         last_used_at=record.last_used_at,
+        folder=record.folder,
+        expires_at=record.expires_at,
+        deletes_at=assets_service.deletes_at(
+            record, retention_days=retention_days, trash_days=TRASH_PURGE_DAYS
+        ),
     )
 
 
@@ -282,10 +332,16 @@ async def upload_asset(
     kind: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form()] = None,
     tags: Annotated[str | None, Form()] = None,
+    folder: Annotated[str | None, Form()] = None,
 ) -> AssetOut:
     """Multipart upload. `kind` auto-detects from the MIME type when omitted;
     `metadata` is a JSON object; `tags` is a comma-separated convenience that
-    merges into `metadata.tags`."""
+    merges into `metadata.tags`; `folder` places it in a folder (H1).
+
+    An upload into the `knowledge` folder is a knowledge upload: it is tagged
+    `knowledge` and expires 24 hours after it arrives, whatever the caller
+    asked — the clock is the folder's rule, not an option (ADR D1)."""
+    target_folder = _folder_or_422(folder)
     # P14 T9.3: consult the storage EntitlementGate before spending any
     # bandwidth on the (up to 500 MB) body. OSS resolves the default
     # `AllowAllEntitlementGate` (always True), so single-tenant is unchanged; a
@@ -318,6 +374,10 @@ async def upload_asset(
             f"kind must be one of {', '.join(assets_service.ASSET_KINDS)}",
         )
     meta = _parse_metadata(metadata)
+    expires_at = None
+    if target_folder == assets_service.KNOWLEDGE_FOLDER:
+        expires_at = datetime.now(UTC) + assets_service.KNOWLEDGE_UPLOAD_TTL
+        tags = f"{tags},{assets_service.KNOWLEDGE_TAG}" if tags else assets_service.KNOWLEDGE_TAG
     if tags:
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
         if tag_list:
@@ -340,6 +400,8 @@ async def upload_asset(
             mime_type=mime_type,
             metadata=meta,
             created_by_run_id=None,  # an API upload is always an "uploaded" asset
+            folder=target_folder,
+            expires_at=expires_at,
         )
     return _out(record)
 
@@ -355,10 +417,12 @@ async def list_assets(
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     run_id: str | None = None,
+    folder: str | None = None,
     order: Literal["newest", "largest"] = "newest",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AssetPage:
+    """`folder` narrows to one folder, or `/` to the top level (H1)."""
     if kind is not None and kind not in assets_service.ASSET_KINDS:
         raise ApiError(422, "validation_error", f"unknown kind {kind!r}")
     if run_id is not None:
@@ -374,11 +438,22 @@ async def list_assets(
             created_after=created_after,
             created_before=created_before,
             run_id=run_id,
+            folder=_folder_filter(folder),
             order=order,
             limit=limit,
             offset=offset,
         )
-    return AssetPage(items=[_out(r) for r in records])
+        retention = await assets_service.get_retention_days(conn, ctx.workspace_id)
+    return AssetPage(items=[_out(r, retention_days=retention) for r in records])
+
+
+def _folder_filter(folder: str | None) -> str | None:
+    """A list's `folder` query: `/` is the top level, anything else a folder."""
+    if folder is None or folder == "":
+        return None
+    if folder == assets_service.ROOT_FOLDER:
+        return folder
+    return _folder_or_422(folder)
 
 
 def _uuid_or_422(value: str, field: str) -> None:
@@ -398,6 +473,7 @@ async def list_asset_groups(
     q: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    folder: str | None = None,
     order: Literal["newest", "largest"] = "newest",
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -417,10 +493,12 @@ async def list_asset_groups(
             name_query=q,
             created_after=created_after,
             created_before=created_before,
+            folder=_folder_filter(folder),
             order=order,
             limit=limit,
             offset=offset,
         )
+        retention = await assets_service.get_retention_days(conn, ctx.workspace_id)
     return AssetGroupPage(
         items=[
             AssetGroupOut(
@@ -431,8 +509,8 @@ async def list_asset_groups(
                 title=group.title,
                 created_at=group.created_at,
                 size_bytes=group.size_bytes,
-                cover=_out(group.cover) if group.cover else None,
-                items=[_out(r) for r in group.items],
+                cover=(_out(group.cover, retention_days=retention) if group.cover else None),
+                items=[_out(r, retention_days=retention) for r in group.items],
             )
             for group in groups
         ],
@@ -450,6 +528,7 @@ async def get_asset_facets(
     q: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    folder: str | None = None,
 ) -> AssetFacetsOut:
     """What the library's kind, source and tag chips would match. Takes the
     same filters as the lists."""
@@ -465,6 +544,7 @@ async def get_asset_facets(
             name_query=q,
             created_after=created_after,
             created_before=created_before,
+            folder=_folder_filter(folder),
         )
     return AssetFacetsOut(
         kinds=[FacetCount(value=k, count=n) for k, n in facets.kinds],
@@ -476,6 +556,26 @@ async def get_asset_facets(
 # Trashed assets are deleted for good after this many days (D7). The purge
 # Schedule's own default (`AssetTrashPurgeInput.trash_days`) matches it.
 TRASH_PURGE_DAYS = 30
+
+
+@assets_router.get("/folders")
+async def list_asset_folders(ctx: WorkspaceDep, deps: DepsDep) -> AssetFolderPage:
+    """H1: the library's folders — each a name with live files in it."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        folders = await assets_service.list_folders(conn, ctx.workspace_id)
+    return AssetFolderPage(
+        items=[
+            AssetFolderOut(
+                name=f.name,
+                files=f.files,
+                size_bytes=f.size_bytes,
+                updated_at=f.updated_at,
+                next_expiry=f.next_expiry,
+                managed=f.name == assets_service.KNOWLEDGE_FOLDER,
+            )
+            for f in folders
+        ]
+    )
 
 
 @assets_router.get("/trash")
@@ -593,9 +693,10 @@ async def restore_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Asse
 async def get_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AssetOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
+        retention = await assets_service.get_retention_days(conn, ctx.workspace_id)
     if record is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
-    return _out(record)
+    return _out(record, retention_days=retention)
 
 
 @assets_router.get("/{asset_id}/content")
@@ -665,15 +766,39 @@ async def asset_content_response(
 async def patch_asset(
     asset_id: str, body: AssetPatch, ctx: WorkspaceDep, deps: DepsDep
 ) -> AssetOut:
-    if body.name is None and body.metadata is None:
+    moving = "folder" in body.model_fields_set
+    if body.name is None and body.metadata is None and not moving:
         raise ApiError(422, "validation_error", "nothing to update")
+    # H1: the knowledge folder is filled by knowledge uploads only — moving a
+    # file in would put it on a 24-hour clock nobody asked for.
+    if moving and body.folder == assets_service.KNOWLEDGE_FOLDER:
+        raise ApiError(
+            422,
+            "validation_error",
+            "the knowledge folder holds knowledge uploads only; files can't be moved into it",
+        )
     async with _tx(deps, ctx.workspace_id) as conn:
         record = await assets_service.update_asset(
-            conn, ctx.workspace_id, asset_id, name=body.name, metadata=body.metadata
+            conn,
+            ctx.workspace_id,
+            asset_id,
+            name=body.name,
+            metadata=body.metadata,
+            set_folder=moving,
+            folder=body.folder,
         )
+        # Moving a knowledge upload out of its folder is choosing to keep it:
+        # the clock was the folder's, so it stays behind.
+        if record is not None and moving and record.expires_at is not None:
+            await conn.execute(
+                text(f"UPDATE assets SET expires_at = NULL WHERE id = :id AND {LIVE}"),
+                {"id": asset_id},
+            )
+            record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
+        retention = await assets_service.get_retention_days(conn, ctx.workspace_id)
     if record is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
-    return _out(record)
+    return _out(record, retention_days=retention)
 
 
 @assets_router.delete("/{asset_id}", status_code=204)

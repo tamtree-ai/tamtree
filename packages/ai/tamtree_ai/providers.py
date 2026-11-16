@@ -13,9 +13,12 @@ reworks `_generate` breaks it. The async path (`run_cascade`/`_agenerate`) is
 the primary one; the FakeModel cascade suite is the regression net.
 """
 
+import asyncio
+import contextlib
 import json
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from types import SimpleNamespace
 from typing import Any, cast
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
@@ -35,6 +38,7 @@ from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from litellm.router import Router
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator
+from tamtree_kernel.errors import TamtreeRunError
 
 from tamtree_ai.aws_role_credentials import AwsRoleCredentialError
 from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
@@ -45,9 +49,14 @@ from tamtree_ai.models import (
     build_router,
     is_role_backed,
     missing_credential,
+    translating,
 )
+from tamtree_ai.rate_limits import admit_call, note_refusal, rate_key
+from tamtree_ai.tool_arguments import INVALID_ARGUMENTS, TRUNCATED
 
 __all__ = [
+    "CREW_CALL_DEADLINE_S",
+    "CREW_CALL_IDLE_S",
     "CascadingChatModel",
     "MissingCredentialChatModel",
     "ScriptedToolModel",
@@ -55,6 +64,16 @@ __all__ = [
     "get_cascading_chat_model",
     "get_chat_model",
 ]
+
+#: Answer delivery G2: how long a crew model call may send no frame at all
+#: before it fails, alone, as a retryable provider error. Under the segment's
+#: `STALL_S`: with every call streaming into progress (B1), one hung call
+#: among working members would otherwise never be noticed.
+CREW_CALL_IDLE_S = 120.0
+#: …and how long it may run in all, however steadily it streams. A backstop
+#: well past the evidence run's longest good call (306 s); tighten it once
+#: G1 has shortened member calls.
+CREW_CALL_DEADLINE_S = 600.0
 
 
 async def _capture(
@@ -84,10 +103,17 @@ async def _capture(
     # a plain dict at runtime, so every captured call and every `llm_call`
     # event reported 0/0 tokens no matter what the model billed.
     tokens_in, tokens_out = usage_from_message(reply)
+    completion: dict[str, Any] = {"role": "assistant", "content": reply.content}
+    if reply.tool_calls:
+        # Conversation debugging T6a: the calls the model asked for, in the
+        # same OpenAI shape the history's earlier turns already carry —
+        # without them a turn that only called tools stored as blank.
+        converted = convert_to_openai_messages([reply])[0]
+        completion["tool_calls"] = converted.get("tool_calls", [])
     await capture_llm_call(
         CapturedLlmCall(
             messages=convert_to_openai_messages(messages),
-            completion={"role": "assistant", "content": reply.content},
+            completion=completion,
             model=model,
             provider=provider,
             tokens_in=tokens_in,
@@ -115,22 +141,22 @@ def _usage_metadata(usage: Any) -> UsageMetadata | None:
     )
 
 
-def _tool_calls(message: Any) -> list[dict[str, Any]]:
+def _tool_calls(message: Any, *, truncated: bool = False) -> list[dict[str, Any]]:
     calls = getattr(message, "tool_calls", None) or []
     parsed: list[dict[str, Any]] = []
     for call in calls:
         raw = call.function.arguments or "{}"
         try:
             args = json.loads(raw)
-        except json.JSONDecodeError as error:
-            # LL6: a `max_tokens`-truncated response leaves the tool-call JSON
-            # half-written. Surface it as a clear ValueError naming the tool
-            # (likely truncation) instead of a bare JSONDecodeError deep in the
-            # adapter — the harness can then react to it as a segment error.
-            raise ValueError(
-                f"tool call {call.function.name!r} has unparseable arguments"
-                " (response likely truncated by max_tokens)"
-            ) from error
+        except json.JSONDecodeError:
+            args = None
+        if not isinstance(args, dict):
+            # LL6: half-written JSON from a `max_tokens` cut, or a model that
+            # wrote it badly (`{"input": https://…}`). Raising here failed the
+            # whole run as `platform.unexpected` (run 01a1a43a); marked
+            # instead, `ToolArgumentsMiddleware` answers it with a tool error
+            # the model can retry from, and the call never runs.
+            args = {INVALID_ARGUMENTS: raw, TRUNCATED: truncated}
         parsed.append(
             {"name": call.function.name, "args": args, "id": call.id, "type": "tool_call"}
         )
@@ -141,7 +167,9 @@ def _to_result(response: Any) -> ChatResult:
     choice = response.choices[0]
     message = AIMessage(
         content=choice.message.content or "",
-        tool_calls=_tool_calls(choice.message),
+        tool_calls=_tool_calls(
+            choice.message, truncated=getattr(choice, "finish_reason", None) == "length"
+        ),
         usage_metadata=_usage_metadata(getattr(response, "usage", None)),
         response_metadata={"model": getattr(response, "model", None) or ""},
     )
@@ -176,6 +204,58 @@ def _usage_chunk(usage: UsageMetadata) -> ChatGenerationChunk:
     return ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
 
 
+class _StreamAssembly:
+    """A streamed completion put back together in the non-streamed shape
+    `_to_result` reads (answer delivery B1): content and each tool call's
+    argument text concatenated, the last finish reason, and the last usage
+    frame (LL1: last-wins, never summed)."""
+
+    def __init__(self) -> None:
+        self._content: list[str] = []
+        self._calls: dict[int, dict[str, Any]] = {}
+        self._finish: str | None = None
+        self._usage: Any = None
+        self._model = ""
+
+    def add(self, raw: Any) -> None:
+        usage = getattr(raw, "usage", None)
+        if usage is not None:
+            self._usage = usage
+        self._model = getattr(raw, "model", None) or self._model
+        if not raw.choices:
+            return
+        choice = raw.choices[0]
+        self._finish = getattr(choice, "finish_reason", None) or self._finish
+        delta = choice.delta
+        if getattr(delta, "content", None):
+            self._content.append(delta.content)
+        for position, call in enumerate(getattr(delta, "tool_calls", None) or []):
+            index = call.index if call.index is not None else position
+            slot = self._calls.setdefault(index, {"id": None, "name": "", "arguments": ""})
+            slot["id"] = slot["id"] or call.id
+            function = call.function
+            if function is not None:
+                slot["name"] = slot["name"] or (function.name or "")
+                slot["arguments"] += function.arguments or ""
+
+    def response(self) -> Any:
+        message = SimpleNamespace(
+            content="".join(self._content) or None,
+            tool_calls=[
+                SimpleNamespace(
+                    id=slot["id"],
+                    function=SimpleNamespace(name=slot["name"], arguments=slot["arguments"]),
+                )
+                for _, slot in sorted(self._calls.items())
+            ],
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message, finish_reason=self._finish)],
+            usage=self._usage,
+            model=self._model,
+        )
+
+
 class TamtreeChatModel(BaseChatModel):
     """Chat-model surface over one Router profile (routed by profile name).
 
@@ -188,6 +268,13 @@ class TamtreeChatModel(BaseChatModel):
 
     router: Router
     model: str
+    #: The profile's stored provider, for the sentence a refusal is reported
+    #: in ("Amazon Bedrock refused model profile …"). Blank reads as "The
+    #: model provider".
+    provider: str = ""
+    #: H-5b: the provider-key bucket this profile's calls count against
+    #: (`rate_limits.rate_key`). Blank: never limited.
+    rate_key: str = ""
 
     @property
     def _llm_type(self) -> str:
@@ -219,6 +306,12 @@ class TamtreeChatModel(BaseChatModel):
         }
         if stop:
             request["stop"] = stop
+        from tamtree_ai.events import provider_retries
+
+        retries = provider_retries()
+        if retries is not None:
+            # Crew step mode S4: Temporal owns retries; the router makes one try.
+            request.setdefault("num_retries", retries)
         return request
 
     def _refuse_sync_if_role_backed(self) -> None:
@@ -242,7 +335,8 @@ class TamtreeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         self._refuse_sync_if_role_backed()
-        response = self.router.completion(**self._request(messages, stop, **kwargs))
+        with translating(self.model, self.provider):
+            response = self.router.completion(**self._request(messages, stop, **kwargs))
         return _to_result(response)
 
     async def _agenerate(
@@ -252,13 +346,82 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        from tamtree_ai.events import streams_activity
+
         started = time.monotonic()
-        response = await self.router.acompletion(**self._request(messages, stop, **kwargs))
+        await admit_call(self.rate_key, self.model)
+        try:
+            if streams_activity():
+                response = await self._streamed_completion(messages, stop, **kwargs)
+            else:
+                with translating(self.model, self.provider):
+                    response = await self.router.acompletion(
+                        **self._request(messages, stop, **kwargs)
+                    )
+        except Exception as error:
+            await note_refusal(self.rate_key, error)
+            raise
         result = _to_result(response)
         reply = _reply_message(result)
         if reply is not None:
             await _capture(messages, reply, self.model, self._llm_type, started)
         return result
+
+    async def _streamed_completion(
+        self, messages: list[BaseMessage], stop: list[str] | None, **kwargs: Any
+    ) -> Any:
+        """Answer delivery B1: a crew call, whole, but read as a stream.
+
+        A member's call never streamed (`stream_mode="updates"` attaches no
+        streaming handler), so a long reasoning call was silent until it
+        ended and the segment took it for a hang. Streaming from LiteLLM
+        lets every frame stamp progress (`note_stream_activity`), and the
+        frames are reassembled into the response `_to_result` already reads,
+        so the reply, LL6's argument repair and the usage are as before."""
+        from tamtree_ai.events import note_stream_activity
+
+        kwargs.setdefault("stream_options", {"include_usage": True})
+        assembly = _StreamAssembly()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CREW_CALL_DEADLINE_S
+
+        async def within(step: Awaitable[Any]) -> Any:
+            # G2: no frame for `CREW_CALL_IDLE_S`, or past the deadline, fails
+            # this call alone. Frames are what count: a provider's keep-alive
+            # comments reset an httpx read timeout, so LiteLLM's would not fire.
+            left = deadline - loop.time()
+            try:
+                return await asyncio.wait_for(step, timeout=max(min(CREW_CALL_IDLE_S, left), 0))
+            except TimeoutError:
+                idle = left > CREW_CALL_IDLE_S
+                raise TamtreeRunError.of(
+                    "transient.llm_provider",
+                    f"model profile {self.model!r} sent nothing for {CREW_CALL_IDLE_S:.0f} s"
+                    if idle
+                    else f"model profile {self.model!r} did not finish within"
+                    f" {CREW_CALL_DEADLINE_S:.0f} s",
+                ) from None
+
+        # A stream raises on iteration as well as on the call.
+        with translating(self.model, self.provider):
+            stream = await within(
+                self.router.acompletion(**self._request(messages, stop, stream=True, **kwargs))
+            )
+            frames = aiter(stream)
+            try:
+                while True:
+                    try:
+                        raw = await within(anext(frames))
+                    except StopAsyncIteration:
+                        break
+                    note_stream_activity()
+                    assembly.add(raw)
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    with contextlib.suppress(Exception):
+                        await close()
+        return assembly.response()
 
     def _stream(
         self,
@@ -271,15 +434,20 @@ class TamtreeChatModel(BaseChatModel):
         # LL1: ask OpenAI-style providers for a final usage frame; LiteLLM
         # normalizes/strips it per provider.
         kwargs.setdefault("stream_options", {"include_usage": True})
-        response = self.router.completion(**self._request(messages, stop, stream=True, **kwargs))
         last_usage: UsageMetadata | None = None
-        for raw in response:
-            usage = _usage_metadata(getattr(raw, "usage", None))
-            if usage is not None:
-                last_usage = usage  # last-wins: at most one usage frame counted
-            chunk = _to_chunk(raw)
-            if chunk is not None:
-                yield chunk
+        # A stream raises on iteration as well as on the call, so both sit
+        # inside the translation.
+        with translating(self.model, self.provider):
+            response = self.router.completion(
+                **self._request(messages, stop, stream=True, **kwargs)
+            )
+            for raw in response:
+                usage = _usage_metadata(getattr(raw, "usage", None))
+                if usage is not None:
+                    last_usage = usage  # last-wins: at most one usage frame counted
+                chunk = _to_chunk(raw)
+                if chunk is not None:
+                    yield chunk
         if last_usage is not None:
             yield _usage_chunk(last_usage)
 
@@ -290,26 +458,36 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
+        from tamtree_ai.events import note_stream_activity
+
         kwargs.setdefault("stream_options", {"include_usage": True})
         started = time.monotonic()
-        response = await self.router.acompletion(
-            **self._request(messages, stop, stream=True, **kwargs)
-        )
         last_usage: UsageMetadata | None = None
         streamed: list[str] = []
-        async for raw in response:
-            usage = _usage_metadata(getattr(raw, "usage", None))
-            if usage is not None:
-                last_usage = usage
-            chunk = _to_chunk(raw)
-            if chunk is not None:
-                content = chunk.message.content
-                if isinstance(content, str) and content:
-                    from tamtree_ai.events import emit_token_delta
+        await admit_call(self.rate_key, self.model)
+        try:
+            with translating(self.model, self.provider):
+                response = await self.router.acompletion(
+                    **self._request(messages, stop, stream=True, **kwargs)
+                )
+        except Exception as error:
+            await note_refusal(self.rate_key, error)
+            raise
+        with translating(self.model, self.provider):
+            async for raw in response:
+                note_stream_activity()
+                usage = _usage_metadata(getattr(raw, "usage", None))
+                if usage is not None:
+                    last_usage = usage
+                chunk = _to_chunk(raw)
+                if chunk is not None:
+                    content = chunk.message.content
+                    if isinstance(content, str) and content:
+                        from tamtree_ai.events import emit_token_delta
 
-                    streamed.append(content)
-                    await emit_token_delta(content)
-                yield chunk
+                        streamed.append(content)
+                        await emit_token_delta(content)
+                    yield chunk
         if last_usage is not None:
             yield _usage_chunk(last_usage)
         # OB-T2: the streamed reply reassembled — a capture consumer needs the
@@ -347,7 +525,12 @@ def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseC
             return ScriptedToolModel.from_script(script)
     if (reason := missing_credential(profile)) is not None:
         return MissingCredentialChatModel(model=profile.name, reason=reason)
-    return TamtreeChatModel(router=router or build_router([profile]), model=profile.name)
+    return TamtreeChatModel(
+        router=router or build_router([profile]),
+        model=profile.name,
+        provider=profile.provider,
+        rate_key=rate_key(profile),
+    )
 
 
 class MissingCredentialChatModel(BaseChatModel):
@@ -606,7 +789,9 @@ def get_cascading_chat_model(
         if reason is not None or shared is None:
             models.append(MissingCredentialChatModel(model=profile.name, reason=reason or ""))
         else:
-            models.append(TamtreeChatModel(router=shared, model=profile.name))
+            models.append(
+                TamtreeChatModel(router=shared, model=profile.name, provider=profile.provider)
+            )
     return CascadingChatModel(models=models, should_escalate=should_escalate)
 
 
@@ -651,10 +836,17 @@ class ScriptedToolModel(BaseChatModel):
     the same reply. On the final turn it inspects the last tool result: a
     completed call yields `final_text` (with the effective message echoed, so an
     edit-args approval is visible); a gate rejection yields `reject_text`.
+
+    `tool_args` (CE3) sends its dict as the call's arguments as-is, for a
+    built-in tool that does not take the runtime's `{"input": …}` envelope —
+    the crew's `task` delegation, which is how the member-events fixture
+    delegates. Its result is a member's answer, not a dev-action echo, so the
+    final turn is `final_text` unconditionally.
     """
 
     tool_name: str
     tool_input: dict[str, Any] = Field(default_factory=dict)
+    tool_args: dict[str, Any] | None = None
     prelude: str = ""
     final_text: str = "Done."
     reject_text: str = "I won't do that without your approval."
@@ -666,6 +858,7 @@ class ScriptedToolModel(BaseChatModel):
         return cls(
             tool_name=str(script["tool_name"]),
             tool_input=dict(script.get("tool_input") or {}),
+            tool_args=dict(script["tool_args"]) if script.get("tool_args") else None,
             prelude=str(script.get("prelude") or ""),
             final_text=str(script.get("final_text") or "Done."),
             reject_text=str(script.get("reject_text") or "I won't do that without your approval."),
@@ -688,6 +881,8 @@ class ScriptedToolModel(BaseChatModel):
         return self.bind(tools=formatted, **kwargs)
 
     def _final_text(self, messages: list[BaseMessage]) -> str:
+        if self.tool_args is not None:
+            return self.final_text
         last_tool = next(
             (m for m in reversed(messages) if isinstance(m, ToolMessage)),
             None,
@@ -706,7 +901,11 @@ class ScriptedToolModel(BaseChatModel):
                 [
                     {
                         "name": self.tool_name,
-                        "args": {"input": dict(self.tool_input)},
+                        "args": (
+                            dict(self.tool_args)
+                            if self.tool_args is not None
+                            else {"input": dict(self.tool_input)}
+                        ),
                         "id": f"call-{self.tool_name}",
                         "type": "tool_call",
                     }
@@ -775,11 +974,12 @@ class ScriptedToolModel(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
-        from tamtree_ai.events import emit_token_delta
+        from tamtree_ai.events import emit_token_delta, note_stream_activity
 
         started = time.monotonic()
         reply = self._reply(messages)
         for chunk in self._chunks(reply):
+            note_stream_activity()
             content = chunk.message.content
             if isinstance(content, str) and content:
                 await emit_token_delta(content)

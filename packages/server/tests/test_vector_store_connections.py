@@ -31,6 +31,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -131,11 +132,9 @@ class _UnconfigurableStore(VectorStoreAdapterBase):
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
     # An adapter that declares a credential *requirement* must also contribute
     # the credential **type** (D-G6), or the user cannot create the thing it
@@ -249,6 +248,7 @@ async def test_a_novel_store_needs_no_core_change(
     kb = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Bring your own KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -289,6 +289,24 @@ async def test_a_missing_required_param_is_refused_by_its_label(
     resp = await _connection(api, admin_engine, params={"shards": 2})
     assert resp.status_code == 422
     assert "Endpoint is required" in resp.text
+
+
+def test_a_required_param_left_at_its_default_is_satisfied_by_it() -> None:
+    """The form shows a default as already chosen and posts only the fields the
+    user touched. OpenSearch's required `auth_mode` defaults to `basic`: the
+    probe passed and the save then refused "Authentication is required"."""
+    from tamtree_server.vector_store_connections import _validate_params
+
+    fields = [
+        ParamField(name="url", label="Endpoint", type="string", required=True),
+        ParamField(
+            name="auth_mode", label="Authentication", type="string", required=True, default="basic"
+        ),
+    ]
+    assert _validate_params(fields, {"url": "https://x"}) == {
+        "url": "https://x",
+        "auth_mode": "basic",
+    }
 
 
 async def test_an_undeclared_param_is_refused_rather_than_dropped(
@@ -365,6 +383,7 @@ async def test_a_connection_in_use_cannot_be_deleted(
     await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Attached KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -413,6 +432,7 @@ async def test_a_kb_cannot_point_at_another_workspaces_connection(
     resp = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Sneaky KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -462,12 +482,14 @@ async def test_the_connection_wins_over_the_store_column(
         await api.post(
             "/api/knowledge-bases",
             json={
+                **await api_memory_backing(api),
                 "name": "Resolving KB",
                 "embed_profile": "fake",
-                # The column still says pgvector; the connection is what should
+                # The column names another store; the connection is what should
                 # win, and a resolver that read the column first would silently
                 # write vectors to the wrong store.
-                "vector_store": "pgvector",
+                "backing": "vector_store",
+                "vector_store": "memory",
                 "vector_store_connection_id": connection["id"],
             },
             headers=CSRF,
@@ -476,6 +498,7 @@ async def test_the_connection_wins_over_the_store_column(
 
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
 
     async with admin_engine.begin() as conn:
@@ -507,20 +530,79 @@ async def test_the_connection_wins_over_the_store_column(
     assert adapter.params["endpoint"] == "https://vectors.internal"
 
 
-async def test_no_connection_resolves_exactly_as_before(app_engine: AsyncEngine) -> None:
-    from tamtree_server.pgvector_adapter import PgVectorAdapter
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+async def test_a_kb_with_no_connection_is_refused(app_engine: AsyncEngine) -> None:
+    """ADR D1: no fallback to the `vector_store` column or an instance-wide
+    store — a KB without a connection is unbound, and nothing is written."""
     from tamtree_server.vector_store_connections import resolve_kb_adapter
+    from tamtree_server.vectorstores import UnknownVectorStoreError
 
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     async with app_engine.begin() as conn:
-        adapter = await resolve_kb_adapter(
-            conn,
-            registry,
-            workspace_id=str(uuid.uuid4()),
-            vector_store="pgvector",
-            connection_id=None,
+        with pytest.raises(UnknownVectorStoreError):
+            await resolve_kb_adapter(
+                conn,
+                registry,
+                workspace_id=str(uuid.uuid4()),
+                vector_store="memory",
+                connection_id=None,
+            )
+
+
+# -- knowledge-plugins B5: connection health ----------------------------------
+
+
+async def test_health_probes_the_store_and_caches_the_answer(api: httpx.AsyncClient) -> None:
+    connection_id = (await api_memory_backing(api))["vector_store_connection_id"]
+    first = await api.post(f"/api/vector-store-connections/{connection_id}/health", headers=CSRF)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert (body["ok"], body["breaker"], body["cached"]) == (True, "healthy", False)
+
+    again = (
+        await api.post(f"/api/vector-store-connections/{connection_id}/health", headers=CSRF)
+    ).json()
+    assert again["cached"] is True, "a page of rows must not become a probe storm"
+
+    fresh = (
+        await api.post(
+            f"/api/vector-store-connections/{connection_id}/health?refresh=true", headers=CSRF
         )
-    assert isinstance(adapter, PgVectorAdapter)
+    ).json()
+    assert fresh["cached"] is False
+
+
+async def test_health_says_so_when_a_store_offers_no_probe(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`None`, not a guess: the store simply does not report its health."""
+    connection = (await _connection(api, admin_engine)).json()
+    body = (
+        await api.post(f"/api/vector-store-connections/{connection['id']}/health", headers=CSRF)
+    ).json()
+    assert body["ok"] is None
+    assert "does not report" in body["detail"]
+
+
+async def test_health_of_an_unknown_connection_is_404(api: httpx.AsyncClient) -> None:
+    resp = await api.post(f"/api/vector-store-connections/{uuid.uuid4()}/health", headers=CSRF)
+    assert resp.status_code == 404
+
+
+async def test_connection_rows_carry_the_breaker_state(api: httpx.AsyncClient) -> None:
+    await api_memory_backing(api)
+    rows = (await api.get("/api/vector-store-connections")).json()["items"]
+    assert rows and all(row["health"] == "healthy" for row in rows)
+
+
+async def test_kb_health_probes_whatever_backs_the_kb(api: httpx.AsyncClient) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "Probed", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    body = (await api.post(f"/api/knowledge-bases/{kb['id']}/health", headers=CSRF)).json()
+    assert body["ok"] is True

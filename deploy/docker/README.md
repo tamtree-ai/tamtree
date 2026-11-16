@@ -19,9 +19,10 @@ printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
 docker compose up -d
 ```
 
-Four long-running containers plus two one-shot init jobs:
+Four long-running containers plus four one-shot init jobs:
 
-- **postgres** (pgvector) · **redis** · **temporal** (auto-setup, own DB on the shared PG)
+- **postgres** (pgvector) · **redis** · **temporal** (`temporalio/server`, its own
+  two databases on the shared PG, fairness on for `tamtree-runs`)
 - **tamtree** — one container running **`tamtree all`**: a supervisor that runs the
   six D14 services as child processes (§4/§18.2) — `api` (:8000, REST + SSE +
   studio SPA), `webhook` (:8001), a **runs-namespace worker** (orchestrator +
@@ -29,8 +30,10 @@ Four long-running containers plus two one-shot init jobs:
   eval fan-out, scans, the online-eval schedule). A crashed child is restarted
   with capped backoff; if one flaps the supervisor exits non-zero and Docker
   restarts the container.
-- **migrate** (`tamtree db upgrade`), **provision-roles** (`tamtree db
-  provision-roles`), and **temporal-namespaces** run once and exit — migrations
+- **temporal-schema** (creates Temporal's databases and brings their schema up
+  to the server's release), **temporal-namespaces**, **migrate** (`tamtree db
+  upgrade`) and **provision-roles** (`tamtree db provision-roles`) run once and
+  exit — migrations
   never run at app boot (§18.2). `provision-roles` gives the non-owner runtime
   roles (`tamtree_app` / `tamtree_engine`) a LOGIN so the api/worker connect as
   them and Row-Level Security actually enforces tenant isolation (SEC-C1); the
@@ -47,8 +50,9 @@ docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector 
 
 - **`local-ai`** — bundles Ollama. Add a model profile in the studio with
   provider `ollama` and base URL `http://ollama:11434`.
-- **`qdrant`** — bundles Qdrant. Set `TAMTREE_QDRANT_URL=http://qdrant:6333` in
-  `.env`; otherwise knowledge bases use the built-in pgvector store.
+- **`qdrant`** — bundles Qdrant. Add a Qdrant vector-store connection in Studio
+  with the URL `http://qdrant:6333`. Knowledge bases have no built-in store: each
+  one names its own connection or provider.
 - **`app-runtime`** — bundles the App Runtime agent (D16), so a Code step runs
   in a container of its own instead of a subprocess inside the worker. Set
   `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. The app image
@@ -66,7 +70,7 @@ anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — se
 [Using AWS Bedrock](../../docs/self-hosting/index.md#using-aws-bedrock).
 
 **BYO-external:** point `TAMTREE_DATABASE_URL` / `TAMTREE_REDIS_URL` /
-`TAMTREE_TEMPORAL_ADDRESS` / `TAMTREE_QDRANT_URL` at your own managed services
+`TAMTREE_TEMPORAL_ADDRESS` at your own managed services
 and simply don't start the bundled container (§18.1). For BYO Postgres also set
 `TAMTREE_DATABASE_URL_RUNTIME` / `TAMTREE_ENGINE_DATABASE_URL` to non-owner roles
 and run `tamtree db provision-roles` (or pre-create them `WITH LOGIN`) — SEC-C1.
@@ -82,6 +86,32 @@ The overlay disables the all-in-one and runs `api`, `webhook`, `worker-runs`,
 and `worker-system` as separate containers of the same image — the shape Helm
 uses for its per-service Deployments (P10.3). All roles share the `objects`
 volume, so `file://` remains a valid object store on one host.
+
+## Upgrading Temporal
+
+`TEMPORAL_VERSION` (default `1.32.2`) picks the release for `temporal-schema`,
+`temporal` and `temporal-namespaces` together. Temporal supports moving an
+existing install **one minor version at a time**, and the server has to start on
+each step. Before 1.30 the bundled server was `temporalio/auto-setup`; Temporal
+retired that image after 1.29.7, and this layout replaces it on the same
+databases. From 1.29.x:
+
+```sh
+# 0. Back up Temporal's two databases (the app's own DB is not touched).
+docker compose exec -T postgres pg_dump -U tamtree -Fc temporal > temporal.dump
+docker compose exec -T postgres pg_dump -U tamtree -Fc temporal_visibility > temporal_visibility.dump
+
+# 1. One minor at a time. Each `up` runs temporal-schema first (it applies only
+#    the schema versions the database has not seen), then waits for the server.
+for v in 1.30.9 1.31.5 1.32.2; do
+  TEMPORAL_VERSION=$v docker compose up -d --wait temporal
+done
+docker compose up temporal-namespaces
+```
+
+Running workflows survive this: the server is stopped and started on the same
+history. Workers reconnect on their own. Pick a quiet moment anyway, since
+nothing is dispatched while the server restarts (seconds per step).
 
 ## Not yet supported (deferred)
 

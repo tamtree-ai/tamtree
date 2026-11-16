@@ -1,10 +1,14 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.stage_trace_out import StageTraceOut
+
 
 T = TypeVar("T", bound="UsedConfigOut")
 
@@ -19,9 +23,10 @@ class UsedConfigOut:
         k (int):
         mode (str):
         vector_store (str):
-        graph_expanded (Union[Unset, bool]):  Default: False.
+        degraded (Union[None, Unset, str]):
         neighbor_radius (Union[Unset, int]):  Default: 0.
         reranked (Union[Unset, bool]):  Default: False.
+        stages (Union[Unset, list['StageTraceOut']]):
     """
 
     alpha: Union[None, float]
@@ -30,9 +35,10 @@ class UsedConfigOut:
     k: int
     mode: str
     vector_store: str
-    graph_expanded: Union[Unset, bool] = False
+    degraded: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[Unset, int] = 0
     reranked: Union[Unset, bool] = False
+    stages: Union[Unset, list["StageTraceOut"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,11 +55,22 @@ class UsedConfigOut:
 
         vector_store = self.vector_store
 
-        graph_expanded = self.graph_expanded
+        degraded: Union[None, Unset, str]
+        if isinstance(self.degraded, Unset):
+            degraded = UNSET
+        else:
+            degraded = self.degraded
 
         neighbor_radius = self.neighbor_radius
 
         reranked = self.reranked
+
+        stages: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.stages, Unset):
+            stages = []
+            for stages_item_data in self.stages:
+                stages_item = stages_item_data.to_dict()
+                stages.append(stages_item)
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -67,17 +84,21 @@ class UsedConfigOut:
                 "vector_store": vector_store,
             }
         )
-        if graph_expanded is not UNSET:
-            field_dict["graph_expanded"] = graph_expanded
+        if degraded is not UNSET:
+            field_dict["degraded"] = degraded
         if neighbor_radius is not UNSET:
             field_dict["neighbor_radius"] = neighbor_radius
         if reranked is not UNSET:
             field_dict["reranked"] = reranked
+        if stages is not UNSET:
+            field_dict["stages"] = stages
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.stage_trace_out import StageTraceOut
+
         d = dict(src_dict)
 
         def _parse_alpha(data: object) -> Union[None, float]:
@@ -97,11 +118,25 @@ class UsedConfigOut:
 
         vector_store = d.pop("vector_store")
 
-        graph_expanded = d.pop("graph_expanded", UNSET)
+        def _parse_degraded(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        degraded = _parse_degraded(d.pop("degraded", UNSET))
 
         neighbor_radius = d.pop("neighbor_radius", UNSET)
 
         reranked = d.pop("reranked", UNSET)
+
+        stages = []
+        _stages = d.pop("stages", UNSET)
+        for stages_item_data in _stages or []:
+            stages_item = StageTraceOut.from_dict(stages_item_data)
+
+            stages.append(stages_item)
 
         used_config_out = cls(
             alpha=alpha,
@@ -110,9 +145,10 @@ class UsedConfigOut:
             k=k,
             mode=mode,
             vector_store=vector_store,
-            graph_expanded=graph_expanded,
+            degraded=degraded,
             neighbor_radius=neighbor_radius,
             reranked=reranked,
+            stages=stages,
         )
 
         used_config_out.additional_properties = d

@@ -173,9 +173,6 @@
           "type": "integer",
           "minimum": 0
         },
-        "qdrantUrl": {
-          "type": "string"
-        },
         "objectStore": {
           "type": "object",
           "properties": {

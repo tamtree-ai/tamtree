@@ -1,14 +1,15 @@
 /**
  * Run the draft the way an author now does (resume-plan R9): the toolbar's
- * `Run draft…` only opens the run panel, and the panel's own button runs. The
+ * `Plan run` only opens the run panel, and the panel's own button runs. The
  * panel is then closed — the run carries on — so a spec written against the
  * one-click toolbar Run finds the editor as it left it.
  */
 import { expect, type Page } from '@playwright/test';
 
-/** The toolbar's Run, which opens the run panel. */
+/** The toolbar's Plan run (Plan re-run on a run's data), which opens the run
+ *  panel. By test id: the label changes with the canvas mode (TB4). */
 export function runDraftButton(page: Page) {
-  return page.getByRole('button', { name: 'Run draft…', exact: true });
+  return page.getByTestId('toolbar-run');
 }
 
 export async function runDraft(page: Page) {

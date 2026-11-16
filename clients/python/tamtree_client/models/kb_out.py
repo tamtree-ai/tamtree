@@ -6,8 +6,15 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.kb_out_status import KbOutStatus
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.kb_out_draft import KbOutDraft
+    from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
     from ..models.kb_out_prep import KbOutPrep
+    from ..models.kb_out_provider_config import KbOutProviderConfig
+    from ..models.kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
     from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
 
@@ -19,6 +26,7 @@ class KbOut:
     """
     Attributes:
         active_document_count (int):
+        backing (Union[None, str]):
         chunk_count (int):
         chunk_overlap_pct (int):
         chunk_strategy (str):
@@ -31,13 +39,12 @@ class KbOut:
         embed_model (str):
         embed_profile (str):
         error_document_count (int):
-        graph_enabled (bool):
-        graph_entity_count (int):
-        graph_profile (str):
         id (str):
         last_synced_at (Union[None, datetime.datetime]):
         name (str):
         prep (KbOutPrep):
+        provider (Union[None, str]):
+        provider_config (KbOutProviderConfig):
         rerank_profile (str):
         rerank_top_n (Union[None, int]):
         retriever_filters (KbOutRetrieverFilters):
@@ -50,9 +57,15 @@ class KbOut:
         updated_at (datetime.datetime):
         vector_store (str):
         vector_store_connection_id (Union[None, str]):
+        draft (Union[Unset, KbOutDraft]):
+        pipeline (Union['KbOutPipelineType0', None, Unset]):
+        query_pipeline (Union['KbOutQueryPipelineType0', None, Unset]):
+        restricted (Union[Unset, bool]):  Default: False.
+        status (Union[Unset, KbOutStatus]):  Default: KbOutStatus.ACTIVE.
     """
 
     active_document_count: int
+    backing: Union[None, str]
     chunk_count: int
     chunk_overlap_pct: int
     chunk_strategy: str
@@ -65,13 +78,12 @@ class KbOut:
     embed_model: str
     embed_profile: str
     error_document_count: int
-    graph_enabled: bool
-    graph_entity_count: int
-    graph_profile: str
     id: str
     last_synced_at: Union[None, datetime.datetime]
     name: str
     prep: "KbOutPrep"
+    provider: Union[None, str]
+    provider_config: "KbOutProviderConfig"
     rerank_profile: str
     rerank_top_n: Union[None, int]
     retriever_filters: "KbOutRetrieverFilters"
@@ -84,10 +96,21 @@ class KbOut:
     updated_at: datetime.datetime
     vector_store: str
     vector_store_connection_id: Union[None, str]
+    draft: Union[Unset, "KbOutDraft"] = UNSET
+    pipeline: Union["KbOutPipelineType0", None, Unset] = UNSET
+    query_pipeline: Union["KbOutQueryPipelineType0", None, Unset] = UNSET
+    restricted: Union[Unset, bool] = False
+    status: Union[Unset, KbOutStatus] = KbOutStatus.ACTIVE
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
+        from ..models.kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
+
         active_document_count = self.active_document_count
+
+        backing: Union[None, str]
+        backing = self.backing
 
         chunk_count = self.chunk_count
 
@@ -113,12 +136,6 @@ class KbOut:
 
         error_document_count = self.error_document_count
 
-        graph_enabled = self.graph_enabled
-
-        graph_entity_count = self.graph_entity_count
-
-        graph_profile = self.graph_profile
-
         id = self.id
 
         last_synced_at: Union[None, str]
@@ -130,6 +147,11 @@ class KbOut:
         name = self.name
 
         prep = self.prep.to_dict()
+
+        provider: Union[None, str]
+        provider = self.provider
+
+        provider_config = self.provider_config.to_dict()
 
         rerank_profile = self.rerank_profile
 
@@ -159,11 +181,38 @@ class KbOut:
         vector_store_connection_id: Union[None, str]
         vector_store_connection_id = self.vector_store_connection_id
 
+        draft: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.draft, Unset):
+            draft = self.draft.to_dict()
+
+        pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.pipeline, Unset):
+            pipeline = UNSET
+        elif isinstance(self.pipeline, KbOutPipelineType0):
+            pipeline = self.pipeline.to_dict()
+        else:
+            pipeline = self.pipeline
+
+        query_pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.query_pipeline, Unset):
+            query_pipeline = UNSET
+        elif isinstance(self.query_pipeline, KbOutQueryPipelineType0):
+            query_pipeline = self.query_pipeline.to_dict()
+        else:
+            query_pipeline = self.query_pipeline
+
+        restricted = self.restricted
+
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "active_document_count": active_document_count,
+                "backing": backing,
                 "chunk_count": chunk_count,
                 "chunk_overlap_pct": chunk_overlap_pct,
                 "chunk_strategy": chunk_strategy,
@@ -176,13 +225,12 @@ class KbOut:
                 "embed_model": embed_model,
                 "embed_profile": embed_profile,
                 "error_document_count": error_document_count,
-                "graph_enabled": graph_enabled,
-                "graph_entity_count": graph_entity_count,
-                "graph_profile": graph_profile,
                 "id": id,
                 "last_synced_at": last_synced_at,
                 "name": name,
                 "prep": prep,
+                "provider": provider,
+                "provider_config": provider_config,
                 "rerank_profile": rerank_profile,
                 "rerank_top_n": rerank_top_n,
                 "retriever_filters": retriever_filters,
@@ -197,16 +245,37 @@ class KbOut:
                 "vector_store_connection_id": vector_store_connection_id,
             }
         )
+        if draft is not UNSET:
+            field_dict["draft"] = draft
+        if pipeline is not UNSET:
+            field_dict["pipeline"] = pipeline
+        if query_pipeline is not UNSET:
+            field_dict["query_pipeline"] = query_pipeline
+        if restricted is not UNSET:
+            field_dict["restricted"] = restricted
+        if status is not UNSET:
+            field_dict["status"] = status
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_out_draft import KbOutDraft
+        from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
         from ..models.kb_out_prep import KbOutPrep
+        from ..models.kb_out_provider_config import KbOutProviderConfig
+        from ..models.kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
         from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
         d = dict(src_dict)
         active_document_count = d.pop("active_document_count")
+
+        def _parse_backing(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        backing = _parse_backing(d.pop("backing"))
 
         chunk_count = d.pop("chunk_count")
 
@@ -232,12 +301,6 @@ class KbOut:
 
         error_document_count = d.pop("error_document_count")
 
-        graph_enabled = d.pop("graph_enabled")
-
-        graph_entity_count = d.pop("graph_entity_count")
-
-        graph_profile = d.pop("graph_profile")
-
         id = d.pop("id")
 
         def _parse_last_synced_at(data: object) -> Union[None, datetime.datetime]:
@@ -258,6 +321,15 @@ class KbOut:
         name = d.pop("name")
 
         prep = KbOutPrep.from_dict(d.pop("prep"))
+
+        def _parse_provider(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        provider = _parse_provider(d.pop("provider"))
+
+        provider_config = KbOutProviderConfig.from_dict(d.pop("provider_config"))
 
         rerank_profile = d.pop("rerank_profile")
 
@@ -303,8 +375,59 @@ class KbOut:
 
         vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id"))
 
+        _draft = d.pop("draft", UNSET)
+        draft: Union[Unset, KbOutDraft]
+        if isinstance(_draft, Unset):
+            draft = UNSET
+        else:
+            draft = KbOutDraft.from_dict(_draft)
+
+        def _parse_pipeline(data: object) -> Union["KbOutPipelineType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pipeline_type_0 = KbOutPipelineType0.from_dict(data)
+
+                return pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbOutPipelineType0", None, Unset], data)
+
+        pipeline = _parse_pipeline(d.pop("pipeline", UNSET))
+
+        def _parse_query_pipeline(data: object) -> Union["KbOutQueryPipelineType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                query_pipeline_type_0 = KbOutQueryPipelineType0.from_dict(data)
+
+                return query_pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbOutQueryPipelineType0", None, Unset], data)
+
+        query_pipeline = _parse_query_pipeline(d.pop("query_pipeline", UNSET))
+
+        restricted = d.pop("restricted", UNSET)
+
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, KbOutStatus]
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = KbOutStatus(_status)
+
         kb_out = cls(
             active_document_count=active_document_count,
+            backing=backing,
             chunk_count=chunk_count,
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
@@ -317,13 +440,12 @@ class KbOut:
             embed_model=embed_model,
             embed_profile=embed_profile,
             error_document_count=error_document_count,
-            graph_enabled=graph_enabled,
-            graph_entity_count=graph_entity_count,
-            graph_profile=graph_profile,
             id=id,
             last_synced_at=last_synced_at,
             name=name,
             prep=prep,
+            provider=provider,
+            provider_config=provider_config,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,
@@ -336,6 +458,11 @@ class KbOut:
             updated_at=updated_at,
             vector_store=vector_store,
             vector_store_connection_id=vector_store_connection_id,
+            draft=draft,
+            pipeline=pipeline,
+            query_pipeline=query_pipeline,
+            restricted=restricted,
+            status=status,
         )
 
         kb_out.additional_properties = d

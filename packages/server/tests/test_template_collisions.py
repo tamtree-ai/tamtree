@@ -32,6 +32,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.template_collisions import duplicate_name, normalize_name
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -50,11 +51,9 @@ class FakeSystemClient:
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -382,7 +381,9 @@ async def test_reuse_binds_to_the_existing_resource_and_records_it(
     workspace already had, and records `disposition = 'reused'` — the row that
     keeps a later uninstall from deleting a resource the user owned first."""
     seeded = await api.post(
-        "/api/knowledge-bases", json={"name": "Product docs", "description": "mine"}, headers=CSRF
+        "/api/knowledge-bases",
+        json={**await api_memory_backing(api), "name": "Product docs", "description": "mine"},
+        headers=CSRF,
     )
     assert seeded.status_code == 201, seeded.text
     kb_id = seeded.json()["id"]
@@ -444,10 +445,14 @@ async def test_reuse_target_must_be_the_colliding_resource(api: httpx.AsyncClien
     """§2.4's re-validation: the only reusable target is the one the user was
     actually shown by name."""
     await api.post(
-        "/api/knowledge-bases", json={"name": "Product docs", "description": "mine"}, headers=CSRF
+        "/api/knowledge-bases",
+        json={**await api_memory_backing(api), "name": "Product docs", "description": "mine"},
+        headers=CSRF,
     )
     other = await api.post(
-        "/api/knowledge-bases", json={"name": "Handbook", "description": "other"}, headers=CSRF
+        "/api/knowledge-bases",
+        json={**await api_memory_backing(api), "name": "Handbook", "description": "other"},
+        headers=CSRF,
     )
     package = _package(
         {

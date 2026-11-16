@@ -14,7 +14,7 @@ vi.mock('../lib/flows', () => ({
   releaseEditLock: (id: string) => releaseEditLock(id),
 }));
 
-const { IDLE_MS, RENEW_MS, lockFromRefusal, useEditLock } = await import('./useEditLock');
+const { IDLE_MS, RECHECK_MS, RENEW_MS, lockFromRefusal, useEditLock } = await import('./useEditLock');
 
 const mine: EditLock = {
   held: true,
@@ -88,6 +88,31 @@ describe('useEditLock (C2b)', () => {
     });
     expect(result.current.readOnly).toBe(false);
     expect(onRegained).toHaveBeenCalledTimes(1);
+  });
+
+  /* A reload: the old page's keepalive release is still in flight when the new
+     page first asks, so the first answer is "held". The early re-ask takes the
+     lock without waiting out a 20 s renewal tick. */
+  it('re-asks soon after a locked first answer, so a reload is not shut out', async () => {
+    acquireEditLock.mockResolvedValueOnce(alices).mockResolvedValue(mine);
+    const { result } = renderHook(() => useEditLock('flow-1', { enabled: true }));
+    await flush();
+    expect(result.current.readOnly).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(RECHECK_MS);
+    });
+    expect(acquireEditLock).toHaveBeenCalledTimes(2);
+    expect(result.current.readOnly).toBe(false);
+  });
+
+  it('does not re-ask early when the first answer is the lock', async () => {
+    acquireEditLock.mockResolvedValue(mine);
+    renderHook(() => useEditLock('flow-1', { enabled: true }));
+    await flush();
+    await act(async () => {
+      vi.advanceTimersByTime(RECHECK_MS);
+    });
+    expect(acquireEditLock).toHaveBeenCalledTimes(1);
   });
 
   it('takes over, and says why when it may not', async () => {

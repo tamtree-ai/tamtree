@@ -13,6 +13,7 @@ import { ToastProvider } from '../components/ui';
 import type { Asset } from '../lib/assets';
 import { HeaderHarness } from '../test/header-harness';
 import { AssetDetailPage } from './AssetDetailPage';
+import { withPermissions } from '../test/permissions';
 
 const asset = (overrides: Partial<Asset> = {}): Asset => ({
   id: 'a1',
@@ -41,14 +42,14 @@ function stubApi(record: Asset | null = asset(), role = 'editor') {
         }),
       );
     if (url.endsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'e@x.io',
         name: 'Ed',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
     if (url.includes('/api/assets/bulk-delete')) return json({ trashed: [(record ?? asset()).id] });
@@ -161,6 +162,28 @@ describe('AssetDetailPage', () => {
     expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
       name: 'brand-logo.png',
       metadata: { tags: ['brand', 'hero'] },
+    });
+  });
+
+  it('moves a file between folders, sending the folder only when it changed', async () => {
+    const fetchMock = stubApi(asset({ folder: 'knowledge' }));
+    mount();
+    const folder = (await screen.findByLabelText('Folder')) as HTMLInputElement;
+    expect(folder.value).toBe('knowledge');
+    expect(screen.getByText(/deleted 24 hours after upload/)).toBeInTheDocument();
+
+    fireEvent.change(folder, { target: { value: 'Brand kit' } });
+    fireEvent.click(saveButton());
+
+    const patch = await vi.waitFor(() => {
+      const hit = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'PATCH',
+      );
+      expect(hit).toBeTruthy();
+      return hit!;
+    });
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toMatchObject({
+      folder: 'Brand kit',
     });
   });
 

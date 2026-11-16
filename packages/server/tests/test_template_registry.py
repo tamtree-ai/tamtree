@@ -36,6 +36,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 from temporalio.client import Client as TemporalClient
 
 from .test_templates import FakeSystemClient
@@ -48,11 +49,9 @@ MIRROR = "https://mirror.acme.example/catalog-index.json"
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     app = create_app(
         V1Deps(
             db=app_engine,

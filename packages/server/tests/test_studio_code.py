@@ -2,11 +2,11 @@
 `POST /api/flows/{flow_id}/nodes/{node_id}/test-code`.
 
 Per-role authorization (viewer 403, editor+ allowed) is covered generically by
-the authz-matrix suite via this route's `STUDIO_AUTHZ_MATRIX` entry. Here we
+the authz-matrix suite via this route's `ROUTE_TABLE` entry. Here we
 cover: the happy path (output + captured logs through the *shared* runtime),
-sanitized errors, the timeout kill, the hosted-profile refusal (ST-12), and the
-per-workspace rate limit (429). No live worker: the endpoint runs the subprocess
-sandbox synchronously in-process."""
+sanitized errors, the timeout kill, the hosted profile running code too (ST-12,
+reversed 2026-11-11), and the per-workspace rate limit (429). No live worker:
+the endpoint runs the subprocess sandbox synchronously in-process."""
 
 import uuid
 from collections.abc import AsyncIterator
@@ -585,15 +585,20 @@ async def test_run_code_kills_on_timeout(api: httpx.AsyncClient) -> None:
 
 
 @pytest.mark.code_security
-async def test_st_12_run_code_refused_on_hosted_profile(
-    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+async def test_st_12_run_code_runs_on_hosted_profile(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    # ST-12 / TI-5: hosted multi-tenant must not execute web-tier-local code.
+    # Code execution is built in: the hosted profile runs it in the app's own
+    # sandbox and never asks the App Runtime. Hosted still boots its App driver,
+    # which needs edge ⑦ material; the files are read, not parsed.
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    for name in ("ca", "cert", "key"):
+        path = tmp_path / f"{name}.pem"
+        path.write_text(f"-----BEGIN {name.upper()}-----\n")
+        monkeypatch.setenv(f"TAMTREE_APP_RUNTIME_{name.upper()}_FILE", str(path))
     flow_id = await _code_flow(api)
     resp = await _run(api, flow_id, language="python", code="items = items")
-    assert resp.status_code == 409, resp.text
-    assert "available on this deployment" in resp.json()["error"]["message"]
+    assert resp.status_code == 200, resp.text
 
 
 async def test_run_code_rate_limited(app: FastAPI, api: httpx.AsyncClient) -> None:

@@ -125,3 +125,57 @@ describe('parseReadme', () => {
     expect(parseReadme('   \n\n  ')).toEqual([]);
   });
 });
+
+describe('parseReadme — tables, quotes and rules (crew chat answers)', () => {
+  it('reads a GFM table with alignment, escaped pipes and ragged rows', () => {
+    const [table] = parseReadme(
+      ['| Metric | Base | Note |', '|:--|--:|:-:|', '| Revenue | 1.2m | a \\| b |', '| Margin | 35% |'].join(
+        '\n',
+      ),
+    );
+    expect(table).toMatchObject({ kind: 'table', align: ['left', 'right', 'center'] });
+    if (table.kind !== 'table') throw new Error('not a table');
+    expect(table.header.map((cell) => cell[0])).toEqual([
+      { kind: 'text', value: 'Metric' },
+      { kind: 'text', value: 'Base' },
+      { kind: 'text', value: 'Note' },
+    ]);
+    expect(table.rows[0][2]).toEqual([{ kind: 'text', value: 'a | b' }]);
+    // A short row is padded to the header's width.
+    expect(table.rows[1]).toHaveLength(3);
+    expect(table.rows[1][2]).toEqual([]);
+  });
+
+  it('keeps a line with a pipe as prose when no delimiter row follows', () => {
+    expect(parseReadme('Either A | B works.')).toEqual([
+      { kind: 'paragraph', children: [{ kind: 'text', value: 'Either A | B works.' }] },
+    ]);
+  });
+
+  it('ends a paragraph where a table starts', () => {
+    const blocks = parseReadme(['Key numbers:', '| a | b |', '|---|---|', '| 1 | 2 |'].join('\n'));
+    expect(blocks.map((block) => block.kind)).toEqual(['paragraph', 'table']);
+  });
+
+  it('parses a quote as blocks of its own, and a rule before a list', () => {
+    const blocks = parseReadme(['> **Call:** go', '> - with conditions', '', '* * *', '---'].join('\n'));
+    expect(blocks.map((block) => block.kind)).toEqual(['blockquote', 'rule', 'rule']);
+    if (blocks[0].kind !== 'blockquote') throw new Error('not a quote');
+    expect(blocks[0].children.map((block) => block.kind)).toEqual(['paragraph', 'list']);
+  });
+});
+
+describe('parseReadme — loose lists', () => {
+  it('keeps numbered items separated by blank lines in one list, and its start', () => {
+    const blocks = parseReadme(['3. Third', '', '4. Fourth', '', 'After.'].join('\n'));
+    expect(blocks).toEqual([
+      {
+        kind: 'list',
+        ordered: true,
+        start: 3,
+        items: [[{ kind: 'text', value: 'Third' }], [{ kind: 'text', value: 'Fourth' }]],
+      },
+      { kind: 'paragraph', children: [{ kind: 'text', value: 'After.' }] },
+    ]);
+  });
+});

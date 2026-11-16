@@ -44,9 +44,18 @@ import type { NodeProps, Node } from '@xyflow/react';
 
 import { cn } from '../../../lib/utils';
 import { formatStepDuration } from '../../../editor/last-run';
+import { MemberIcon } from '../../../editor/node-icons';
 import { PortHandle, StepTile, StepTileLabel } from '../../../editor/step-tile';
 import { badgeFor } from '../../../editor/tile-status-badge';
-import { TILE_SIZE, tileFor, tileState } from '../../../editor/tiles';
+import {
+  MEMBER_TILE,
+  STATE_CLASS,
+  TILE_RADIUS,
+  TILE_SIZE,
+  tileFor,
+  tileState,
+  tileStyle,
+} from '../../../editor/tiles';
 import type { RunMapCard } from './run-map';
 import { cardStateWord } from './run-map';
 
@@ -60,18 +69,29 @@ export interface RunMapNodeData extends Record<string, unknown> {
 export type RunMapFlowNode = Node<RunMapNodeData, 'runMapCard'>;
 
 /** What the second line under the name says when there is no duration to
- *  print — a run map's cards are not all steps that ran. */
+ *  print — a run map's cards are not all steps that ran. A step nothing has
+ *  reached is missing here on purpose: it takes the legend's word
+ *  (`cardStateWord`: *queued*, or *didn't run* once the run is over), so the
+ *  tile and the key name the state once (W4). */
 const NO_DURATION: Partial<Record<RunMapCard['state'], string>> = {
   running: 'running…',
   waiting: 'waiting…',
-  queued: 'not started',
-  idle: 'not started',
   skipped: 'skipped',
 };
 
+/** K1: a member nobody asked has not "not started": the lead chose not to. */
+const MEMBER_NOT_ASKED = 'not asked';
+
+/** The member tile `editor/MemberNode.tsx` draws: its colour, its box and its
+ *  24px `Bot`, which is a wide drawing and reads a size larger at 26. */
+const MEMBER_BOX_CLASS =
+  'relative flex h-full w-full items-center justify-center border-solid transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]';
+const MEMBER_ICON_SIZE = 24;
+
 export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
   const { card, runFinished, selected, onSelect } = data;
-  const word = cardStateWord(card.state, runFinished);
+  const notAsked = Boolean(card.member) && (card.state === 'idle' || card.state === 'queued');
+  const word = notAsked && runFinished ? 'Not asked' : cardStateWord(card.state, runFinished);
   const tile = card.manifest ? tileFor(card.manifest) : undefined;
   /* The canvas's own precedence, borrowed rather than restated: an outcome
      beats the selection ring, and "hasn't run"/"won't run" lose to it — those
@@ -107,7 +127,11 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
   const sub =
     card.durationMs !== undefined
       ? formatStepDuration(card.durationMs)
-      : (NO_DURATION[card.state] ?? '');
+      : notAsked
+        ? MEMBER_NOT_ASKED
+        : card.state === 'idle' || card.state === 'queued'
+          ? word.toLowerCase()
+          : (NO_DURATION[card.state] ?? '');
 
   return (
     <>
@@ -133,9 +157,20 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
         )}
         style={{ width: TILE_SIZE, height: TILE_SIZE }}
       >
-        <StepTile as="span" decorative state={state} ink={tile?.ink} type={card.type} manifest={card.manifest}>
-          {badge}
-        </StepTile>
+        {card.member ? (
+          <span
+            aria-hidden
+            className={cn(MEMBER_BOX_CLASS, STATE_CLASS[state])}
+            style={{ borderRadius: TILE_RADIUS, ...tileStyle(MEMBER_TILE) }}
+          >
+            <MemberIcon size={MEMBER_ICON_SIZE} />
+            {badge}
+          </span>
+        ) : (
+          <StepTile as="span" decorative state={state} ink={tile?.ink} type={card.type} manifest={card.manifest}>
+            {badge}
+          </StepTile>
+        )}
         {/* The canvas's own label block — its placement, its measure and the
             fact that it is out of the box React Flow measures are all
             `StepTileLabel`'s, not restated here. */}

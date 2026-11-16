@@ -59,8 +59,7 @@ import {
   WORKSPACE_DETAIL_SHOWN,
   WORKSPACE_DETAIL_STOWED,
   WORKSPACE_DRILLDOWN_ONLY,
-  WORKSPACE_EXPANDED_H,
-  WORKSPACE_RESTING_H,
+  workspaceHeight,
   WORKSPACE_SPLIT,
   WORKSPACE_TREE_PANE,
   WORKSPACE_TREE_SHOWN,
@@ -94,6 +93,10 @@ export interface RunWorkspaceProps {
   connections?: readonly Connection[];
   /** Page-only content for the bottom of the detail pane — see `RunDetail.slot`. */
   detailSlot?: React.ReactNode;
+  /** C6: drawn across the top of the frame, above the split — the run page's
+   *  map, docked on the steps it selects. The frame grows by `WORKSPACE_DOCKED_H`
+   *  to hold it; expanded, the header steps aside for the steps. */
+  header?: React.ReactNode;
   /** §2.4: the run's event log, for the pane's `What the agent did` view.
    *  Passed straight through — see `RunDetail.traceEvents` for why it is the
    *  whole list rather than one row's slice. */
@@ -113,6 +116,7 @@ export function RunWorkspace({
   expanded,
   connections = [],
   detailSlot,
+  header,
   traceEvents,
   traceLoading,
   manifestOf,
@@ -143,8 +147,9 @@ export function RunWorkspace({
   const frame = (body: React.ReactNode) => (
     <div
       className="flex flex-col overflow-hidden rounded border border-line bg-surface"
-      style={{ height: expanded ? WORKSPACE_EXPANDED_H : WORKSPACE_RESTING_H }}
+      style={{ height: workspaceHeight(expanded, Boolean(header)) }}
     >
+      {!expanded && header}
       <div className="min-h-0 flex-1">{body}</div>
     </div>
   );

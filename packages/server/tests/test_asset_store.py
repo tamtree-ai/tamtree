@@ -17,7 +17,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import DbAssetStore, WorkspaceObjectStore, gc_orphan_objects
-from tamtree_engine.assets import finished_run_ids, live_asset_keys, sweep_asset_trash
+from tamtree_engine.assets import (
+    expire_assets,
+    finished_run_ids,
+    live_asset_keys,
+    sweep_asset_trash,
+)
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_plugin_sdk import BinaryRef
 
@@ -437,3 +442,39 @@ async def test_engine_role_cannot_delete_a_live_asset(
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
         deleted = await conn.execute(text("DELETE FROM assets WHERE id = :id"), {"id": info.id})
         assert deleted.rowcount == 0
+
+
+async def test_expiry_sweep_trashes_past_due_assets_only(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """H1: an asset past `expires_at` moves to the trash (bytes kept for the
+    purge); one still inside its time, and one with no expiry, stay."""
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+    due = await store.save(data=b"due", name="due", mime_type="text/plain")
+    later = await store.save(data=b"later", name="later", mime_type="text/plain")
+    forever = await store.save(data=b"forever", name="forever", mime_type="text/plain")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE assets SET expires_at = now() - interval '1 minute' WHERE id = :id"),
+            {"id": due.id},
+        )
+        await conn.execute(
+            text("UPDATE assets SET expires_at = now() + interval '1 hour' WHERE id = :id"),
+            {"id": later.id},
+        )
+
+    expired = await expire_assets(engine_role_engine.begin, now=datetime.now(UTC))
+
+    assert expired >= 1
+    async with admin_engine.begin() as conn:
+        rows = {
+            str(r.id): r.deleted_at
+            for r in await conn.execute(
+                text("SELECT id, deleted_at FROM assets WHERE workspace_id = :ws"), {"ws": ws}
+            )
+        }
+    assert rows[due.id] is not None
+    assert rows[later.id] is None and rows[forever.id] is None
+    assert await object_store.get_bytes(due.content_storage_key) == b"due"

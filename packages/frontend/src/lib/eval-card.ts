@@ -54,9 +54,29 @@ export function assertionClause(assertion: EvalAssertion): string {
       return `${step || 'step'} gives ${String(assertion.eq ?? '?')} item${assertion.eq === 1 ? '' : 's'}`;
     case 'branch_taken':
       return `${step || 'step'} takes ${String(assertion.port ?? '?')}`;
+    // knowledge-plugins G1: what retrieval must find, and how well.
+    case 'retrieval_recall_at_k':
+      return `finds ${expectedPassages(assertion)} in the top ${String(assertion.k ?? 5)}`;
+    case 'retrieval_mrr':
+      return `ranks ${expectedPassages(assertion)} near the top`;
+    case 'retrieval_ndcg':
+      return `ranks ${expectedPassages(assertion)} high in the top ${String(assertion.k ?? 5)}`;
+    case 'context_precision':
+      return 'retrieves passages relevant to the question';
+    case 'faithfulness':
+      return 'answers only from what it retrieved';
     default:
       return assertion.type.replaceAll('_', ' ');
   }
+}
+
+/** "3 expected passages", "the expected document": what a retrieval check names. */
+function expectedPassages(assertion: EvalAssertion): string {
+  const chunks = Array.isArray(assertion.expected_chunks) ? assertion.expected_chunks.length : 0;
+  const docs = Array.isArray(assertion.expected_documents) ? assertion.expected_documents.length : 0;
+  const total = chunks + docs;
+  if (total === 1) return docs ? 'the expected document' : 'the expected passage';
+  return `${total} expected ${docs && !chunks ? 'documents' : 'passages'}`;
 }
 
 /** Where a check came from. Provenance matters here: a check written from a

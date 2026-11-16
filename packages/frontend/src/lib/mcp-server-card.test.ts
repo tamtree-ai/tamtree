@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { McpServerRollupItem } from './mcp-rollup';
 import {
@@ -46,6 +46,17 @@ function makeItem(overrides: Partial<McpServerRollupItem> = {}): McpServerRollup
 }
 
 const NOW = new Date('2026-08-01T00:00:00Z').getTime();
+
+/* `serverAttentionItem` reads the clock; pin it to the fixtures' own day so a
+   server synced on 2026-08-01 is not "not synced in 30 days" a month later. */
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('serverCountChips', () => {
   it('is empty for a server with no tools synced', () => {

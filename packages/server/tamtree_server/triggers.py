@@ -60,11 +60,16 @@ from temporalio.client import (
 )
 from temporalio.service import RPCError
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError
 
-__all__ = ["deregister_flow_triggers", "preview_schedule_times", "register_flow_triggers"]
+__all__ = [
+    "deregister_flow_triggers",
+    "preview_schedule_times",
+    "rearm_published_triggers",
+    "register_flow_triggers",
+]
 
 # NodeInstance.type -> triggers.type enum value. Only mapped node types
 # register.
@@ -152,9 +157,10 @@ async def register_flow_triggers(
     flow_id: str,
     definition: FlowDefinition,
     temporal: TemporalClient | None = None,
-) -> None:
+) -> int:
     """Converge registrations to the published definition (delete + recreate,
-    idempotent — safe on re-activate and on republish while active)."""
+    idempotent — safe on re-activate and on republish while active). Returns
+    how many triggers it registered."""
     if definition.flow_type == "crew" and any(
         node.type in TRIGGER_NODE_KINDS for node in definition.nodes
     ):
@@ -168,6 +174,7 @@ async def register_flow_triggers(
     # from the node's params for the shipped one.
     polls: list[tuple[str, NodeInstance, DeclarativeTriggerSpec | None]] = []
     settings: Settings | None = None  # built once per registration, only if needed
+    registered = 0
     # H8: a workspace's declarative triggers are rows, so which node types *are*
     # triggers is no longer a static map. Read on this connection, so a package
     # installing a trigger and a flow using it in one transaction registers.
@@ -189,6 +196,7 @@ async def register_flow_triggers(
             # INSERT, so the counts see only already-registered digests.
             await _require_digest(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
+        registered += 1
         config_payload = trigger_config_payload(node, kind=kind, spec=spec)
         await conn.execute(
             text(
@@ -281,6 +289,33 @@ async def register_flow_triggers(
         await conn.execute(
             text("UPDATE triggers SET temporal_schedule_id = :sid WHERE id = :id"),
             {"sid": schedule_id, "id": trigger_id},
+        )
+    return registered
+
+
+async def rearm_published_triggers(
+    conn: AsyncConnection,
+    *,
+    workspace_id: str,
+    flow_id: str,
+    definition: FlowDefinition,
+    temporal: TemporalClient | None = None,
+) -> None:
+    """An active flow's triggers follow the version just published. When that
+    version has nothing that fires by itself (only a manual or sub-workflow
+    trigger), `is_active` has nothing left to gate, so it is cleared: a flag
+    that outlived its triggers would arm whatever trigger a later publish adds
+    without anyone having switched it on."""
+    registered = await register_flow_triggers(
+        conn, workspace_id=workspace_id, flow_id=flow_id, definition=definition, temporal=temporal
+    )
+    if registered == 0:
+        await conn.execute(
+            text(
+                "UPDATE flows SET is_active = false, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"id": flow_id, "ws": workspace_id},
         )
 
 

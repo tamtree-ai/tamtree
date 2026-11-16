@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -59,6 +60,8 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.code_packages import dispatch_resolution
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1AuthDep, V1Deps, _audit_ctx, scope
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["apps_router", "apps_v1_router"]
 
@@ -507,7 +510,40 @@ async def _publish_tree(
     # as the flow-save path: a deployment with no system client leaves the set
     # queued rather than failing a publish over it.
     await dispatch_resolution(deps, ctx.workspace_id, list(published.package_sets_resolving))
+    if published.created:
+        await _kick_build_sweep(deps, published.id)
     return out
+
+
+async def _kick_build_sweep(deps: V1Deps, version_id: str) -> None:
+    """Start a build sweep now rather than at the next tick (MO13b).
+
+    The schedule is a backstop since this landed (`TAMTREE_APP_BUILD_INTERVAL_S`,
+    120 s): a publish is what makes a version buildable, so it starts the sweep,
+    and a developer's `tamtree publish` builds at once instead of up to a tick
+    later. One sweep per version, by id, rather than "start unless running": a
+    sweep already past its scan would not see this version, and two sweeps are
+    safe because a build is claimed by a conditional UPDATE. Only where a
+    builder is configured (MO13a); best-effort, since the backstop catches a
+    publish whose kick did not land.
+    """
+    if deps.temporal_system is None or not Settings().app_builder_configured():
+        return
+    from tamtree_engine import TQ_DEFAULT, AppBuildSweepInput
+    from tamtree_engine.workflows import AppBuildSweepWorkflow
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    try:
+        await deps.temporal_system.start_workflow(
+            AppBuildSweepWorkflow.run,
+            AppBuildSweepInput(),
+            id=f"app-build-sweep-publish-{version_id}",
+            task_queue=TQ_DEFAULT,
+        )
+    except WorkflowAlreadyStartedError:
+        pass
+    except Exception as exc:
+        logger.warning("app build sweep kick after publish failed: %s", exc)
 
 
 class SyncIn(BaseModel):

@@ -46,7 +46,7 @@ export function TamtreeMark({
       <g
         transform={TREE}
         fill="none"
-        stroke={glass ? '#fff' : '#fdfcfb'}
+        stroke={glass ? 'white' : 'var(--mark-paper)'}
         strokeWidth="7"
         strokeLinecap="round"
         strokeLinejoin="round"

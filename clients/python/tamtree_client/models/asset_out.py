@@ -32,6 +32,9 @@ class AssetOut:
         source (AssetOutSource):
         updated_at (datetime.datetime):
         deleted_at (Union[None, Unset, datetime.datetime]):
+        deletes_at (Union[None, Unset, datetime.datetime]):
+        expires_at (Union[None, Unset, datetime.datetime]):
+        folder (Union[None, Unset, str]):
         last_used_at (Union[None, Unset, datetime.datetime]):
     """
 
@@ -47,6 +50,9 @@ class AssetOut:
     source: AssetOutSource
     updated_at: datetime.datetime
     deleted_at: Union[None, Unset, datetime.datetime] = UNSET
+    deletes_at: Union[None, Unset, datetime.datetime] = UNSET
+    expires_at: Union[None, Unset, datetime.datetime] = UNSET
+    folder: Union[None, Unset, str] = UNSET
     last_used_at: Union[None, Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -83,6 +89,28 @@ class AssetOut:
         else:
             deleted_at = self.deleted_at
 
+        deletes_at: Union[None, Unset, str]
+        if isinstance(self.deletes_at, Unset):
+            deletes_at = UNSET
+        elif isinstance(self.deletes_at, datetime.datetime):
+            deletes_at = self.deletes_at.isoformat()
+        else:
+            deletes_at = self.deletes_at
+
+        expires_at: Union[None, Unset, str]
+        if isinstance(self.expires_at, Unset):
+            expires_at = UNSET
+        elif isinstance(self.expires_at, datetime.datetime):
+            expires_at = self.expires_at.isoformat()
+        else:
+            expires_at = self.expires_at
+
+        folder: Union[None, Unset, str]
+        if isinstance(self.folder, Unset):
+            folder = UNSET
+        else:
+            folder = self.folder
+
         last_used_at: Union[None, Unset, str]
         if isinstance(self.last_used_at, Unset):
             last_used_at = UNSET
@@ -110,6 +138,12 @@ class AssetOut:
         )
         if deleted_at is not UNSET:
             field_dict["deleted_at"] = deleted_at
+        if deletes_at is not UNSET:
+            field_dict["deletes_at"] = deletes_at
+        if expires_at is not UNSET:
+            field_dict["expires_at"] = expires_at
+        if folder is not UNSET:
+            field_dict["folder"] = folder
         if last_used_at is not UNSET:
             field_dict["last_used_at"] = last_used_at
 
@@ -170,6 +204,49 @@ class AssetOut:
 
         deleted_at = _parse_deleted_at(d.pop("deleted_at", UNSET))
 
+        def _parse_deletes_at(data: object) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                deletes_at_type_0 = isoparse(data)
+
+                return deletes_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        deletes_at = _parse_deletes_at(d.pop("deletes_at", UNSET))
+
+        def _parse_expires_at(data: object) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                expires_at_type_0 = isoparse(data)
+
+                return expires_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        expires_at = _parse_expires_at(d.pop("expires_at", UNSET))
+
+        def _parse_folder(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        folder = _parse_folder(d.pop("folder", UNSET))
+
         def _parse_last_used_at(data: object) -> Union[None, Unset, datetime.datetime]:
             if data is None:
                 return data
@@ -200,6 +277,9 @@ class AssetOut:
             source=source,
             updated_at=updated_at,
             deleted_at=deleted_at,
+            deletes_at=deletes_at,
+            expires_at=expires_at,
+            folder=folder,
             last_used_at=last_used_at,
         )
 

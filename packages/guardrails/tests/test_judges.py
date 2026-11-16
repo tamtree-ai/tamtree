@@ -122,3 +122,44 @@ async def test_unparseable_judge_reply_is_a_detector_error() -> None:
 
     with pytest.raises(ValueError, match="JSON verdict"):
         await ModerationDetector().check("output", _ctx(judge=_garbage))
+
+
+async def test_cited_claims_are_checked_against_the_passage_they_cite() -> None:
+    """knowledge-plugins G3: each source is shown under its own `[n]`, and a
+    claim its citation does not support blocks with the claim and the number."""
+    seen: list[str] = []
+
+    async def judge(system: str, user: str) -> str:
+        seen.append(user)
+        return json.dumps(
+            {
+                "grounded": False,
+                "miscited": [{"claim": "Refunds take 90 days", "cited": [2]}],
+                "unsupported_claims": [],
+                "confidence": 0.9,
+            }
+        )
+
+    citations = [
+        {"n": 1, "chunk_id": "a", "text": "Shipping is free above fifty dollars."},
+        {"n": 2, "chunk_id": "b", "text": "Refunds take thirty days."},
+    ]
+    verdict = await GroundednessDetector().check(
+        "Shipping is free [1]. Refunds take 90 days [2].",
+        _ctx(judge, citations=citations, chunks=["ignored when citations are present"]),
+    )
+    assert verdict.action == "block"
+    assert "Refunds take 90 days" in (verdict.detail or "") and "[2]" in (verdict.detail or "")
+    (sent,) = seen
+    assert "[2] Refunds take thirty days." in sent and "ignored" not in sent
+
+
+async def test_well_cited_answers_pass() -> None:
+    verdict = await GroundednessDetector().check(
+        "Refunds take thirty days [1].",
+        _ctx(
+            _judge({"grounded": True, "miscited": [], "unsupported_claims": []}),
+            citations=[{"n": 1, "text": "Refunds take thirty days."}],
+        ),
+    )
+    assert verdict.action == "allow"

@@ -45,9 +45,10 @@ import {
   setRetention,
   type Asset,
 } from '../lib/assets';
+import { DeletesIn } from '../components/assets/DeletesIn';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 const PAGE_SIZE = 50;
 
@@ -57,8 +58,7 @@ const RETENTION_CHOICES = [30, 60, 90, 180, 365];
 function RetentionPanel() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const session = useSession();
-  const canAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canAdmin = useCan('write:settings'); // the retention route
   const current = useQuery({ queryKey: ['asset-retention'], queryFn: () => getRetention() });
   const [draft, setDraft] = useState<number | null | undefined>(undefined);
   const chosen = draft === undefined ? (current.data?.retention_days ?? null) : draft;
@@ -226,6 +226,7 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
               <Th>Kind</Th>
               <Th numeric>Size</Th>
               <Th>Deleted</Th>
+              <Th>Deleted for good</Th>
               {canWrite && <Th>
                 <span className="sr-only">Actions</span>
               </Th>}
@@ -246,6 +247,9 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
                   title={asset.deleted_at ? formatTimestamp(asset.deleted_at) : undefined}
                 >
                   {asset.deleted_at ? relativeTime(asset.deleted_at) : '—'}
+                </Td>
+                <Td>
+                  <DeletesIn at={asset.deletes_at} />
                 </Td>
                 {canWrite && (
                   <Td>

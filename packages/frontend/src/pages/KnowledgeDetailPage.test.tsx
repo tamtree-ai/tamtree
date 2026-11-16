@@ -14,6 +14,8 @@ import { HeaderHarness } from '../test/header-harness';
 const KB_ID = '01980000-0000-7000-8000-000000000001';
 
 const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: KB_ID,
   name: 'Handbook',
   description: 'HR docs',
@@ -30,9 +32,9 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   error_document_count: 0,
   prep: {},
   vector_store_connection_id: null,
-  graph_enabled: false,
-  graph_profile: '',
-  graph_entity_count: 0,
+  backing: 'vector_store',
+  provider: null,
+  provider_config: {},
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -107,6 +109,14 @@ function stubApi(
           headers: { 'Content-Type': 'application/json' },
         }),
       );
+    if (init?.method === 'POST' && url.endsWith('/api/assets')) {
+      // H4: uploads go to Assets › knowledge first; answer with the file's name.
+      const file = (init.body as FormData).get('file') as File;
+      return json(
+        { id: `asset-${file.name}`, name: file.name, mime_type: file.type, folder: 'knowledge' },
+        201,
+      );
+    }
     if (url.endsWith('/documents/preview')) return json(preview);
     if (url.endsWith('/indexing-runs')) return json({ items: indexingRuns });
     if (url.endsWith('/metadata-keys'))
@@ -248,7 +258,15 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body).toMatchObject({ source_kind: 'upload', filename: 'note.txt' });
+    // H4: by way of Assets › knowledge, so Re-ingest can read it again.
+    expect(body).toMatchObject({
+      source_kind: 'upload',
+      filename: 'note.txt',
+      asset_id: 'asset-note.txt',
+    });
+    expect(body.content_base64).toBeUndefined();
+    const upload = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/assets'));
+    expect(((upload?.[1] as RequestInit).body as FormData).get('folder')).toBe('knowledge');
   });
 
   it('saves retrieval settings as a PATCH', async () => {
@@ -1056,69 +1074,6 @@ describe('fed by workflow (P9.3)', () => {
     expect(screen.getByText(/via a workflow/)).toBeTruthy();
   });
 
-  // -- P10.1 (D-K13): knowledge graph settings --------------------------------
-
-  it('names the cost of the graph before it is switched on', async () => {
-    stubApi([kb({})], []);
-    mount();
-    expect(await screen.findByLabelText('Build a knowledge graph')).toBeTruthy();
-    expect(screen.getByText(/expect extra cost on large knowledge bases/)).toBeTruthy();
-  });
-
-  it('hides the model picker until the graph is on', async () => {
-    stubApi([kb({})], []);
-    mount();
-    expect(screen.queryByLabelText('Model for the graph')).toBeNull();
-    fireEvent.click(await screen.findByLabelText('Build a knowledge graph'));
-    expect(await screen.findByLabelText('Model for the graph')).toBeTruthy();
-  });
-
-  it('says a re-index is what builds the graph for documents already indexed', async () => {
-    // The one thing this card must not do is imply that switching it on has
-    // done anything — enabling deliberately does not back-process.
-    stubApi([kb({ graph_enabled: true, document_count: 3, graph_entity_count: 0 })], []);
-    mount();
-    expect(await screen.findByText(/Re-index to build the graph/)).toBeTruthy();
-  });
-
-  it('stops saying so once the graph has actually been built', async () => {
-    stubApi([kb({ graph_enabled: true, document_count: 3, graph_entity_count: 42 })], []);
-    mount();
-    await screen.findByLabelText('Build a knowledge graph');
-    expect(screen.queryByText(/Re-index to build the graph/)).toBeNull();
-  });
-
-  it('saves the graph toggle and the profile together', async () => {
-    const fetchMock = stubApi([kb({})], []);
-    mount();
-    fireEvent.click(await screen.findByLabelText('Build a knowledge graph'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    const patch = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([, init]) => (init as RequestInit)?.method === 'PATCH',
-      );
-      if (!call) throw new Error('no PATCH yet');
-      return call;
-    });
-    // Only what changed: the profile was already empty.
-    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({ graph_enabled: true });
-  });
-
-  it('shows the graph section only when the knowledge base has one', async () => {
-    // Full width and above the settings, because a force layout squeezed into a
-    // half-width column is a hairball — and absent entirely for the KBs that
-    // never turned it on, which is most of them.
-    stubApi([kb({})], []);
-    const plain = mount();
-    await screen.findByText('Retrieval');
-    expect(screen.queryByText('Graph')).toBeNull();
-    plain.unmount();
-
-    stubApi([kb({ graph_enabled: true })], []);
-    mount();
-    expect(await screen.findByText('Graph')).toBeInTheDocument();
-  });
   // -- P11.2: one save bar for every setting ----------------------------------
 
   it('names which sections have unsaved changes, not how many', async () => {
@@ -1229,5 +1184,103 @@ describe('fed by workflow (P9.3)', () => {
     mount();
     expect(await screen.findByText('Advanced settings')).toBeTruthy();
     expect(screen.getByText('Prepare content')).toBeTruthy();
+  });
+});
+
+
+describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4)', () => {
+  it('asks where an unbound knowledge base should live', async () => {
+    stubApi([kb({ backing: null, vector_store_connection_id: null })], []);
+    mount();
+    const banner = await screen.findByTestId('unbound-banner');
+    expect(banner).toHaveTextContent('Choose where this knowledge lives');
+    expect(screen.getByRole('link', { name: 'Choose storage' })).toHaveAttribute(
+      'href',
+      '#kb-storage',
+    );
+  });
+
+  it('says to connect a vector store when none is installed', async () => {
+    stubApi([kb({ backing: null })], []);
+    mount();
+    expect(await screen.findByTestId('no-vector-store')).toHaveTextContent(
+      'Connect a vector store',
+    );
+  });
+
+  it('re-uploads a document whose original was deleted, keeping its tags', async () => {
+    const stale = doc({
+      id: 'old-doc',
+      source_kind: 'upload',
+      uri: 'handbook.md',
+      status: 'needs_reupload',
+      tags: ['hr'],
+    });
+    const fetchMock = stubApi([kb({})], [stale]);
+    mount();
+    openMenu(await screen.findByRole('button', { name: 'Actions for handbook.md' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Re-upload/ }));
+    const input = screen.getByLabelText('Choose the file to re-upload');
+    fireEvent.change(input, {
+      target: { files: [new File(['# Handbook'], 'handbook.md', { type: 'text/markdown' })] },
+    });
+
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method]);
+      expect(calls).toContainEqual([expect.stringMatching(/\/documents$/), 'POST']);
+      expect(calls).toContainEqual([expect.stringMatching(/\/documents\/old-doc$/), 'DELETE']);
+    });
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/documents') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      source_kind: 'upload',
+      filename: 'handbook.md',
+      asset_id: 'asset-handbook.md',
+      tags: ['hr'],
+    });
+  });
+
+  it('offers Re-ingest for a flagged upload whose file is still in Assets', async () => {
+    const flagged = doc({
+      id: 'from-asset',
+      source_kind: 'upload',
+      uri: 'policy.pdf',
+      status: 'needs_reupload',
+      asset_id: 'asset-1',
+    });
+    const fetchMock = stubApi([kb({})], [flagged]);
+    mount();
+    openMenu(await screen.findByRole('button', { name: 'Actions for policy.pdf' }));
+    expect(await screen.findByRole('menuitem', { name: /Re-upload/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Re-ingest/ }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith('/documents/from-asset/reingest')),
+      ).toBe(true),
+    );
+  });
+});
+
+
+describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () => {
+  it('saves a pipeline change as the pipeline alone', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'If a plugin stage fails' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Fail the document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
+      pipeline: { parser: null, chunker: null, enrichers: [], on_error: 'fail' },
+    });
   });
 });

@@ -27,7 +27,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
@@ -454,7 +454,6 @@ export function AgentsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('agents');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
@@ -665,12 +664,6 @@ export function AgentsPage() {
             }}
             trailing={
               <>
-                <FilterButton
-                  open={filtersOpen}
-                  onToggle={() => setFiltersOpen((open) => !open)}
-                  count={activeFilters}
-                  controls="agent-filters"
-                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
@@ -678,7 +671,7 @@ export function AgentsPage() {
                   withLabels
                   aria-label="Agents view"
                 />
-                {/* Sort stays out from behind Filters: an ordering choice never
+                {/* Sort sits apart from the filters: an ordering choice never
                     causes an empty result, so it is the one control here that is
                     safe to leave in view. */}
                 <FilterChip
@@ -690,32 +683,28 @@ export function AgentsPage() {
                 />
               </>
             }
-          />
-
-          <FilterRow
-            id="agent-filters"
-            open={filtersOpen}
-            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
-            <FilterChip
-              label="Model"
-              options={[{ value: ANY_MODEL, label: 'Any model' }, ...modelOptions]}
-              selected={model || undefined}
-              onSelect={(value) => {
-                setModel(value);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Capabilities"
-              options={CAPABILITY_OPTIONS}
-              selected={capability === 'all' ? undefined : capability}
-              onSelect={(value) => {
-                setCapability(value as CapabilityFilter);
-                setPage(1);
-              }}
-            />
-          </FilterRow>
+            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+              <FilterChip
+                label="Model"
+                options={[{ value: ANY_MODEL, label: 'Any model' }, ...modelOptions]}
+                selected={model || undefined}
+                onSelect={(value) => {
+                  setModel(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Capabilities"
+                options={CAPABILITY_OPTIONS}
+                selected={capability === 'all' ? undefined : capability}
+                onSelect={(value) => {
+                  setCapability(value as CapabilityFilter);
+                  setPage(1);
+                }}
+              />
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"

@@ -18,7 +18,7 @@
         "type": "string",
         "default": "127.0.0.1",
         "required": true,
-        "description": "Hostname of the ticket API. A SaaS-only vendor would hardcode its host instead; a self-hosted one (Jira Server, GitLab, Confluence) templates it exactly like this. Note that a param may not carry a **port** — the host position is percent-encoded so a param cannot smuggle one, or userinfo, or a path. Ports belong in the literal part of the template, as below.",
+        "description": "Hostname of the ticket API. A SaaS-only vendor would hardcode its host instead; a self-hosted one (Jira Server, GitLab, Confluence) templates it exactly like this. Note that a param may not carry a **port** \u2014 the host position is percent-encoded so a param cannot smuggle one, or userinfo, or a path. Ports belong in the literal part of the template, as below.",
         "options": null,
         "display_options": null,
         "load_options_method": null,
@@ -48,7 +48,10 @@
       }
     ],
     "supports_probe": true,
-    "docs_url": null
+    "docs_url": null,
+    "use_cases": [],
+    "requires_service": null,
+    "cost_hint": null
   },
   "declared": true,
   "capabilities": null,

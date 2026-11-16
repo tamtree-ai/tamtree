@@ -33,6 +33,9 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
 
   await page.goto('/flows');
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // A name of its own: the dialog's default stops numbering itself at 50,
+  // and a dev workspace collects "New pipeline N" drafts from every run.
+  await page.fill('#new-workflow-name', `run tree ${Date.now()}`);
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const trigger = page.locator('.react-flow__node', { hasText: 'manual_trigger_1' });
@@ -60,7 +63,8 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   // -- 2. the detail pane opens on the run, then on the row you click --------
   await expect(drawer.getByText(/^This run finished/)).toBeVisible();
   await stepRow.click();
-  await expect(drawer.getByRole('group', { name: 'View' })).toBeVisible();
+  // The shared inspector's tabs (run-view consistency), not the old pill group.
+  await expect(drawer.getByRole('tablist')).toBeVisible();
 
   // -- 3. one selection: the row selected the canvas tile ---------------------
   await expect(trigger).toHaveClass(/selected/);
@@ -75,9 +79,9 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(stepRow).toHaveAttribute('aria-selected', 'true');
 
   // -- 4. Output / Input / Logs are the vocabulary, and Logs is never empty ---
-  await drawer.getByRole('button', { name: 'Logs' }).click();
+  await drawer.getByRole('tab', { name: 'Logs' }).click();
   await expect(drawer.getByText(/started|never ran|queued/)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Input' }).click();
+  await drawer.getByRole('tab', { name: 'Input' }).click();
   await expect(drawer.getByText(/starts the flow|received/)).toBeVisible();
 
   // -- 5. the run survives a reload ------------------------------------------

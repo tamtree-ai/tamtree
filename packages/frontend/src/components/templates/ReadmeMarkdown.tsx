@@ -16,9 +16,11 @@
  * for.
  */
 
-import { Fragment } from 'react';
+import { createContext, Fragment, useContext, type ReactNode } from 'react';
 
 import { parseReadme, type BlockNode, type InlineNode } from '../../lib/readme-markdown';
+import { cn } from '../../lib/utils';
+import { Table, Td, Th, Tr } from '../ui';
 
 /** Headings step down two sizes and stop: a README is a panel, not a page. */
 const HEADING_CLASS: Record<number, string> = {
@@ -30,13 +32,17 @@ const HEADING_CLASS: Record<number, string> = {
   6: 'mt-4 mb-1.5 text-sm font-semibold text-ink-2 first:mt-0',
 };
 
+/** How a run of plain text renders; the chat swaps it to mark citations. */
+const TextRenderer = createContext<((value: string) => ReactNode) | null>(null);
+
 function Inline({ nodes }: { nodes: InlineNode[] }) {
+  const renderText = useContext(TextRenderer);
   return (
     <>
       {nodes.map((node, index) => {
         switch (node.kind) {
           case 'text':
-            return <Fragment key={index}>{node.value}</Fragment>;
+            return <Fragment key={index}>{renderText ? renderText(node.value) : node.value}</Fragment>;
           case 'code':
             return (
               <code
@@ -103,7 +109,9 @@ function Block({ node }: { node: BlockNode }) {
         </li>
       ));
       return node.ordered ? (
-        <ol className="my-2 list-decimal pl-5 text-ink-2 first:mt-0">{items}</ol>
+        <ol start={node.start} className="my-2 list-decimal pl-5 text-ink-2 first:mt-0">
+          {items}
+        </ol>
       ) : (
         <ul className="my-2 list-disc pl-5 text-ink-2 first:mt-0">{items}</ul>
       );
@@ -114,7 +122,82 @@ function Block({ node }: { node: BlockNode }) {
           <code className="font-mono text-xs text-ink-2">{node.value}</code>
         </pre>
       );
+    case 'table':
+      // Wide tables scroll inside their own box, never the page. The shared
+      // dense table (page conformance's `raw-table`), with the column's
+      // markdown alignment and cells that wrap from the top.
+      return (
+        <div className="my-3 overflow-x-auto first:mt-0">
+          <Table dense className="text-ink-2">
+            <thead>
+              <Tr>
+                {node.header.map((cell, index) => (
+                  <Th key={index} className={ALIGN_CLASS[node.align[index] ?? 'left']}>
+                    <Inline nodes={cell} />
+                  </Th>
+                ))}
+              </Tr>
+            </thead>
+            <tbody>
+              {node.rows.map((row, rowIndex) => (
+                <Tr key={rowIndex}>
+                  {row.map((cell, index) => (
+                    <Td
+                      key={index}
+                      className={cn('align-top', ALIGN_CLASS[node.align[index] ?? 'left'])}
+                    >
+                      <Inline nodes={cell} />
+                    </Td>
+                  ))}
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      );
+    case 'blockquote':
+      return (
+        <blockquote className="my-3 border-l-2 border-line pl-3 text-ink-3 first:mt-0">
+          {node.children.map((child, index) => (
+            <Block key={index} node={child} />
+          ))}
+        </blockquote>
+      );
+    case 'rule':
+      return <hr className="my-4 border-line" />;
   }
+}
+
+const ALIGN_CLASS: Record<'left' | 'center' | 'right', string> = {
+  left: 'text-left',
+  center: 'text-center',
+  right: 'text-right',
+};
+
+/**
+ * Markdown from any untrusted author, as blocks — the README renderer without
+ * its empty-state line. The crew chat renders a model's answer with it, which
+ * is untrusted the same way a community README is.
+ */
+export function Markdown({
+  source,
+  className,
+  renderText,
+}: {
+  source: string;
+  className?: string;
+  /** Plain text only: never code, never a link's address. Returns React nodes. */
+  renderText?: (value: string) => ReactNode;
+}) {
+  return (
+    <TextRenderer.Provider value={renderText ?? null}>
+      <div className={className}>
+        {parseReadme(source).map((block, index) => (
+          <Block key={index} node={block} />
+        ))}
+      </div>
+    </TextRenderer.Provider>
+  );
 }
 
 /**

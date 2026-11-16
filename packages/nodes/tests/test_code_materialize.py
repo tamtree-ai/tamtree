@@ -71,11 +71,12 @@ async def test_materialize_round_trips_in_javascript() -> None:
     assert await ctx.get_binary(binary["result"]) == b"hello!"
 
 
-async def test_hosted_profile_refuses_a_materialize_step(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_hosted_profile_runs_a_materialize_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Code execution is built in and runs in the sandbox on every profile.
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
     ctx = await _materialize_ctx(_READ_WRITE_PY)
-    with pytest.raises(RuntimeError, match="turned off on this deployment"):
-        await CodeNode().execute(ctx)
+    outputs = await CodeNode().execute(ctx)
+    assert outputs["main"][0].binary is not None
 
 
 async def test_declared_output_file_missing_is_an_error() -> None:

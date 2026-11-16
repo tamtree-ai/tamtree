@@ -18,6 +18,7 @@ from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolS
 __all__ = [
     "McpHttpToolRuntime",
     "assert_https_mcp_url",
+    "call_remote_tool",
     "list_remote_tools",
     "tool_snapshot",
 ]
@@ -137,6 +138,34 @@ async def list_remote_tools(
             return [tool_snapshot(tool) for tool in listed.tools]
     except BaseExceptionGroup as error:
         raise RuntimeError(_describe_mcp_error(error)) from error
+
+
+async def call_remote_tool(
+    url: str,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    http_client: httpx.AsyncClient | None = None,
+    headers: dict[str, str] | None = None,
+    block_private: bool = True,
+) -> tuple[list[Any], Any, bool]:
+    """Call one tool and return `(content blocks, structuredContent, isError)`.
+
+    The raw result for a caller that maps it itself — the `mcp` knowledge
+    provider turns it into chunks. Same session, same egress policy, same
+    HTTPS rule as `McpHttpToolRuntime`; a transport failure raises
+    `RuntimeError` with the described cause.
+    """
+    endpoint = assert_https_mcp_url(url)
+    try:
+        async with _open_session(
+            endpoint, http_client=http_client, headers=headers, block_private=block_private
+        ) as session:
+            response = await session.call_tool(tool, arguments)
+    except (BaseExceptionGroup, httpx.HTTPError) as error:
+        raise RuntimeError(_describe_mcp_error(error)) from error
+    structured = getattr(response, "structuredContent", None)
+    return list(response.content), structured, bool(response.isError)
 
 
 # Resolves a server's stored credential into auth headers at call time, given

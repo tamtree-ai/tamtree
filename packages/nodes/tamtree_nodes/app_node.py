@@ -7,13 +7,10 @@ lives outside any workflow, is published deliberately, and is pinned here as
 snippet" from "calls our deployed pricing engine" without opening a panel, and a
 merge to the App's repo never silently changes what a running workflow does.
 
-**Two node types, one execution path** (D-RT8). Everything below the dispatch is
-the Code node's: the same `ToolRuntime`, the same driver decision in
-`build_code_runtime()`, the same limits, idempotency policy and audit trail. The
-delta is the authoring surface and what the spec names — `kind="app"` with an
-App reference instead of `kind="code"` with a source string. Node types exist
-for humans; execution paths exist for safety, so we spend the first freely and
-never the second.
+**Separate from the Code node.** The Code node is built-in code execution and
+runs in this app's own sandbox; an App is a hosted application and runs in the
+App Runtime, on the driver `build_app_runtime()` picks. They share the
+`ToolRuntime` contract, limits shape and audit trail, not a driver.
 
 **There is no fallback.** An App has nowhere to run but the workspace's App
 Runtime pod: the image Pipeline B built *is* the App. On a deployment with no
@@ -143,7 +140,7 @@ class AppNode:
         # The same default the Code node carries, and for the same reason: a
         # node registered at import can only build the runtime its own package
         # ships. `set_runtime` is how the boot hands over the driver
-        # `build_code_runtime()` actually chose — and where that never happens,
+        # `build_app_runtime()` actually chose — and where that never happens,
         # the subprocess runtime refuses `kind="app"` by naming the missing App
         # Runtime, which is the message an operator needs rather than a
         # mysterious empty result.
@@ -151,7 +148,7 @@ class AppNode:
 
     def set_runtime(self, runtime: ToolRuntime) -> None:
         """Which driver this node's steps execute on (D16, §17.6) — bound by
-        `bind_code_runtime()` at boot, exactly as the Code node's is."""
+        `bind_node_runtimes()` at boot."""
         self._runtime = runtime
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:

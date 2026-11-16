@@ -8,6 +8,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ArrowUpRight,
   CircleHelp,
   Download,
   FileCode2,
@@ -19,10 +20,14 @@ import {
   Minimize2,
   Moon,
   MoreHorizontal,
+  Pencil,
   Play,
+  RotateCcw,
+  RotateCw,
   Settings,
   Share2,
   Sun,
+  Upload,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunDrawerMode } from '../editor/rundrawer/drawer-layout';
@@ -44,7 +49,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Textarea,
   useToast,
   Tooltip,
 } from '../components/ui';
@@ -73,8 +77,12 @@ import { DiffList } from '../editor/DiffList';
 import { EditLockBand } from '../editor/EditLockBand';
 import { StaleDraftBand } from '../editor/StaleDraftBand';
 import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
+import { LiveStatusChip } from '../editor/LiveStatusChip';
+import { ModeChip } from '../editor/ModeChip';
+import { liveTriggerNames } from '../editor/live-triggers';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
+import { activateAfterPublish, activationOnGateSettled, PublishNoteDialog } from '../editor/PublishNoteDialog';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
   conversionEligibility,
@@ -86,11 +94,12 @@ import {
 import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
-import { RunChip } from '../editor/RunChip';
+import { RunChip, runChipStatus } from '../editor/RunChip';
 import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
+import { showRunChip, toolbarLayout } from '../editor/toolbar-layout';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { forgetStepData } from '../editor/steppanel/flow-data';
 import { useTestWith } from '../editor/use-test-with';
@@ -131,7 +140,9 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getAgentDrift,
   getFlowVersion,
+  type AgentDrift,
   getNodeOutput,
   getRun,
   getRunDefinition,
@@ -144,6 +155,7 @@ import {
   getRunSteps,
   RUN_STEP_PATH_SEP,
   startTestRun,
+  type PublishStatus,
   type TestRunOptions,
   updateFlow,
   waitingDigestItems,
@@ -262,6 +274,7 @@ function CodeManagedChip() {
 /** Stable identity for "arrived directly", so the trail is not a new array on
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+const EMPTY_DRIFT: readonly AgentDrift[] = [];
 
 
 export function FlowEditorPage() {
@@ -557,6 +570,17 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  /* Crew run view (C2): a crew run has one face. "Edit with this data" is the
+     draft re-run on the run's trigger input, and a crew has neither — its run
+     button is always a new chat, and it records no steps to re-run. So a crew
+     run is only ever viewed, and `?mode=edit` on one is read as the view. */
+  const crewFlow = flowQuery.data?.flow_type === 'crew';
+  const { mode: runMode, runId: pinnedRunId, pin: pinRun } = editorRun;
+  useEffect(() => {
+    if (crewFlow && runMode === 'edit' && pinnedRunId) {
+      pinRun(pinnedRunId, { replace: true, mode: 'view' });
+    }
+  }, [crewFlow, runMode, pinnedRunId, pinRun]);
   /* Version clarity D2b: `?version=N` opens that version on the canvas,
      read-only, and leaves the draft alone — the run view's treatment, for a
      version rather than a run. A viewed run wins over it. Viewing takes no edit
@@ -620,9 +644,10 @@ export function FlowEditorPage() {
      a viewed run is read-only anyway, and a viewer never edits. While someone
      else holds it the canvas is read-only; when it comes back, the canvas
      remounts on the latest draft (`lockEpoch`), which is whatever they saved. */
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
-  const isWorkspaceAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canWrite = useCan('draft:flows');
+  const canRun = useCan('run:flow');
+  const canDeleteFlow = useCan('write:flows');
+  const isWorkspaceAdmin = useCan('override:edit-lock');
   const [lockEpoch, setLockEpoch] = useState(0);
   const onLockRegained = useCallback(() => {
     if (autosaveTimer.current) {
@@ -655,6 +680,12 @@ export function FlowEditorPage() {
     drawerMode.current = mode;
   }, []);
   const [savingRunAsCase, setSavingRunAsCase] = useState(false);
+  /* TB5: ⋯ → Tests… opens the tests menu, which has no button of its own in
+     the draft. */
+  const [testsOpen, setTestsOpen] = useState(false);
+  /* Set while ⋯ closes on Tests…: the menu hands focus back to ⋯ as it goes,
+     and the tests popover reads that as focus leaving it and shuts. */
+  const openingTests = useRef(false);
   /* resume-plan R10: the run panel's own run, being saved as a test case. */
   const [savingPanelRun, setSavingPanelRun] = useState<string | null>(null);
   const viewedDefinition = useQuery({
@@ -680,6 +711,15 @@ export function FlowEditorPage() {
     enabled: !viewing && liveVersionNumber > 0,
     staleTime: Infinity,
   });
+  /* CE20: the agents the live version pinned that have a newer version — each
+     is a change the next Publish makes, though the draft never moved. Keyed on
+     the live version, so a publish refetches it. */
+  const agentDrift = useQuery({
+    queryKey: ['agent-drift', id, liveVersionNumber],
+    queryFn: () => getAgentDrift(id),
+    enabled: !viewing && liveVersionNumber > 0,
+  });
+  const driftItems = agentDrift.data?.items ?? EMPTY_DRIFT;
   /* B4: on a run's data, what that run executed — so the strip can say how far
      the draft has moved from it. The same key the view mode reads, so flipping
      between the two faces of a run is one fetch. */
@@ -719,9 +759,14 @@ export function FlowEditorPage() {
      leaving the editor to take it would lose the draft. */
   const [publishOpen, setPublishOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
+  /* "Try your crew" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
+  /* …and it is a toggle: pressed while the Test panel is on screen, where a
+     second press collapses the dock (the dock owns that state, so it reports
+     up and takes the request back down as a counter, the same way). */
+  const [chatHideSignal, setChatHideSignal] = useState(0);
+  const [testChatShown, setTestChatShown] = useState(false);
   /* The trigger payload is no longer state here. It is the **trigger's own
      fixture** (`pinned_data[triggerId]`), read off the draft at run time — so
      it survives a reload, versions with the flow, and cannot disagree with what
@@ -1017,7 +1062,16 @@ export function FlowEditorPage() {
   const [noteOpen, setNoteOpen] = useState(false);
   const [publishNote, setPublishNote] = useState('');
   const publishNoteRef = useRef('');
-  const publish = useMutation({
+  /* TB7: the dialog's Activate answer, held while a promotion gate decides
+     whether the version goes live at all (D2) — `activateAfterPublish`'s
+     verdict, applied when the gate reports `published`. */
+  const activateOnGate = useRef<boolean | null>(null);
+  /* The variable is the dialog's Activate answer; only `onSuccess` reads it. */
+  const publish = useMutation<
+    { flow: StudioFlow; definitionAtPublish: FlowDefinition | null },
+    unknown,
+    boolean | null | void
+  >({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
       // publish of a code-managed flow overrides the guard (the banner is shown).
@@ -1039,12 +1093,18 @@ export function FlowEditorPage() {
       await saveChildren();
       return { flow: await publishFlow(id, publishNoteRef.current), definitionAtPublish };
     },
-    onSuccess: ({ flow, definitionAtPublish }) => {
+    onSuccess: ({ flow, definitionAtPublish }, activate) => {
       setRefusal(null);
       setPublishNote('');
       publishNoteRef.current = '';
       markPersisted(definitionAtPublish);
       onFlowChanged(flow);
+      const next = activateAfterPublish(activate ?? null, flow.is_active);
+      if (next === null) return;
+      /* A gated version isn't live yet — switching it on now would arm the
+         old version's triggers. Wait for the gate's verdict. */
+      if (flow.publish_status === 'pending_gate') activateOnGate.current = next;
+      else void onToggleActive(next);
     },
     onError: onWriteError,
   });
@@ -1065,6 +1125,17 @@ export function FlowEditorPage() {
       }
     }
     toggleActive.mutate(next);
+  };
+
+  /** The gate settled: switch Active as the publish dialog asked, but only if
+   *  the version went live — a blocked one is not activated, and says so. */
+  const onPublishGateSettled = (status: PublishStatus['status'] | undefined) => {
+    onGateSettled();
+    const { next, notActivated } = activationOnGateSettled(activateOnGate.current, status);
+    activateOnGate.current = null;
+    if (next !== null) void onToggleActive(next);
+    if (notActivated)
+      toast('The promotion gate blocked this version, so the workflow was not activated.', 'error');
   };
 
   const renameFlow = useMutation({
@@ -1219,15 +1290,17 @@ export function FlowEditorPage() {
     queryFn: () => getFlowSuites(id),
     enabled: testWith.kind === 'case' || viewingVersion,
   });
-  /* D2b: "Run tests on vN" from the viewed version's band — the flow's own
-     cases, on that version, like the history row's (B7). The toast leads to the
-     results rather than holding the band open on a run that takes a while. */
+  /* D2b: "Run tests on vN" on a viewed version — the flow's own cases, on that
+     version, like the history row's (B7). TB5: and "Run all tests" in test
+     case mode, on the draft as edited. The toast leads to the results rather
+     than holding the bar on a run that takes a while. */
   const ownSuite =
     flowSuites.data?.own && flowSuites.data.own.cases.length > 0 ? flowSuites.data.own.suite : null;
-  const runVersionTests = useMutation({
-    mutationFn: (version: number) => triggerEvalRunOn(ownSuite!.id, id, version),
-    onSuccess: (_run, version) =>
-      toast(`Running the test cases on v${version}.`, 'success', {
+  const runTests = useMutation({
+    mutationFn: (target: number | 'draft') =>
+      triggerEvalRunOn(ownSuite!.id, id, target, target === 'draft' ? { definition: draft.current ?? undefined } : {}),
+    onSuccess: (_run, target) =>
+      toast(`Running the test cases on ${target === 'draft' ? 'the draft' : `v${target}`}.`, 'success', {
         action: { label: 'View results', onClick: () => navigate(`/evals/${ownSuite!.id}`) },
       }),
     onError: () => toast('Couldn’t start the tests — try again.', 'error'),
@@ -1509,10 +1582,14 @@ export function FlowEditorPage() {
 
   const running = progress?.status === 'running';
   /* The header run control, decided by flow type: pipelines get "Run"
-     (fires the draft), crews get "Test chat" (opens the chat panel — a crew
+     (fires the draft), crews get "Try your crew" (opens the chat panel — a crew
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
-  const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
+  const affordance = runAffordance(flow!.flow_type, {
+    running,
+    pending: run.isPending,
+    onRunData: editorRun.mode === 'edit' && Boolean(editorRun.runId),
+  });
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -1610,11 +1687,11 @@ export function FlowEditorPage() {
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
   /* W1: a test case is saved from what a run produced, so from a finished
-     run only — and not for a crew, which has no whole-flow test cases. The
-     run chip's menu offers it whether the run is viewed or edited on. */
+     run only. A crew's (conversation-debugging L2) is the turn: its message,
+     the turns before it, and a judge on the reply. The run chip's menu offers
+     it whether the run is viewed or edited on. */
   const canSaveRunAsCase =
     Boolean(editorRun.runId) &&
-    flow!.flow_type !== 'crew' &&
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
 
@@ -1627,21 +1704,34 @@ export function FlowEditorPage() {
     draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
   const changeCount =
     liveVersion.data?.definition && draftForCount
-      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
+      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount)) +
+        driftItems.length
       : null;
+  /* TB3: what the Active switch turns on — the live version's self-firing
+     triggers. `null` until the live version loads, which shows the quiet grey
+     chip for a moment rather than a warning — or a disabled switch — that
+     might not apply. */
+  const liveTriggers = liveVersion.data ? liveTriggerNames(liveVersion.data.definition, manifests) : null;
+  /* TB7: and the ones the next publish puts live — the draft's. */
+  const draftTriggers = liveTriggerNames(draftForCount, manifests);
 
   /* B4: on a run's data, how far the draft has moved from what the run
      executed (steps only — "N steps differ"), and which version it was, when
-     it was one (a draft run's snapshot has no version to start from). */
+     it was one (a draft run's snapshot has no version to start from). C3: a
+     crew run asks the same question from its one view — "what did I change
+     since this crew ran?" is the first thing a regression needs. */
+  const ranDefinition =
+    editorRun.mode === 'edit'
+      ? runDataDefinition.data
+      : viewing && crewFlow
+        ? viewedDefinition.data
+        : undefined;
   const runDiff =
-    editorRun.mode === 'edit' && runDataDefinition.data && draftForCount
-      ? diffDefinitions(runDataDefinition.data.definition, draftForCount)
-      : null;
+    ranDefinition && draftForCount ? diffDefinitions(ranDefinition.definition, draftForCount) : null;
   const runStepsDiffer = runDiff
     ? runDiff.nodesAdded.length + runDiff.nodesRemoved.length + runDiff.nodesChanged.length
     : null;
-  const runVersion =
-    runDataDefinition.data?.source === 'version' ? runDataDefinition.data.flow_version : null;
+  const runVersion = ranDefinition?.source === 'version' ? ranDefinition.flow_version : null;
 
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
@@ -1660,7 +1750,12 @@ export function FlowEditorPage() {
         publishedBy: viewedVersionData?.published_by_name ?? null,
       }
     : viewing
-    ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
+    ? {
+        kind: 'run-view',
+        runLabel: `Run #${shortRunId(editorRun.runId as string)}`,
+        version: viewedVersionLabel,
+        ...(crewFlow ? { crew: true, stepsDiffer: runStepsDiffer } : {}),
+      }
     : editorRun.mode === 'edit' && editorRun.runId
       ? {
           kind: 'run-data',
@@ -1706,21 +1801,11 @@ export function FlowEditorPage() {
 
   const runCluster = (
     <>
-      {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
-      {/* Not while viewing a run: there is nothing to test on a run that already
-          happened, and "Test with Run #x" beside it is what made a past run
-          read as editable (V2). Nor while editing on a run's data: that view
-          is for running the draft on a past execution, and the strip already
-          names the run and the way back to the draft. */}
-      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && editorRun.mode !== 'edit' && (
-        <>
-          {/* One flask: the flow's tests — pick the case to test with, the last
-              results, Manage tests… (workbench redesign L1; it also took over the
-              separate "Test with" button, evals-only test data). */}
-          <TestsMenu flowId={id} />
-        </>
-      )}
-      {(progress || pinnedRun.data || run.isError) && (
+      {(progress || pinnedRun.data || run.isError) &&
+        showRunChip(canvasMode.kind, {
+          inFlight: isRunInFlight(editorRun.live?.status ?? pinnedRun.data?.status),
+          triggerError: run.isError,
+        }) && (
         <RunChip
           progress={editorRun.live}
           sending={sendSteps.sending}
@@ -1764,14 +1849,37 @@ export function FlowEditorPage() {
     </>
   );
 
+  /* TB1: what the bar shows in this canvas mode — the design guide's table,
+     decided in `toolbarLayout` and only rendered here. */
+  const toolbar = toolbarLayout(canvasMode.kind, {
+    flowType: flow!.flow_type,
+    publishedVersion: flow!.published_version,
+    isActive: flow!.is_active,
+    changeCount,
+    hasTriggers: liveTriggers === null ? null : liveTriggers.length > 0,
+    draftHasTriggers: draftTriggers.length > 0,
+    canSaveRunAsCase,
+    canRestoreVersion: viewingVersion && canWrite,
+    canRunVersionTests:
+      viewingVersion &&
+      Boolean(ownSuite) &&
+      (viewedVersionData?.status === 'published' || viewedVersionData?.status === 'archived'),
+  });
+  const publishBlocked =
+    publish.isPending || flow!.publish_status === 'pending_gate' || Boolean(publishBlockedReason);
+  const startPublish = () =>
+    onlyDryRun.length > 0
+      ? setConfirmDryRunOpen(true)
+      : mandatoryDependsOnUnusableJudge
+        ? setConfirmPublishOpen(true)
+        : setNoteOpen(true);
+
   const actionCluster = (
     <>
-      {/* T4.6: autosave's own receipt — "Saving…" / "Saved · Ns ago" — see
-          SaveStatus. */}
-      {/* Viewing a run, the bar keeps only what acts on the run: Save as test
-          case. Saved, Publish and Run all act on the draft, which is not what
-          is on screen; the canvas mode strip's Exit is the way back to it. */}
-      {!readOnlyView && (
+      {/* Left: where you are (design rule 1) — autosave's receipt (T4.6, see
+          SaveStatus), then one status chip. The read-only modes have no
+          receipt: nothing on a past run or a published version is saved. */}
+      {toolbar.saveReceipt && (
         <SaveStatus
           state={saveState}
           savedAt={savedAt}
@@ -1781,11 +1889,83 @@ export function FlowEditorPage() {
           onOpenHistory={openDraftHistory}
         />
       )}
-        {/* W1: viewing a finished run, this slot keeps the one thing a run can
-            be saved as. A run is immutable and has no draft to save. */}
-        {viewing && canSaveRunAsCase && (
+        {/* TB2: live status is its own chip — what is live and whether its
+            triggers fire — and Publish is the verb alone, offered only while
+            the draft differs from what is live. */}
+        {toolbar.status.kind === 'live' && (
+          <LiveStatusChip
+            publishedVersion={flow!.published_version}
+            isActive={flow!.is_active}
+            triggerNames={liveTriggers}
+            draftHasTriggers={draftTriggers.length > 0}
+            publishedAt={liveVersion.data?.published_at ?? null}
+            changeCount={changeCount}
+            togglePending={toggleActive.isPending}
+            gating={flow!.publish_status === 'pending_gate'}
+            onToggleActive={(next) => void onToggleActive(next)}
+            onOpenHistory={() => setHistoryOpen(true)}
+            onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
+          />
+        )}
+        {/* TB5: in test case mode the chip is the case — it switches cases —
+            with the suite's last results beside it. In the draft the same
+            menu has no button and opens from ⋯ → Tests…. One instance in one
+            place for both, so picking a case (which enters case mode) keeps
+            its "doesn't fit" notice instead of unmounting it. */}
+        {(toolbar.status.kind === 'case' || (toolbar.overflowAdds.includes('tests') && !lockedOut)) && (
+          <TestsMenu
+            flowId={id}
+            anchorOnly={toolbar.status.kind !== 'case'}
+            open={testsOpen}
+            onOpenChange={setTestsOpen}
+          />
+        )}
+        {canvasMode.kind !== 'draft' && canvasMode.kind !== 'case' && (
+          <ModeChip
+            mode={canvasMode}
+            run={
+              editorRun.live || pinnedRun.data
+                ? runChipStatus(editorRun.live ?? null, pinnedRun.data ?? null, Date.now())
+                : null
+            }
+            detailsTo={editorRun.runId ? `/runs/${editorRun.runId}` : null}
+          />
+        )}
+        {/* TB6: on a run's data, how far the draft has moved since the run,
+            one click from the list of what changed. */}
+        {canvasMode.kind === 'run-data' && Boolean(runStepsDiffer) && (
+          <Button variant="ghost" size="sm" className="shrink-0 underline-offset-2 hover:underline" onClick={() => setRunDiffOpen(true)}>
+            {runStepsDiffer} {runStepsDiffer === 1 ? 'step changed' : 'steps changed'}
+          </Button>
+        )}
+        {/* Right: what you can do (rule 2) — one outlined secondary, one
+            filled primary, then ⋯. */}
+        {toolbar.secondary === 'publish' && (
+          <PublishControls
+            publishedVersion={flow!.published_version}
+            publishPending={publish.isPending}
+            publishStatus={flow!.publish_status}
+            publishBlockedReason={publishBlockedReason}
+            onPublish={startPublish}
+            changeCount={changeCount}
+          />
+        )}
+        {toolbar.secondary === 'run-all-tests' && ownSuite && (
           <Button
-            variant="ghost"
+            variant="secondary"
+            size="sm"
+            disabled={runTests.isPending}
+            onClick={() => runTests.mutate('draft')}
+            icon={<FlaskConical className="h-4 w-4" aria-hidden />}
+          >
+            Run all tests
+          </Button>
+        )}
+        {/* W1: a test case is saved from what a run produced; a run is
+            immutable and has no draft to save. */}
+        {toolbar.secondary === 'save-as-case' && (
+          <Button
+            variant="secondary"
             size="sm"
             onClick={() => setSavingRunAsCase(true)}
             icon={<FlaskConical className="h-4 w-4" aria-hidden />}
@@ -1793,33 +1973,25 @@ export function FlowEditorPage() {
             Save as test case
           </Button>
         )}
-        {!readOnlyView && (
-        <PublishControls
-          publishedVersion={flow!.published_version}
-          isActive={flow!.is_active}
-          publishPending={publish.isPending}
-          togglePending={toggleActive.isPending}
-          publishStatus={flow!.publish_status}
-          publishBlockedReason={publishBlockedReason}
-          onPublish={() =>
-            onlyDryRun.length > 0
-              ? setConfirmDryRunOpen(true)
-              : mandatoryDependsOnUnusableJudge
-                ? setConfirmPublishOpen(true)
-                : setNoteOpen(true)
-          }
-          onToggleActive={(next) => void onToggleActive(next)}
-          onOpenHistory={() => setHistoryOpen(true)}
-          changeCount={changeCount}
-          onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
-        />
+        {/* D3: a viewed version's actions moved here from its band, which
+            keeps only the way back. */}
+        {toolbar.secondary === 'run-tests-on-version' && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={runTests.isPending}
+            onClick={() => runTests.mutate(viewedVersionNumber as number)}
+            icon={<FlaskConical className="h-4 w-4" aria-hidden />}
+          >
+            Run tests on v{viewedVersionNumber}
+          </Button>
         )}
         {/* T4.2: the run control is a split button, and the test payload is its
             menu. "Test input" was a top-level slot for something that only ever
             modifies the run beside it — a setting on an action, which is what a
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
-        {!readOnlyView && (
+        {(toolbar.primary === 'plan-run' || toolbar.primary === 'plan-rerun' || toolbar.primary === 'try-crew') && (
         <div className="flex shrink-0 items-center gap-1">
           <Tooltip
             content={
@@ -1836,33 +2008,60 @@ export function FlowEditorPage() {
               run button is the only filled one on screen. */}
           <Button
             size="sm"
+            data-testid="toolbar-run"
             variant={affordance.kind === 'test_run' && runPanel ? 'run' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
-                ? setChatFocusSignal((signal) => signal + 1)
+                ? testChatShown
+                  ? setChatHideSignal((signal) => signal + 1)
+                  : setChatFocusSignal((signal) => signal + 1)
                 : runPanel?.entry === 'run'
                   ? setRunPanel(null)
                   : openRunPanel('run')
             }
             disabled={!affordance.enabled || lockedOut}
-            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : undefined}
+            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : testChatShown}
+            /* TB4: an outlined play, because this only plans the run — the
+               filled play is the panel's own button, which runs it. */
             icon={
-              affordance.kind === 'test_run' ? (
-                <Play className="h-4 w-4 fill-current" aria-hidden />
-              ) : (
+              affordance.kind !== 'test_run' ? (
                 <MessageSquare className="h-4 w-4" aria-hidden />
+              ) : affordance.label === 'Plan re-run' ? (
+                <RotateCw className="h-4 w-4" aria-hidden />
+              ) : (
+                <Play className="h-4 w-4" aria-hidden />
               )
             }
           >
-            {affordance.kind === 'test_run' ? `${affordance.label}…` : affordance.label}
+            {affordance.label}
           </Button>
           </Tooltip>
         </div>
+        )}
+        {toolbar.primary === 'edit-with-data' && (
+          <Button
+            size="sm"
+            data-testid="toolbar-edit-with-data"
+            onClick={() => editorRun.setMode('edit')}
+            icon={<Pencil className="h-4 w-4" aria-hidden />}
+          >
+            Edit with this data
+          </Button>
+        )}
+        {toolbar.primary === 'restore-to-draft' && (
+          <Button
+            size="sm"
+            onClick={() => setRestoreAsk({ version: viewedVersionNumber as number, kind: 'view' })}
+            icon={<RotateCcw className="h-4 w-4" aria-hidden />}
+          >
+            Restore to draft…
+          </Button>
         )}
         {/* T4.2: History, Settings and the app header's theme/Help all land
             here. Every one of them opens a dialog or a new tab, none is reached
             more than a few times a session, and between them they were four
             permanent slots in an eleven-slot bar. */}
+        {toolbar.overflow && (
         <Menu>
           <Tooltip content={'More actions'}>
             <MenuTrigger asChild>
@@ -1871,13 +2070,50 @@ export function FlowEditorPage() {
               </Button>
             </MenuTrigger>
           </Tooltip>
-          <MenuContent>
-            <MenuItem
-              icon={<History className="h-4 w-4" />}
-              onSelect={() => setHistoryOpen(true)}
-            >
-              Version history
-            </MenuItem>
+          <MenuContent
+            onCloseAutoFocus={(event) => {
+              if (!openingTests.current) return;
+              openingTests.current = false;
+              event.preventDefault();
+            }}
+          >
+            {/* TB5/TB6: what this mode moved out of the bar. Version history
+                is otherwise the live chip's, where the versions are. */}
+            {toolbar.overflowAdds.includes('tests') && (
+              <MenuItem
+                icon={<FlaskConical className="h-4 w-4" />}
+                disabled={lockedOut}
+                onSelect={() => {
+                  openingTests.current = true;
+                  setTestsOpen(true);
+                }}
+              >
+                Tests…
+              </MenuItem>
+            )}
+            {toolbar.overflowAdds.includes('publish') && (
+              <MenuItem
+                icon={<Upload className="h-4 w-4" />}
+                disabled={publishBlocked || readOnlyView}
+                onSelect={startPublish}
+              >
+                Publish…
+              </MenuItem>
+            )}
+            {toolbar.overflowAdds.includes('version-history') && (
+              <MenuItem icon={<History className="h-4 w-4" />} onSelect={() => setHistoryOpen(true)}>
+                Version history…
+              </MenuItem>
+            )}
+            {toolbar.overflowAdds.includes('manage-tests') && ownSuite && (
+              <MenuItem
+                icon={<ArrowUpRight className="h-4 w-4" />}
+                onSelect={() => navigate(`/evals/${ownSuite.id}`)}
+              >
+                Manage tests
+              </MenuItem>
+            )}
+            {toolbar.overflowAdds.length > 0 && <MenuSeparator />}
             <MenuItem
               icon={<Settings className="h-4 w-4" />}
               onSelect={() => setSettingsOpen(true)}
@@ -1953,6 +2189,7 @@ export function FlowEditorPage() {
             </MenuItem>
           </MenuContent>
         </Menu>
+        )}
     </>
   );
 
@@ -1996,7 +2233,7 @@ export function FlowEditorPage() {
         <GateStatusBanner
           flowId={id}
           publishStatus={flow!.publish_status}
-          onSettled={onGateSettled}
+          onSettled={onPublishGateSettled}
         />
       </div>
       {focusMode && (
@@ -2020,36 +2257,26 @@ export function FlowEditorPage() {
   return (
     <div className="flex h-full flex-col">
       {!focusMode && (
-        <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
+        <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
           {identityCluster}
-          {runCluster}
+          {/* Rule 2a: the status side and the actions sit together at the
+              right, 8px apart, with no spacer between them. */}
           <span className="ml-auto" />
+          {runCluster}
           {actionCluster}
         </div>
       )}
       <CanvasModeStrip
         mode={canvasMode}
-        onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+        onEditWithData={viewing && !crewFlow ? () => editorRun.setMode('edit') : undefined}
         onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
         onDraft={viewingVersion ? exitVersionView : clearTestWith}
-        onRestoreToDraft={
-          viewingVersion && canWrite
-            ? () => setRestoreAsk({ version: viewedVersionNumber as number, kind: 'view' })
-            : undefined
-        }
-        onRunTestsOnVersion={
-          viewingVersion &&
-          ownSuite &&
-          (viewedVersionData?.status === 'published' || viewedVersionData?.status === 'archived')
-            ? () => runVersionTests.mutate(viewedVersionNumber as number)
-            : undefined
-        }
         onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
         /* R8: the strip's way back into a run that failed or was stopped. A
            viewed run switches to its data first; only the draft runs. */
         resumeFrom={resumeNodeId ?? undefined}
         onResume={
-          resumeNodeId && canWrite && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
+          resumeNodeId && canRun && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
             ? () => {
                 if (viewing) editorRun.setMode('edit');
                 openRunPanel('resume', resumeNodeId);
@@ -2120,6 +2347,7 @@ export function FlowEditorPage() {
                into a child flow was a new tab. A remount is also the right reset
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
+            agentDrift={driftItems}
             key={
               viewing
                 ? `view:${editorRun.runId}`
@@ -2144,7 +2372,7 @@ export function FlowEditorPage() {
             definition={canvasDefinition}
             readOnly={readOnlyView || lockedOut}
             /* W1: viewing a run, the header carries Save as test case. */
-            saveRunAsCase={!readOnlyView && flow!.flow_type !== 'crew'}
+            saveRunAsCase={!readOnlyView}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because
@@ -2157,8 +2385,10 @@ export function FlowEditorPage() {
             onDeclareVariable={draftOnly(onDeclareVariable)}
             manifests={manifests}
             chatFocusSignal={chatFocusSignal}
+            chatHideSignal={chatHideSignal}
+            onTestChatShownChange={setTestChatShown}
             /* CF3.2: the member panel's "Test this member" asks for the same
-               bump the header's "Test chat" makes, so both routes into the Test
+               bump the header's "Try your crew" makes, so both routes into the Test
                tab are one counter and one behaviour. */
             onTestChat={draftOnly(() => setChatFocusSignal((signal) => signal + 1))}
             onDefinitionChange={draftOnly(onDefinitionChange)}
@@ -2334,6 +2564,7 @@ export function FlowEditorPage() {
           runId={editorRun.runId as string}
           open={savingRunAsCase}
           onClose={() => setSavingRunAsCase(false)}
+          crew={flow!.flow_type === 'crew'}
         />
       )}
       {savingPanelRun && (
@@ -2342,6 +2573,7 @@ export function FlowEditorPage() {
           runId={savingPanelRun}
           open
           onClose={() => setSavingPanelRun(null)}
+          crew={flow!.flow_type === 'crew'}
         />
       )}
       {historyOpen && (
@@ -2359,7 +2591,7 @@ export function FlowEditorPage() {
           onRestoreVersion={onRestoreVersion}
           draftHasChanges={changeCount !== 0}
           hasChildren={flow!.sub_workflow_ids.length > 0}
-          canDelete={canWrite}
+          canDelete={canDeleteFlow}
           onViewVersion={(version) => {
             setHistoryOpen(false);
             setHistoryTab('published');
@@ -2382,6 +2614,9 @@ export function FlowEditorPage() {
                show the draft. */
             onSuccess: () => {
               if (restoreAsk.kind === 'view') exitVersionView();
+              /* C3: restored from a viewed crew run — the draft is now the
+                 crew that ran, so show the draft. */
+              if (restoreAsk.kind === 'run' && viewing) editorRun.clear();
             },
           })
         }
@@ -2422,7 +2657,7 @@ export function FlowEditorPage() {
           title="Differences from the run"
           description={`What the draft changed since ${
             runVersion !== null ? `v${runVersion}` : 'the draft'
-          } ran this. Steps removed since the run are listed too.`}
+          } ran this. ${crewFlow ? 'Members' : 'Steps'} removed since the run are listed too.`}
           maxWidth={520}
         >
           <DiffList diff={runDiff} />
@@ -2558,39 +2793,21 @@ export function FlowEditorPage() {
           </>
         }
       />
-      <Modal
+      <PublishNoteDialog
         isOpen={noteOpen}
         onClose={() => setNoteOpen(false)}
-        title="What changed?"
-        description="Optional. Kept on the new version, so its history says why it exists."
-        maxWidth={460}
-        footer={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setNoteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setNoteOpen(false);
-                publishNoteRef.current = publishNote;
-                publish.mutate();
-              }}
-            >
-              Publish now
-            </Button>
-          </>
-        }
-      >
-        <Textarea
-          aria-label="What changed"
-          rows={3}
-          maxLength={2000}
-          value={publishNote}
-          onChange={(event) => setPublishNote(event.target.value)}
-          placeholder="e.g. Retries the payment step twice before giving up"
-        />
-      </Modal>
+        note={publishNote}
+        onNoteChange={setPublishNote}
+        publishedVersion={flow!.published_version}
+        isActive={flow!.is_active}
+        changeCount={changeCount}
+        triggerNames={draftTriggers}
+        onPublish={(activate) => {
+          setNoteOpen(false);
+          publishNoteRef.current = publishNote;
+          publish.mutate(activate);
+        }}
+      />
       {/* A7/D6 — the same question `/runs/:id` asks, in the same words. The
           editor's Stop now reaches runs this session did not start, and
           cancelling someone else's run on a single unguarded click is not the

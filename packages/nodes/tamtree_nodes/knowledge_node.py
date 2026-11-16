@@ -58,6 +58,17 @@ class RetrieveNode:
                 "description": "Which knowledge base to search.",
             },
             {
+                "name": "kb_ids",
+                "label": "Also search",
+                "type": "multi_options",
+                "default": [],
+                "load_options_method": "knowledge_bases",
+                "description": (
+                    "More knowledge bases to search with this one. Their passages are"
+                    " merged into one ranked list, each marked with where it came from."
+                ),
+            },
+            {
                 "name": "query",
                 "label": "Query",
                 "type": "string",
@@ -128,9 +139,17 @@ class RetrieveNode:
             if not kb_id:
                 raise ValueError("Search Knowledge needs a knowledge base to search")
             query = str(ctx.param("query", item) or "")
+            extra = ctx.param("kb_ids", item)
+            others = (
+                [str(e).strip() for e in extra if str(e).strip()] if isinstance(extra, list) else []
+            )
+            bases = list(dict.fromkeys([kb_id, *others]))
             hits = await ctx.knowledge_search(
                 kb_id,
                 query,
+                # D2: only when there is more than one, so a single-base search
+                # is the call it always was.
+                kb_ids=bases if len(bases) > 1 else None,
                 # 0 and "" are the editor's way of saying "leave it to the
                 # knowledge base"; the seam spells that None.
                 k=_positive_int(ctx.param("top_k", item)),

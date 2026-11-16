@@ -84,12 +84,32 @@ export const WORKSPACE_DRILLDOWN_ONLY = '@[640px]/detail:hidden';
 export const WORKSPACE_RESTING_H = 'clamp(430px, calc(100vh - 360px), 740px)';
 export const WORKSPACE_EXPANDED_H = 'calc(100vh - 150px)';
 
+/** C6: the panel with the run map docked across its top. The map takes about
+ *  220px, so the frame takes the room the map section and the panel used to
+ *  share: the window less the condensed hero and this section's heading, so
+ *  map and steps fit on one screen once the reader is at the section. */
+export const WORKSPACE_DOCKED_H = 'clamp(600px, calc(100vh - 170px), 960px)';
+
+/** The frame's height: expanded fills the window (and drops the docked map);
+ *  at rest it is taller by the map when one is docked. */
+export function workspaceHeight(expanded: boolean, docked: boolean): string {
+  if (expanded) return WORKSPACE_EXPANDED_H;
+  return docked ? WORKSPACE_DOCKED_H : WORKSPACE_RESTING_H;
+}
+
 /** The docked drawer's tree width. Wide enough for a four-deep row with its
  *  label and duration intact, narrow enough that the answer beside it is the
  *  larger thing — the tree is how you choose, not what you read. It is also the
  *  number `SPLIT_MIN_PX`'s arithmetic calls "the narrowest anybody has called
  *  readable". */
 export const SPLIT_TREE_DOCKED_PX = 366;
+
+/** A crew run's left pane is not a tree: it is the conversation itself — chat
+ *  bubbles, each turn's step strip and its steps. At 366px that wraps every
+ *  line and leaves the inspector beside it mostly empty, so docked it takes
+ *  half the drawer instead: never narrower than the tree, never so wide the
+ *  inspector loses its ~390px field record on an ordinary screen. */
+export const SPLIT_CONVERSATION_DOCKED_W = 'clamp(366px, 50%, 560px)';
 
 /** Expanded, the drawer's tree takes a share instead — the overlay is the whole
  *  workspace, so a fixed 366px would leave the list a gutter beside it. */

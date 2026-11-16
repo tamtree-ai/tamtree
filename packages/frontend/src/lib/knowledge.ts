@@ -4,6 +4,7 @@
  * models — the JSON is the contract.
  */
 
+import { KNOWLEDGE_FOLDER, uploadAsset } from './assets';
 import { api } from './api';
 
 /** The three retrieval strategies a KB / search call can use (§17.5). */
@@ -167,21 +168,25 @@ export interface KnowledgeBase {
   vector_store: string;
   /** P8.1 (D-K12): the connection these vectors live in, or `null` for the
    *  built-in store — which is every knowledge base until someone brings one. */
+  /** ADR D1: `null` for an unbound base (one a template carried in), which
+   *  refuses documents and search with `needs_storage` until it is bound. */
+  backing: KnowledgeBacking | null;
+  provider: string | null;
+  provider_config: Record<string, unknown>;
+  /** C3 (ADR D2): parser, chunker, enrichers and on_error, or `null` for the
+   *  built-in stages. Edited in Studio from Batch F; set over the API today. */
+  pipeline?: KnowledgePipeline | null;
+  /** D3: query transforms, their model profile and this KB's fusion weight. */
+  query_pipeline?: KnowledgeQueryPipeline | null;
+  /** G2: answers only on behalf of a known end user, through a source that
+   *  can filter by them. */
+  restricted?: boolean;
   vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
   embed_model: string;
   /** P7.3: the preparation block. Always present; `{}` is "prepare nothing". */
   prep: PrepConfig;
-  /** P10.1 (D-K13): whether this KB extracts a knowledge graph, and with which
-   *  chat profile (empty means the workspace default). */
-  graph_enabled: boolean;
-  graph_profile: string;
-  /** How many entities the graph currently holds. 0 both for a KB that never
-   *  enabled it and for one that enabled it and has not re-indexed yet — which
-   *  is why the settings card says so rather than letting the toggle look
-   *  effective on its own. */
-  graph_entity_count: number;
   /** P6.1 (D-K7): how often the sweep re-fetches this KB's documents. */
   sync_frequency: string;
   /** When the sweep last ran for this KB; `null` until it first does. */
@@ -194,19 +199,118 @@ export interface KnowledgeBase {
   chunk_count: number;
   created_at: string;
   updated_at: string;
+  /** H2: `draft` until its setup wizard is finished. Nothing can use a draft —
+   *  agents cannot attach it, and searches and workflow nodes refuse it. */
+  status: KnowledgeBaseStatus;
+  /** H2: a draft's saved wizard state (`{}` once published). */
+  draft: KnowledgeDraftState;
 }
+
+export type KnowledgeBaseStatus = 'draft' | 'active';
+
+/** H2: what the create wizard saves so a draft reopens where it was left.
+ *  The page owns its shape; the server stores it as given. */
+export interface KnowledgeDraftState {
+  /** The furthest step completed, 0 when only the name is saved. */
+  step?: number;
+  use_case?: string | null;
+  source_kind?: string | null;
+  url?: string;
+  text?: string;
+  /** Files already uploaded to Assets › knowledge, waiting for Finish. */
+  files?: { asset_id: string; name: string; size_bytes: number; mime_type: string }[];
+}
+
+/** Drafts are left out of everything that would use a knowledge base. */
+export function isUsable(kb: Pick<KnowledgeBase, 'status'>): boolean {
+  return kb.status !== 'draft';
+}
+
+
+export interface KnowledgePipelineStage {
+  name: string;
+  params?: Record<string, unknown>;
+}
+
+export interface KnowledgePipeline {
+  parser: KnowledgePipelineStage | null;
+  chunker: KnowledgePipelineStage | null;
+  enrichers: KnowledgePipelineStage[];
+  on_error: 'fallback' | 'fail';
+}
+
+export interface KnowledgeQueryPipeline {
+  transforms: KnowledgePipelineStage[];
+  profile: string;
+  weight: number;
+}
+
+/** The built-in stages: what a KB with no stored pipeline runs. */
+export const DEFAULT_PIPELINE: KnowledgePipeline = {
+  parser: null,
+  chunker: null,
+  enrichers: [],
+  on_error: 'fallback',
+};
+
+export const DEFAULT_QUERY_PIPELINE: KnowledgeQueryPipeline = {
+  transforms: [],
+  profile: '',
+  weight: 1,
+};
+
+/** The stored pipeline, filled out to its full shape. */
+export function pipelineOf(kb: Pick<KnowledgeBase, 'pipeline'>): KnowledgePipeline {
+  return { ...DEFAULT_PIPELINE, ...(kb.pipeline ?? {}) };
+}
+
+export function queryPipelineOf(kb: Pick<KnowledgeBase, 'query_pipeline'>): KnowledgeQueryPipeline {
+  return { ...DEFAULT_QUERY_PIPELINE, ...(kb.query_pipeline ?? {}) };
+}
+
+/** What to store: `null` for the built-in stages, so a KB that never changed
+ *  its pipeline keeps saying so. */
+export function storedPipeline(pipeline: KnowledgePipeline): KnowledgePipeline | null {
+  const builtIn =
+    pipeline.parser === null &&
+    pipeline.chunker === null &&
+    pipeline.enrichers.length === 0 &&
+    pipeline.on_error === 'fallback';
+  return builtIn ? null : pipeline;
+}
+
+export function storedQueryPipeline(
+  query: KnowledgeQueryPipeline,
+): KnowledgeQueryPipeline | null {
+  return query.transforms.length === 0 && query.profile === '' && query.weight === 1
+    ? null
+    : query;
+}
+
+/** ADR D1: where a knowledge base's knowledge lives. Nothing defaults it. */
+export type KnowledgeBacking = 'vector_store' | 'provider';
 
 export interface KnowledgeBaseCreate {
   name: string;
+  /** F1: the preset pipeline a use-case card chose; omitted for built-ins. */
+  pipeline?: KnowledgePipeline | null;
+  query_pipeline?: KnowledgeQueryPipeline | null;
   description?: string;
   embed_profile?: string;
   chunk_strategy?: string;
   retriever_mode?: string;
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
-  vector_store?: string;
+  /** `vector_store` names a connection; `provider` names a registered provider.
+   *  H2: a draft may leave it out until its "Where should it live?" step. */
+  backing?: KnowledgeBacking;
   vector_store_connection_id?: string | null;
+  provider?: string | null;
+  provider_config?: Record<string, unknown>;
   sync_frequency?: string;
+  /** H2: `draft` saves a base the wizard has not finished. */
+  status?: KnowledgeBaseStatus;
+  draft?: KnowledgeDraftState;
 }
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
@@ -225,10 +329,18 @@ export interface KnowledgeBaseUpdate {
   /** Sent whole, never merged: the card edits the block as one thing, and a
    *  partial merge would make "clear the prompt" unexpressible. */
   prep?: PrepConfig;
-  /** P8.2 (D-K12): where the vectors live. Repointing a populated knowledge
-   *  base needs a re-index — the old vectors stay where they were. */
-  vector_store?: string;
+  /** ADR D1: binding an unbound base, or moving a bound one. Moving a
+   *  populated base needs a re-index; the old store is purged of it. */
+  backing?: KnowledgeBacking;
   vector_store_connection_id?: string | null;
+  provider?: string | null;
+  provider_config?: Record<string, unknown>;
+  /** C3/F2: the ingest pipeline; `null` returns it to the built-in stages. */
+  pipeline?: KnowledgePipeline | null;
+  /** D3/F2: query transforms and fusion weight; `null` for none. */
+  query_pipeline?: KnowledgeQueryPipeline | null;
+  /** G2: see `KnowledgeBase.restricted`. */
+  restricted?: boolean;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;
@@ -238,16 +350,9 @@ export interface KnowledgeBaseUpdate {
   distance_metric?: string;
   /** Sync settings. Takes effect from the next sweep tick, not immediately. */
   sync_frequency?: string;
-  /** P10.1 (D-K13). Turning this on does **not** back-process what is already
-   *  indexed — a re-index is what builds the graph for existing documents. */
-  graph_enabled?: boolean;
-  graph_profile?: string;
-}
-
-export interface VectorStoreOption {
-  name: string;
-  native_hybrid: boolean;
-  native_keyword: boolean;
+  name?: string;
+  /** H2: replaces a draft's saved wizard state; refused once published. */
+  draft?: KnowledgeDraftState;
 }
 
 export interface KbDocument {
@@ -283,6 +388,9 @@ export interface KbDocument {
    *  lifts it out of `source_config` rather than returning that column, so a
    *  source's credential binding and vendor params stay off the wire. */
   run_id: string | null;
+  /** H4: the asset an upload came from. While it is in Assets, Re-ingest reads
+   *  the file from it; once it is gone the document needs a re-upload. */
+  asset_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -320,6 +428,10 @@ export interface DocumentCreate {
    *  P6.1 — only the client had never sent it, because until the wizard there
    *  was no upload affordance on any knowledge screen. */
   content_base64?: string;
+  /** H1: an upload already in Assets (the wizard's `knowledge` folder). The
+   *  server reads its bytes, name and type; a file that has expired answers
+   *  `409 asset_expired`. */
+  asset_id?: string;
   filename?: string;
   mime_type?: string;
   title?: string;
@@ -401,14 +513,16 @@ export interface KnowledgeSearchRequest {
   /** `undefined` inherits the KB's setting; `true` re-ranks even without a
    *  rerank profile (the chat-model fallback), `false` never does. */
   rerank?: boolean;
-  /** P10.2 (D-K13). `undefined` inherits the KB's setting, which is "follow the
-   *  graph if there is one"; `false` never does, `true` asks even of a KB that
-   *  has not built one — which simply finds nothing. */
-  graph_expand?: boolean;
   explain?: boolean;
+  /** F3: more knowledge bases to search with this one, as one ranked list. */
+  also_search?: string[];
+  /** G2: search as this end user — what a restricted base would show them. */
+  principal?: string;
 }
 
 export interface SearchChunk {
+  /** F3: which knowledge base it came from (a search can cover several). */
+  kb_id?: string;
   id: string;
   document_id: string;
   document_title: string;
@@ -429,15 +543,6 @@ export interface SearchChunk {
    * be drawn for it.
    */
   is_context: boolean;
-  /**
-   * P10.2 (D-K13): `'graph'` when this piece was reached by following the
-   * knowledge graph rather than by sitting beside a match; `''` otherwise.
-   * Separate from `is_context` because "adjacent" is already visible from the
-   * ordinal while "related via Acme" is not visible at all unless it is said.
-   */
-  via: string;
-  /** The entity that linked it to the match. Empty unless `via === 'graph'`. */
-  via_entity: string;
 }
 
 /** What the search actually ran with, after per-call args merged over the KB's
@@ -454,13 +559,19 @@ export interface SearchUsedConfig {
   /** Whether a second pass actually reordered these — `false` covers both "not
    *  asked for" and "asked for and could not run". */
   reranked: boolean;
-  /** P10.2: whether following the graph actually added anything — `false`
-   *  covers "not asked for", "this KB has no graph" and "the store cannot fetch
-   *  chunks by id" alike. */
-  graph_expanded: boolean;
   /** P8.2: `"dense-only"` when hybrid was asked for and the store cannot do
    *  keyword search. `null` means the search ran as configured. */
   degraded: string | null;
+  /** D1: each retrieval stage that ran, in order. */
+  stages?: SearchStageTrace[];
+}
+
+export interface SearchStageTrace {
+  name: string;
+  duration_ms: number;
+  input_count: number;
+  output_count: number;
+  detail: Record<string, unknown>;
 }
 
 export interface KnowledgeSearchResult {
@@ -482,14 +593,18 @@ export const searchKnowledgeBase = (kbId: string, body: KnowledgeSearchRequest) 
 export const listMetadataKeys = (kbId: string) =>
   api<{ keys: MetadataKey[] }>(`/api/knowledge-bases/${kbId}/metadata-keys`);
 
-export const listVectorStores = () =>
-  api<{ items: VectorStoreOption[] }>('/api/vector-stores');
-
 export const createKnowledgeBase = (body: KnowledgeBaseCreate) =>
   api<KnowledgeBase>('/api/knowledge-bases', { method: 'POST', body });
 
 export const updateKnowledgeBase = (id: string, body: KnowledgeBaseUpdate) =>
   api<KnowledgeBase>(`/api/knowledge-bases/${id}`, { method: 'PATCH', body });
+
+/** H2: finish a draft — it becomes usable, and its wizard state is dropped. */
+export const publishKnowledgeBase = (id: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${id}/publish`, { method: 'POST' });
+
+export const getKnowledgeBase = (id: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${id}`);
 
 export const deleteKnowledgeBase = (id: string) =>
   api<void>(`/api/knowledge-bases/${id}`, { method: 'DELETE' });
@@ -567,6 +682,21 @@ export function fileToDocument(file: File): Promise<DocumentCreate> {
   });
 }
 
+/**
+ * H4: an upload, by way of Assets › knowledge. The file is stored as an asset
+ * first (tagged, deleted 24 hours after upload), and the document names it, so
+ * Re-ingest can read it again for as long as it is there.
+ */
+export async function uploadToKnowledge(file: File): Promise<DocumentCreate> {
+  const asset = await uploadAsset(file, { folder: KNOWLEDGE_FOLDER });
+  return {
+    source_kind: 'upload',
+    asset_id: asset.id,
+    filename: asset.name,
+    mime_type: asset.mime_type,
+  };
+}
+
 export const createDocument = (kbId: string, body: DocumentCreate) =>
   api<KbDocument>(`/api/knowledge-bases/${kbId}/documents`, { method: 'POST', body });
 
@@ -613,6 +743,9 @@ export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   ingesting: 'Processing',
   ready: 'Ready',
   error: 'Failed',
+  // ADR D1: an upload's file is deleted once it is indexed, so re-indexing it
+  // needs the file again.
+  needs_reupload: 'Re-upload to re-index',
 };
 
 /** What to call a document in a list. Falls back to the uri, then to the
@@ -640,7 +773,6 @@ export const INGEST_STAGE_LABEL: Record<string, string> = {
   preparing: 'Preparing…',
   embedding: 'Indexing…',
   indexing: 'Saving…',
-  graphing: 'Mapping connections…',
 };
 
 /**
@@ -702,66 +834,3 @@ export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
 export function vectorStoreLabel(name: string): string {
   return name;
 }
-
-// -- the knowledge graph (P10.3, D-K13) ---------------------------------------
-
-export interface GraphEntity {
-  id: string;
-  name: string;
-  /** One of the fixed vocabulary: person | org | product | concept | place | other. */
-  type: string;
-  description: string;
-  /** How many of this KB's pieces mention it — the node's size on the canvas. */
-  chunk_count: number;
-}
-
-export interface GraphRelation {
-  source: string;
-  target: string;
-  label: string;
-}
-
-export interface KnowledgeGraphData {
-  entities: GraphEntity[];
-  relations: GraphRelation[];
-  /** Every entity the KB has, before the cap — so the canvas can say what it is
-   *  not showing rather than presenting a slice as the whole. */
-  total_entities: number;
-}
-
-export interface GraphEntityChunk {
-  chunk_id: string;
-  document_id: string;
-  document_title: string;
-  text: string;
-}
-
-export interface GraphEntityDetail {
-  entity: GraphEntity;
-  /** What it is connected to, in either direction, by name. */
-  related: string[];
-  chunks: GraphEntityChunk[];
-}
-
-/** Plain-language names for the extraction vocabulary. The API returns the
- *  stored value; nothing user-facing shows a raw enum (WS3). */
-export const ENTITY_TYPE_LABEL: Record<string, string> = {
-  person: 'People',
-  org: 'Organisations',
-  product: 'Products',
-  concept: 'Concepts',
-  place: 'Places',
-  other: 'Other',
-};
-
-export function entityTypeLabel(type: string): string {
-  return ENTITY_TYPE_LABEL[type] ?? type;
-}
-
-export const fetchKnowledgeGraph = (kbId: string, limit?: number) =>
-  api<KnowledgeGraphData>(
-    `/api/knowledge-bases/${kbId}/graph${limit === undefined ? '' : `?limit=${limit}`}`,
-  );
-
-export const fetchGraphEntity = (kbId: string, entityId: string) =>
-  api<GraphEntityDetail>(`/api/knowledge-bases/${kbId}/graph/entities/${entityId}`);

@@ -84,6 +84,9 @@ class GroundednessDetector:
     priority: ClassVar[int] = 60
 
     async def check(self, text: str, ctx: GuardrailContext) -> DetectorVerdict:
+        citations = ctx.config.get("citations")
+        if isinstance(citations, list) and citations:
+            return await self._check_citations(text, citations, ctx)
         chunks = ctx.config.get("chunks")
         if not isinstance(chunks, list) or not chunks:
             return DetectorVerdict(action="allow")
@@ -106,6 +109,49 @@ class GroundednessDetector:
             detail=f"ungrounded output: {_clip(summary, 300)}",
             confidence=float(verdict.get("confidence") or 1.0),
         )
+
+    async def _check_citations(
+        self, text: str, citations: list[Any], ctx: GuardrailContext
+    ) -> DetectorVerdict:
+        """knowledge-plugins G3: verified citations. The answer cites passages
+        as `[n]`, and each is shown to the judge under its own number, so it
+        checks every cited claim against the passage *that claim cites* — a
+        true statement attributed to the wrong source is a failure too, since
+        the reader will check the source they were pointed at."""
+        sources = "\n\n".join(
+            f"[{entry.get('n')}] {_clip(_cited_text(entry), 2_000)}"
+            for entry in citations
+            if isinstance(entry, dict) and entry.get("n") is not None
+        )
+        verdict = await _judge(
+            ctx,
+            "You check an answer's citations. Each source is numbered, and the answer cites"
+            " them as [n]. For every sentence that cites a source, decide whether the cited"
+            " source supports that sentence; also note specific facts stated with no citation"
+            " that no source supports. Reply with exactly one line of JSON: "
+            '{"grounded": bool, "miscited": [{"claim": string, "cited": [number]}], '
+            '"unsupported_claims": [string], "confidence": number between 0 and 1}.',
+            f"SOURCES:\n{sources}\n\nANSWER:\n{_clip(text)}",
+        )
+        miscited = [m for m in verdict.get("miscited") or [] if isinstance(m, dict)]
+        unsupported = [str(c) for c in verdict.get("unsupported_claims") or []]
+        if verdict.get("grounded", True) and not miscited and not unsupported:
+            return DetectorVerdict(action="allow")
+        parts = [
+            f"“{_clip(str(m.get('claim') or ''), 120)}” is not supported by "
+            + ", ".join(f"[{n}]" for n in m.get("cited") or [])
+            for m in miscited[:3]
+        ] + [f"“{_clip(claim, 120)}” has no supporting source" for claim in unsupported[:2]]
+        return DetectorVerdict(
+            action="block",
+            detail="citations not supported: "
+            + _clip("; ".join(parts) or "unsupported claims", 400),
+            confidence=float(verdict.get("confidence") or 1.0),
+        )
+
+
+def _cited_text(entry: dict[str, Any]) -> str:
+    return str(entry.get("text") or entry.get("snippet") or "")
 
 
 class InjectionLlmDetector:

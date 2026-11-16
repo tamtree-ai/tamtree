@@ -1,36 +1,46 @@
 import type { ReactNode } from 'react';
 
-import { Label } from '../components/ui';
-import { cn } from '../lib/utils';
-import { usePanelScale } from './steppanel/panel-scale';
+import { CompactSettingRow } from './CompactSettingsList';
 
-/** A labelled field block — micro label, control, optional one-line hint. */
+/** A param that needs the panel's width — a picker, a list builder, a text
+ *  box — as a stacked row of its section's card: label, hint and error above,
+ *  the control under them. The same row `CompactSettingRow` draws for a short
+ *  control, so every field in the panel reads one way; the caller (`cardRuns`,
+ *  or a `CompactSettingsList` of its own) supplies the card. */
 export function PanelField({
   label,
   htmlFor,
   required,
   hint,
-  className,
+  error,
+  errorId,
+  accessory,
   children,
 }: {
   label: string;
   htmlFor?: string;
   required?: boolean;
   hint?: string | null;
-  /** Tighter vertical rhythm for compact rows (e.g. agent picker). */
-  className?: string;
+  /** What is wrong with the value, said under the hint. `errorId` lets the
+   *  control point at it. */
+  error?: string | null;
+  errorId?: string;
+  /** Beside the label, right-aligned: a mode switch or a status chip. */
+  accessory?: ReactNode;
   children: ReactNode;
 }) {
-  // The workbench reads as a form: help at 13px, never 11px grey on grey (V1).
-  const hintSize = usePanelScale() === 'workbench' ? 'text-sm' : 'text-xs';
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={htmlFor}>
-        {label}
-        {required && <span className="ml-0.5 text-danger-ink">*</span>}
-      </Label>
-      {children}
-      {hint && <p className={cn(hintSize, 'leading-snug text-ink-3')}>{hint}</p>}
-    </div>
+    <CompactSettingRow
+      label={label}
+      htmlFor={htmlFor}
+      required={required}
+      hint={hint}
+      error={error}
+      errorId={errorId}
+      accessory={accessory}
+      stacked
+    >
+      <div className="flex flex-col gap-1.5">{children}</div>
+    </CompactSettingRow>
   );
 }

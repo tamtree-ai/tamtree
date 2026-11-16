@@ -28,6 +28,7 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.git_sync import export_workspace, import_workspace
 from tamtree_server.template_io import TemplateError
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -44,14 +45,12 @@ class FakeSystemClient:
 def registry() -> PluginRegistry:
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
 
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine, registry: PluginRegistry) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     return create_app(
         V1Deps(
             db=app_engine,

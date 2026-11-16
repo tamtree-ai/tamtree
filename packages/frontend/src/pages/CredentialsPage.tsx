@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -138,7 +138,6 @@ export function CredentialsPage() {
   // carry three of those; the grid would be a worse view of the same rows. The
   // toggle is still here, and the choice still persists.
   const [view, setView] = useListView('credentials', 'table');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune } = usePinned('credentials');
 
@@ -305,12 +304,6 @@ export function CredentialsPage() {
         }}
         trailing={
           <>
-            <FilterButton
-              open={filtersOpen}
-              onToggle={() => setFiltersOpen((open) => !open)}
-              count={activeFilters}
-              controls="credential-filters"
-            />
             <ViewToggle
               value={view}
               onChange={setView}
@@ -327,32 +320,28 @@ export function CredentialsPage() {
             />
           </>
         }
-      />
-
-      <FilterRow
-        id="credential-filters"
-        open={filtersOpen}
-        onClear={activeFilters > 0 ? clearFilters : undefined}
       >
-        <FilterChip
-          label="Type"
-          options={typeOptions}
-          selected={type || undefined}
-          onSelect={(value) => {
-            setType(value);
-            setPage(1);
-          }}
-        />
-        <FilterChip
-          label="Status"
-          options={STATUS_OPTIONS}
-          selected={status || undefined}
-          onSelect={(value) => {
-            setStatus(value);
-            setPage(1);
-          }}
-        />
-      </FilterRow>
+        <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+          <FilterChip
+            label="Type"
+            options={typeOptions}
+            selected={type || undefined}
+            onSelect={(value) => {
+              setType(value);
+              setPage(1);
+            }}
+          />
+          <FilterChip
+            label="Status"
+            options={STATUS_OPTIONS}
+            selected={status || undefined}
+            onSelect={(value) => {
+              setStatus(value);
+              setPage(1);
+            }}
+          />
+        </FilterBar>
+      </ListToolbar>
 
       <Tabs
         className="mt-3"

@@ -98,7 +98,9 @@ async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> st
         )
 
 
-async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
+async def _seed_run(
+    admin_engine: AsyncEngine, workspace_id: str, *, flow_type: str = "pipeline"
+) -> str:
     """A flow and a completed run to hang trace events off. The name carries
     the flow id's own suffix — flow names are unique per workspace now, and a
     caller seeding two runs in the same workspace (a run and a foreign run to
@@ -106,8 +108,11 @@ async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
     flow_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
     async with admin_engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": flow_id, "ws": workspace_id, "name": f"traced-{flow_id[:8]}"},
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type)"
+                " VALUES (:id, :ws, :name, :type)"
+            ),
+            {"id": flow_id, "ws": workspace_id, "name": f"traced-{flow_id[:8]}", "type": flow_type},
         )
         await conn.execute(
             text(
@@ -641,6 +646,76 @@ async def test_a_delegated_members_result_is_attributed_to_the_member(
     assert span.attributes["tamtree.crew.member"] == "researcher"
 
 
+async def test_a_members_own_tool_call_does_not_close_the_lead_s_delegation(
+    app_engine: AsyncEngine, redis_client: Redis, spans: Any
+) -> None:
+    """CE1: a member's steps stream inside the delegation, on the lead's
+    iteration. Paired by position, the member's observe would end the lead's
+    `task` span and the member's own tool call would never close. `call_id`
+    pairs each observe with its own act."""
+    run_id, started = str(uuid.uuid4()), datetime.now(UTC)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), app_engine)
+
+    def at(seconds: int) -> datetime:
+        return started + timedelta(seconds=seconds)
+
+    events: list[ActEvent | ObserveEvent] = [
+        ActEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(0),
+            iteration=1,
+            act_type="delegate",
+            target="researcher",
+            call_id="call-task",
+        ),
+        ActEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(1),
+            iteration=1,
+            act_type="tool",
+            target="web_fetch",
+            call_id="call-fetch",
+            member="researcher",
+            delegation_id="call-task",
+        ),
+        ObserveEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(3),
+            iteration=1,
+            summary="<html>",
+            call_id="call-fetch",
+            member="researcher",
+            delegation_id="call-task",
+        ),
+        ObserveEvent(
+            run_id=run_id,
+            seq=0,
+            ts=at(5),
+            iteration=1,
+            summary="found it",
+            member="researcher",
+            call_id="call-task",
+        ),
+    ]
+    for event in events:
+        await sink.publish(event, workspace_id="ws-1")
+    await sink.flush()
+
+    emitted = {
+        s.attributes["gen_ai.tool.name"]: s
+        for s in spans.finished()
+        if s.name.startswith("execute_tool")
+    }
+    assert set(emitted) == {"researcher", "web_fetch"}
+    fetch, delegation = emitted["web_fetch"], emitted["researcher"]
+    assert (fetch.end_time - fetch.start_time) == 2_000_000_000
+    assert (delegation.end_time - delegation.start_time) == 5_000_000_000
+    assert fetch.attributes["tamtree.crew.member"] == "researcher"
+
+
 async def test_events_api_returns_the_trace_after_the_redis_stream_is_gone(
     admin_engine: AsyncEngine,
     app_engine: AsyncEngine,
@@ -936,3 +1011,178 @@ async def test_retention_reclaims_the_captured_bodies_it_deletes(
 
     assert await store.get_bytes(expired) is None
     assert await store.get_bytes(kept) is not None
+
+
+# -- conversation debugging T6b: a tool result kept whole --------------------
+
+
+async def _seed_observe(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    run_id: str,
+    *,
+    seq: int,
+    result_ref: str | None,
+    days_ago: int = 0,
+) -> None:
+    when = datetime.now(UTC) - timedelta(days=days_ago)
+    if days_ago:
+        await _ensure_partition(admin_engine, when)
+    event = {
+        "event": "observe",
+        "run_id": run_id,
+        "seq": seq,
+        "iteration": 1,
+        "summary": "x" * 499 + "…",
+        "call_id": "call-1",
+        "result_ref": result_ref,
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, iteration,"
+                " payload, created_at)"
+                " VALUES (:ws, :run, :seq, 'observe', 1, CAST(:payload AS jsonb), :created_at)"
+            ),
+            {
+                "ws": workspace_id,
+                "run": run_id,
+                "seq": seq,
+                "payload": json.dumps(event),
+                "created_at": when,
+            },
+        )
+
+
+async def test_payload_route_serves_a_whole_tool_result_as_one_tool_message(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient, ws_app: FastAPI
+) -> None:
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    ref = f"ws/{workspace_id}/runs/{run_id}/tools/0-call-1.json"
+    whole = "x" * 2000
+    await ws_app.state.v1.object_store.put_bytes(
+        ref, json.dumps({"content": whole, "truncated": False}).encode()
+    )
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=ref)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["messages"] == [{"role": "tool", "tool_call_id": "call-1", "content": whole}]
+    assert body["completion"] == {}
+    assert body["truncated"] is False
+
+
+async def test_payload_route_is_404_for_a_result_that_was_not_kept(
+    admin_engine: AsyncEngine, api: httpx.AsyncClient
+) -> None:
+    """Capture off, or the write failed: the summary is all there is."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=None)
+
+    resp = await api.get(f"/api/runs/{run_id}/events/1/payload")
+    assert resp.status_code == 404, resp.text
+
+
+async def test_retention_reclaims_the_whole_tool_results_it_deletes(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    api: httpx.AsyncClient,
+) -> None:
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    store = InMemoryObjectStore()
+    expired = f"ws/{workspace_id}/runs/{run_id}/tools/0-a.json"
+    kept = f"ws/{workspace_id}/runs/{run_id}/tools/0-b.json"
+    expired_call = f"ws/{workspace_id}/runs/{run_id}/llm/0-0.json"
+    for key in (expired, kept, expired_call):
+        await store.put_bytes(key, b'{"content": ""}')
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=1, result_ref=expired, days_ago=40)
+    await _seed_llm_call(
+        admin_engine, workspace_id, run_id, seq=2, payload_ref=expired_call, days_ago=40
+    )
+    await _seed_observe(admin_engine, workspace_id, run_id, seq=3, result_ref=kept)
+
+    await PgTraceStore(engine_role_engine, store).purge_expired_events(
+        now=datetime.now(UTC), max_deletes_per_workspace=1000
+    )
+
+    assert await store.get_bytes(expired) is None
+    assert await store.get_bytes(expired_call) is None
+    assert await store.get_bytes(kept) is not None
+
+
+def _complete(run_id: str) -> RunCompleteEvent:
+    return RunCompleteEvent(
+        run_id=run_id,
+        seq=0,
+        ts=datetime.now(UTC),
+        status="succeeded",
+        output_ref=None,
+        duration_ms=12,
+        total_cost_usd=0.0,
+    )
+
+
+async def _crew_step_count(admin_engine: AsyncEngine, run_id: str) -> int | None:
+    async with admin_engine.begin() as conn:
+        value = (
+            await conn.execute(
+                text("SELECT crew_step_count FROM runs WHERE id = :run"), {"run": run_id}
+            )
+        ).scalar_one()
+    return None if value is None else int(value)
+
+
+async def test_a_finished_crew_run_stores_its_step_trees_count(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    redis_client: Redis,
+    api: httpx.AsyncClient,
+) -> None:
+    """run-detail-usefulness C4 (decision 3): a crew's steps are its step
+    tree's work rows, each model call and each act (a delegation or a tool),
+    not its thoughts or what came back. Stored as the run ends, because the
+    trace they are counted from is pruned by retention. As the worker's sink,
+    whose `tamtree_engine` login is the one that writes a run's row."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id, flow_type="crew")
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), engine_role_engine)
+    now = datetime.now(UTC)
+
+    await sink.publish(_llm_call_event(run_id, "llm/0-0"), workspace_id=workspace_id)
+    await sink.publish(_think(run_id, "asking the researcher"), workspace_id=workspace_id)
+    await sink.publish(
+        ActEvent(
+            run_id=run_id, seq=0, ts=now, iteration=1, act_type="delegate", target="Researcher"
+        ),
+        workspace_id=workspace_id,
+    )
+    await sink.publish(_act(run_id, "web_fetch", at=now), workspace_id=workspace_id)
+    await sink.publish(_observe(run_id, "html", at=now), workspace_id=workspace_id)
+    await sink.publish(_llm_call_event(run_id, "llm/0-1"), workspace_id=workspace_id)
+    assert await _crew_step_count(admin_engine, run_id) is None  # not until it ends
+    await sink.publish(_complete(run_id), workspace_id=workspace_id)
+
+    assert await _crew_step_count(admin_engine, run_id) == 4
+
+
+async def test_a_workflow_run_keeps_no_crew_step_count(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    redis_client: Redis,
+    api: httpx.AsyncClient,
+) -> None:
+    """A workflow's steps are its `run_steps` rows; its agent steps' model
+    calls are not steps of the run."""
+    workspace_id = await _workspace_id(api, admin_engine)
+    run_id = await _seed_run(admin_engine, workspace_id)
+    sink = PersistentRunEventSink(RedisRunEventStream(redis_client), engine_role_engine)
+
+    await sink.publish(_llm_call_event(run_id, "llm/0-0"), workspace_id=workspace_id)
+    await sink.publish(_complete(run_id), workspace_id=workspace_id)
+
+    assert await _crew_step_count(admin_engine, run_id) is None

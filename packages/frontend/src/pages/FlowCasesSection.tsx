@@ -52,8 +52,13 @@ const CASE_SOURCE: Record<string, string> = {
   manual: 'written by hand',
 };
 
-/** The trigger payload as one line: the first item's JSON, and how many more. */
-export function payloadLine(fixture: FlowFixture | null | undefined): string {
+/** The trigger payload as one line: the first item's JSON, and how many more.
+ *  A case with no fixture (a crew's turn) shows its input. */
+export function payloadLine(fixture: FlowFixture | null | undefined, input?: Record<string, unknown>): string {
+  if (!fixture && input && Object.keys(input).length > 0) {
+    const text = JSON.stringify(input);
+    return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+  }
   const items = fixture?.trigger?.items ?? [];
   if (items.length === 0) return 'No input';
   const first = (items[0] as { json?: unknown }).json ?? items[0];
@@ -317,9 +322,9 @@ export function FlowCasesSection({
                       )}
                     </div>
                     <p className="text-xs text-ink-3">{CASE_SOURCE[testCase.source] ?? testCase.source}</p>
-                    <p className="truncate font-mono text-xs text-ink-2" title={payloadLine(testCase.fixture)}>
+                    <p className="truncate font-mono text-xs text-ink-2" title={payloadLine(testCase.fixture, testCase.input)}>
                       <span className="font-sans text-ink-3">Input </span>
-                      {payloadLine(testCase.fixture)}
+                      {payloadLine(testCase.fixture, testCase.input)}
                     </p>
                     {config.length > 0 && (
                       <p className="truncate font-mono text-xs text-ink-2" title={config.join(' · ')}>

@@ -41,3 +41,8 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0020](0020-resume-plan.md) | Every run shows its plan first; each step has one source, sending among them; a changed step's past output is shown and explained | Accepted (amended by 0021) | 2026-10-30 |
 | [0021](0021-continue-requires-inputs.md) | Continue and Start at never run a step before their start | Accepted | 2026-10-30 |
 | [0022](0022-mcp-authoring-surface.md) | The MCP authoring surface is a facade over `/v1`: no authority of its own, a key never exceeds its owner, secrets never pass through the model | Accepted | 2026-10-30 |
+| [0023](0023-builtin-tools-are-native-specs.md) | Built-in tools are synthetic native specs bound by the harness, not catalog rows | Accepted | 2026-11-02 |
+| [0024](0024-crew-agents-are-workspace-agents.md) | Every agent in a crew is a workspace agent; enforced at publish, not at save | Accepted | 2026-11-04 |
+| [0025](0025-crew-step-mode.md) | A crew runs one model call per activity; the workflow runs its tools and members | Accepted | 2026-11-09 |
+| [0026](0026-code-execution-is-built-in.md) | Code execution (Code node, `code_run`) is built in and never runs on the App Runtime; hosted runs it too | Accepted | 2026-11-11 |
+| [0027](0027-authorization-grants.md) | Access is decided from one permission catalogue; a policy supplies grants and only the core evaluates them | Accepted | 2026-11-16 |

@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CatalogEntry } from '../lib/templates';
+import { withPermissions } from '../test/permissions';
 import { TemplatesPage } from './TemplatesPage';
 
 function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
@@ -258,7 +259,6 @@ describe('TemplatesPage catalog', () => {
     renderPage();
     await screen.findByText('Support crew');
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Readiness' }), {
       button: 0,
       pointerType: 'mouse',
@@ -466,13 +466,30 @@ describe('TemplatesPage install-time consent (H9)', () => {
   });
 });
 
+/** The Installed tab: imports are a view of the page, not a block above the catalog. */
+async function openInstalledTab() {
+  const tab = await screen.findByRole('tab', { name: /^Installed/ });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
 describe('TemplatesPage installed packages', () => {
-  it('renders nothing when the workspace has no installs', async () => {
-    stubTemplatesApi();
+  it('keeps the install history out of the catalog view', async () => {
+    stubTemplatesApi({ installs: () => new Response(JSON.stringify(INSTALLS), { status: 200 }) });
     renderPage();
 
     await screen.findByText('Support crew'); // wait for the page to settle
-    expect(screen.queryByText('Installed packages')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gallery')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
+  });
+
+  it('says so when the workspace has no installs', async () => {
+    stubTemplatesApi();
+    renderPage();
+
+    await screen.findByText('Support crew');
+    await openInstalledTab();
+    expect(await screen.findByText('Nothing installed yet.')).toBeTruthy();
   });
 
   it('shows an error line rather than reading a failed fetch as "no installs"', async () => {
@@ -481,18 +498,35 @@ describe('TemplatesPage installed packages', () => {
     });
     renderPage();
 
-    expect(await screen.findByText('Installed packages')).toBeTruthy();
-    expect(screen.getByText('Couldn’t load your installed packages.')).toBeTruthy();
+    await screen.findByText('Support crew');
+    await openInstalledTab();
+    expect(await screen.findByText('Couldn’t load your installed packages.')).toBeTruthy();
   });
 
   it('lists installs with their source badge, importer and resource count', async () => {
     stubTemplatesApi({ installs: () => new Response(JSON.stringify(INSTALLS), { status: 200 }) });
     renderPage();
 
-    expect(await screen.findByText('Installed packages')).toBeTruthy();
-    expect(screen.getByText('Gallery')).toBeTruthy();
+    await screen.findByText('Support crew');
+    await openInstalledTab();
+    expect(await screen.findByText('Gallery')).toBeTruthy();
     expect(screen.getByText('Ada Lovelace')).toBeTruthy();
     expect(screen.getByText('2 resources')).toBeTruthy();
+  });
+
+  it('counts distinct packages in the stat tile, not import events', async () => {
+    const one = INSTALLS.items[0]!;
+    stubTemplatesApi({
+      installs: () =>
+        new Response(
+          JSON.stringify({ items: [one, { ...one, id: 'again' }, { ...one, id: 'thrice' }] }),
+          { status: 200 },
+        ),
+    });
+    renderPage();
+
+    await screen.findByText('Support crew');
+    expect(await screen.findByText('Different packages, from 3 imports')).toBeTruthy();
   });
 
   it('expands a row into its resources, linking live ones and tombstoning deleted ones', async () => {
@@ -502,12 +536,12 @@ describe('TemplatesPage installed packages', () => {
     });
     renderPage();
 
-    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
-    fireEvent.click(within(installedSection).getByRole('button', { expanded: false }));
+    await screen.findByText('Support crew');
+    await openInstalledTab();
+    const row = await screen.findByRole('button', { expanded: false, name: /Gallery/ });
+    fireEvent.click(row);
 
-    // Scoped to the installed section — the catalog card behind it links to
-    // the same "Support crew" text (its own title), and would otherwise
-    // resolve this query before the install's own resource list loads.
+    const installedSection = row.closest('ul')!;
     const flowLink = await within(installedSection).findByRole('link', { name: 'Support crew' });
     expect(flowLink.getAttribute('href')).toBe('/flows/flow-9/edit');
 
@@ -542,10 +576,10 @@ describe('TemplatesPage installed packages', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'View package' }));
 
-    // the wizard is gone and the install's resources are already expanded
+    // the wizard is gone, the Installed tab is open and the install is expanded
     expect(screen.queryByText('Template installed')).not.toBeInTheDocument();
-    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
-    expect(await within(installedSection).findByRole('link', { name: 'Support crew' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Support crew' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /^Installed/ })).toHaveAttribute('aria-selected', 'true');
   });
 });
 
@@ -581,7 +615,7 @@ function stubWorkspaceTier({
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(withPermissions(me)));
     if (path.endsWith('/api/templates/catalog')) return Promise.resolve(json({ items }));
     if (/\/api\/templates\/workspace\/[^/]+$/.test(path) && init?.method === 'DELETE')
       return Promise.resolve(unpublish ? unpublish() : json({ ...WORKSPACE_ENTRY, id: 'tpl-1' }));
@@ -762,7 +796,7 @@ function stubFederated({
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(withPermissions(me)));
     if (path.endsWith('/api/templates/catalog'))
       return Promise.resolve(json({ items, federation }));
     if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
@@ -790,6 +824,7 @@ describe('TemplatesPage federated tiers (C3)', () => {
       'From your workspace 0',
       'Verified vendors 1',
       'Community 1',
+      'Installed 0',
     ]);
 
     // The counts move with the query — a zero tab is visibly zero rather than
@@ -802,6 +837,7 @@ describe('TemplatesPage federated tiers (C3)', () => {
         'From your workspace 0',
         'Verified vendors 1',
         'Community 0',
+        'Installed 0',
       ]),
     );
   });
@@ -950,7 +986,12 @@ describe('TemplatesPage federated tiers (C3)', () => {
     renderPage();
     await screen.findByText('Invoice chaser');
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    // Integration is a third dimension, so it waits behind `+ Filter`.
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Integration' }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Integration' }), {
       button: 0,
       pointerType: 'mouse',

@@ -99,6 +99,43 @@
       "title": "ContainsAssertion",
       "type": "object"
     },
+    "ContextPrecisionAssertion": {
+      "description": "Were the retrieved passages relevant to the question? (judged)",
+      "properties": {
+        "judge": {
+          "default": "llm",
+          "title": "Judge",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "threshold": {
+          "default": 3.5,
+          "maximum": 5.0,
+          "minimum": 1.0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "type": {
+          "const": "context_precision",
+          "default": "context_precision",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "ContextPrecisionAssertion",
+      "type": "object"
+    },
     "EqualsAssertion": {
       "properties": {
         "items": {
@@ -207,8 +244,10 @@
               "mapping": {
                 "branch_taken": "#/$defs/BranchTakenAssertion",
                 "contains": "#/$defs/ContainsAssertion",
+                "context_precision": "#/$defs/ContextPrecisionAssertion",
                 "equals": "#/$defs/EqualsAssertion",
                 "error_matches": "#/$defs/ErrorMatchesAssertion",
+                "faithfulness": "#/$defs/FaithfulnessAssertion",
                 "item_count": "#/$defs/ItemCountAssertion",
                 "json_schema": "#/$defs/JsonSchemaAssertion",
                 "judge": "#/$defs/JudgeAssertion",
@@ -218,6 +257,9 @@
                 "no_pii": "#/$defs/NoPiiAssertion",
                 "not_contains": "#/$defs/NotContainsAssertion",
                 "regex": "#/$defs/RegexAssertion",
+                "retrieval_mrr": "#/$defs/RetrievalMrrAssertion",
+                "retrieval_ndcg": "#/$defs/RetrievalNdcgAssertion",
+                "retrieval_recall_at_k": "#/$defs/RetrievalRecallAssertion",
                 "step_status": "#/$defs/StepStatusAssertion",
                 "tool_called": "#/$defs/ToolCalledAssertion",
                 "tool_not_called": "#/$defs/ToolNotCalledAssertion",
@@ -276,6 +318,21 @@
               },
               {
                 "$ref": "#/$defs/VariableEqualsAssertion"
+              },
+              {
+                "$ref": "#/$defs/RetrievalRecallAssertion"
+              },
+              {
+                "$ref": "#/$defs/RetrievalMrrAssertion"
+              },
+              {
+                "$ref": "#/$defs/RetrievalNdcgAssertion"
+              },
+              {
+                "$ref": "#/$defs/ContextPrecisionAssertion"
+              },
+              {
+                "$ref": "#/$defs/FaithfulnessAssertion"
               }
             ]
           },
@@ -331,6 +388,43 @@
         "flow"
       ],
       "title": "EvalGateSpec",
+      "type": "object"
+    },
+    "FaithfulnessAssertion": {
+      "description": "Is everything the answer claims supported by what was retrieved? (judged)",
+      "properties": {
+        "judge": {
+          "default": "llm",
+          "title": "Judge",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "threshold": {
+          "default": 3.5,
+          "maximum": 5.0,
+          "minimum": 1.0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "type": {
+          "const": "faithfulness",
+          "default": "faithfulness",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "FaithfulnessAssertion",
       "type": "object"
     },
     "FixtureBasis": {
@@ -958,6 +1052,165 @@
         "pattern"
       ],
       "title": "RegexAssertion",
+      "type": "object"
+    },
+    "RetrievalMrrAssertion": {
+      "description": "1 / the rank of the first relevant passage (0 when none is in the top `k`).",
+      "properties": {
+        "expected_chunks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Chunks",
+          "type": "array"
+        },
+        "expected_documents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Documents",
+          "type": "array"
+        },
+        "k": {
+          "default": 5,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "min": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min",
+          "type": "number"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "retrieval_mrr",
+          "default": "retrieval_mrr",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "RetrievalMrrAssertion",
+      "type": "object"
+    },
+    "RetrievalNdcgAssertion": {
+      "description": "nDCG@k with binary relevance: relevant passages ranked high score high.",
+      "properties": {
+        "expected_chunks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Chunks",
+          "type": "array"
+        },
+        "expected_documents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Documents",
+          "type": "array"
+        },
+        "k": {
+          "default": 5,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "min": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min",
+          "type": "number"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "retrieval_ndcg",
+          "default": "retrieval_ndcg",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "RetrievalNdcgAssertion",
+      "type": "object"
+    },
+    "RetrievalRecallAssertion": {
+      "description": "The share of the expected passages found in the top `k`.",
+      "properties": {
+        "expected_chunks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Chunks",
+          "type": "array"
+        },
+        "expected_documents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Documents",
+          "type": "array"
+        },
+        "k": {
+          "default": 5,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "min": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min",
+          "type": "number"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "retrieval_recall_at_k",
+          "default": "retrieval_recall_at_k",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "RetrievalRecallAssertion",
       "type": "object"
     },
     "StepStatusAssertion": {

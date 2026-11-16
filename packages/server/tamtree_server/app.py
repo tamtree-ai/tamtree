@@ -42,7 +42,7 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
-from tamtree_server.authz import enforce_studio_authz
+from tamtree_server.authz import RoleTablePolicy, enforce_studio_authz
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.callbacks import callbacks_v1_router
 from tamtree_server.change_proposals_api import change_proposals_router
@@ -61,6 +61,9 @@ from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
 from tamtree_server.functions_api import aws_setup_router, functions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
+from tamtree_server.http_common import STATUS_CODES as _STATUS_CODES
+from tamtree_server.http_common import _malformed_value_handler
+from tamtree_server.http_common import add_security_headers as _add_security_headers
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
@@ -70,6 +73,7 @@ from tamtree_server.oauth_api import oauth_router
 from tamtree_server.observability_api import observability_router
 from tamtree_server.observability_connectors_api import observability_connectors_router
 from tamtree_server.organization_api import organization_router
+from tamtree_server.permissions import freeze as freeze_permissions
 from tamtree_server.personas_api import personas_router
 from tamtree_server.plugin_boot import build_registry
 from tamtree_server.plugin_set import record_plugin_set_boot
@@ -82,12 +86,16 @@ from tamtree_server.resume_route import resume_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
+from tamtree_server.turn_try_api import turn_try_router
 from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.v1_authoring import authoring_v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
-from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
+
+# MO8: the webhook role is its own app now; both names stay importable from here.
+from tamtree_server.webhook_app import create_webhook_app as create_webhook_app
+from tamtree_server.webhook_app import webhook_app as webhook_app
 from tamtree_server.widget_runtime import widget_runtime_router
 from tamtree_server.widgets_api import widgets_router
 from tamtree_server.workspace_api import workspace_router
@@ -117,12 +125,17 @@ try:
     # `tamtree_evals`; the kernel environment boots without that plugin, so
     # they mount only when present (restores the minimal-kernel-boot claim).
     from tamtree_server.evals_api import evals_router, flow_tests_router
-    from tamtree_server.feedback_api import feedback_router, feedback_v1_router
+    from tamtree_server.feedback_api import (
+        feedback_router,
+        feedback_runs_router,
+        feedback_v1_router,
+    )
     from tamtree_server.v1_evals import evals_v1_router
 except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     evals_router = None  # type: ignore[assignment]
     flow_tests_router = None  # type: ignore[assignment]
     feedback_router = None  # type: ignore[assignment]
+    feedback_runs_router = None  # type: ignore[assignment]
     feedback_v1_router = None  # type: ignore[assignment]
     evals_v1_router = None  # type: ignore[assignment]
 
@@ -137,15 +150,6 @@ except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     templates_router = None  # type: ignore[assignment]
 
 logger = logging.getLogger("tamtree.server")
-
-_STATUS_CODES = {
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    409: "conflict",
-    422: "validation_error",
-    429: "rate_limited",
-}
 
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Tamtree-Client"
@@ -184,35 +188,6 @@ def _mount_spa(app: FastAPI) -> None:
         if full_path and "/" not in full_path and candidate.is_file():
             return FileResponse(candidate)  # top-level files: favicon.ico, vite.svg, …
         return FileResponse(index_file)  # client-side routing → index.html
-
-
-#: L3: framing is locked to the studio's own origin everywhere except the widget
-#: surface, whose iframe embed exists to be framed by customer sites.
-_FRAMEABLE_PREFIX = "/widget/"
-
-
-def _add_security_headers(app: FastAPI) -> None:
-    """L3: baseline response headers, for deployments without an edge proxy
-    that adds them (Caddy does in the shipped Compose). `setdefault`, so a
-    route — or a proxy-aware deployment's own middleware — that sets one wins.
-    HSTS only when the public URL is https: on plain HTTP it would be ignored
-    by browsers at best and pin a dev hostname at worst."""
-    hsts = Settings().public_url.lower().startswith("https://")
-
-    @app.middleware("http")
-    async def security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        headers = response.headers
-        headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if not request.url.path.startswith(_FRAMEABLE_PREFIX):
-            headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
-            headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        if hsts:
-            headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-        return response
 
 
 def _mount_widget(app: FastAPI) -> None:
@@ -287,10 +262,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("runtime-role boot guard skipped (database unavailable): %s", exc)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    # pgvector backs agent memory only (ADR D1); knowledge lives in the KB's own store.
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
 
-    configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
     # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
     # the same instance is handed to /v1 below.
@@ -321,6 +295,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Session auth replaces the OSS default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
+    # authz-framework A2: the fixed-role table, unless an extension's boot
+    # entry point already registered a policy (that one must not be replaced).
+    if registry.authorization_policy() is None:
+        registry.register_hook("authorization_policy", RoleTablePolicy())
     # The audit_log-table sink replaces the sdk logging default (P9.5,
     # SEC-H1), then records the SEC-G1 boot plugin inventory through it.
     audit_sink = PgAuditSink(engine)
@@ -374,11 +352,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal_system = None
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
-                    ensure_app_build_schedule,
                     ensure_app_image_gc_schedule,
-                    ensure_app_runtime_schedule,
+                    ensure_asset_expiry_schedule,
                     ensure_asset_trash_purge_schedule,
                     ensure_binary_gc_schedule,
+                    ensure_conversation_queue_sweep_schedule,
                     ensure_digest_sweep_schedule,
                     ensure_guardrail_drift_schedule,
                     ensure_kb_sync_schedule,
@@ -386,6 +364,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_partition_maintenance_schedule,
                     ensure_resume_token_sweep_schedule,
                     ensure_trace_retention_schedule,
+                    sync_app_build_schedule,
+                    sync_app_runtime_schedule,
                 )
 
                 try:
@@ -402,6 +382,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_asset_trash_purge_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("asset-trash-purge schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_asset_expiry_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("asset-expiry schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_trace_retention_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
@@ -427,22 +411,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("kb-sync schedule bootstrap failed: %s", exc)
                 try:
-                    # D16 batch 3: registered on every deployment, not only the
-                    # hosted one. A self-host box has no fleet, so the sweep
-                    # scans, finds nothing and costs one query — cheaper than a
-                    # conditional whose two branches drift.
-                    await ensure_app_runtime_schedule(
-                        temporal_system, interval_s=settings.app_runtime_health_interval_s
+                    await ensure_conversation_queue_sweep_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("conversation-queue-sweep schedule bootstrap failed: %s", exc)
+                try:
+                    # D16 batch 3. Where runtimes can exist (hosted, an endpoint,
+                    # a chart) or a runtime row does, and removed otherwise
+                    # (MO13a, D10). Like the build sweep, every tick is a whole
+                    # workflow execution, so a box with no runtimes was paying
+                    # ~1,440 a day for nothing. `POST /app-runtime` ensures it
+                    # too, so a runtime asked for after boot is reconciled.
+                    from tamtree_server.app_runtime import any_workspace_runtime
+
+                    await sync_app_runtime_schedule(
+                        temporal_system,
+                        settings,
+                        has_runtimes=lambda: any_workspace_runtime(engine),
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-runtime schedule bootstrap failed: %s", exc)
                 try:
-                    # D16 batch 6 Pipeline B, registered everywhere for the same
-                    # reason: a deployment with no builder scans, finds nothing
-                    # actionable it can act on, and costs one query.
-                    await ensure_app_build_schedule(
-                        temporal_system, interval_s=settings.app_build_interval_s
-                    )
+                    # D16 batch 6 Pipeline B. Only where a builder is configured,
+                    # and removed where one is not (MO13a): each tick is a whole
+                    # workflow execution, not one query, and a box with no
+                    # builder can never act on what it finds. The drift this
+                    # once avoided is answered by one predicate shared with the
+                    # worker's builder, and a test for each branch.
+                    await sync_app_build_schedule(temporal_system, settings)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-build schedule bootstrap failed: %s", exc)
                 try:
@@ -501,6 +496,10 @@ def create_app(
     *,
     cors_origin: str | None = None,
 ) -> FastAPI:
+    # authz-framework A1: the permission catalogue closes before any plugin
+    # loads (plugins load in `lifespan`, after this). An extension registers
+    # its permissions at its own boot entry point, ahead of the app.
+    freeze_permissions()
     app = FastAPI(title="Tamtree", lifespan=lifespan)
     app.state.v1 = deps
     app.state.auth = auth
@@ -508,8 +507,12 @@ def create_app(
         app.state.registry = deps.registry
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, str | int]:
+        # B4 (ADR D3): quarantined plugins, so monitoring can alert on a boot
+        # that went on without one. Still `ok` — the process is serving.
+        registry = deps.registry if deps is not None else None
+        failed = len(registry.failed()) if registry is not None else 0
+        return {"status": "ok", "plugins_failed": failed}
 
     @app.get("/metrics")
     async def metrics() -> Response:
@@ -575,7 +578,6 @@ def create_app(
         observability_router,  # trace export status + capture/retention config (OB-T4)
         observability_connectors_router,  # per-workspace vendor connectors (OB2-T11)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
-        vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
@@ -593,6 +595,9 @@ def create_app(
         studio_routers.append(flow_tests_router)  # a flow's own tests (Step Workbench 2.5)
     if feedback_router is not None:
         studio_routers.append(feedback_router)  # feedback list surface (P7.6)
+    if feedback_runs_router is not None:
+        studio_routers.append(feedback_runs_router)  # a builder's thumb on a turn (L3)
+    studio_routers.append(turn_try_router)  # try a crew turn on the draft (L1)
     if templates_router is not None:
         studio_routers.append(templates_router)  # template export/import + gallery (P9.4)
     for router in studio_routers:
@@ -696,74 +701,6 @@ def create_app(
     return app
 
 
-#: SQLSTATE `invalid_text_representation`: text that does not parse as the
-#: column's type — in practice an id that is not a UUID reaching `CAST(:id AS uuid)`.
-_INVALID_TEXT_REPRESENTATION = "22P02"
-
-
-async def _malformed_value_handler(request: Request, exc: Exception) -> JSONResponse:
-    """D16-L3: a malformed value is the caller's mistake, not a 500.
-
-    One handler rather than a `uuid` type on every path parameter, because the
-    cast lives in SQL across dozens of routes (`/api/flows/undefined/activate`
-    answered 500 live) and the next route would forget the type. Only this one
-    SQLSTATE is translated; any other database error is re-raised and stays a
-    500, so a real fault is never dressed up as bad input. 422 rather than 404
-    because the value may as easily be in the body as in the path.
-    """
-    orig = getattr(exc, "orig", None)
-    # Two shapes of one mistake. A cast Postgres evaluates itself raises 22P02.
-    # But asyncpg encodes a parameter it has typed as `uuid` on the client,
-    # before Postgres sees it, and raises the *generic* `asyncpg.DataError` for
-    # that — exactly that class, where every server-side data exception gets a
-    # specific subclass. Matched by name because asyncpg ships no type stubs.
-    cause = type(getattr(orig, "__cause__", None))
-    client_side = (cause.__module__, cause.__name__) == ("asyncpg.exceptions", "DataError")
-    if not client_side and getattr(orig, "sqlstate", None) != _INVALID_TEXT_REPRESENTATION:
-        raise exc
-    return ApiError(
-        422,
-        "validation_error",
-        "a value in this request is not in the expected format — for example, an id "
-        "that is not a UUID",
-    ).response()
-
-
-def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
-    """The §18.2 `tamtree webhook` role: the trigger ingress alone — no
-    session auth, no studio, no `/v1` — sharing the boot wiring (lifespan)
-    and the §11.1 error envelope with the full app."""
-    app = FastAPI(title="Tamtree Webhook Ingress", lifespan=lifespan)
-    app.state.v1 = deps
-    app.state.auth = None
-    if deps is not None:
-        app.state.registry = deps.registry
-
-    @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    app.include_router(webhook_router)
-    # §17.13: the one other public, unauthenticated ingress — a suspended
-    # step's resume URL. The token is the credential.
-    app.include_router(resume_router)
-    _add_security_headers(app)  # L3
-
-    @app.exception_handler(ApiError)
-    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-        return exc.response()
-
-    @app.exception_handler(StarletteHTTPException)
-    async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = _STATUS_CODES.get(exc.status_code, "internal")
-        return ApiError(exc.status_code, code, str(exc.detail)).response()
-
-    app.add_exception_handler(DBAPIError, _malformed_value_handler)  # D16-L3
-
-    return app
-
-
 # Capability URLs (resume, test capture) never reach the access log.
 redact_access_log()
 app = create_app()
-webhook_app = create_webhook_app()

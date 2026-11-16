@@ -734,4 +734,73 @@ from typing import Final
 # `DryRunSendError`, unless the call is marked `extensions=AUTH_REQUEST` (a
 # credential exchange that changes nothing outside Tamtree). A node that
 # honours `ctx.dry_run()` never meets it. `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.11.0"
+#
+# 2.12.0 (crew-essentials CE4/CE5): additive — `ToolSpec.untrusted_source`
+# (default `False`) marks a tool whose output is outside content; after a
+# segment reads it, later side-effecting calls need approval even on a trusted
+# channel. The first-party built-in tools (`web_fetch`, `web_search`,
+# `http_request`) set it; no existing tool changes. Also (CE6) a new group,
+# `tamtree.search_providers`: the `SearchProvider` Protocol (`search.py`, with
+# `SearchResult`/`SearchProviderError`), `SearchProviderContract`, and
+# `registry.search_providers()`. `^2.0` pins load unchanged.
+#
+# 2.13.0 (crew step mode S3, O14): additive — `ToolSpec.retry`
+# (`"idempotent" | "side_effect"`, default `"side_effect"`) says whether a
+# failed call may be made again. Step mode runs each tool call as its own
+# activity, retried only when the tool is `idempotent`. The first-party
+# read-only built-ins (`web_fetch`, `web_search`, `current_datetime`) set it;
+# every other tool keeps one attempt. `^2.0` pins load unchanged.
+#
+# 2.14.0 (knowledge-plugins A1; ADR D1; written as 2.12.0 on its branch,
+# renumbered when it merged after crew-essentials took 2.12.0 and step mode
+# 2.13.0): additive — a new family,
+# `tamtree.knowledge_providers` (kind `knowledge_provider`, code only): a knowledge
+# base whose storage and retrieval a provider owns. `knowledge_provider` holds the
+# `KnowledgeProvider` Protocol (`name`, `capabilities`, `search(RetrievalRequest)`),
+# `ProviderCapabilities`, and the optional Protocols asked for with `isinstance`:
+# `ProviderConfigurable`, `Ingestable`, `Syncable`, `Deletable`, `HealthCheckable`
+# — optional for the reason `NeighborSearchable` is, so no member is ever added to
+# the family Protocol itself. `StoreUnavailableError` is the typed, retryable
+# answer for an unreachable store (there is no local fallback). In `retrieval`,
+# `RetrievedChunk` gains `citation: Citation | None`; `RetrievalUsed` gains
+# `stages: list[StageTrace]` and `degraded: list[str]`, and its
+# `distance_metric`/`embed_profile`/`vector_store` take `""` defaults, since a
+# provider has none of the three. **Removed** (A6, the built-in graph is gone):
+# `RetrievedChunk.via`/`via_entity`, `RetrievalUsed.graph_expanded`, and
+# `Retriever.search(graph_expand=)`. A removal under a minor bump on purpose:
+# knowledge was not live, no plugin in or out of the repo used them, and a
+# 3.0.0 would refuse every unrelated `^2.0` plugin at boot for their sake
+# (Malith, 2026-10-28: no backward compatibility for knowledge). Graph
+# retrieval is the `graph-lightrag` provider plugin. `testing` gains `KnowledgeProviderContract`
+# and `InMemoryKnowledgeProvider`. `vectorstore` gains the optional
+# `ChunkIterable` (`iter_chunks`), which `full_context` mode and the eval
+# golden-set helper now need since Tamtree keeps no chunk copy (A4).
+# `VectorStoreAdapterContract` gains a test that a search returns the text and
+# metadata it was upserted with — stricter conformance, not a Protocol change:
+# a store that kept only vectors could never have answered a search usefully
+# without Tamtree's copy, and now there is none. Every new field defaults to
+# today's value and no existing Protocol gained a member, so `^2.0` pins load
+# unchanged.
+# Also in 2.14.0 (knowledge-plugins C1, ADR D2): four more families for the
+# ingest and query stages — `tamtree.document_parsers` (`DocumentParser`),
+# `tamtree.chunkers` (`Chunker`), `tamtree.chunk_enrichers` (`ChunkEnricher`) and
+# `tamtree.query_transforms` (`QueryTransform`), code only, with `pipeline`'s
+# `Block`, `ChunkDraft`, `ChunkerConfig`, `DocumentInfo`, `QueryVariant`,
+# `ConversationTurn` and the `PipelineContext` a stage reaches the platform
+# through. `testing` gains their four contract kits and `FakePipelineContext`.
+# New groups and names only.
+# Also in 2.14.0 (C4): `ExtensionManifest` gains three optional fields for
+# Studio's catalogue — `use_cases`, `requires_service` (`RequiredService`:
+# `docker_profile`, `cloud_docs_url`) and `cost_hint`. Defaulted, so every
+# manifest written before them validates unchanged.
+# Also in 2.14.0 (D1-D2): federated search. `Retriever.search` and
+# `ExecutionContext.knowledge_search` take an optional `kb_ids`, which searches
+# several knowledge bases as one ranked list; `RetrievedChunk` gains `kb_id` and
+# `RetrievalUsed` gains `kb_ids`. Keyword-only and defaulted, so a single-base
+# call is unchanged. A `Retriever` implementation must accept the keyword; the
+# server's `EngineRetriever` is the only one outside tests. D5 adds
+# `Retriever.search(max_rounds=)` the same way: above 1, a deep search.
+# Also in 2.14.0 (E3): `extensions.TextRecallable`, an optional Protocol for a
+# `MemoryStore` that owns extraction and embedding (`recall_text`,
+# `write_text`). Asked for with `isinstance`; `MemoryStore` is unchanged.
+CONTRACTS_VERSION: Final = "2.14.0"

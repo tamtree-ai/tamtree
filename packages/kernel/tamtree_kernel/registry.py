@@ -8,10 +8,16 @@ a clear error — never a runtime surprise. Core packages resolve every
 extension through the typed lookups here (never a concrete import — §20.2).
 """
 
+import hashlib
 import importlib.metadata
 import importlib.resources
+import importlib.util
+import logging
+import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal, cast
 
 from tamtree_plugin_sdk._version import CONTRACTS_VERSION
@@ -33,20 +39,26 @@ from tamtree_plugin_sdk.extensions import (
 from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -54,24 +66,42 @@ from tamtree_plugin_sdk.groups import (
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_plugin_sdk.host import HostServices
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
+from tamtree_plugin_sdk.pipeline import ChunkEnricher, Chunker, DocumentParser, QueryTransform
 from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
 from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
-from tamtree_kernel.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
+from tamtree_kernel.hooks import (
+    AuditSink,
+    AuthorizationPolicy,
+    AuthProvider,
+    EntitlementGate,
+    WorkspaceResolver,
+)
 from tamtree_kernel.semver import satisfies
 from tamtree_kernel.svg_icon import IconAsset, IconRejected, validate_icon
 
-HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
+logger = logging.getLogger(__name__)
+
+HookName = Literal[
+    "auth_provider",
+    "workspace_resolver",
+    "entitlement_gate",
+    "audit_sink",
+    "authorization_policy",
+]
 
 _HOOK_PROTOCOLS: dict[str, type] = {
     "auth_provider": AuthProvider,
     "workspace_resolver": WorkspaceResolver,
     "entitlement_gate": EntitlementGate,
     "audit_sink": AuditSink,
+    "authorization_policy": AuthorizationPolicy,
 }
 
 _FAMILY_PROTOCOLS: dict[str, type] = {
@@ -89,6 +119,12 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_CURATED_BACKENDS: CuratedBackend,
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
     GROUP_RECORD_SOURCES: RecordSource,
+    GROUP_KNOWLEDGE_PROVIDERS: KnowledgeProvider,
+    GROUP_DOCUMENT_PARSERS: DocumentParser,
+    GROUP_CHUNKERS: Chunker,
+    GROUP_CHUNK_ENRICHERS: ChunkEnricher,
+    GROUP_QUERY_TRANSFORMS: QueryTransform,
+    GROUP_SEARCH_PROVIDERS: SearchProvider,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -152,6 +188,26 @@ class LoadedPlugin:
     # rather than guessing.
     distribution: str | None = None
     distribution_version: str | None = None
+
+
+@dataclass(frozen=True)
+class FailedPlugin:
+    """A plugin quarantined at boot (knowledge-plugins B4, ADR D3).
+
+    Its `load()`, an implementation's constructor or its `register()` raised
+    something that is not a refusal, so everything it had registered was
+    removed and boot went on without it. `error` is the exception's one-line
+    form; `traceback_digest` names the full traceback in the log line written
+    at the same moment, so the two can be matched without putting a traceback
+    — which may carry paths or values — in an API response."""
+
+    name: str
+    group: str
+    error: str
+    traceback_digest: str
+    at: str
+    version: str = ""
+    kinds: tuple[str, ...] = ()
 
 
 def _default_entry_point_provider() -> Iterable[importlib.metadata.EntryPoint]:
@@ -231,6 +287,25 @@ def _load_icon(root_package: str, icon_path: str, *, plugin: str, name: str) -> 
 
 
 def _load_manifest(root_package: str) -> PluginManifest:
+    """The plugin's `tamtree-plugin.toml`, read **without importing** the package.
+
+    B4 (ADR D3): importing runs the package's `__init__`, and a plugin whose
+    vendor SDK is missing fails right there. Read through `find_spec`, a broken
+    import surfaces at `entry_point.load()` instead, where it is a crash the
+    registry quarantines — not a missing manifest, which is a refusal. A
+    package that is not a plain directory (a zip, a namespace) falls back to
+    `importlib.resources`, which does import it.
+    """
+    try:
+        spec = importlib.util.find_spec(root_package)
+    except (ImportError, ValueError):
+        spec = None
+    for location in (spec.submodule_search_locations or []) if spec is not None else []:
+        candidate = Path(location) / "tamtree-plugin.toml"
+        if candidate.is_file():
+            return PluginManifest.from_toml(
+                candidate.read_text(encoding="utf-8"), source=f"{root_package}/tamtree-plugin.toml"
+            )
     try:
         resource = importlib.resources.files(root_package) / "tamtree-plugin.toml"
         text = resource.read_text(encoding="utf-8")
@@ -251,8 +326,14 @@ class PluginRegistry:
         contracts_version: str = CONTRACTS_VERSION,
         allowed_plugins: frozenset[str] | None = None,
         host: HostServices | None = None,
+        strict: bool = False,
     ) -> None:
         self._contracts_version = contracts_version
+        # B4 (ADR D3): a plugin that *crashes* on load is quarantined and boot
+        # goes on; `strict` restores the old behaviour, where it stops boot.
+        # Refusals stop boot either way.
+        self._strict = strict
+        self._failed: dict[str, FailedPlugin] = {}
         self._allowed_plugins = allowed_plugins
         self._host = host
         self._families: dict[str, dict[str, object]] = {g: {} for g in ENTRY_POINT_GROUPS}
@@ -308,6 +389,10 @@ class PluginRegistry:
         except PluginManifestError as exc:
             raise PluginRefusedError(str(exc)) from exc
         self._validate(manifest, group)
+        if manifest.name in self._failed:
+            # Quarantined by an earlier entry point: the plugin is one unit, and
+            # half of it registered is worse than none of it.
+            return
 
         first_sighting = manifest.name not in self._plugins
         loaded = self._plugins.setdefault(manifest.name, LoadedPlugin(manifest=manifest))
@@ -329,6 +414,20 @@ class PluginRegistry:
         self._plugin_by_root_package[root_package] = manifest.name
         self._root_package_by_plugin.setdefault(manifest.name, root_package)
 
+        try:
+            self._load_target(entry_point, manifest, group)
+        except PluginRefusedError:
+            raise
+        except Exception as error:
+            if self._strict:
+                raise
+            self._quarantine(manifest.name, group, error)
+
+    def _load_target(
+        self, entry_point: importlib.metadata.EntryPoint, manifest: PluginManifest, group: str
+    ) -> None:
+        """Import the entry point and register what it yields. Refusals raise
+        `PluginRefusedError`; anything else is a crash the caller quarantines."""
         target = entry_point.load()
         if group == GROUP_PLUGINS:
             if not callable(target):
@@ -358,6 +457,53 @@ class PluginRegistry:
             else:
                 name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
+
+    def _quarantine(self, name: str, group: str, error: Exception) -> None:
+        """Remove everything plugin `name` registered, in every group, and
+        record it as failed (ADR D3). Logged at ERROR with the full traceback;
+        the API sees only the one-line error and the traceback's digest."""
+        trace = "".join(traceback.format_exception(error))
+        loaded = self._plugins.get(name)
+        digest = hashlib.sha256(trace.encode()).hexdigest()[:12]
+        for key in [key for key, owner in self._family_plugins.items() if owner == name]:
+            family, implementation = key
+            self._families[family].pop(implementation, None)
+            self._family_plugins.pop(key, None)
+            self._icons.pop(key, None)
+            if family == GROUP_NODES:
+                self._node_plugins.pop(implementation, None)
+        for type_name, owner in list(self._credential_type_plugins.items()):
+            if owner == name:
+                self._credential_type_plugins.pop(type_name, None)
+                self._families[GROUP_CREDENTIAL_TYPES].pop(type_name, None)
+        for setting, owner in list(self._plugin_settings.items()):
+            if owner == name:
+                self._plugin_settings.pop(setting, None)
+        for package, owner in list(self._plugin_by_root_package.items()):
+            if owner == name:
+                self._plugin_by_root_package.pop(package, None)
+        self._root_package_by_plugin.pop(name, None)
+        self._plugins.pop(name, None)
+        self._failed[name] = FailedPlugin(
+            name=name,
+            group=group,
+            error=f"{type(error).__name__}: {error}"[:500],
+            traceback_digest=digest,
+            at=datetime.now(UTC).isoformat(),
+            version=loaded.manifest.version if loaded is not None else "",
+            kinds=tuple(loaded.manifest.kinds) if loaded is not None else (),
+        )
+        logger.error(
+            "plugin %r failed to load from %s and was quarantined [trace %s]:\n%s",
+            name,
+            group,
+            digest,
+            trace,
+        )
+
+    def failed(self) -> dict[str, FailedPlugin]:
+        """Plugins quarantined at boot, by manifest name (ADR D3)."""
+        return dict(self._failed)
 
     def _register_settings(self, manifest: PluginManifest) -> None:
         """Record this plugin's declared settings keys, refusing a clash (D-H2).
@@ -626,6 +772,32 @@ class PluginRegistry:
         `name`. Google Sheets is core; other providers are plugins."""
         return cast(dict[str, RecordSource], dict(self._families[GROUP_RECORD_SOURCES]))
 
+    def knowledge_providers(self) -> dict[str, KnowledgeProvider]:
+        """Providers a knowledge base may name as its backing (ADR D1), by
+        `name`. `http` and `mcp` are core; every vendor is a plugin."""
+        return cast(dict[str, KnowledgeProvider], dict(self._families[GROUP_KNOWLEDGE_PROVIDERS]))
+
+    def document_parsers(self) -> dict[str, DocumentParser]:
+        """Parsers a KB's pipeline may name (ADR D2), by `name`."""
+        return cast(dict[str, DocumentParser], dict(self._families[GROUP_DOCUMENT_PARSERS]))
+
+    def chunkers(self) -> dict[str, Chunker]:
+        """Chunkers a KB's pipeline may name (ADR D2), by `name`."""
+        return cast(dict[str, Chunker], dict(self._families[GROUP_CHUNKERS]))
+
+    def chunk_enrichers(self) -> dict[str, ChunkEnricher]:
+        """Enrichers a KB's pipeline may list (ADR D2), by `name`."""
+        return cast(dict[str, ChunkEnricher], dict(self._families[GROUP_CHUNK_ENRICHERS]))
+
+    def query_transforms(self) -> dict[str, QueryTransform]:
+        """Query transforms retrieval may run (ADR D2), by `name`."""
+        return cast(dict[str, QueryTransform], dict(self._families[GROUP_QUERY_TRANSFORMS]))
+
+    def search_providers(self) -> dict[str, SearchProvider]:
+        """The web search behind the built-in `web_search` tool (CE6), by
+        `name`. Tavily is core (`tamtree_ai`); empty on a kernel-only boot."""
+        return cast(dict[str, SearchProvider], dict(self._families[GROUP_SEARCH_PROVIDERS]))
+
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.
 
@@ -670,6 +842,12 @@ class PluginRegistry:
 
     def audit_sink(self) -> AuditSink:
         return cast(AuditSink, self._hooks["audit_sink"])
+
+    def authorization_policy(self) -> AuthorizationPolicy | None:
+        """The registered policy, or `None`: the server then uses its own
+        fixed-role table. Unlike the other hooks the kernel has no default,
+        because the role table is the server's (authz-framework 3.1)."""
+        return cast(AuthorizationPolicy | None, self._hooks.get("authorization_policy"))
 
 
 class _Registrar:

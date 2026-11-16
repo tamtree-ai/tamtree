@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -155,7 +155,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
   it('crew with no selection shows the chat panel', () => {
     stubChatApi();
     renderDock({ showCrewChat: true });
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' })).toBeInTheDocument();
   });
 
   it('stays open through a selection — the whole point of the move', () => {
@@ -189,7 +189,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     expect(dock).not.toHaveAttribute('data-open');
     expect(dock.className).toContain('hidden');
     // Still in the tree, just not shown.
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' })).toBeInTheDocument();
   });
 
   it('offers a way back in from the collapsed strip', () => {
@@ -296,11 +296,11 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     stubChatApi();
     renderDock({ showCrewChat: true, showComposer: true });
 
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'false');
     // Composing is the default, but the crew chat is mounted behind it.
     expect(screen.getByText('Composer').closest('div.hidden')).toBeNull();
-    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' }).closest('div.hidden')).not.toBeNull();
   });
 
   it('a tab switch hides a panel, never unmounts it (P5.3)', async () => {
@@ -314,12 +314,12 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     const crewInput = screen.getByPlaceholderText('Send a message…');
     fireEvent.change(crewInput, { target: { value: 'hello crew' } });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Test your crew').closest('div.hidden')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('complementary', { name: 'Try your crew' }).closest('div.hidden')).toBeNull();
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
     // The same DOM nodes, still holding their values — neither panel was torn
     // down and rebuilt.
     expect(screen.getByPlaceholderText('Describe a change…')).toBe(composerInput);
@@ -328,14 +328,14 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     expect(crewInput).toHaveValue('hello crew');
   });
 
-  it('the header "Test chat" control reaches the Test tab, not a hidden input', () => {
+  it('the header "Try your crew" control reaches the Test tab, not a hidden input', () => {
     stubChatApi();
     const { rerender } = renderDock({
       showCrewChat: true,
       showComposer: true,
       chatFocusSignal: 0,
     });
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
 
     // The page bumps the counter to focus the crew chat input; focusing one
     // inside a hidden tab would look like a dead button, so the strip follows.
@@ -354,14 +354,64 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('"Try your crew" opens a collapsed dock on the Test tab, and a second press collapses it', () => {
+    stubChatApi();
+    const shown = vi.fn();
+    // The dock's open state is the canvas's; hold it here the same way.
+    function Harness({ focus, hide }: { focus: number; hide: number }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <EditorChatDock
+          showCrewChat
+          showComposer
+          flowId="flow-1"
+          selectedId={null}
+          chatFocusSignal={focus}
+          chatHideSignal={hide}
+          onTestChatShownChange={shown}
+          dockOpen={open}
+          onToggleDock={() => setOpen((value) => !value)}
+        />
+      );
+    }
+    const { rerender } = withProviders(<Harness focus={0} hide={0} />);
+    expect(screen.getByTestId('editor-dock')).not.toHaveAttribute('data-open');
+    expect(shown).toHaveBeenLastCalledWith(false);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <Harness focus={1} hide={0} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('editor-dock')).toHaveAttribute('data-open');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
+    expect(shown).toHaveBeenLastCalledWith(true);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <Harness focus={1} hide={1} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('editor-dock')).not.toHaveAttribute('data-open');
+    expect(shown).toHaveBeenLastCalledWith(false);
   });
 
   it('pipeline has no tab strip — the Composer owns the dock alone', () => {
     stubChatApi();
     renderDock({ showCrewChat: false, showComposer: true });
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Try your crew' })).not.toBeInTheDocument();
   });
 });
 
@@ -387,7 +437,7 @@ describe('EditorSidePanel', () => {
     });
 
     // The agent_reference picker (label "Agent") is reachable now.
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
   });
 
   it('opens the inspector without closing the Composer (E7)', () => {
@@ -398,58 +448,10 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderBoth({ selected: agentNode(), selectedId: 'agent_1' });
 
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
     const dock = screen.getByTestId('editor-dock');
     expect(dock.className).not.toContain('hidden');
     expect(within(dock).getByText('Composer')).toBeInTheDocument();
-  });
-
-  it('a configFacet takes the cell, not the whole screen (issues-manual #4)', async () => {
-    // AgentConfigDrawer used to be a `SlidePanel` — a `fixed inset-0` overlay
-    // that covered the crew's test-chat panel entirely. It is a plain occupant
-    // of the right cell now, and the chat it used to cover is on the far side.
-    stubChatApi((url) =>
-      url.endsWith('/api/agents/agent_1')
-        ? Promise.resolve(
-            new Response(
-              JSON.stringify({
-                id: 'agent_1',
-                name: 'Support Lead',
-                description: null,
-                version: 1,
-                instructions: 'Be helpful.',
-                model_profile_id: null,
-                model_profile_name: null,
-                persona_id: null,
-                persona_name: null,
-                policy_ids: [],
-                allow_general_subagents: false,
-                memory_mode: 'long_term',
-                model_tier: null,
-                skill_version_ids: [],
-                tool_ids: [],
-                knowledge_base_ids: [],
-                tools: [],
-                skills: [],
-                knowledge: [],
-                created_at: '',
-                updated_at: '',
-              }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            ),
-          )
-        : null,
-    );
-    const { container } = renderPanel({
-      showCrewChat: true,
-      selected: null,
-      selectedId: null,
-      configFacet: { agentId: 'agent_1', facet: 'tools' },
-      onCloseConfigFacet: vi.fn(),
-    });
-
-    expect(await screen.findByText('Support Lead')).toBeInTheDocument();
-    expect(container.querySelector('.fixed.inset-0')).toBeNull();
   });
 
   it('shows no inspector placeholder at all (E7)', () => {
@@ -623,7 +625,7 @@ describe('EditorSidePanel', () => {
     expect(panel.className).toContain('w-0');
     expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
     expect(panel).toHaveAttribute('inert');
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
   });
 
   it('offers a way back in once the panel is closed', () => {
@@ -788,7 +790,7 @@ describe('EditorSidePanel', () => {
     expect(screen.getByText(/your changes are paused/i)).toBeInTheDocument();
     // Read-only, not `inert`: the settings stay readable (groups open, views
     // switch) while `useReadOnlyGuard` refuses the edits (steppanel/read-only).
-    const agent = screen.getByRole('combobox', { name: 'Agent' });
+    const agent = screen.getByRole('combobox', { name: 'Based on agent' });
     expect(agent.closest('[data-read-only]')).not.toBeNull();
     expect(agent.closest('[inert]')).toBeNull();
   });
@@ -932,9 +934,18 @@ describe('EditorSidePanel', () => {
       </QueryClientProvider>,
     );
 
+    // It opens the way its lead does: a workbench drawer over the canvas, the
+    // bar naming where you are, the settings beside a Test this member pane.
+    const drawer = within(screen.getByTestId('member-drawer'));
+    expect(drawer.getByTestId('step-breadcrumb')).toHaveTextContent('Researcher');
+    expect(drawer.getByTestId('member-test-pane')).toBeInTheDocument();
     // CF3.1: what the panel *is* moved from a heading at the top of the scroll
     // into the identity band, which names the member and cannot scroll away.
-    expect(screen.getByText('Researcher')).toBeInTheDocument();
+    expect(
+      within(drawer.getByRole('region', { name: 'Settings' })).getAllByText(
+        'Member · Researcher',
+      )[0],
+    ).toBeInTheDocument();
     expect(
       screen.getByText('Crew member · a delegate the lead can hand work to'),
     ).toBeInTheDocument();
@@ -1314,6 +1325,15 @@ describe('the Composer on the canvas (§20.3)', () => {
               JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }] }),
               { status: 200, headers: { 'Content-Type': 'application/json' } },
             ),
+          );
+        }
+        // LA4: the Add member dialog's New agent card creates one.
+        if (url.endsWith('/api/agents') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ id: 'ag-new', name: 'Helper' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
           );
         }
         // Empty listings for everything else — a crew canvas also pulls the
@@ -1720,7 +1740,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     const { container } = mountCrewCanvas(drafts);
 
     // Build is the default tab, so the input is reachable without a click.
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
     const undoButton = screen.getByRole('button', { name: 'Undo' });
     expect(undoButton).toBeDisabled();
 
@@ -1777,11 +1797,13 @@ describe('the Composer on the canvas (§20.3)', () => {
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     // Thawed: the same gesture now lands — the pill opens the catalogue and a
-    // card in it creates the member.
+    // card in it creates the member (LA4: New agent, named in its dialog).
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
     /* `findAll`, not `find`: once a crew pick is remembered the catalogue
        leads "All" with a recents row, so the same card is on screen twice. */
-    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^New agent/ }))[0]);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Helper' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and add' }));
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes[0].params.members as unknown[]).toHaveLength(1),
     );
@@ -1794,7 +1816,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     mountCrewCanvas(drafts);
 
     const stream = await startTurn('give the crew a model');
-    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
 
     // The turn is still live behind the hidden tab: its result reaches the
@@ -1809,9 +1831,85 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
     await screen.findByTestId('propose-bar');
-    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
     await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+  });
+
+  /* V2: a viewed run is shown as it ran. The crew chat talks to the draft, so
+     it has no place beside a past run — the dock goes with the Composer. */
+  it('offers no crew chat while a past run is viewed', () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/flow-1/edit?run=run-old']}>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewLeadOnly()}
+              manifests={CREW_MANIFESTS}
+              readOnly
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Try it' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Chat as a customer')).not.toBeInTheDocument();
+    expect(screen.queryByText('Talk to your draft crew')).not.toBeInTheDocument();
+  });
+
+  /* A crew run viewed while it runs: its trace was fetched once, froze at the
+     delegations, and once the run finished every member read as one that never
+     came back — "Failed" on a run that succeeded. The trace follows the run to
+     its end. */
+  it('fetches a pinned crew run’s trace again once the run finishes', async () => {
+    stubResizeObserver();
+    let status = 'running';
+    const eventCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const json = (body: unknown) =>
+          Promise.resolve(
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        if (url.includes('/api/runs/run-live/events')) {
+          eventCalls.push(status);
+          return json({ items: [] });
+        }
+        if (/\/api\/runs\/run-live(\?|$)/.test(url)) {
+          return json({ id: 'run-live', flow_id: 'flow-1', status });
+        }
+        return json({ items: [] });
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/flow-1/edit?run=run-live']}>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={crewLeadOnly()}
+              manifests={CREW_MANIFESTS}
+              readOnly
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(eventCalls).toContain('running'));
+    status = 'succeeded';
+    await waitFor(() => expect(eventCalls).toContain('succeeded'), { timeout: 4000 });
   });
 });
 
@@ -1836,9 +1934,18 @@ describe('crew members on the canvas (Task 2.2)', () => {
     } as unknown as FlowDefinition;
   }
 
-  it('"Blank member" appends a member to the lead and emits the draft', async () => {
+  it('"New agent" creates an agent and appends a member based on it', async () => {
     stubResizeObserver();
-    stubChatApi();
+    stubChatApi((url, init) =>
+      url.endsWith('/api/agents') && init?.method === 'POST'
+        ? Promise.resolve(
+            new Response(JSON.stringify({ id: 'ag-new', name: 'Researcher' }), {
+              status: 201,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : null,
+    );
     const drafts: FlowDefinition[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -1862,12 +1969,13 @@ describe('crew members on the canvas (Task 2.2)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
     /* `findAll`, not `find`: once a crew pick is remembered the catalogue
        leads "All" with a recents row, so the same card is on screen twice. */
-    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^New agent/ }))[0]);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Researcher' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and add' }));
 
     await waitFor(() => {
-      const members = drafts.at(-1)!.nodes[0].params.members as { name: string }[];
-      expect(members).toHaveLength(1);
-      expect(members[0].name).toBe('Member 1');
+      const members = drafts.at(-1)!.nodes[0].params.members as Record<string, unknown>[];
+      expect(members).toEqual([{ name: 'Researcher', description: '', agent_id: 'ag-new' }]);
     });
     // The synthetic member node never leaks into the serialized graph (IC1).
     expect(drafts.at(-1)!.nodes).toHaveLength(1);
@@ -2682,6 +2790,19 @@ describe('last-run telemetry on the canvas (W1)', () => {
             }),
           );
         }
+        /* A run record for a run the test gave steps for. The catch-all's
+           `{ items: [] }` is not a run: the editor read it as a run that does
+           not exist and dropped a `?run=` pin, so the canvas went back to the
+           latest run's steps, a request later in the test, and on time. */
+        const single = url.match(/\/api\/runs\/([^/?]+)$/)?.[1];
+        if (single && routes.steps?.[single]) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ id: single, flow_id: 'flow-1', status: 'succeeded' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
         return Promise.resolve(
           new Response(JSON.stringify({ items: [] }), {
             status: 200,
@@ -2812,215 +2933,6 @@ describe('last-run telemetry on the canvas (W1)', () => {
   });
 });
 
-/* W3 — the capability strip (crew lead's, since Task 2.3) also targets an
-   ordinary pipeline's `tamtree.agent_step`: same slot, same fetch, no
-   crew-only gate. `agent-readthrough.test.ts` / `AgentReadthrough.test.tsx`
-   already prove the tile derivation and empty/loaded rendering; this proves
-   only what FlowCanvas itself owns — *when* it decides to show the strip,
-   and that it wins over the run-output drawer when both would apply. */
-describe('the capability strip on a pipeline agent_step (W3)', () => {
-  const AGENT_STEP_MANIFEST: NodeManifest = {
-    name: 'tamtree.agent_step',
-    display_name: 'Agent step',
-    description: 'Runs an agent as one pipeline step.',
-    category: 'AI',
-    kind: 'action',
-    inputs: [{ name: 'main', type: 'main', required: false }],
-    outputs: [{ name: 'main', type: 'main', required: false }],
-    params: [{ name: 'agent_id', label: 'Agent', type: 'agent_reference', required: true }],
-  };
-  const STEP_MANIFESTS = new Map<string, NodeManifest>([
-    [TRIGGER_MANIFEST.name, TRIGGER_MANIFEST],
-    [AGENT_STEP_MANIFEST.name, AGENT_STEP_MANIFEST],
-  ]);
-
-  function pipelineWithAgentStep(agentId: string | undefined): FlowDefinition {
-    return {
-      api_version: 'tamtree.dev/v1',
-      flow_type: 'pipeline',
-      nodes: [
-        {
-          id: 'trigger_1',
-          type: 'tamtree.manual_trigger',
-          type_version: 1,
-          params: {},
-          position: [0, 0],
-          settings: DEFAULT_NODE_SETTINGS,
-          credentials: {},
-        },
-        {
-          id: 'agent_step_1',
-          type: 'tamtree.agent_step',
-          type_version: 1,
-          params: agentId ? { agent_id: agentId } : {},
-          position: [200, 0],
-          settings: DEFAULT_NODE_SETTINGS,
-          credentials: {},
-        },
-      ],
-      connections: [
-        { from_node: 'trigger_1', from_port: 'main', to_node: 'agent_step_1', to_port: 'main' },
-      ],
-      nodes_in_order: ['trigger_1', 'agent_step_1'],
-    } as unknown as FlowDefinition;
-  }
-
-  function agentFixture(overrides: Record<string, unknown> = {}) {
-    return {
-      id: 'agent_1',
-      name: 'Researcher',
-      description: null,
-      version: 1,
-      instructions: 'Be helpful.',
-      model_profile_id: null,
-      model_profile_name: null,
-      persona_id: null,
-      persona_name: null,
-      policy_ids: [],
-      allow_general_subagents: false,
-      memory_mode: 'long_term',
-      model_tier: null,
-      skill_version_ids: [],
-      tool_ids: [],
-      knowledge_base_ids: [],
-      tools: [],
-      skills: [],
-      knowledge: [],
-      created_at: '',
-      updated_at: '',
-      ...overrides,
-    };
-  }
-
-  /** `run` lets a test put this session's own run state on the step, to prove
-   *  the strip wins the bottom-anchored slot over `OutputDrawer`. */
-  function renderStep(
-    agentId: string | undefined,
-    { focusNodeId = 'agent_step_1', run = null }: { focusNodeId?: string; run?: RunProgress | null } = {},
-  ) {
-    stubResizeObserver();
-    stubChatApi((url) => {
-      if (url.endsWith(`/api/agents/${agentId}`)) {
-        return Promise.resolve(
-          new Response(JSON.stringify(agentFixture({ id: agentId })), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-        );
-      }
-      /* A6: the pinned run's record. The guard drops a `?run=` whose run
-         belongs to another flow, and the generic `{ items: [] }` fallback
-         answers that question with `undefined` — which is not this flow. */
-      if (/\/api\/runs\/[\w-]+$/.test(url)) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              id: url.split('/').pop(),
-              flow_id: 'flow-1',
-              flow_version: 0,
-              status: 'running',
-              error: null,
-              created_at: new Date().toISOString(),
-              started_at: null,
-              completed_at: null,
-              flow_name: 'Flow',
-              trigger_type: 'manual',
-              step_count: 2,
-              tokens_in: 0,
-              tokens_out: 0,
-              total_cost_usd: 0,
-              trust_status: 'clean',
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        );
-      }
-      // A1: the run drawer renders the selected step's output, so a run in
-      // these fixtures now reaches this endpoint. The generic `{ items: [] }`
-      // fallback is the wrong shape for it.
-      if (url.includes('/output')) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ ports: { main: [{ json: { ok: true } }] } }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-        );
-      }
-      return null;
-    });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    // A3: the drawer shows the run named in `?run=`, so a fixture handing one
-    // in pins it — the same thing pressing Run does (A2).
-    const url = run ? `/flows/flow-1/edit?run=${run.runId}` : '/flows/flow-1/edit';
-    return render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[url]}>
-          <ToastProvider>
-            <FlowCanvas
-              flowId="flow-1"
-              definition={pipelineWithAgentStep(agentId)}
-              manifests={STEP_MANIFESTS}
-              focusNodeId={focusNodeId}
-              run={run}
-            />
-          </ToastProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-  }
-
-  it('shows the strip for a selected agent_step, not just a crew lead', async () => {
-    renderStep('agent_1');
-    expect(await screen.findByRole('link', { name: /Model:/ })).toHaveAttribute(
-      'href',
-      '/agents/agent_1#agent-model',
-    );
-  });
-
-  it('shows the empty-state tile when the step has no agent chosen yet', async () => {
-    renderStep(undefined);
-    expect(await screen.findByText('Pick an agent to see what it can do.')).toBeInTheDocument();
-  });
-
-  it('shows nothing for a selected step that is not an agent_step', async () => {
-    renderStep('agent_1', { focusNodeId: 'trigger_1' });
-    // trigger_1 is selected (its inspector opens, doubling its own label), so
-    // assert readiness via the *other* tile instead of the ambiguous one — and
-    // since C8 the inspector's `▸` names that other tile too, so it is
-    // `getAllByText`: the tile and the nav button both say `agent_step_1`.
-    await waitFor(() => expect(screen.getAllByText('agent_step_1').length).toBeGreaterThan(0));
-    expect(screen.queryByText('Pick an agent to see what it can do.')).toBeNull();
-    expect(screen.queryByRole('link', { name: /Model:/ })).toBeNull();
-  });
-
-  it('keeps the canvas foot outright, now that the run output has moved out', async () => {
-    /* W3 used to be a contest. The strip and the floating run-output drawer
-       both anchored to the bottom of the canvas, and for an `agent_step` that
-       had just run — which is exactly when it is selected — they collided. The
-       rule was "the strip wins, the output is a click away".
-
-       A1 settles it by removing the other contender rather than ranking it: the
-       run output now renders inside the run drawer, a row of its own below the
-       canvas. The strip has the canvas foot unconditionally, *and* the output
-       is readable at the same time — which the precedence rule could never
-       give you. */
-    const run = applyRunEvent(newRunProgress('run-1', 2, 1_000), {
-      event: 'step_complete',
-      step_id: 'agent_step_1',
-      status: 'succeeded',
-      duration_ms: 5,
-      output_ref: null,
-    });
-    renderStep('agent_1', { run });
-    await screen.findByRole('link', { name: /Model:/ });
-    // The run's state is in the drawer, not laid over the canvas beside the
-    // strip. A3 made that state the *run's* — its headline — rather than the
-    // selected step's chip: the drawer stopped being about the selection.
-    const drawer = screen.getByRole('region', { name: 'Run' });
-    expect(within(drawer).getByText('Running')).toBeInTheDocument();
-  });
-});
-
 /* PR 8 — the empty canvas and ⌘K. Both are ordinary DOM, so unlike the edge
    affordance they are testable here; the e2e spec covers the parts that need a
    real viewport (the jump-to pan, the overlay stacking). */
@@ -3114,7 +3026,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).queryByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     ).toBeNull();
     unmount();
@@ -3124,7 +3036,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     ).toBeInTheDocument();
   });
@@ -3136,7 +3048,7 @@ describe('canvas empty state and command palette', () => {
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Command palette' })).getByRole('button', {
-        name: /^Run draft$/,
+        name: /^Plan run$/,
       }),
     );
     expect(onTestRun).toHaveBeenCalled();

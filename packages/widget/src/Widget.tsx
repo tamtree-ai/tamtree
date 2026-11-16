@@ -13,14 +13,25 @@ import {
 import {
   appendUserMessage,
   applyWidgetEvent,
+  followNextRun,
   initialChatState,
   resolveInterrupt,
+  settleUserMessage,
+  unqueueMessage,
   type WidgetChatMessage,
   type WidgetChatState,
   type WidgetInterrupt,
   type WidgetStep,
+  citationLabel,
 } from './chat';
 import { renderMarkdown } from './markdown';
+
+/** One key per send, so a retried POST is the same message to the server. */
+function newClientMessageId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `msg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 import { followRun, type RunFollower } from './stream';
 import type { AttachmentRef, WidgetConfig, WidgetMode, WidgetTransparency } from './types';
 import { loadVisitorId, saveVisitorId } from './visitor';
@@ -72,6 +83,10 @@ export function Widget({ config, apiBase }: WidgetProps) {
   // The run currently being streamed, so the visitor's "stop" has something to
   // cancel. Off the render path like the rest of the session state.
   const runIdRef = useRef<string | null>(null);
+  // Chat midturn message B6: messages sent while the assistant was still
+  // answering, each waiting behind that turn under a run of its own, oldest
+  // first. The followed run's end moves on to the next.
+  const queueRef = useRef<{ runId: string; messageId: string }[]>([]);
   // Set by "New chat" (below); consumed by the next `ensureSession` call so
   // the reopened thread is genuinely new rather than the visitor's latest.
   const forceNewConversationRef = useRef(false);
@@ -162,11 +177,55 @@ export function Widget({ config, apiBase }: WidgetProps) {
     followerRef.current = null;
     conversationRef.current = null;
     runIdRef.current = null;
+    queueRef.current = [];
     forceNewConversationRef.current = true;
     setSending(false);
     setSessionError(null);
     setChat(initialChatState());
   }, []);
+
+  // Stream one turn's run. When it ends, the server is starting the next
+  // queued turn, if any: follow that one, with its message joining the
+  // transcript. A message the running turn took as its reply leaves the queue.
+  const follow = useCallback(
+    (runId: string, epoch: number): void => {
+      runIdRef.current = runId;
+      followerRef.current?.close();
+      setChat((current) => followNextRun(current));
+      followerRef.current = followRun(
+        async (after) =>
+          streamUrl(
+            apiBase,
+            widgetId,
+            await mintStreamTicket(apiBase, widgetId, tokenRef.current ?? '', runId),
+            runId,
+            after,
+          ),
+        {
+          onEvent: (data) => {
+            if (chatEpochRef.current !== epoch) return;
+            const status = data as { event?: string; status?: string; message_id?: string };
+            if (status.event === 'message_status' && status.status === 'delivered') {
+              queueRef.current = queueRef.current.filter((q) => q.messageId !== status.message_id);
+            }
+            setChat((current) => applyWidgetEvent(current, data, transparency));
+          },
+          onTerminal: () => {
+            if (chatEpochRef.current !== epoch) return;
+            const [next, ...rest] = queueRef.current;
+            if (!next) return;
+            queueRef.current = rest;
+            setChat((current) => ({ ...unqueueMessage(current, next.messageId), status: 'running' }));
+            followRef.current(next.runId, epoch);
+          },
+        },
+      );
+    },
+    [apiBase, widgetId, transparency],
+  );
+  // `follow` calls itself from a turn's end; the ref breaks the cycle.
+  const followRef = useRef(follow);
+  followRef.current = follow;
 
   const send = useCallback(
     async (raw: string, attachments: AttachmentRef[]) => {
@@ -187,28 +246,20 @@ export function Widget({ config, apiBase }: WidgetProps) {
           conversationId,
           content,
           attachments,
+          newClientMessageId(),
         );
         if (chatEpochRef.current !== epoch) return; // superseded by "New chat"
         if (result.token) tokenRef.current = result.token;
-        runIdRef.current = result.runId;
-        followerRef.current?.close();
-        const runId = result.runId;
-        followerRef.current = followRun(
-          async (after) =>
-            streamUrl(
-              apiBase,
-              widgetId,
-              await mintStreamTicket(apiBase, widgetId, tokenRef.current ?? token, runId),
-              runId,
-              after,
-            ),
-          {
-            onEvent: (data) => {
-              if (chatEpochRef.current !== epoch) return;
-              setChat((current) => applyWidgetEvent(current, data, transparency));
-            },
-          },
-        );
+        const messageId = result.messageId ?? result.runId;
+        const disposition = result.disposition ?? 'started';
+        if (disposition !== 'started' && disposition !== 'resumed') {
+          // Queued behind the turn still answering: keep following that one.
+          queueRef.current = [...queueRef.current, { runId: result.runId, messageId }];
+          setChat((current) => settleUserMessage(current, content, messageId, true));
+          return;
+        }
+        setChat((current) => settleUserMessage(current, content, messageId, false));
+        if (result.runId !== runIdRef.current) follow(result.runId, epoch);
       } catch {
         if (chatEpochRef.current === epoch) {
           setSessionError('Sorry — the assistant is unavailable right now. Please try again.');
@@ -218,7 +269,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         if (chatEpochRef.current === epoch) setSending(false);
       }
     },
-    [apiBase, widgetId, ensureSession, sending, transparency],
+    [apiBase, widgetId, ensureSession, sending, follow],
   );
 
   // Upload one file for the next turn (P8.7): mint/reuse the session, then hand
@@ -413,8 +464,12 @@ function Panel(props: PanelProps) {
           <div class="tt-messages">
             {props.messages.map((message) =>
               message.role === 'user' ? (
-                <div key={message.id} class="tt-msg tt-msg-user">
+                <div
+                  key={message.id}
+                  class={`tt-msg tt-msg-user${message.queued ? ' tt-msg-queued' : ''}`}
+                >
                   {message.content && <span>{message.content}</span>}
+                  {message.queued && <span class="tt-queued">Queued</span>}
                   {message.attachments && message.attachments.length > 0 && (
                     <div class="tt-msg-files">
                       {message.attachments.map((name, i) => (
@@ -463,14 +518,60 @@ function Panel(props: PanelProps) {
 
 function AssistantMessage({ message }: { message: WidgetChatMessage }) {
   // Assistant replies render as sanitized markdown (SEC-E4). A still-streaming
-  // bubble shows the caret via CSS.
-  const html = useMemo(() => renderMarkdown(message.content), [message.content]);
-  return (
+  // bubble shows the caret via CSS. E2: cited `[n]` markers name their source.
+  const citations = message.citations;
+  const html = useMemo(
+    () =>
+      renderMarkdown(
+        message.content,
+        citations?.length ? new Map(citations.map((c) => [c.n, citationLabel(c)])) : undefined,
+      ),
+    [message.content, citations],
+  );
+  const body = (
     <div
       class={`tt-msg tt-msg-assistant${message.streaming ? ' tt-streaming' : ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
+  if (!citations?.length) return body;
+  return (
+    <div class="tt-cited">
+      {body}
+      <details class="tt-sources">
+        <summary>
+          {citations.length === 1 ? '1 source' : `${citations.length} sources`}
+        </summary>
+        <ol>
+          {citations.map((c) => (
+            <li key={c.n} value={c.n}>
+              {safeLink(c.uri) ? (
+                <a href={c.uri} target="_blank" rel="noopener noreferrer nofollow">
+                  {citationLabel(c)}
+                </a>
+              ) : (
+                <span>{citationLabel(c)}</span>
+              )}
+              {safeLink(c.image_ref) ? (
+                <>
+                  {' · '}
+                  <a href={c.image_ref} target="_blank" rel="noopener noreferrer nofollow">
+                    View page
+                  </a>
+                </>
+              ) : null}
+              {c.snippet ? <p class="tt-source-snippet">{c.snippet}</p> : null}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </div>
+  );
+}
+
+/** Only http(s) links leave the widget; anything else renders as text. */
+function safeLink(url: string | undefined): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url);
 }
 
 interface InterruptViewProps {

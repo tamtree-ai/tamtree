@@ -10,12 +10,13 @@ import base64
 import binascii
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -27,21 +28,45 @@ from tamtree_kernel.kb_config import (
     MAX_CRAWL_PAGES,
     PREP_MODES,
 )
+from tamtree_plugin_sdk.knowledge_provider import (
+    Deletable,
+    Ingestable,
+    KnowledgeProviderError,
+    StoreUnavailableError,
+)
 from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
+from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
-from tamtree_server.knowledge_graph import gc_orphan_entities
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
+from tamtree_server.knowledge_pipeline import (
+    KbPipeline,
+    KbQueryPipeline,
+    unknown_stages,
+    unknown_transforms,
+)
+from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
     MIN_K,
+    KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
+    KnowledgeBaseRestrictedError,
+    KnowledgeBaseUnboundError,
     KnowledgeRetrievalService,
+    UnknownKnowledgeProviderError,
+)
+from tamtree_server.store_health import (
+    StoreHealthOut,
+    check_store_health,
+    host_breakers,
+    host_budget,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vector_store_connections import resolve_kb_adapter
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["knowledge_router"]
@@ -69,6 +94,73 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+def _validate_query_pipeline(deps: V1Deps, query_pipeline: KbQueryPipeline | None) -> None:
+    """Refuse a query pipeline naming a transform this instance does not have
+    (D3) — at save time, not as a degraded search every time someone asks."""
+    if query_pipeline is None:
+        return
+    missing = unknown_transforms(deps.registry, [ref.name for ref in query_pipeline.transforms])
+    if missing:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"query transforms not installed on this instance: {', '.join(missing)}",
+        )
+
+
+def _validate_pipeline(deps: V1Deps, pipeline: KbPipeline | None) -> None:
+    """Refuse a pipeline naming a stage this instance does not have (C3), with
+    a 422 that says which — not an ingest that falls back on every document."""
+    if pipeline is None:
+        return
+    missing = unknown_stages(deps.registry, pipeline)
+    if missing:
+        raise ApiError(
+            422, "validation_error", f"not installed on this instance: {', '.join(missing)}"
+        )
+
+
+async def _validate_backing(
+    deps: V1Deps,
+    workspace_id: str,
+    *,
+    backing: str,
+    connection_id: str | None,
+    provider: str | None,
+) -> str | None:
+    """Refuse a backing without what it needs (ADR D1); return the KB's
+    `vector_store` — the provider its connection names — or `None`.
+
+    Said here, at write time, rather than left to the CHECK constraint, so the
+    caller is told what to fix instead of reading a constraint name.
+    """
+    if backing == "vector_store":
+        if not connection_id:
+            raise ApiError(
+                422, "validation_error", "a vector-store knowledge base needs a connection"
+            )
+        await _validate_connection_ref(deps, workspace_id, connection_id)
+        async with _tx(deps, workspace_id) as conn:
+            store = (
+                await conn.execute(
+                    text("SELECT provider FROM vector_store_connections WHERE id = :id"),
+                    {"id": connection_id},
+                )
+            ).scalar_one()
+        _validate_store(deps, str(store))
+        return str(store)
+    if not provider:
+        raise ApiError(422, "validation_error", "a provider knowledge base needs a provider")
+    if provider not in deps.registry.knowledge_providers():
+        raise ApiError(
+            422,
+            "validation_error",
+            f"knowledge provider {provider!r} is not installed (installed: "
+            f"{', '.join(sorted(deps.registry.knowledge_providers())) or 'none'})",
+        )
+    return None
 
 
 async def _validate_connection_ref(
@@ -125,23 +217,78 @@ def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> N
         )
 
 
-async def _best_effort_purge(
-    deps: V1Deps, workspace_id: str, kb_id: str, vector_store: str
+async def _delete_from_store(
+    deps: V1Deps,
+    conn: AsyncConnection,
+    workspace_id: str,
+    kb_id: str,
+    *,
+    document_ids: list[str] | None = None,
 ) -> None:
-    """Drop a KB's vectors from its (previous) store before the row is deleted
-    or repointed. External stores have no DB cascade; pgvector is cascaded
-    anyway, so this is harmless duplicate work there. Never fails the request —
-    the store may be down or since-unregistered."""
-    try:
-        adapter = resolve_adapter(deps.registry, vector_store)
-        await adapter.delete(workspace_id, kb_id)
-    except Exception:  # best-effort cleanup: a store failure must not fail the op
-        _log.warning(
-            "best-effort vector purge failed for kb %s on store %r",
-            kb_id,
-            vector_store,
-            exc_info=True,
+    """Delete a KB's content, or some documents' content, from where it lives.
+
+    ADR D1: content lives only in the KB's store — its vector-store connection
+    or its provider — and no database cascade reaches either, so every delete
+    of a document or a KB has to ask the store first. `document_ids=None` means
+    the whole KB. An unbound KB stored nothing. A provider without `Deletable`
+    cannot be asked, and raises, since saying "deleted" would be untrue.
+    """
+    row = (
+        await conn.execute(
+            text(
+                "SELECT backing, vector_store, vector_store_connection_id, provider,"
+                " provider_config FROM knowledge_bases WHERE id = :kb"
+            ),
+            {"kb": kb_id},
         )
+    ).first()
+    if row is None or row.backing is None:
+        return
+    if row.backing == "vector_store":
+        adapter = await resolve_kb_adapter(
+            conn,
+            deps.registry,
+            workspace_id=workspace_id,
+            vector_store=str(row.vector_store or ""),
+            connection_id=(
+                str(row.vector_store_connection_id)
+                if row.vector_store_connection_id is not None
+                else None
+            ),
+        )
+        if document_ids is None:
+            await adapter.delete(workspace_id, kb_id)
+        for document_id in document_ids or []:
+            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+        return
+    provider = await resolve_provider(
+        deps.registry, workspace_id, str(row.provider or ""), dict(row.provider_config or {})
+    )
+    if not isinstance(provider, Deletable):
+        raise KnowledgeProviderError(f"knowledge provider {row.provider!r} cannot delete documents")
+    if document_ids is None:
+        document_ids = [
+            str(doc.id)
+            for doc in (
+                await conn.execute(
+                    text("SELECT id FROM kb_documents WHERE kb_id = :kb"), {"kb": kb_id}
+                )
+            ).all()
+        ]
+    if document_ids:
+        await provider.delete(workspace_id, kb_id, document_ids)
+
+
+async def _best_effort_purge(
+    deps: V1Deps, conn: AsyncConnection, workspace_id: str, kb_id: str
+) -> None:
+    """`_delete_from_store` for the whole KB, never failing the request: the
+    store may be down, or its plugin since uninstalled, and a KB someone is
+    deleting must still be deletable. Logged, so an orphaned index is findable."""
+    try:
+        await _delete_from_store(deps, conn, workspace_id, kb_id)
+    except Exception:  # best-effort cleanup: a store failure must not fail the op
+        _log.warning("best-effort store purge failed for kb %s", kb_id, exc_info=True)
 
 
 knowledge_router = APIRouter(
@@ -208,21 +355,35 @@ class KbCreate(BaseModel):
     rerank_profile: str = ""
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
-    vector_store: str = "pgvector"
-    #: P8.1 (D-K12): a per-workspace connection to bring your own store. NULL —
-    #: the default — keeps `vector_store` meaning what it always did.
+    #: ADR D1: where this KB's knowledge lives, and nothing defaults it. A
+    #: `vector_store` KB names a connection (its provider becomes
+    #: `vector_store`); a `provider` KB names a registered `KnowledgeProvider`.
+    #: H2: a draft may leave it out — the wizard saves the name first and
+    #: asks where the knowledge lives two steps later.
+    backing: Literal["vector_store", "provider"] | None = None
     vector_store_connection_id: str | None = None
+    provider: str | None = None
+    provider_config: dict[str, object] = Field(default_factory=dict)
+    #: C3 (ADR D2): parser, chunker, enrichers and on_error; `None` for the
+    #: built-in stages. Stage names are checked against this instance.
+    pipeline: KbPipeline | None = None
+    #: D3: query transforms, their model profile and this KB's fusion weight;
+    #: `None` for none. Transform names are checked against this instance.
+    query_pipeline: KbQueryPipeline | None = None
+    #: G2: searched only on behalf of a known end user, through a source that
+    #: can filter by them.
+    restricted: bool = False
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
     #: P7.3: what to do to a document before it is chunked. Absent means
     #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
     prep: PrepIn | None = None
-    #: P10.1 (D-K13): build a knowledge graph from this KB's documents. Off by
-    #: default because it costs a model call per handful of chunks.
-    graph_enabled: bool = False
-    #: The chat profile extraction uses; empty means the workspace default.
-    graph_profile: str = ""
+    #: H2: `draft` saves a knowledge base the setup wizard has not finished.
+    #: Nothing can use a draft until `POST …/{id}/publish`.
+    status: Literal["draft", "active"] = "active"
+    #: H2: the wizard's own state, so a draft reopens where it was left.
+    draft: dict[str, object] = Field(default_factory=dict)
 
 
 class KbUpdate(BaseModel):
@@ -241,12 +402,21 @@ class KbUpdate(BaseModel):
     rerank_profile: str | None = None
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
-    vector_store: str | None = None
+    #: ADR D1: binding an unbound KB, or moving a bound one. Sent together:
+    #: `backing` with a connection, or with a provider.
+    backing: Literal["vector_store", "provider"] | None = None
     vector_store_connection_id: str | None = None
+    provider: str | None = None
+    provider_config: dict[str, object] | None = None
+    #: Send `null` to return to the built-in stages.
+    pipeline: KbPipeline | None = None
+    #: Send `null` for no query transforms.
+    query_pipeline: KbQueryPipeline | None = None
+    restricted: bool | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
-    graph_enabled: bool | None = None
-    graph_profile: str | None = None
+    #: H2: replaces a draft's saved wizard state. Refused on a published base.
+    draft: dict[str, object] | None = None
 
 
 class KbOut(BaseModel):
@@ -267,10 +437,22 @@ class KbOut(BaseModel):
     rerank_profile: str
     rerank_top_n: int | None
     distance_metric: str
+    #: ADR D1: `None` for an unbound KB (one a template carried in), which
+    #: refuses ingest and search with `needs_storage` until it is bound.
+    backing: str | None
+    #: The store a `vector_store` KB's connection names; `""` otherwise.
     vector_store: str
-    #: P8.1: the connection this KB's vectors live in, or `None` for the
-    #: built-in store — which is every KB until someone brings their own.
+    #: P8.1: the connection this KB's vectors live in (`vector_store` backing).
     vector_store_connection_id: str | None
+    #: The registered provider a `provider` KB names, and its configuration.
+    provider: str | None
+    provider_config: dict[str, object]
+    #: C3: the ingest pipeline, or `None` for the built-in stages.
+    pipeline: dict[str, object] | None = None
+    #: D3: the query pipeline, or `None` for none.
+    query_pipeline: dict[str, object] | None = None
+    #: G2: answers only for a known end user.
+    restricted: bool = False
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -282,13 +464,6 @@ class KbOut(BaseModel):
     #: configured — the settings card renders from it and an absent field would
     #: make "off" and "unknown" the same thing on the client.
     prep: dict[str, object]
-    #: P10.1 (D-K13): whether this KB extracts a knowledge graph, and with what.
-    #: `graph_entity_count` is 0 both for a KB that never enabled it and for one
-    #: that enabled it and has not re-indexed yet — which is exactly why the
-    #: settings card says so rather than leaving the toggle looking effective.
-    graph_enabled: bool
-    graph_profile: str
-    graph_entity_count: int
     document_count: int
     #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
     #: and how many ended in error. Counted here rather than derived on the
@@ -300,6 +475,10 @@ class KbOut(BaseModel):
     chunk_count: int
     created_at: datetime
     updated_at: datetime
+    #: H2: `draft` until its setup wizard is finished; nothing uses a draft.
+    status: Literal["draft", "active"] = "active"
+    #: H2: a draft's saved wizard state; `{}` once published.
+    draft: dict[str, object] = Field(default_factory=dict)
 
 
 class KbPage(BaseModel):
@@ -314,16 +493,16 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
-    " k.sync_frequency, k.last_synced_at,"
-    " k.graph_enabled, k.graph_profile,"
+    " k.backing, k.provider, k.provider_config, k.pipeline, k.query_pipeline, k.restricted,"
+    " k.sync_frequency, k.last_synced_at, k.status, k.draft,"
     " k.created_at, k.updated_at,"
-    " (SELECT count(*) FROM kb_entities e WHERE e.kb_id = k.id) AS graph_entity_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
     "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
     "    AND d.status = 'error') AS error_document_count,"
-    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+    " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d WHERE d.kb_id = k.id)"
+    " AS chunk_count"
     " FROM knowledge_bases k"
 )
 
@@ -365,19 +544,24 @@ def _kb_out(row: object) -> KbOut:
         rerank_profile=str(r.rerank_profile or ""),  # type: ignore[attr-defined]
         rerank_top_n=(int(r.rerank_top_n) if r.rerank_top_n is not None else None),  # type: ignore[attr-defined]
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
-        vector_store=str(r.vector_store),  # type: ignore[attr-defined]
+        backing=r.backing,  # type: ignore[attr-defined]
+        vector_store=str(r.vector_store or ""),  # type: ignore[attr-defined]
+        provider=r.provider,  # type: ignore[attr-defined]
+        provider_config=_as_dict(r.provider_config),  # type: ignore[attr-defined]
+        pipeline=_as_dict(r.pipeline) or None,  # type: ignore[attr-defined]
+        query_pipeline=_as_dict(r.query_pipeline) or None,  # type: ignore[attr-defined]
+        restricted=bool(r.restricted),  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
-        graph_enabled=bool(r.graph_enabled),  # type: ignore[attr-defined]
-        graph_profile=str(r.graph_profile or ""),  # type: ignore[attr-defined]
-        graph_entity_count=int(r.graph_entity_count),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         active_document_count=int(r.active_document_count),  # type: ignore[attr-defined]
         error_document_count=int(r.error_document_count),  # type: ignore[attr-defined]
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
+        status="draft" if r.status == "draft" else "active",  # type: ignore[attr-defined]
+        draft=_as_dict(r.draft),  # type: ignore[attr-defined]
     )
 
 
@@ -397,8 +581,22 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
-    _validate_store(deps, body.vector_store)
-    await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
+    # H2: only a draft may be saved before anyone has chosen where it lives.
+    if body.backing is None and body.status != "draft":
+        raise ApiError(422, "validation_error", "choose a backing: vector_store or provider")
+    vector_store = (
+        await _validate_backing(
+            deps,
+            ctx.workspace_id,
+            backing=body.backing,
+            connection_id=body.vector_store_connection_id,
+            provider=body.provider,
+        )
+        if body.backing is not None
+        else None
+    )
+    _validate_pipeline(deps, body.pipeline)
+    _validate_query_pipeline(deps, body.query_pipeline)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -411,7 +609,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " sync_frequency, graph_enabled, graph_profile)"
+                    " backing, provider, provider_config, pipeline, query_pipeline,"
+                    " restricted, sync_frequency, status, draft)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -420,7 +619,9 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
-                    " :sync_frequency, :graph_enabled, :graph_profile)"
+                    " :backing, :provider, CAST(:provider_config AS jsonb),"
+                    " CAST(:pipeline AS jsonb), CAST(:query_pipeline AS jsonb),"
+                    " :restricted, :sync_frequency, :status, CAST(:draft AS jsonb))"
                 ),
                 {
                     "id": kb_id,
@@ -441,11 +642,27 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "rerank_profile": body.rerank_profile,
                     "rerank_top_n": body.rerank_top_n,
                     "distance_metric": body.distance_metric,
-                    "vector_store": body.vector_store,
-                    "vector_store_connection_id": body.vector_store_connection_id,
+                    "vector_store": vector_store,
+                    "vector_store_connection_id": (
+                        body.vector_store_connection_id if body.backing == "vector_store" else None
+                    ),
+                    "backing": body.backing,
+                    "provider": body.provider if body.backing == "provider" else None,
+                    "provider_config": json.dumps(body.provider_config),
+                    "pipeline": (
+                        json.dumps(body.pipeline.model_dump(mode="json"))
+                        if body.pipeline is not None
+                        else None
+                    ),
+                    "query_pipeline": (
+                        json.dumps(body.query_pipeline.model_dump(mode="json"))
+                        if body.query_pipeline is not None
+                        else None
+                    ),
+                    "restricted": body.restricted,
                     "sync_frequency": body.sync_frequency,
-                    "graph_enabled": body.graph_enabled,
-                    "graph_profile": body.graph_profile,
+                    "status": body.status,
+                    "draft": json.dumps(body.draft if body.status == "draft" else {}),
                 },
             )
         except IntegrityError as error:
@@ -475,20 +692,18 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
     for nullable in ("retriever_min_score", "retriever_hybrid_alpha", "rerank_top_n"):
         if nullable in body.model_fields_set and getattr(body, nullable) is None:
             fields[nullable] = None
-    if "vector_store" in fields:
-        _validate_store(deps, fields["vector_store"])
-    if "vector_store_connection_id" in body.model_fields_set:
-        await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
-        # An explicit null is "go back to the built-in store", which
-        # `exclude_none` would otherwise drop as an omission — the same rule the
-        # nullable retrieval settings above follow.
-        fields["vector_store_connection_id"] = body.vector_store_connection_id
+    # ADR D1: binding (or moving) a KB is one change — the backing and what it
+    # needs travel together, and the other side's columns are cleared so a KB
+    # never names both a connection and a provider.
+    rebinding = bool({"backing", "vector_store_connection_id", "provider"} & body.model_fields_set)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
                 text(
-                    "SELECT embed_profile, vector_store, distance_metric,"
-                    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+                    "SELECT embed_profile, vector_store, distance_metric, backing,"
+                    " vector_store_connection_id, provider, status,"
+                    " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d"
+                    "  WHERE d.kb_id = k.id) AS chunk_count"
                     " FROM knowledge_bases k WHERE id = :id"
                 ),
                 {"id": kb_id},
@@ -496,6 +711,66 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        # H2: the wizard's state belongs to a draft; a published base has none.
+        if "draft" in fields:
+            if existing.status != "draft":
+                raise ApiError(
+                    409, "conflict", "this knowledge base is published; it has no draft to save"
+                )
+            fields["draft"] = json.dumps(fields["draft"])
+        store_changed = False
+        if rebinding:
+            backing = body.backing or existing.backing
+            if backing is None:
+                raise ApiError(
+                    422, "validation_error", "choose a backing: vector_store or provider"
+                )
+            connection_id = (
+                body.vector_store_connection_id
+                if "vector_store_connection_id" in body.model_fields_set
+                else (
+                    str(existing.vector_store_connection_id)
+                    if existing.vector_store_connection_id is not None
+                    else None
+                )
+            )
+            provider = body.provider if "provider" in body.model_fields_set else existing.provider
+            vector_store = await _validate_backing(
+                deps,
+                ctx.workspace_id,
+                backing=backing,
+                connection_id=connection_id,
+                provider=provider,
+            )
+            fields["backing"] = backing
+            fields["vector_store"] = vector_store
+            fields["vector_store_connection_id"] = (
+                connection_id if backing == "vector_store" else None
+            )
+            fields["provider"] = provider if backing == "provider" else None
+            store_changed = (
+                existing.backing != backing
+                or str(existing.vector_store_connection_id or "")
+                != str(fields["vector_store_connection_id"] or "")
+                or (existing.provider or None) != fields["provider"]
+            )
+        if "provider_config" in fields:
+            fields["provider_config"] = json.dumps(fields["provider_config"])
+        if "pipeline" in body.model_fields_set:
+            # An explicit null returns the KB to the built-in stages.
+            _validate_pipeline(deps, body.pipeline)
+            fields["pipeline"] = (
+                json.dumps(body.pipeline.model_dump(mode="json"))
+                if body.pipeline is not None
+                else None
+            )
+        if "query_pipeline" in body.model_fields_set:
+            _validate_query_pipeline(deps, body.query_pipeline)
+            fields["query_pipeline"] = (
+                json.dumps(body.query_pipeline.model_dump(mode="json"))
+                if body.query_pipeline is not None
+                else None
+            )
         if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
             _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
@@ -507,14 +782,12 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 # refuse the very reingest this change exists to invite.
                 fields["embed_model"] = ""
             # Repointing the KB at a different store has the same reindex
-            # semantics; also drop the old store's now-orphaned vectors.
-            store_changed = (
-                "vector_store" in fields and fields["vector_store"] != existing.vector_store
-            )
+            # semantics; also drop the old store's now-orphaned content —
+            # through the *old* binding, before the row says otherwise.
             if store_changed:
                 fields["embed_dim"] = 0
                 fields["embed_model"] = ""
-                await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
+                await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
             # retriever_filters is jsonb — serialize + cast; every other column
             # binds directly.
             if "retriever_filters" in fields:
@@ -525,7 +798,14 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if "prep" in fields:
                 fields["prep"] = json.dumps(fields["prep"])
 
-            _JSONB_FIELDS = ("retriever_filters", "prep")
+            _JSONB_FIELDS = (
+                "retriever_filters",
+                "prep",
+                "provider_config",
+                "pipeline",
+                "query_pipeline",
+                "draft",
+            )
 
             def _assign(key: str) -> str:
                 return (
@@ -548,6 +828,93 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
         return await _load(conn, kb_id)
 
 
+@knowledge_router.post("/{kb_id}/publish")
+async def publish_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    """H2: finish a draft. It becomes usable — agents can attach it, workflows
+    and searches can read it, documents can be added — and its saved wizard
+    state is dropped. Publishing a base that is already published returns it
+    unchanged, so a retried Finish is harmless.
+
+    Refused (`409 needs_storage`) while it has nowhere to live: a draft may be
+    saved unbound, a published base may not be created that way (ADR D1)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT status, backing FROM knowledge_bases WHERE id = :id"),
+                {"id": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if row.status == "draft":
+            if row.backing is None:
+                raise ApiError(
+                    409, "needs_storage", "choose where this knowledge lives before finishing"
+                )
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_bases SET status = 'active', draft = '{}'::jsonb,"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
+        return await _load(conn, kb_id)
+
+
+@knowledge_router.post("/{kb_id}/health")
+async def kb_health(
+    kb_id: str, ctx: WorkspaceDep, deps: DepsDep, refresh: bool = False
+) -> StoreHealthOut:
+    """B5: is the store this KB's knowledge lives in reachable? Its connection's
+    adapter, or its provider — the same answer a search would run into."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT backing, vector_store, vector_store_connection_id, provider,"
+                    " provider_config FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if row.backing is None:
+            raise ApiError(409, "needs_storage", "choose where this knowledge lives first")
+        try:
+            if row.backing == "vector_store":
+                store: object = await resolve_kb_adapter(
+                    conn,
+                    deps.registry,
+                    workspace_id=ctx.workspace_id,
+                    vector_store=str(row.vector_store or ""),
+                    connection_id=str(row.vector_store_connection_id),
+                )
+                key = f"connection:{row.vector_store_connection_id}"
+            else:
+                store = await resolve_provider(
+                    deps.registry,
+                    ctx.workspace_id,
+                    str(row.provider),
+                    _as_dict(row.provider_config),
+                )
+                key = f"provider:{row.provider}"
+        except (
+            UnknownVectorStoreError,
+            UnknownKnowledgeProviderError,
+            KnowledgeProviderError,
+        ) as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    return await check_store_health(
+        store,
+        workspace_id=ctx.workspace_id,
+        key=key,
+        breakers=host_breakers(deps.registry),
+        budget=host_budget(deps.registry),
+        refresh=refresh,
+    )
+
+
 @knowledge_router.delete("/{kb_id}", status_code=204, response_class=Response)
 async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -558,9 +925,8 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
-        # External stores have no DB cascade — purge their vectors first (pgvector
-        # is cascaded by the row delete below, so this is harmless there).
-        await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
+        # ADR D1: no DB cascade reaches the store, so its content goes first.
+        await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
         await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
     return Response(status_code=204)
 
@@ -579,11 +945,22 @@ class KbSearchRequest(BaseModel):
     #: P5.2. `None` inherits the KB's setting; `true` re-ranks even on a KB with
     #: no rerank profile (the chat-model fallback), `false` never does.
     rerank: bool | None = None
-    #: P10.2 (D-K13). `None` inherits the KB's own setting, which is "follow the
-    #: graph if there is one"; `false` never does, `true` asks even of a KB that
-    #: has no graph — which simply finds nothing.
-    graph_expand: bool | None = None
     explain: bool = False
+    #: D3: query transforms to run instead of the KB's own; `[]` for none.
+    transforms: list[str] | None = Field(default=None, max_length=5)
+    #: D4: pack for a context — a token budget, or the model profile whose
+    #: window sets one (`""` for the default). Neither: no budget.
+    token_budget: int | None = Field(default=None, ge=1, le=2_000_000)
+    budget_profile: str | None = Field(default=None, max_length=200)
+    order: Literal["rank", "edges"] = "rank"
+    #: D4: the whole corpus when it fits; `null` decides by whether it does.
+    full_context: bool | None = None
+    #: D5: above 1, a deep search of up to this many rounds.
+    max_rounds: int | None = Field(default=None, ge=1, le=5)
+    #: F3: more knowledge bases to search with this one, as one ranked list.
+    also_search: list[str] = Field(default_factory=list, max_length=9)
+    #: G2: search as this end user — what a restricted base would show them.
+    principal: str | None = Field(default=None, max_length=500)
 
 
 class SearchChunkOut(BaseModel):
@@ -600,11 +977,8 @@ class SearchChunkOut(BaseModel):
     #: means nothing on these — the UI shows them attached to their hit
     #: rather than as results in their own right.
     is_context: bool = False
-    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
-    #: knowledge graph rather than by sitting beside a hit; `""` otherwise.
-    via: str = ""
-    #: The entity that linked it to the hit — what "related via Acme" names.
-    via_entity: str = ""
+    #: F3: the knowledge base it came from (a search can cover several).
+    kb_id: str = ""
 
 
 class UsedConfigOut(BaseModel):
@@ -616,7 +990,20 @@ class UsedConfigOut(BaseModel):
     vector_store: str
     neighbor_radius: int = 0
     reranked: bool = False
-    graph_expanded: bool = False
+    #: P8.2/B3: what ran short of what was asked, comma-joined
+    #: (`dense-only`, `embed_unavailable:keyword`, …), or `None`. The playground
+    #: reads it for its notice; it was declared there but never sent until now.
+    degraded: str | None = None
+    #: D1: each retrieval stage that ran, in order — "why these results".
+    stages: list["StageTraceOut"] = Field(default_factory=list)
+
+
+class StageTraceOut(BaseModel):
+    name: str
+    duration_ms: float
+    input_count: int
+    output_count: int
+    detail: dict[str, object]
 
 
 class KbSearchResponse(BaseModel):
@@ -646,6 +1033,7 @@ async def search_kb(
             ctx.workspace_id,
             kb_id,
             body.query,
+            kb_ids=(list(dict.fromkeys([kb_id, *body.also_search])) if body.also_search else None),
             k=body.k,
             mode=body.mode,
             alpha=body.alpha,
@@ -653,13 +1041,30 @@ async def search_kb(
             threshold=body.threshold,
             neighbor_radius=body.neighbor_radius,
             rerank=body.rerank,
-            graph_expand=body.graph_expand,
             explain=body.explain,
+            transforms=body.transforms,
+            token_budget=body.token_budget,
+            budget_profile=body.budget_profile,
+            order=body.order,
+            full_context=body.full_context,
+            max_rounds=body.max_rounds,
+            principal=body.principal,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
-    except UnknownVectorStoreError as error:
+    except KnowledgeBaseUnboundError as error:
+        raise ApiError(409, "needs_storage", str(error)) from error
+    except KnowledgeBaseDraftError as error:
+        raise ApiError(409, "draft", str(error)) from error
+    except KnowledgeBaseRestrictedError as error:
+        raise ApiError(403, "restricted", str(error)) from error
+    except (UnknownVectorStoreError, UnknownKnowledgeProviderError) as error:
         raise ApiError(422, "validation_error", str(error)) from error
+    except StoreUnavailableError as error:
+        # ADR D1, decision 7: never an empty result — say the store is down.
+        raise ApiError(503, "store_unavailable", str(error)) from error
+    except KnowledgeProviderError as error:
+        raise ApiError(502, "provider_error", str(error)) from error
     return KbSearchResponse(
         chunks=[
             SearchChunkOut(
@@ -673,8 +1078,7 @@ async def search_kb(
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
                 is_context=chunk.is_context,
-                via=chunk.via,
-                via_entity=chunk.via_entity,
+                kb_id=chunk.kb_id,
             )
             for chunk in result.chunks
         ],
@@ -687,9 +1091,71 @@ async def search_kb(
             vector_store=result.used.vector_store,
             neighbor_radius=result.used.neighbor_radius,
             reranked=result.used.reranked,
-            graph_expanded=result.used.graph_expanded,
+            degraded=result.used.degraded,
+            stages=[
+                StageTraceOut(
+                    name=stage.name,
+                    duration_ms=stage.duration_ms,
+                    input_count=stage.input_count,
+                    output_count=stage.output_count,
+                    detail=dict(stage.detail),
+                )
+                for stage in result.used.stages
+            ],
         ),
     )
+
+
+class GoldenSetRequest(BaseModel):
+    count: int = Field(default=10, ge=1, le=MAX_GOLDEN_CASES)
+    k: int = Field(default=5, ge=1, le=MAX_K)
+
+
+class GoldenCaseOut(BaseModel):
+    name: str
+    input: str
+    assertions: list[dict[str, object]]
+    source_document_id: str
+
+
+class GoldenSetOut(BaseModel):
+    cases: list[GoldenCaseOut]
+
+
+@knowledge_router.post("/{kb_id}/golden-set")
+async def draft_golden_set(
+    kb_id: str, body: GoldenSetRequest, ctx: WorkspaceDep, deps: DepsDep
+) -> GoldenSetOut:
+    """G1: draft eval cases from this KB — a question per sampled passage, each
+    with a retrieval check expecting that passage. Nothing is saved: the
+    drafts are a starting point a person reviews before any gate uses them."""
+    service = _retrieval_service(deps)
+    try:
+        chunks = await service.chunks(ctx.workspace_id, kb_id)
+    except KnowledgeBaseNotFoundError as error:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
+    except KnowledgeBaseUnboundError as error:
+        raise ApiError(409, "needs_storage", str(error)) from error
+    except KnowledgeBaseDraftError as error:
+        raise ApiError(409, "draft", str(error)) from error
+    if chunks is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "this knowledge base's store cannot list its passages, so a starter set cannot be"
+            " drawn from it",
+        )
+    model = service.model_context(ctx.workspace_id, kb_id)
+    try:
+        samples = await sample_chunks(chunks, body.count)
+        cases = await draft_cases(
+            samples,
+            lambda passage, system: model.complete(passage, system=system),
+            k=body.k,
+        )
+    except StoreUnavailableError as error:
+        raise ApiError(503, "store_unavailable", str(error)) from error
+    return GoldenSetOut(cases=[GoldenCaseOut.model_validate(case) for case in cases])
 
 
 def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
@@ -713,23 +1179,14 @@ def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
 
 # -- metadata keys (P4.2) ------------------------------------------------------
 
-#: Chunks read to work out a KB's metadata vocabulary. Every chunk of one
-#: document carries the same keys, so a sample answers the question a full scan
-#: would answer at a cost that grows with the corpus — and the endpoint exists to
-#: populate a dropdown, not to audit the data.
-_KEYS_SAMPLE_CHUNKS = 5000
 _KEYS_LIMIT = 200
-#: Values longer than this are prose, not filter values. Offering the first 60
-#: characters of a chunk title as something to match on wastes the row.
-_KEYS_VALUE_MAX_LEN = 60
-_KEYS_SAMPLES_PER_KEY = 10
 
 
 class MetadataKeyOut(BaseModel):
     name: str
-    #: A few short scalar values seen under this key, to suggest in the value
-    #: box. Empty when every value is long, structured, or there are no chunks
-    #: yet — the key is still worth listing, so this is never a reason to omit it.
+    #: Always empty since knowledge-plugins A4 (ADR D1): values are knowledge
+    #: content and stay in the customer's store. Kept so the response shape
+    #: does not change under the Studio value box, which already handles empty.
     sample_values: list[str]
 
 
@@ -741,38 +1198,31 @@ class MetadataKeysOut(BaseModel):
 async def list_metadata_keys(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> MetadataKeysOut:
     """What this KB's chunks can be filtered on (P4.2).
 
-    Read from the chunks themselves rather than from a declared schema, because
-    there is no declared schema: keys arrive from the document's structure
-    (P3.1's `headings_path`, `page`), from the document row (P3.3's `title`,
-    `tags`), and from a field map (P4.1). Anything that writes chunk metadata
-    shows up here without teaching this endpoint about itself.
+    Read from what was actually written rather than from a declared schema,
+    because there is no declared schema: keys arrive from the document's
+    structure (P3.1's `headings_path`, `page`), from the document row (P3.3's
+    `title`, `tags`), and from a field map (P4.1).
 
-    Only string/number/boolean values are suggested. A `headings_path` is a JSON
-    array, and an equality filter against it is written as an array, not as the
-    text of one — suggesting `["Handbook","Travel"]` as a value would produce a
-    filter that matches nothing.
+    knowledge-plugins A4 (ADR D1): read off `kb_documents.metadata_keys`, which
+    the chunk writer records at ingest, since the chunks themselves live only in
+    the customer's store. Key names only.
     """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
         rows = (
             await conn.execute(
                 text(
-                    "SELECT kv.key AS name,"
-                    " (array_agg(DISTINCT kv.value #>> '{}')"
-                    "   FILTER (WHERE jsonb_typeof(kv.value) IN ('string', 'number', 'boolean')"
-                    f"     AND length(kv.value #>> '{{}}') <= {_KEYS_VALUE_MAX_LEN})"
-                    f" )[1:{_KEYS_SAMPLES_PER_KEY}] AS values"
-                    " FROM (SELECT metadata FROM kb_chunks WHERE kb_id = :kb"
-                    f"       LIMIT {_KEYS_SAMPLE_CHUNKS}) c,"
-                    " LATERAL jsonb_each(c.metadata) AS kv(key, value)"
-                    f" GROUP BY kv.key ORDER BY kv.key LIMIT {_KEYS_LIMIT}"
+                    "SELECT DISTINCT unnest(metadata_keys) AS name FROM kb_documents"
+                    f" WHERE kb_id = :kb ORDER BY name LIMIT {_KEYS_LIMIT}"
                 ),
                 {"kb": kb_id},
             )
         ).all()
     return MetadataKeysOut(
         keys=[
-            MetadataKeyOut(name=str(row.name), sample_values=[str(v) for v in (row.values or [])])
+            # Names only (ADR D1): a value is knowledge content and lives only in
+            # the customer's store, so there is nothing here to sample.
+            MetadataKeyOut(name=str(row.name), sample_values=[])
             for row in rows
         ]
     )
@@ -866,225 +1316,6 @@ async def list_indexing_runs(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> In
     )
 
 
-# -- the knowledge graph (P10.3) -----------------------------------------------
-
-
-#: How many entities the explorer draws. A force layout stops being readable
-#: long before a browser stops coping, and the answer to "my graph has 4,000
-#: topics" is a search box rather than 4,000 circles — which is why the cap is
-#: stated in the UI rather than silently applied.
-_GRAPH_LIMIT_DEFAULT = 300
-_GRAPH_LIMIT_MAX = 1000
-
-#: How many passages the side panel lists for one entity. A hub entity is
-#: mentioned everywhere, and a panel is for recognising what a topic is about —
-#: the playground is where someone goes to read the corpus.
-_GRAPH_ENTITY_CHUNKS = 20
-
-
-class GraphEntityOut(BaseModel):
-    id: str
-    name: str
-    type: str
-    description: str
-    #: How many of this KB's chunks mention it. Node size in the explorer, and
-    #: the ranking the cap cuts on — the most connected topics are the ones
-    #: someone opening a graph is looking for.
-    chunk_count: int
-
-
-class GraphRelationOut(BaseModel):
-    source: str
-    target: str
-    label: str
-
-
-class KbGraphOut(BaseModel):
-    entities: list[GraphEntityOut]
-    relations: list[GraphRelationOut]
-    #: Every entity this KB has, before the cap. The UI says "showing the 300
-    #: most connected of 4,120" rather than presenting a slice as the whole,
-    #: which is the difference between a summary and a wrong answer.
-    total_entities: int
-
-
-class GraphEntityChunkOut(BaseModel):
-    """One chunk that mentions an entity, for the side panel."""
-
-    chunk_id: str
-    document_id: str
-    document_title: str
-    text: str
-
-
-class GraphEntityDetailOut(BaseModel):
-    entity: GraphEntityOut
-    #: Everything this entity relates to, in either direction, by name — the
-    #: panel lists them to read, not to traverse, so an id would be noise.
-    related: list[str]
-    chunks: list[GraphEntityChunkOut]
-
-
-@knowledge_router.get("/{kb_id}/graph")
-async def get_kb_graph(
-    kb_id: str,
-    ctx: WorkspaceDep,
-    deps: DepsDep,
-    limit: int = Query(default=_GRAPH_LIMIT_DEFAULT, ge=1, le=_GRAPH_LIMIT_MAX),
-) -> KbGraphOut:
-    """The top-N entities by degree, and the relations among *them* (D-K13).
-
-    **Among them, not all of theirs.** An edge whose other end the cap removed
-    would draw as a line to nowhere, so the relation query is scoped to the
-    entity set that survived. The cost is that a cut graph looks slightly
-    sparser than it is, which is honest; the alternative looks broken.
-
-    Two queries rather than one: the entity set has to be decided before the
-    relations can be filtered by it, and expressing that as a CTE would still be
-    two scans while being harder to read. Both are `kb_id`-scoped on top of RLS,
-    for the reason every knowledge query is (BC3).
-
-    **Viewer** in the authz matrix, matching the documents list and the search
-    endpoint: reading what a knowledge base knows is not an editing act. New
-    routes are default-deny there, so the row goes in with the route.
-    """
-    async with _tx(deps, ctx.workspace_id) as conn:
-        await _kb_exists(conn, kb_id)
-        entities = (
-            await conn.execute(
-                text(
-                    "SELECT e.id, e.name, e.type, e.description,"
-                    "       count(ce.chunk_id) AS chunk_count"
-                    " FROM kb_entities e"
-                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
-                    " WHERE e.kb_id = :kb"
-                    " GROUP BY e.id, e.name, e.type, e.description"
-                    # Name as the tiebreak so one graph draws the same way
-                    # twice — an explorer that reshuffles on refresh looks like
-                    # the data changed underneath it.
-                    " ORDER BY count(ce.chunk_id) DESC, e.name ASC"
-                    " LIMIT :limit"
-                ),
-                {"kb": kb_id, "limit": limit},
-            )
-        ).all()
-        total = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb_id}
-            )
-        ).scalar_one()
-        ids = [str(row.id) for row in entities]
-        relations = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT source_entity_id, target_entity_id, label FROM kb_relations"
-                        " WHERE kb_id = :kb AND source_entity_id = ANY(:ids)"
-                        "   AND target_entity_id = ANY(:ids)"
-                        " ORDER BY label"
-                    ),
-                    {"kb": kb_id, "ids": ids},
-                )
-            ).all()
-            if ids
-            else []
-        )
-    return KbGraphOut(
-        entities=[_graph_entity_out(row) for row in entities],
-        relations=[
-            GraphRelationOut(
-                source=str(row.source_entity_id),
-                target=str(row.target_entity_id),
-                label=str(row.label),
-            )
-            for row in relations
-        ],
-        total_entities=int(total),
-    )
-
-
-@knowledge_router.get("/{kb_id}/graph/entities/{entity_id}")
-async def get_kb_graph_entity(
-    kb_id: str, entity_id: str, ctx: WorkspaceDep, deps: DepsDep
-) -> GraphEntityDetailOut:
-    """One entity: what it relates to, and the passages that mention it.
-
-    Separate from the graph endpoint rather than nested inside it, because the
-    graph is drawn once and this is asked only when someone clicks a node —
-    folding the chunk text of 300 entities into the first request would send
-    megabytes in order to draw circles.
-    """
-    async with _tx(deps, ctx.workspace_id) as conn:
-        await _kb_exists(conn, kb_id)
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT e.id, e.name, e.type, e.description,"
-                    "       count(ce.chunk_id) AS chunk_count"
-                    " FROM kb_entities e"
-                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
-                    " WHERE e.kb_id = :kb AND e.id = :id"
-                    " GROUP BY e.id, e.name, e.type, e.description"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).first()
-        if row is None:
-            raise ApiError(404, "not_found", f"entity {entity_id} not found")
-        related = (
-            await conn.execute(
-                text(
-                    "SELECT DISTINCT e.name FROM kb_relations r"
-                    " JOIN kb_entities e ON e.id = CASE WHEN r.source_entity_id = :id"
-                    "   THEN r.target_entity_id ELSE r.source_entity_id END"
-                    " WHERE r.kb_id = :kb"
-                    "   AND (r.source_entity_id = :id OR r.target_entity_id = :id)"
-                    " ORDER BY e.name"
-                    f" LIMIT {_GRAPH_LIMIT_DEFAULT}"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).all()
-        chunks = (
-            await conn.execute(
-                text(
-                    "SELECT c.id, c.document_id, c.text,"
-                    "       coalesce(nullif(d.title, ''), d.uri) AS document_title"
-                    " FROM kb_chunk_entities ce"
-                    " JOIN kb_chunks c ON c.id = ce.chunk_id"
-                    " JOIN kb_documents d ON d.id = c.document_id"
-                    " WHERE ce.kb_id = :kb AND ce.entity_id = :id"
-                    " ORDER BY d.uri, c.ord"
-                    f" LIMIT {_GRAPH_ENTITY_CHUNKS}"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).all()
-    return GraphEntityDetailOut(
-        entity=_graph_entity_out(row),
-        related=[str(item.name) for item in related],
-        chunks=[
-            GraphEntityChunkOut(
-                chunk_id=str(item.id),
-                document_id=str(item.document_id),
-                document_title=str(item.document_title or ""),
-                text=str(item.text),
-            )
-            for item in chunks
-        ],
-    )
-
-
-def _graph_entity_out(row: Any) -> GraphEntityOut:
-    return GraphEntityOut(
-        id=str(row.id),
-        name=str(row.name),
-        type=str(row.type),
-        description=str(row.description or ""),
-        chunk_count=int(row.chunk_count),
-    )
-
-
 # -- documents + ingestion -----------------------------------------------------
 
 
@@ -1121,6 +1352,10 @@ class DocumentCreate(BaseModel):
     url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
+    #: H1: upload kind — a file already in Assets (the wizard's `knowledge`
+    #: folder). Its bytes, name and type are read from the asset; the asset
+    #: itself is left to its own expiry.
+    asset_id: str | None = None
     filename: str = ""
     mime_type: str = "text/plain"
     #: P3.3. Left blank, ingest extracts one from the content (first heading,
@@ -1207,6 +1442,10 @@ class DocumentOut(BaseModel):
     run_id: str | None
     created_at: datetime
     updated_at: datetime
+    #: knowledge-plugins H4: the asset an upload came from, lifted out of
+    #: `source_config` like `run_id`. While that asset is live in Assets, a
+    #: re-ingest reads the file from it instead of asking for a re-upload.
+    asset_id: str | None = None
 
 
 class DocumentPage(BaseModel):
@@ -1237,7 +1476,17 @@ def _document_out(row: object) -> DocumentOut:
         run_id=_workflow_run_id(r),
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
+        asset_id=_source_asset_id(r),
     )
+
+
+def _source_asset_id(row: object) -> str | None:
+    """H4: the asset an upload document was made from, or None."""
+    config = getattr(row, "source_config", None)
+    if isinstance(config, str):
+        config = json.loads(config)
+    value = config.get("asset_id") if isinstance(config, dict) else None
+    return str(value) if value else None
 
 
 def _workflow_run_id(row: object) -> str | None:
@@ -1406,6 +1655,7 @@ async def _validate_source_config(
 async def create_document(
     kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> DocumentOut:
+    await _require_storage_for_documents(deps, ctx.workspace_id, kb_id)
     if body.source_kind in ("url", "crawl"):
         if not body.url:
             raise ApiError(
@@ -1466,18 +1716,28 @@ async def create_document(
         # would misdescribe every such document in the table.
         mime_type = _RECORDS_MIME
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
-        data = _upload_bytes(body)
         if deps.object_store is None:
             raise ApiError(500, "internal", "object store unavailable")
+        if body.asset_id:
+            data, filename, upload_mime = await _asset_upload(deps, ctx.workspace_id, body)
+        else:
+            data, filename, upload_mime = _upload_bytes(body), body.filename, body.mime_type
+        # A copy, not a reference to the asset's bytes: ingest deletes what
+        # `content_ref` points at once indexed (A4), and the asset keeps its own
+        # clock in the library.
         content_ref = f"kb/{ctx.workspace_id}/{kb_id}/{uuid7()}"
         await deps.object_store.put_bytes(content_ref, data)
         source_config = {
             "content_ref": content_ref,
-            "mime_type": body.mime_type,
-            "filename": body.filename,
+            "mime_type": upload_mime,
+            "filename": filename,
         }
-        uri = body.filename or content_ref
-        mime_type = body.mime_type
+        # H4: remembered, so a re-ingest can read the file from Assets again
+        # for as long as it is there.
+        if body.asset_id:
+            source_config["asset_id"] = str(body.asset_id)
+        uri = filename or content_ref
+        mime_type = upload_mime
 
     field_map = _validated_field_map(body)
     if field_map is not None:
@@ -1787,8 +2047,88 @@ async def reingest_document(
             ),
             {"id": document_id, "kb": kb_id},
         )
+    if not await _refetchable(deps, ctx.workspace_id, row) and not await _restore_from_asset(
+        deps, ctx.workspace_id, row
+    ):
+        return await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, [str(row.id)], row)
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
+
+
+#: knowledge-plugins A4 (ADR D1): an upload's file is deleted once its ingest
+#: finishes, so re-indexing it needs the file again. Studio flags the row.
+NEEDS_REUPLOAD = "needs_reupload"
+
+
+async def _refetchable(deps: V1Deps, workspace_id: str, row: Any) -> bool:
+    """Whether a re-ingest of this document can get its content back.
+
+    The same `kind_is_re_syncable` the sync sweep uses: a URL, crawl or
+    connector re-reads its origin; an upload has no origin but the file, which
+    Tamtree no longer holds once the document was indexed.
+    """
+    return await kind_is_re_syncable(
+        deps.registry, workspace_id=workspace_id, kind=str(row.source_kind), engine=deps.db
+    )
+
+
+async def _restore_from_asset(deps: V1Deps, workspace_id: str, row: Any) -> bool:
+    """H4: put an upload's file back from the asset it came from, if that asset
+    is still live in Assets. Returns whether it did.
+
+    The bytes go back to the document's own `content_ref` — the same key, so
+    the source config (and with it the change-detection fingerprint) is
+    unchanged, and ingest deletes the copy once indexed exactly as before. A
+    trashed, expired or deleted asset is not "in Assets", and the document
+    falls back to needing a re-upload.
+    """
+    if str(row.source_kind) != "upload" or deps.object_store is None:
+        return False
+    config = _as_dict(row.source_config)
+    asset_id, content_ref = config.get("asset_id"), config.get("content_ref")
+    if not asset_id or not content_ref:
+        return False
+    try:
+        asset_uuid = str(uuid.UUID(str(asset_id)))
+    except ValueError:
+        return False
+    from tamtree_engine import WorkspaceObjectStore
+
+    from tamtree_server import assets_service
+
+    async with _tx(deps, workspace_id) as conn:
+        record = await assets_service.get_asset(conn, workspace_id, asset_uuid)
+    if record is None:
+        return False
+    data = await WorkspaceObjectStore(deps.object_store, workspace_id).get_bytes(
+        record.content_storage_key
+    )
+    if data is None:
+        return False
+    await deps.object_store.put_bytes(str(content_ref), data)
+    return True
+
+
+async def _mark_needs_reupload(
+    deps: V1Deps, workspace_id: str, kb_id: str, document_ids: list[str], row: Any = None
+) -> DocumentOut:
+    """Flag documents whose re-ingest needs the file again. Returns the first
+    one's updated row when `row` is given (the single-document endpoint)."""
+    async with _tx(deps, workspace_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = :status, updated_at = now()"
+                " WHERE kb_id = :kb AND id = ANY(:ids)"
+            ),
+            {"status": NEEDS_REUPLOAD, "kb": kb_id, "ids": document_ids},
+        )
+        updated = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_ids[0], "kb": kb_id},
+            )
+        ).first()
+    return _document_out(updated if updated is not None else row)
 
 
 @knowledge_router.delete(
@@ -1798,17 +2138,29 @@ async def delete_document(
     kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
 ) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
-        result = await conn.execute(
-            text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb RETURNING id"),
+        found = (
+            await conn.execute(
+                text("SELECT id FROM kb_documents WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if found is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+        # ADR D1: the store first, and strictly. The row is the only record of
+        # where the content went; deleting it while the store kept the chunks
+        # would leave them searchable and unfindable.
+        try:
+            await _delete_from_store(
+                deps, conn, ctx.workspace_id, kb_id, document_ids=[document_id]
+            )
+        except StoreUnavailableError as error:
+            raise ApiError(503, "store_unavailable", f"{error}; nothing was deleted") from error
+        except KnowledgeProviderError as error:
+            raise ApiError(409, "cannot_delete", str(error)) from error
+        await conn.execute(
+            text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb"),
             {"id": document_id, "kb": kb_id},
         )
-        if result.first() is None:
-            raise ApiError(404, "not_found", f"document {document_id} not found")
-        # P10.1: the row delete cascades this document's chunk↔entity links; an
-        # entity it was the last mention of is now unreachable and would linger
-        # in the explorer as a node connected to nothing. Same transaction, so
-        # no reader ever sees the half-state.
-        await gc_orphan_entities(conn, kb_id)
     return Response(status_code=204)
 
 
@@ -1850,9 +2202,34 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
                 text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
             )
         ).all()
+    # ADR D1: only what can be fetched again is re-ingested. A top-level upload
+    # whose asset is still in Assets is read from it (H4); one without needs its
+    # file again and is flagged; a fetched child is left alone,
+    # because its parent's re-ingest re-emits it with fresh bytes.
+    reupload: list[str] = []
     for row in rows:
-        await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+        if await _refetchable(deps, ctx.workspace_id, row) or await _restore_from_asset(
+            deps, ctx.workspace_id, row
+        ):
+            await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+        elif row.parent_document_id is None:
+            reupload.append(str(row.id))
+    if reupload:
+        await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, reupload)
+        rows = await _document_rows(deps, ctx.workspace_id, kb_id)
     return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+async def _document_rows(deps: V1Deps, workspace_id: str, kb_id: str) -> list[Any]:
+    async with _tx(deps, workspace_id) as conn:
+        return list(
+            (
+                await conn.execute(
+                    text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"),
+                    {"kb": kb_id},
+                )
+            ).all()
+        )
 
 
 @knowledge_router.post("/{kb_id}/sync")
@@ -1900,6 +2277,79 @@ async def sync_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
     # press did, and a response containing the uploads it deliberately skipped
     # would read as though they were queued too.
     return DocumentPage(items=[_document_out(row) for row in started])
+
+
+async def _require_storage_for_documents(deps: V1Deps, workspace_id: str, kb_id: str) -> None:
+    """ADR D1: a document needs somewhere to go before anything is stored.
+
+    An unbound KB answers `409 needs_storage` — checked before an upload's
+    bytes are written, so a refused document leaves nothing behind. A provider
+    KB takes documents only when its provider ingests (`Ingestable`, O5); one
+    that fills itself from its own sources refuses them.
+    """
+    async with _tx(deps, workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT backing, provider, provider_config, status"
+                    " FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+    # H2: a draft's documents are queued when its wizard finishes, not before —
+    # the pipeline it will be indexed with is still being chosen.
+    if row.status == "draft":
+        raise ApiError(
+            409, "draft", "finish setting up this knowledge base before adding documents"
+        )
+    if row.backing is None:
+        raise ApiError(
+            409, "needs_storage", "choose where this knowledge lives before adding documents"
+        )
+    if row.backing == "provider":
+        try:
+            provider = await resolve_provider(
+                deps.registry, workspace_id, str(row.provider or ""), _as_dict(row.provider_config)
+            )
+        except (UnknownKnowledgeProviderError, KnowledgeProviderError) as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+        if not isinstance(provider, Ingestable):
+            raise ApiError(
+                409,
+                "provider_has_no_ingest",
+                f"knowledge provider {row.provider!r} fills itself from its own sources;"
+                " add documents there",
+            )
+
+
+async def _asset_upload(
+    deps: V1Deps, workspace_id: str, body: DocumentCreate
+) -> tuple[bytes, str, str]:
+    """H1: an upload document's bytes, name and type, read from an asset. A
+    file that has expired or been deleted is a `409 asset_expired` the wizard
+    turns into "upload it again"."""
+    from tamtree_engine import WorkspaceObjectStore
+
+    from tamtree_server import assets_service
+
+    try:
+        asset_id = str(uuid.UUID(str(body.asset_id)))
+    except ValueError as error:
+        raise ApiError(422, "validation_error", "asset_id must be a UUID") from error
+    async with _tx(deps, workspace_id) as conn:
+        record = await assets_service.get_asset(conn, workspace_id, asset_id)
+    if record is None:
+        raise ApiError(409, "asset_expired", "that file is no longer in Assets; upload it again")
+    assert deps.object_store is not None  # checked by the caller
+    data = await WorkspaceObjectStore(deps.object_store, workspace_id).get_bytes(
+        record.content_storage_key
+    )
+    if data is None:
+        raise ApiError(409, "asset_expired", "that file is no longer in Assets; upload it again")
+    return data, body.filename or record.name, record.mime_type
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:

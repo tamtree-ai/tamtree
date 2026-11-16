@@ -12,15 +12,14 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioRun } from '../../lib/flows';
+import type { StudioConversationGroup, StudioRun } from '../../lib/flows';
 import { RunListView } from './RunListView';
 import { useRunList } from './useRunList';
 
-/** The filters are `FilterChip`s behind the Filters disclosure — press
- *  Filters, open the chip's menu (Radix opens on pointerdown), pick the item.
- *  The same gesture `RunsPage.test.tsx` makes against the same components. */
+/** The filters are `FilterChip`s in the drawer's bar — open the chip's menu
+ *  (Radix opens on pointerdown), pick the item. The same gesture
+ *  `RunsPage.test.tsx` makes against the same components. */
 function pickFilter(chip: RegExp, option: string | RegExp) {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
   fireEvent.pointerDown(screen.getByRole('button', { name: chip }), {
     button: 0,
     pointerType: 'mouse',
@@ -96,18 +95,26 @@ function Harness({
   pinnedRunId = null,
   onSelect = () => {},
   canTestRun = false,
+  groupable = false,
+  liveRunId = null,
+  liveConversationIds = [],
 }: {
   pageSize?: number;
   pinnedRunId?: string | null;
   onSelect?: (runId: string) => void;
   canTestRun?: boolean;
+  groupable?: boolean;
+  liveRunId?: string | null;
+  liveConversationIds?: string[];
 }) {
-  const list = useRunList({ flowId: 'flow-1', pageSize, enabled: true, visible: true });
+  const list = useRunList({ flowId: 'flow-1', groupable, pageSize, enabled: true, visible: true });
   return (
     <RunListView
       flowId="flow-1"
       list={list}
       pinnedRunId={pinnedRunId}
+      liveRunId={liveRunId}
+      liveConversationIds={liveConversationIds}
       onSelect={onSelect}
       canTestRun={canTestRun}
     />
@@ -125,6 +132,7 @@ function mount(ui: ReactNode, entry = '/flows/flow-1/edit') {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe('RunListView — rows', () => {
@@ -261,7 +269,7 @@ describe('RunListView — states', () => {
     mount(<Harness canTestRun />);
     expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
     expect(
-      screen.getByText('Press Run draft — every execution of this workflow lands here.'),
+      screen.getByText('Press Plan run — every execution of this workflow lands here.'),
     ).toBeInTheDocument();
   });
 
@@ -360,7 +368,7 @@ describe('RunListView — the drawer\u2019s scale', () => {
     // The status badge carries its own, so the row asks for it by hand.
     expect(screen.getByText('Done').className).toContain('text-xs');
     // And the furniture around the table matches the tree's toolbar buttons.
-    expect(screen.getByRole('button', { name: /Filters/ }).className).toContain('text-xs');
+    expect(screen.getByRole('button', { name: /^\+ Filter/ }).className).toContain('text-xs');
     expect(screen.getByRole('link', { name: /See all in Runs/ }).className).toContain('text-xs');
   });
 
@@ -400,10 +408,14 @@ describe('RunListView — filters', () => {
     await screen.findByText('#4f21a0');
     expect(calls.some((url) => url.includes('since=30'))).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    // The resting window carries no count; the button only lights when a
-    // filter actually narrows the list.
-    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+    // The resting window is not a filter, so its chip is not on the bar — it
+    // waits behind `+ Filter` until someone moves it.
+    expect(screen.queryByRole('button', { name: /^Last 30 days/ })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: 'Time range' })).toBeInTheDocument();
   });
 
   it('sends no window at all for "any time"', async () => {
@@ -432,13 +444,11 @@ describe('RunListView — filters', () => {
   });
 });
 
-/* B6 — the list never moves under the cursor.
-
-   A schedule firing while you are reading used to be exactly the problem: the
-   editor swapped what it was showing, silently. Here the new run is *offered*,
-   which is the honest version of that substitution. */
+/* A run that starts while the list is open goes straight in. B6 used to hold
+   it behind a "1 new run" pill until clicked, which hid the run the reader had
+   just started from this editor. */
 describe('RunListView — a run that arrives while you are reading', () => {
-  it('holds it back and offers it, rather than shoving the page down', async () => {
+  it('goes straight into the list, with no pill to click', async () => {
     stubRuns([
       {
         items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', status: 'running' })],
@@ -448,7 +458,7 @@ describe('RunListView — a run that arrives while you are reading', () => {
     mount(<Harness />);
     await screen.findByText('#aaaaaa');
 
-    // A schedule fires. The poll picks it up…
+    // A run starts. The poll picks it up, and it is simply there.
     stubRuns([
       {
         items: [
@@ -458,13 +468,198 @@ describe('RunListView — a run that arrives while you are reading', () => {
         next_cursor: null,
       },
     ]);
+    expect(await screen.findByText('#cccccc', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 
-    // …and it is announced rather than inserted.
-    const offer = await screen.findByRole('status', {}, { timeout: 4000 });
-    expect(offer).toHaveTextContent('1 new run · #cccccc');
-    expect(screen.queryByText('#cccccc')).toBeNull();
-
-    fireEvent.click(offer);
-    expect(await screen.findByText('#cccccc')).toBeInTheDocument();
+  it('marks the run this editor started', async () => {
+    stubRuns([
+      {
+        items: [
+          run({ id: '01a00f00-0000-7000-8000-000000cccccc', status: 'running' }),
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' }),
+        ],
+        next_cursor: null,
+      },
+    ]);
+    mount(<Harness liveRunId="01a00f00-0000-7000-8000-000000cccccc" />);
+    const mine = (await screen.findByText('#cccccc')).closest('tr')!;
+    expect(within(mine).getByText('Your test')).toBeInTheDocument();
+    const other = screen.getByText('#aaaaaa').closest('tr')!;
+    expect(within(other).queryByText('Your test')).toBeNull();
   });
 });
+
+describe('RunListView — a crew lists its conversations (A4)', () => {
+  const chat: StudioConversationGroup = {
+    conversation_id: '01a00f00-0000-7000-8000-0000000c0001',
+    flow_id: 'flow-1',
+    flow_name: 'Support crew',
+    turns: 3,
+    matching_turns: 3,
+    failed_turns: 1,
+    first_at: '2026-08-17T08:00:00Z',
+    last_active_at: '2026-08-17T09:00:00Z',
+    latest: run({ id: '01a00f00-0000-7000-8000-0000000a0003', trigger_type: 'chat', turn: 3 }),
+    title: 'Market entry for oat milk in Japan',
+    total_cost_usd: 0,
+    tokens_in: 0,
+    tokens_out: 0,
+  };
+  const turnId = (turn: number) => `01a00f00-0000-7000-8000-0000000a000${turn}`;
+
+  /** Routes the grouped list, a chat's turns, and the flat list apart. */
+  function stubCrew(group: StudioConversationGroup = chat) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        const body = url.includes('/api/runs/grouped')
+          ? { items: [{ kind: 'conversation', conversation: group }], next_cursor: null }
+          : url.includes('conversation_id=')
+            ? {
+                items: [3, 2, 1].map((turn) =>
+                  run({ id: turnId(turn), trigger_type: 'chat', turn }),
+                ),
+                next_cursor: null,
+              }
+            : { items: [run({ trigger_type: 'chat', turn: 3 })], next_cursor: null };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+    return calls;
+  }
+
+  it('shows what the crew last said, the flagged turns and the tokens (F5)', async () => {
+    stubCrew({
+      ...chat,
+      flagged_turns: 2,
+      last_reply: 'Japan’s oat-milk market is small but growing.',
+      tokens_in: 9000,
+      tokens_out: 200,
+    });
+    mount(<Harness groupable />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('Japan’s oat-milk market is small but growing.')).toBeInTheDocument();
+    expect(within(row).getByText('1 failed · 2 flagged')).toBeInTheDocument();
+    expect(within(row).getByText('9.2k')).toBeInTheDocument();
+  });
+
+  it('counts the turns rated up and down beside the failed ones (L3)', async () => {
+    stubCrew({ ...chat, rated_up: 3, rated_down: 1 });
+    mount(<Harness groupable />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('1 failed · 3 👍 · 1 👎')).toBeInTheDocument();
+  });
+
+  it('searches what was said once typing settles, and keeps it in the URL (F5)', async () => {
+    const calls = stubCrew();
+    let search = '';
+    function Where() {
+      search = useLocation().search;
+      return null;
+    }
+    mount(
+      <>
+        <Harness groupable />
+        <Where />
+      </>,
+    );
+    await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search conversations' }), {
+      target: { value: 'oat milk' },
+    });
+    await waitFor(() => expect(calls.some((url) => url.includes('q=oat%20milk'))).toBe(true));
+    expect(new URLSearchParams(search).get('runQ')).toBe('oat milk');
+  });
+
+  it('marks the conversation open in Try it', async () => {
+    stubCrew();
+    mount(<Harness groupable liveConversationIds={[chat.conversation_id]} />);
+    const row = await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(within(row).getByText('Your test')).toBeInTheDocument();
+  });
+
+  it('marks no conversation when Try it has none open', async () => {
+    stubCrew();
+    mount(<Harness groupable />);
+    await screen.findByRole('row', { name: /Conversation: Market entry/ });
+    expect(screen.queryByText('Your test')).toBeNull();
+  });
+
+  it('names a chat by its first message; picking it lists its runs, and a run opens', async () => {
+    const calls = stubCrew();
+    const onSelect = vi.fn();
+    mount(<Harness groupable onSelect={onSelect} />);
+
+    const row = await screen.findByRole('row', {
+      name: 'Conversation: Market entry for oat milk in Japan',
+    });
+    expect(screen.getByRole('table', { name: 'Conversations of this workflow' })).toBeInTheDocument();
+    expect(calls.some((url) => url.includes('/api/runs/grouped'))).toBe(true);
+    // The latest turn passed; the row still says a turn before it broke.
+    expect(within(row).getByText('1 failed')).toBeInTheDocument();
+
+    // Picking the conversation lists its runs; it opens none of them.
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(onSelect).not.toHaveBeenCalled();
+    const labels = await screen.findAllByText(/^Turn \d$/);
+    expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+
+    // Picking a run opens the run view, pinning that run.
+    fireEvent.click(labels[0]);
+    expect(onSelect).toHaveBeenCalledWith(turnId(1));
+
+    // Picking the conversation again folds its runs away.
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('calls a chat with no first message an untitled chat', async () => {
+    stubCrew({ ...chat, title: null });
+    mount(<Harness groupable />);
+    expect(
+      await screen.findByRole('row', { name: 'Conversation: Untitled chat' }),
+    ).toBeInTheDocument();
+  });
+
+  it('opens the conversation in a new tab without expanding the row', async () => {
+    stubCrew();
+    const onSelect = vi.fn();
+    mount(<Harness groupable onSelect={onSelect} />);
+
+    const row = await screen.findByRole('row', { name: /^Conversation:/ });
+    const open = within(row).getByRole('link', { name: 'Open conversation' });
+    expect(open).toHaveAttribute('href', `/conversations/${chat.conversation_id}`);
+    expect(open).toHaveAttribute('target', '_blank');
+
+    fireEvent.click(open);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('offers no "Group chats" toggle: a crew is always grouped', async () => {
+    stubCrew();
+    mount(<Harness groupable />);
+    await screen.findByRole('row', { name: /^Conversation:/ });
+    expect(screen.queryByRole('checkbox', { name: 'Group chats' })).not.toBeInTheDocument();
+  });
+
+  it('never groups, nor offers to, for a pipeline', async () => {
+    const calls = stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(<Harness />);
+    await screen.findAllByText(/^#/);
+
+    expect(screen.queryByRole('checkbox', { name: 'Group chats' })).not.toBeInTheDocument();
+    expect(calls.every((url) => !url.includes('/grouped'))).toBe(true);
+  });
+});
+

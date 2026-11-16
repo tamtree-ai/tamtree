@@ -9,15 +9,18 @@ partition workflow now shares (OB2-T6), and the API process is the single
 place that already owns system-namespace bootstrap (KB ingest dispatch,
 promotion dispatch)."""
 
-import contextlib
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta
 
 from tamtree_engine import (
     TQ_DEFAULT,
     AppBuildSweepInput,
     AppImageGcInput,
+    AssetExpiryInput,
     AssetTrashPurgeInput,
     BinaryGcInput,
+    ConversationQueueSweepInput,
     DigestSweepInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
@@ -30,8 +33,10 @@ from tamtree_engine import (
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetExpiryWorkflow,
     AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
+    ConversationQueueSweepWorkflow,
     DigestSweepWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
@@ -50,14 +55,21 @@ from temporalio.client import (
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
+    ScheduleUpdate,
+    ScheduleUpdateInput,
 )
+from temporalio.service import RPCError, RPCStatusCode
+
+from tamtree_server.settings import Settings
 
 __all__ = [
     "APP_BUILD_SCHEDULE_ID",
     "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
+    "ASSET_EXPIRY_SCHEDULE_ID",
     "ASSET_TRASH_PURGE_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
+    "CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID",
     "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
@@ -68,8 +80,10 @@ __all__ = [
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
+    "ensure_asset_expiry_schedule",
     "ensure_asset_trash_purge_schedule",
     "ensure_binary_gc_schedule",
+    "ensure_conversation_queue_sweep_schedule",
     "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
@@ -77,7 +91,43 @@ __all__ = [
     "ensure_partition_maintenance_schedule",
     "ensure_resume_token_sweep_schedule",
     "ensure_trace_retention_schedule",
+    "remove_schedule",
+    "sync_app_build_schedule",
+    "sync_app_runtime_schedule",
 ]
+
+
+def _intervals(schedule: Schedule) -> list[timedelta]:
+    return [interval.every for interval in schedule.spec.intervals]
+
+
+async def _ensure_schedule(client: Client, schedule_id: str, schedule: Schedule) -> None:
+    """Create the Schedule, or bring an existing one up to date (MO13c).
+
+    Creating alone used to suppress `ScheduleAlreadyRunningError`, so a changed
+    interval or overlap policy never reached a deployment that already had the
+    Schedule: the first boot's settings were kept forever. Now an existing one
+    whose interval or overlap differs is updated in place. Its `state` is kept,
+    so a Schedule an operator paused stays paused across a boot; one that
+    already matches costs a describe and no write.
+    """
+    try:
+        await client.create_schedule(schedule_id, schedule)
+        return
+    except ScheduleAlreadyRunningError:
+        pass
+
+    def _update(current: ScheduleUpdateInput) -> ScheduleUpdate | None:
+        existing = current.description.schedule
+        if (
+            _intervals(existing) == _intervals(schedule)
+            and existing.policy.overlap == schedule.policy.overlap
+        ):
+            return None
+        return ScheduleUpdate(schedule=replace(schedule, state=existing.state))
+
+    await client.get_schedule_handle(schedule_id).update(_update)
+
 
 ONLINE_EVAL_SCHEDULE_ID = "tamtree-online-eval"
 
@@ -134,98 +184,94 @@ _PARTITION_INTERVAL_HOURS = 24
 async def ensure_online_eval_schedule(client: Client) -> None:
     """Create the hourly online-eval Schedule if it does not exist yet
     (already-registered means an earlier boot won the one-time setup)."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            ONLINE_EVAL_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    OnlineEvalWorkflow.run,
-                    OnlineEvalTickInput(lookback_hours=_LOOKBACK_HOURS),
-                    id="online-eval-tick",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_TICK_MINUTES))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        ONLINE_EVAL_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                OnlineEvalWorkflow.run,
+                OnlineEvalTickInput(lookback_hours=_LOOKBACK_HOURS),
+                id="online-eval-tick",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_TICK_MINUTES))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_trace_retention_schedule(client: Client) -> None:
     """Create the daily persisted-trace retention Schedule if it does not exist
     yet (OB-T1). Overlap SKIP so a long sweep is never doubled; the per-tick
     delete cap drains a backlog over several days."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            TRACE_RETENTION_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    TraceRetentionWorkflow.run,
-                    TraceRetentionInput(),
-                    id="trace-retention-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[
-                        ScheduleIntervalSpec(every=timedelta(hours=_TRACE_RETENTION_INTERVAL_HOURS))
-                    ]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        TRACE_RETENTION_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                TraceRetentionWorkflow.run,
+                TraceRetentionInput(),
+                id="trace-retention-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[
+                    ScheduleIntervalSpec(every=timedelta(hours=_TRACE_RETENTION_INTERVAL_HOURS))
+                ]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_resume_token_sweep_schedule(client: Client) -> None:
     """Create the hourly resume-token sweep Schedule if it does not exist yet
     (cloud-functions F2). Overlap SKIP so a long sweep is never doubled; the
     per-workspace cap drains a backlog over several ticks."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            RESUME_TOKEN_SWEEP_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    ResumeTokenSweepWorkflow.run,
-                    ResumeTokenSweepInput(),
-                    id="resume-token-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[
-                        ScheduleIntervalSpec(
-                            every=timedelta(minutes=_RESUME_SWEEP_INTERVAL_MINUTES)
-                        )
-                    ]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        RESUME_TOKEN_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                ResumeTokenSweepWorkflow.run,
+                ResumeTokenSweepInput(),
+                id="resume-token-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[
+                    ScheduleIntervalSpec(every=timedelta(minutes=_RESUME_SWEEP_INTERVAL_MINUTES))
+                ]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_digest_sweep_schedule(client: Client) -> None:
     """Create the hourly digest sweep Schedule if it does not exist yet: it
     re-signals keys whose signal was lost (D6) and deletes released items past
     retention. Overlap SKIP so a long sweep is never doubled."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            DIGEST_SWEEP_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    DigestSweepWorkflow.run,
-                    DigestSweepInput(),
-                    id="digest-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[
-                        ScheduleIntervalSpec(
-                            every=timedelta(minutes=_DIGEST_SWEEP_INTERVAL_MINUTES)
-                        )
-                    ]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        DIGEST_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                DigestSweepWorkflow.run,
+                DigestSweepInput(),
+                id="digest-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[
+                    ScheduleIntervalSpec(every=timedelta(minutes=_DIGEST_SWEEP_INTERVAL_MINUTES))
+                ]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_partition_maintenance_schedule(client: Client) -> None:
@@ -233,68 +279,66 @@ async def ensure_partition_maintenance_schedule(client: Client) -> None:
     exist yet (OB2-T6). Overlap SKIP for symmetry with the other housekeeping
     ticks — the work is idempotent, so a doubled tick would be harmless, but
     there is nothing for a second one to do."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            PARTITION_MAINTENANCE_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    PartitionMaintenanceWorkflow.run,
-                    PartitionMaintenanceInput(),
-                    id="partition-maintenance-tick",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[
-                        ScheduleIntervalSpec(every=timedelta(hours=_PARTITION_INTERVAL_HOURS))
-                    ]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        PARTITION_MAINTENANCE_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                PartitionMaintenanceWorkflow.run,
+                PartitionMaintenanceInput(),
+                id="partition-maintenance-tick",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(hours=_PARTITION_INTERVAL_HOURS))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_guardrail_drift_schedule(client: Client) -> None:
     """Create the daily guardrail-drift Schedule if it does not exist yet
     (OB2-T9). Overlap SKIP: a slow pass is never doubled, and the next tick
     re-reads the same trailing windows, so nothing is missed by skipping."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            GUARDRAIL_DRIFT_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    GuardrailDriftWorkflow.run,
-                    GuardrailDriftInput(),
-                    id="guardrail-drift-tick",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_DRIFT_INTERVAL_HOURS))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        GUARDRAIL_DRIFT_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                GuardrailDriftWorkflow.run,
+                GuardrailDriftInput(),
+                id="guardrail-drift-tick",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(hours=_DRIFT_INTERVAL_HOURS))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 async def ensure_binary_gc_schedule(client: Client, *, ttl_days: int = 30) -> None:
     """Create the daily orphan-`binary/` GC Schedule if it does not exist yet
     (P14 T9.2). `ttl_days` (from `TAMTREE_BINARY_GC_TTL_DAYS`) is baked into the
     workflow argument; overlap SKIP so a long sweep is never doubled."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            BINARY_GC_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    BinaryGcWorkflow.run,
-                    BinaryGcInput(ttl_days=float(ttl_days)),
-                    id="binary-gc-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        BINARY_GC_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                BinaryGcWorkflow.run,
+                BinaryGcInput(ttl_days=float(ttl_days)),
+                id="binary-gc-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 ASSET_TRASH_PURGE_SCHEDULE_ID = "tamtree-asset-trash-purge"
@@ -305,22 +349,46 @@ async def ensure_asset_trash_purge_schedule(client: Client) -> None:
     (AD3.4 + AD4.2). Daily, like the scratch GC: the trash window and the
     retention setting are both measured in days. Overlap SKIP so a long sweep
     is never doubled; the per-workspace cap drains a backlog over several days."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            ASSET_TRASH_PURGE_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    AssetTrashPurgeWorkflow.run,
-                    AssetTrashPurgeInput(),
-                    id="asset-trash-purge",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        ASSET_TRASH_PURGE_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                AssetTrashPurgeWorkflow.run,
+                AssetTrashPurgeInput(),
+                id="asset-trash-purge",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+ASSET_EXPIRY_SCHEDULE_ID = "tamtree-asset-expiry"
+
+
+async def ensure_asset_expiry_schedule(client: Client) -> None:
+    """Create the hourly asset expiry Schedule if it does not exist yet (H1).
+    Hourly, not on the daily trash tick: the clock it serves is 24 hours, and a
+    daily sweep would let a knowledge upload outlive it by up to a day. Overlap
+    SKIP, like the other sweeps."""
+    await _ensure_schedule(
+        client,
+        ASSET_EXPIRY_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                AssetExpiryWorkflow.run,
+                AssetExpiryInput(),
+                id="asset-expiry",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=1))]),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 KB_SYNC_SCHEDULE_ID = "tamtree-kb-sync"
@@ -341,24 +409,51 @@ async def ensure_kb_sync_schedule(client: Client) -> None:
     the next tick re-derives what is due from `last_synced_at`, so skipping
     loses nothing — a KB the skipped tick would have caught is simply still due
     when the next one runs."""
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            KB_SYNC_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    KbSyncSweepWorkflow.run,
-                    KbSyncSweepInput(),
-                    id="kb-sync-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[
-                        ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))
-                    ]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        KB_SYNC_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                KbSyncSweepWorkflow.run,
+                KbSyncSweepInput(),
+                id="kb-sync-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID = "tamtree-conversation-queue-sweep"
+# Chat midturn message B4 (design §5, confirmed 2026-11-05): a minute is the
+# longest a person waits on a queued turn whose advance was missed.
+_CONVERSATION_QUEUE_SWEEP_INTERVAL = timedelta(seconds=60)
+
+
+async def ensure_conversation_queue_sweep_schedule(client: Client) -> None:
+    """Create the conversation-queue recovery Schedule if it does not exist
+    yet. Overlap SKIP: each tick re-reads what is still waiting, so a skipped
+    one loses nothing, and the advance's compare-and-swap makes a tick that
+    races a turn's own ending harmless."""
+    await _ensure_schedule(
+        client,
+        CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                ConversationQueueSweepWorkflow.run,
+                ConversationQueueSweepInput(),
+                id="conversation-queue-sweep",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=_CONVERSATION_QUEUE_SWEEP_INTERVAL)]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
 
 
 APP_RUNTIME_SCHEDULE_ID = "tamtree-app-runtime-reconcile"
@@ -380,57 +475,104 @@ async def ensure_app_runtime_schedule(client: Client, *, interval_s: int = 60) -
     long stretches that window. The per-workspace activity timeout is what
     bounds it, which is why it is a minute rather than the fleet's patience.
     """
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            APP_RUNTIME_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    WorkspaceRuntimeSweepWorkflow.run,
-                    RuntimeSweepInput(),
-                    id="app-runtime-reconcile",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        APP_RUNTIME_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                WorkspaceRuntimeSweepWorkflow.run,
+                RuntimeSweepInput(),
+                id="app-runtime-reconcile",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+async def sync_app_runtime_schedule(
+    client: Client, settings: Settings, *, has_runtimes: Callable[[], Awaitable[bool]]
+) -> None:
+    """Install the App Runtime reconcile where runtimes can exist, remove it
+    where none do (MO13a, D10).
+
+    Settings decide first: hosted, a self-host endpoint or a chart always keep
+    it, and hosted never pays for the row check. Otherwise it stays only while
+    `workspace_runtimes` holds a row, because self-host has rows too: `POST
+    /app-runtime` writes one (and ensures this Schedule as it does), and
+    `tamtree app-runtime register` addresses it. Checking rows here is what
+    stops the next boot from deleting a Schedule that request installed. A
+    deployment with no runtimes and none possible drops ~1,440 executions a day.
+    """
+    if settings.app_runtime_reconcile_configured() or await has_runtimes():
+        await ensure_app_runtime_schedule(client, interval_s=settings.app_runtime_health_interval_s)
+    else:
+        await remove_schedule(client, APP_RUNTIME_SCHEDULE_ID)
 
 
 APP_BUILD_SCHEDULE_ID = "tamtree-app-build-sweep"
 
 
-async def ensure_app_build_schedule(client: Client, *, interval_s: int = 30) -> None:
+async def ensure_app_build_schedule(client: Client, *, interval_s: int = 120) -> None:
     """Create the Pipeline B build sweep Schedule if it does not exist yet
     (D16 batch 6). The interval comes from `TAMTREE_APP_BUILD_INTERVAL_S`.
 
-    The shortest cadence in this module, and the only reason is felt latency: a
-    publish inserts a `pending` version and returns, so this tick is the gap
-    between `tamtree publish` printing a version number and that version being
-    runnable. Nothing about the interval is a security parameter — a version
+    A backstop since MO13b: a publish starts its own sweep (`apps_api.
+    _kick_build_sweep`), so this tick only catches what that missed, such as a
+    version whose packages were still resolving when its sweep ran. Its
+    interval bounds that wait. Nothing about the interval is a security parameter — a version
     that is not `ready` is not dispatchable, so a slow sweep costs a wait rather
     than a wrong answer.
 
     Overlap SKIP: a tick still building must not be doubled, and a build that
     outruns the interval is the normal case rather than the exception.
     """
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            APP_BUILD_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    AppBuildSweepWorkflow.run,
-                    AppBuildSweepInput(),
-                    id="app-build-sweep",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        APP_BUILD_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                AppBuildSweepWorkflow.run,
+                AppBuildSweepInput(),
+                id="app-build-sweep",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+async def sync_app_build_schedule(client: Client, settings: Settings) -> None:
+    """Install the build sweep where a builder is configured, remove it where
+    not (MO13a).
+
+    Every tick is a full workflow execution in tamtree-system, not one query:
+    at 30 s that was ~2,900 executions a day on a box that could never build
+    anything, and most of what Temporal kept in memory and in retention. With no
+    builder a `pending` version stays `pending` either way (`_refusal` defers it
+    rather than failing it), so the sweep had nothing to do there. Removing the
+    schedule, not only skipping its creation, is what stops a deployment that
+    was registering it before this.
+    """
+    if settings.app_builder_configured():
+        await ensure_app_build_schedule(client, interval_s=settings.app_build_interval_s)
+    else:
+        await remove_schedule(client, APP_BUILD_SCHEDULE_ID)
+
+
+async def remove_schedule(client: Client, schedule_id: str) -> None:
+    """Delete a Schedule if it exists; one that is already gone is not an error."""
+    try:
+        await client.get_schedule_handle(schedule_id).delete()
+    except RPCError as error:
+        if error.status != RPCStatusCode.NOT_FOUND:
+            raise
 
 
 APP_IMAGE_GC_SCHEDULE_ID = "tamtree-app-image-gc"
@@ -445,19 +587,19 @@ async def ensure_app_image_gc_schedule(client: Client, *, interval_s: int = 3600
     minutes costs storage, not correctness. The same reasoning — and the same
     fail-soft, recompute-every-time shape — as the binary GC two schedules up.
     """
-    with contextlib.suppress(ScheduleAlreadyRunningError):
-        await client.create_schedule(
-            APP_IMAGE_GC_SCHEDULE_ID,
-            Schedule(
-                action=ScheduleActionStartWorkflow(
-                    AppImageGcWorkflow.run,
-                    AppImageGcInput(),
-                    id="app-image-gc",
-                    task_queue=TQ_DEFAULT,
-                ),
-                spec=ScheduleSpec(
-                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
-                ),
-                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    await _ensure_schedule(
+        client,
+        APP_IMAGE_GC_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                AppImageGcWorkflow.run,
+                AppImageGcInput(),
+                id="app-image-gc",
+                task_queue=TQ_DEFAULT,
             ),
-        )
+            spec=ScheduleSpec(
+                intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )

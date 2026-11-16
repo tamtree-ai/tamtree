@@ -377,7 +377,9 @@ async def _park(
 ) -> datetime:
     """A persisted park in the shape the sink stores: the whole event, with
     what the park said under `payload`."""
-    at = at or datetime(2026, 9, 25, 9, 0, tzinfo=UTC)
+    # Now, not a fixed date: `run_events` is partitioned by month, and the
+    # migration creates only the current month's and the next's.
+    at = at or datetime.now(UTC).replace(microsecond=0)
     stored = {"event": "awaiting_human", "kind": kind, "prompt": prompt, "payload": detail}
     async with admin_engine.begin() as conn:
         await conn.execute(

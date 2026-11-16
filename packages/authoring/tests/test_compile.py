@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 import pytest
-from tamtree_authoring import Agent, Crew, Pipeline, node, to_yaml
+from tamtree_authoring import Agent, AuthoringError, Crew, Member, Pipeline, node, to_yaml
 from tamtree_engine.graph import FlowValidationError
 
 GOLDEN = Path(__file__).parent / "data" / "github-issues-to-slack.yaml"
@@ -113,3 +113,25 @@ def test_crew_helper_method() -> None:
     crew.agent("support-agent")
     definition = crew.compile()
     assert definition.nodes[0].params["agent_id"] == "support-agent"
+
+
+def test_crew_members_are_based_on_agents() -> None:
+    """Lead agent authoring: every agent in a crew is a workspace agent."""
+    crew = Crew("support")
+    crew.agent(
+        "support-agent",
+        members=[Member("Researcher", "research-agent", description="Finds things")],
+    )
+    definition = crew.compile()
+    assert definition.nodes[0].params["members"] == [
+        {"name": "Researcher", "description": "Finds things", "agent_id": "research-agent"}
+    ]
+
+
+def test_a_member_without_an_agent_is_refused() -> None:
+    with pytest.raises(AuthoringError, match="needs an agent_id"):
+        Agent("support-agent", members=[{"name": "Researcher", "instructions": "Dig."}])
+    with pytest.raises(AuthoringError, match="needs an agent_id"):
+        Member("Researcher", "")
+    with pytest.raises(AuthoringError, match="lead needs an agent_id"):
+        Agent("")

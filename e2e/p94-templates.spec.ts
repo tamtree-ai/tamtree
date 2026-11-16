@@ -81,9 +81,8 @@ async function assertACardPerEntry(page: Page, entries: CatalogEntry[]) {
 }
 
 async function openReadinessFilter(page: Page) {
-  if (!(await page.locator('#template-filters').isVisible())) {
-    await page.getByRole('button', { name: 'Filters' }).click();
-  }
+  // The filter chips are always in the toolbar now — nothing to open first.
+  await page.getByRole('group', { name: 'Filters' }).waitFor();
 }
 
 async function selectReadiness(page: Page, label: string) {
@@ -193,9 +192,10 @@ test('P9.4 second-install collision: the Names step', async ({ page }) => {
   await registerFreshUser(page, 'collision');
 
   async function installSupportCrew() {
-    // A fresh navigation each call — any filter/tab state from a previous
-    // call resets, so the card is always on page 1 of the default view.
+    // A fresh navigation each call, then search it by name: the catalog has
+    // outgrown one page, and alphabetically "Support crew" is on page 2.
     await page.goto('/templates');
+    await page.getByLabel('Search templates').fill('Support crew');
     const card = page
       .getByRole('link', { name: 'Support crew', exact: true })
       .locator('xpath=ancestor::div[contains(@class, "rounded")][1]');
@@ -220,8 +220,12 @@ test('P9.4 second-install collision: the Names step', async ({ page }) => {
   await expect(continueButton).toBeEnabled();
   await continueButton.click();
 
-  // -- the Names step: 3 collisions (persona, skill, agent), default = rename -
-  await expect(page.getByText(/3 things in this template share a name/)).toBeVisible();
+  // -- the Names step: 4 collisions (persona, skill, agent, test suite), -----
+  //    default = rename
+  await expect(page.getByText(/4 things in this template share a name/)).toBeVisible();
+  await expect(page.getByLabel('New name for support-crew-tests')).toHaveValue(
+    'Support crew tests (copy)',
+  );
   await expect(page.getByText(/You already have .Escalation basics./)).toBeVisible();
   const agentNameField = page.getByLabel('New name for support-agent');
   await expect(agentNameField).toHaveValue('Support agent (copy)');

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuditEntry } from '../lib/workspace';
 import { ChangeHistory } from './ChangeHistory';
+import { withPermissions } from '../test/permissions';
 
 const entry = (overrides: Partial<AuditEntry> & { id: string }): AuditEntry => ({
   action: 'policy.update',
@@ -35,7 +36,7 @@ function stubApi(stub: Stub = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/auth/me')) {
-      return json({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role });
+      return json(withPermissions({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role }));
     }
     if (url.startsWith('/api/audit')) return json({ items, next_before: null });
     return json({ items: [] });
@@ -142,7 +143,7 @@ describe('ChangeHistory', () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/auth/me')) {
-        return json({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role: 'admin' });
+        return json(withPermissions({ id: 'u1', email: 'a@example.com', name: 'Admin', workspace_id: 'w1', workspace_name: 'Acme', role: 'admin' }));
       }
       if (url.startsWith('/api/audit')) {
         return url.includes('before=')

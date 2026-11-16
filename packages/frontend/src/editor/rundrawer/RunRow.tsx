@@ -14,27 +14,46 @@
  * dense by hand because they are the only parts that carry their own.
  */
 
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, CornerDownRight } from 'lucide-react';
 
 import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
-import { Td, Tr } from '../../components/ui';
+import { Badge, Td, Tr } from '../../components/ui';
 import { formatDuration, formatRunVersion, formatTimestamp, runDurationMs } from '../../lib/format';
 import type { StudioRun } from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
+import { turnLabel } from '../../lib/run-grouping';
 import { cn } from '../../lib/utils';
 import { runDetailText, runRowTone } from './run-list';
 import { shortRunId } from '../use-editor-run';
+
+/** Marks the row of what this editor is executing: a workflow's test run
+ *  started here, or a crew's conversation open in Try it. One term for both,
+ *  since both are the author's own test. Tone and word together, never tone
+ *  alone. */
+export function LiveHereBadge() {
+  return (
+    <Badge tone="live" className="shrink-0 px-1 py-0 text-xs">
+      Your test
+    </Badge>
+  );
+}
 
 export interface RunRowProps {
   run: StudioRun;
   /** The run the editor is currently showing. Its row is tinted, so coming
    *  back to the list from a run says where you were. */
   pinned: boolean;
+  /** The run this editor started and is executing: marked "Your test". */
+  live?: boolean;
   onSelect: (runId: string) => void;
+  /** A4: one turn of an expanded chat — indented under its conversation row
+   *  and marked with ⤷, so the indent is not the only cue. */
+  turnRow?: boolean;
 }
 
-export function RunRow({ run, pinned, onSelect }: RunRowProps) {
+export function RunRow({ run, pinned, live = false, onSelect, turnRow = false }: RunRowProps) {
+  const turn = turnLabel(run.turn);
   const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
   const detail = runDetailText(run);
   return (
@@ -61,7 +80,14 @@ export function RunRow({ run, pinned, onSelect }: RunRowProps) {
           {failure && <RunFailureChip dense failure={failure} />}
         </span>
       </Td>
-      <Td className="font-mono text-ink-2">#{shortRunId(run.id)}</Td>
+      <Td className="whitespace-nowrap text-ink-2">
+        <span className={cn('flex items-center gap-1.5', turnRow && 'pl-3')}>
+          {turnRow && <CornerDownRight className="h-3 w-3 shrink-0 text-ink-3" aria-hidden />}
+          {turn && <span>{turn}</span>}
+          <span className="font-mono">#{shortRunId(run.id)}</span>
+          {live && <LiveHereBadge />}
+        </span>
+      </Td>
       {/* A3: which definition ran. The canvas above is the draft, so a row that
           ran v2 has to say so — otherwise its steps read as the draft's. */}
       <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>

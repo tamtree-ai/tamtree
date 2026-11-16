@@ -33,7 +33,7 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
@@ -446,7 +446,6 @@ export function SkillsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('skills');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<Skill | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('skills');
@@ -616,12 +615,6 @@ export function SkillsPage() {
             }}
             trailing={
               <>
-                <FilterButton
-                  open={filtersOpen}
-                  onToggle={() => setFiltersOpen((open) => !open)}
-                  count={activeFilters}
-                  controls="skill-filters"
-                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
@@ -638,32 +631,28 @@ export function SkillsPage() {
                 />
               </>
             }
-          />
-
-          <FilterRow
-            id="skill-filters"
-            open={filtersOpen}
-            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
-            <FilterChip
-              label="Status"
-              options={SKILL_FILTER_OPTIONS}
-              selected={status === 'all' ? undefined : status}
-              onSelect={(value) => {
-                setStatus(value as SkillFilter);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Source"
-              options={SOURCE_OPTIONS}
-              selected={source === 'all' ? undefined : source}
-              onSelect={(value) => {
-                setSource(value as SourceFilter);
-                setPage(1);
-              }}
-            />
-          </FilterRow>
+            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+              <FilterChip
+                label="Status"
+                options={SKILL_FILTER_OPTIONS}
+                selected={status === 'all' ? undefined : status}
+                onSelect={(value) => {
+                  setStatus(value as SkillFilter);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Source"
+                options={SOURCE_OPTIONS}
+                selected={source === 'all' ? undefined : source}
+                onSelect={(value) => {
+                  setSource(value as SourceFilter);
+                  setPage(1);
+                }}
+              />
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"

@@ -4,6 +4,8 @@ from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_delta_out import AgentDeltaOut
+from .agent_drift_list_out import AgentDriftListOut
+from .agent_drift_out import AgentDriftOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -37,6 +39,8 @@ from .approval_page import ApprovalPage
 from .asset_delete_impact_out import AssetDeleteImpactOut
 from .asset_facets_out import AssetFacetsOut
 from .asset_facets_out_sources import AssetFacetsOutSources
+from .asset_folder_out import AssetFolderOut
+from .asset_folder_page import AssetFolderPage
 from .asset_group_out import AssetGroupOut
 from .asset_group_page import AssetGroupPage
 from .asset_ids import AssetIds
@@ -68,6 +72,10 @@ from .budget_envelope import BudgetEnvelope
 from .budget_in import BudgetIn
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .builtin_tool_entry import BuiltinToolEntry
+from .builtin_tool_entry_approval_type_0 import BuiltinToolEntryApprovalType0
+from .builtin_tool_entry_id import BuiltinToolEntryId
+from .builtin_tool_status import BuiltinToolStatus
 from .callback_in import CallbackIn
 from .callback_out import CallbackOut
 from .case_issue import CaseIssue
@@ -98,6 +106,8 @@ from .code_test_out_variables import CodeTestOutVariables
 from .collision_out import CollisionOut
 from .command_block import CommandBlock
 from .component_state_out import ComponentStateOut
+from .composer_agents_in import ComposerAgentsIn
+from .composer_agents_out import ComposerAgentsOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
 from .composer_message_in import ComposerMessageIn
@@ -106,6 +116,7 @@ from .connection import Connection
 from .connection_create import ConnectionCreate
 from .connection_create_params import ConnectionCreateParams
 from .connection_out import ConnectionOut
+from .connection_out_health import ConnectionOutHealth
 from .connection_out_params import ConnectionOutParams
 from .connection_page import ConnectionPage
 from .connection_update import ConnectionUpdate
@@ -119,6 +130,7 @@ from .connector_patch import ConnectorPatch
 from .connector_patch_options_type_0 import ConnectorPatchOptionsType0
 from .contract_field import ContractField
 from .conversation_create import ConversationCreate
+from .conversation_message_accepted import ConversationMessageAccepted
 from .conversation_out import ConversationOut
 from .credential_create import CredentialCreate
 from .credential_create_data import CredentialCreateData
@@ -211,13 +223,16 @@ from .explain_out_usage import ExplainOutUsage
 from .expression_field_preview import ExpressionFieldPreview
 from .expression_field_preview_status import ExpressionFieldPreviewStatus
 from .extension_manifest import ExtensionManifest
+from .extension_manifest_cost_hint_type_0 import ExtensionManifestCostHintType0
 from .extension_manifest_tier import ExtensionManifestTier
 from .extension_out import ExtensionOut
 from .extension_out_capabilities_type_0 import ExtensionOutCapabilitiesType0
+from .extension_out_health_type_0 import ExtensionOutHealthType0
 from .extension_page import ExtensionPage
 from .facet_count import FacetCount
 from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
+from .feedback_list_out_source import FeedbackListOutSource
 from .feedback_out import FeedbackOut
 from .feedback_page import FeedbackPage
 from .field_map_in import FieldMapIn
@@ -266,14 +281,14 @@ from .function_options import FunctionOptions
 from .gallery_entry import GalleryEntry
 from .gallery_page import GalleryPage
 from .gate_result_out import GateResultOut
+from .golden_case_out import GoldenCaseOut
+from .golden_case_out_assertions_item import GoldenCaseOutAssertionsItem
+from .golden_set_out import GoldenSetOut
+from .golden_set_request import GoldenSetRequest
 from .grant_addition_out import GrantAdditionOut
 from .grant_credential_out import GrantCredentialOut
 from .grant_endpoint_out import GrantEndpointOut
 from .grants_out import GrantsOut
-from .graph_entity_chunk_out import GraphEntityChunkOut
-from .graph_entity_detail_out import GraphEntityDetailOut
-from .graph_entity_out import GraphEntityOut
-from .graph_relation_out import GraphRelationOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_drift_alert_out import GuardrailDriftAlertOut
 from .guardrail_drift_alerts import GuardrailDriftAlerts
@@ -352,16 +367,31 @@ from .item_binary_type_0 import ItemBinaryType0
 from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
 from .kb_create import KbCreate
+from .kb_create_backing_type_0 import KbCreateBackingType0
+from .kb_create_draft import KbCreateDraft
+from .kb_create_provider_config import KbCreateProviderConfig
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
-from .kb_graph_out import KbGraphOut
+from .kb_create_status import KbCreateStatus
 from .kb_out import KbOut
+from .kb_out_draft import KbOutDraft
+from .kb_out_pipeline_type_0 import KbOutPipelineType0
 from .kb_out_prep import KbOutPrep
+from .kb_out_provider_config import KbOutProviderConfig
+from .kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
 from .kb_out_retriever_filters import KbOutRetrieverFilters
+from .kb_out_status import KbOutStatus
 from .kb_page import KbPage
+from .kb_pipeline import KbPipeline
+from .kb_pipeline_on_error import KbPipelineOnError
+from .kb_query_pipeline import KbQueryPipeline
 from .kb_search_request import KbSearchRequest
 from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
+from .kb_search_request_order import KbSearchRequestOrder
 from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
+from .kb_update_backing_type_0 import KbUpdateBackingType0
+from .kb_update_draft_type_0 import KbUpdateDraftType0
+from .kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
 from .kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
 from .key_create import KeyCreate
 from .key_created import KeyCreated
@@ -490,6 +520,7 @@ from .plan_step_out_how import PlanStepOutHow
 from .plan_step_out_mode_type_0 import PlanStepOutModeType0
 from .plugin_enabled_in import PluginEnabledIn
 from .plugin_out import PluginOut
+from .plugin_out_status import PluginOutStatus
 from .plugin_page import PluginPage
 from .plugin_patch import PluginPatch
 from .plugin_requirement_out import PluginRequirementOut
@@ -562,6 +593,7 @@ from .register_body import RegisterBody
 from .registry_config_in import RegistryConfigIn
 from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
+from .required_service import RequiredService
 from .resource_summary import ResourceSummary
 from .retention_preview import RetentionPreview
 from .rollout_out import RolloutOut
@@ -647,6 +679,10 @@ from .skill_version_page import SkillVersionPage
 from .skill_write_in import SkillWriteIn
 from .slot_need_out import SlotNeedOut
 from .source_out import SourceOut
+from .stage_ref import StageRef
+from .stage_ref_params import StageRefParams
+from .stage_trace_out import StageTraceOut
+from .stage_trace_out_detail import StageTraceOutDetail
 from .step_contract_out import StepContractOut
 from .step_contract_out_json_schema import StepContractOutJsonSchema
 from .step_contract_out_provenance_type_0 import StepContractOutProvenanceType0
@@ -655,6 +691,7 @@ from .step_contract_out_sources_item import StepContractOutSourcesItem
 from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_findings_type_0_item import StepOutFindingsType0Item
+from .step_out_output_preview_type_0 import StepOutOutputPreviewType0
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
 from .step_test_in import StepTestIn
@@ -674,10 +711,14 @@ from .step_test_out_upstream_outputs_additional_property_additional_property_ite
 )
 from .step_test_source import StepTestSource
 from .step_test_step_out import StepTestStepOut
+from .store_health_out import StoreHealthOut
+from .store_health_out_breaker import StoreHealthOutBreaker
 from .stored_field import StoredField
 from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
 from .stripped_out import StrippedOut
+from .studio_conversation_group_out import StudioConversationGroupOut
+from .studio_conversation_out import StudioConversationOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
 from .studio_flow_out import StudioFlowOut
@@ -685,6 +726,9 @@ from .studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
 from .studio_flow_out_publish_status import StudioFlowOutPublishStatus
 from .studio_flow_page import StudioFlowPage
 from .studio_flow_update import StudioFlowUpdate
+from .studio_run_group_item import StudioRunGroupItem
+from .studio_run_group_item_kind import StudioRunGroupItemKind
+from .studio_run_group_page import StudioRunGroupPage
 from .studio_run_out import StudioRunOut
 from .studio_run_out_error_type_0 import StudioRunOutErrorType0
 from .studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
@@ -693,6 +737,7 @@ from .studio_run_plan_out import StudioRunPlanOut
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
 from .studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
+from .studio_step_out_output_preview_type_0 import StudioStepOutOutputPreviewType0
 from .studio_step_out_ports_type_0 import StudioStepOutPortsType0
 from .studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 from .studio_step_page import StudioStepPage
@@ -702,6 +747,8 @@ from .studio_test_run_in_scope_type_0 import StudioTestRunInScopeType0
 from .studio_test_run_out import StudioTestRunOut
 from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
 from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
+from .studio_transcript_entry import StudioTranscriptEntry
+from .studio_transcript_entry_kind import StudioTranscriptEntryKind
 from .suite_import import SuiteImport
 from .suite_import_out import SuiteImportOut
 from .suite_import_out_issues import SuiteImportOutIssues
@@ -745,6 +792,7 @@ from .tool_spec import ToolSpec
 from .tool_spec_config import ToolSpecConfig
 from .tool_spec_input_schema import ToolSpecInputSchema
 from .tool_spec_kind import ToolSpecKind
+from .tool_spec_retry import ToolSpecRetry
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
 from .tool_test_result import ToolTestResult
@@ -759,6 +807,10 @@ from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
+from .turn_retry_accepted import TurnRetryAccepted
+from .turn_try import TurnTry
+from .turn_try_out import TurnTryOut
+from .turn_try_page import TurnTryPage
 from .unpriced_model import UnpricedModel
 from .unpriced_model_page import UnpricedModelPage
 from .update_import_out import UpdateImportOut
@@ -775,8 +827,6 @@ from .validation_issue_out_detail_type_0 import ValidationIssueOutDetailType0
 from .value_block import ValueBlock
 from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
-from .vector_store_out import VectorStoreOut
-from .vector_store_page import VectorStorePage
 from .version_delete_in import VersionDeleteIn
 from .version_delete_out import VersionDeleteOut
 from .version_out import VersionOut
@@ -808,6 +858,8 @@ __all__ = (
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
     "AgentDeltaOut",
+    "AgentDriftListOut",
+    "AgentDriftOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -841,6 +893,8 @@ __all__ = (
     "AssetDeleteImpactOut",
     "AssetFacetsOut",
     "AssetFacetsOutSources",
+    "AssetFolderOut",
+    "AssetFolderPage",
     "AssetGroupOut",
     "AssetGroupPage",
     "AssetIds",
@@ -872,6 +926,10 @@ __all__ = (
     "BudgetIn",
     "BudgetOut",
     "BudgetPut",
+    "BuiltinToolEntry",
+    "BuiltinToolEntryApprovalType0",
+    "BuiltinToolEntryId",
+    "BuiltinToolStatus",
     "CallbackIn",
     "CallbackOut",
     "CaseIssue",
@@ -902,6 +960,8 @@ __all__ = (
     "CollisionOut",
     "CommandBlock",
     "ComponentStateOut",
+    "ComposerAgentsIn",
+    "ComposerAgentsOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
     "ComposerMessageIn",
@@ -910,6 +970,7 @@ __all__ = (
     "ConnectionCreate",
     "ConnectionCreateParams",
     "ConnectionOut",
+    "ConnectionOutHealth",
     "ConnectionOutParams",
     "ConnectionPage",
     "ConnectionUpdate",
@@ -923,6 +984,7 @@ __all__ = (
     "ConnectorPatchOptionsType0",
     "ContractField",
     "ConversationCreate",
+    "ConversationMessageAccepted",
     "ConversationOut",
     "CredentialCreate",
     "CredentialCreateData",
@@ -1015,13 +1077,16 @@ __all__ = (
     "ExpressionFieldPreview",
     "ExpressionFieldPreviewStatus",
     "ExtensionManifest",
+    "ExtensionManifestCostHintType0",
     "ExtensionManifestTier",
     "ExtensionOut",
     "ExtensionOutCapabilitiesType0",
+    "ExtensionOutHealthType0",
     "ExtensionPage",
     "FacetCount",
     "FeedbackCreate",
     "FeedbackListOut",
+    "FeedbackListOutSource",
     "FeedbackOut",
     "FeedbackPage",
     "FieldMapIn",
@@ -1070,14 +1135,14 @@ __all__ = (
     "GalleryEntry",
     "GalleryPage",
     "GateResultOut",
+    "GoldenCaseOut",
+    "GoldenCaseOutAssertionsItem",
+    "GoldenSetOut",
+    "GoldenSetRequest",
     "GrantAdditionOut",
     "GrantCredentialOut",
     "GrantEndpointOut",
     "GrantsOut",
-    "GraphEntityChunkOut",
-    "GraphEntityDetailOut",
-    "GraphEntityOut",
-    "GraphRelationOut",
     "GuardrailBucketOut",
     "GuardrailDriftAlertOut",
     "GuardrailDriftAlerts",
@@ -1156,16 +1221,31 @@ __all__ = (
     "ItemJson",
     "JudgeProfileOut",
     "KbCreate",
+    "KbCreateBackingType0",
+    "KbCreateDraft",
+    "KbCreateProviderConfig",
     "KbCreateRetrieverFilters",
-    "KbGraphOut",
+    "KbCreateStatus",
     "KbOut",
+    "KbOutDraft",
+    "KbOutPipelineType0",
     "KbOutPrep",
+    "KbOutProviderConfig",
+    "KbOutQueryPipelineType0",
     "KbOutRetrieverFilters",
+    "KbOutStatus",
     "KbPage",
+    "KbPipeline",
+    "KbPipelineOnError",
+    "KbQueryPipeline",
     "KbSearchRequest",
     "KbSearchRequestFiltersType0",
+    "KbSearchRequestOrder",
     "KbSearchResponse",
     "KbUpdate",
+    "KbUpdateBackingType0",
+    "KbUpdateDraftType0",
+    "KbUpdateProviderConfigType0",
     "KbUpdateRetrieverFiltersType0",
     "KeyCreate",
     "KeyCreated",
@@ -1294,6 +1374,7 @@ __all__ = (
     "PlanStepOutModeType0",
     "PluginEnabledIn",
     "PluginOut",
+    "PluginOutStatus",
     "PluginPage",
     "PluginPatch",
     "PluginRequirementOut",
@@ -1364,6 +1445,7 @@ __all__ = (
     "RegistryConfigIn",
     "RegistryConfigOut",
     "ReplayIn",
+    "RequiredService",
     "ResourceSummary",
     "RetentionPreview",
     "RolloutOut",
@@ -1449,6 +1531,10 @@ __all__ = (
     "SkillWriteIn",
     "SlotNeedOut",
     "SourceOut",
+    "StageRef",
+    "StageRefParams",
+    "StageTraceOut",
+    "StageTraceOutDetail",
     "StepContractOut",
     "StepContractOutJsonSchema",
     "StepContractOutProvenanceType0",
@@ -1457,6 +1543,7 @@ __all__ = (
     "StepOut",
     "StepOutErrorType0",
     "StepOutFindingsType0Item",
+    "StepOutOutputPreviewType0",
     "StepOutVariablesType0",
     "StepPage",
     "StepTestIn",
@@ -1475,9 +1562,13 @@ __all__ = (
     "StepTestSource",
     "StepTestStepOut",
     "StoredField",
+    "StoreHealthOut",
+    "StoreHealthOutBreaker",
     "StreamTicketIn",
     "StreamTicketOut",
     "StrippedOut",
+    "StudioConversationGroupOut",
+    "StudioConversationOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
     "StudioFlowOut",
@@ -1485,6 +1576,9 @@ __all__ = (
     "StudioFlowOutPublishStatus",
     "StudioFlowPage",
     "StudioFlowUpdate",
+    "StudioRunGroupItem",
+    "StudioRunGroupItemKind",
+    "StudioRunGroupPage",
     "StudioRunOut",
     "StudioRunOutErrorType0",
     "StudioRunOutMetadataType0",
@@ -1493,6 +1587,7 @@ __all__ = (
     "StudioStepOut",
     "StudioStepOutErrorType0",
     "StudioStepOutFindingsType0Item",
+    "StudioStepOutOutputPreviewType0",
     "StudioStepOutPortsType0",
     "StudioStepOutVariablesType0",
     "StudioStepPage",
@@ -1502,6 +1597,8 @@ __all__ = (
     "StudioTestRunOut",
     "StudioTestRunOutErrorType0",
     "StudioTestRunOutMetadataType0",
+    "StudioTranscriptEntry",
+    "StudioTranscriptEntryKind",
     "SuiteImport",
     "SuiteImportOut",
     "SuiteImportOutIssues",
@@ -1545,6 +1642,7 @@ __all__ = (
     "ToolSpecConfig",
     "ToolSpecInputSchema",
     "ToolSpecKind",
+    "ToolSpecRetry",
     "ToolTestRequest",
     "ToolTestRequestInput",
     "ToolTestResult",
@@ -1559,6 +1657,10 @@ __all__ = (
     "TriggerAttentionPage",
     "TriggerHealthOut",
     "TriggerHealthPage",
+    "TurnRetryAccepted",
+    "TurnTry",
+    "TurnTryOut",
+    "TurnTryPage",
     "UnpricedModel",
     "UnpricedModelPage",
     "UpdateImportOut",
@@ -1575,8 +1677,6 @@ __all__ = (
     "ValueBlock",
     "VariableSpec",
     "VariableSpecType",
-    "VectorStoreOut",
-    "VectorStorePage",
     "VersionDeleteIn",
     "VersionDeleteOut",
     "VersionOut",

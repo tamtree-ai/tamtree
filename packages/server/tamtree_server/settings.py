@@ -156,10 +156,18 @@ class Settings(BaseSettings):
     # refused at the callback. Ten minutes covers a slow consent screen; an
     # abandoned state should not stay redeemable indefinitely.
     oauth_state_ttl_s: int = Field(default=600, validation_alias="TAMTREE_OAUTH_STATE_TTL_S")
-    # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
-    # stays unregistered and KBs use the built-in pgvector default.
-    qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")
-    qdrant_api_key: str = Field(default="", validation_alias="TAMTREE_QDRANT_API_KEY")
+    # knowledge-plugins B1/B2: how retrieval treats the customer's store. Per
+    # stage: a timeout per attempt, retries on transient failures only, and a
+    # breaker that stops calling a store that keeps failing. A KB may override
+    # the budget under `provider_config["budget"]`.
+    retrieval_timeout_s: float = Field(default=10.0, validation_alias="TAMTREE_RETRIEVAL_TIMEOUT_S")
+    retrieval_retries: int = Field(default=1, validation_alias="TAMTREE_RETRIEVAL_RETRIES")
+    retrieval_backoff_s: float = Field(default=0.2, validation_alias="TAMTREE_RETRIEVAL_BACKOFF_S")
+    kb_breaker_failures: int = Field(default=5, validation_alias="TAMTREE_KB_BREAKER_FAILURES")
+    kb_breaker_window_s: float = Field(default=60.0, validation_alias="TAMTREE_KB_BREAKER_WINDOW_S")
+    kb_breaker_cooldown_s: float = Field(
+        default=30.0, validation_alias="TAMTREE_KB_BREAKER_COOLDOWN_S"
+    )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")
@@ -202,6 +210,12 @@ class Settings(BaseSettings):
     )
     ws_max_concurrent_heavy: int = Field(
         default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
+    )
+    # Crew step mode H-5b (ADR O15): space a crew's model calls on one provider
+    # key to this many a minute, across every worker. Unset: no spacing, only
+    # the shared cooldown a provider's 429 starts.
+    crew_provider_rpm: int | None = Field(
+        default=None, ge=1, validation_alias="TAMTREE_CREW_PROVIDER_RPM"
     )
     # L1: the longest one step may run. Save refuses a larger `timeout_s`; the
     # engine clamps a flow stored before the ceiling existed.
@@ -291,6 +305,15 @@ class Settings(BaseSettings):
     # SEC-G1 comma-separated boot allowlist of plugin manifest names; empty =
     # all installed plugins allowed.
     plugins_allowed: str = Field(default="", validation_alias="TAMTREE_PLUGINS_ALLOWED")
+    # knowledge-plugins B4 (ADR D3): a plugin that crashes on load is
+    # quarantined and boot continues. `true` makes such a crash stop boot again.
+    # False in every image, production included (Malith, 2026-10-28). A refused
+    # plugin (manifest, permission, contract) stops boot either way.
+    plugins_strict: bool = Field(default=False, validation_alias="TAMTREE_PLUGINS_STRICT")
+    # knowledge-plugins E3: the registered `MemoryStore` agent memory uses —
+    # `pgvector` (built in), or a memory-service plugin's name. Read by the API
+    # and the worker alike (`memorystores.configured_store_name`).
+    memory_store: str = Field(default="pgvector", validation_alias="TAMTREE_MEMORY_STORE")
     # P9.5 observability (WS7). OTel traces are OFF by default (D7 — no
     # phone-home): a run only leaves the box when the operator names an
     # exporter. Standard OTEL_* env vars are honoured as aliases.
@@ -396,6 +419,27 @@ class Settings(BaseSettings):
         """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
         return self.deployment_profile.strip().lower() == "hosted"
 
+    def code_run_available(self) -> bool:
+        """CE15: whether this deployment can run `code_run` at all. Code
+        execution is built into the app and runs in its own sandbox on every
+        deployment profile; it never depends on the App Runtime. Kept as the
+        one rule the engine, the editor's hint and the crew's availability
+        check share, so a future deployment switch has one place to go."""
+        return True
+
+    def app_runtime_reconcile_configured(self) -> bool:
+        """True when settings alone say App Runtimes exist here, so the reconcile
+        Schedule is needed whatever `workspace_runtimes` holds (MO13a, D10):
+        hosted (per-workspace runtimes, the SEC-D3 floor), a single self-host
+        endpoint, or a chart this deployment installs runtimes from. Otherwise
+        it is needed only while a runtime row exists; see
+        `sync_app_runtime_schedule`."""
+        return bool(
+            self.is_hosted_profile()
+            or (self.app_runtime_endpoint or "").strip()
+            or (self.app_runtime_chart or "").strip()
+        )
+
     # D16, external-runtime batch 2. When set, Code steps dispatch to the App
     # Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the
     # worker's own subprocess sandbox. One address for the whole deployment is
@@ -406,6 +450,15 @@ class Settings(BaseSettings):
     # boot refuses it outright rather than letting it look configured.
     app_runtime_endpoint: str | None = Field(
         default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
+    )
+
+    # code-execution-independent E3: where the built-in code executor answers
+    # (`tamtree code-executor`, the `code-exec` service). When set, every code
+    # step goes there and nowhere else; unreachable means the step fails. Unset,
+    # code runs in this process's own sandbox, which outside dev must itself
+    # have network isolation (E4) or code steps fail.
+    code_executor_url: str | None = Field(
+        default=None, validation_alias="TAMTREE_CODE_EXECUTOR_URL"
     )
 
     # Edge ⑦'s client identity (D16, external-runtime batch 3). All three or
@@ -549,6 +602,18 @@ class Settings(BaseSettings):
     # tenant's source code in a layer — so this is an in-cluster registry, and
     # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
     app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
+
+    def app_builder_configured(self) -> bool:
+        """True when this deployment can build App images: a builder, a BuildKit
+        address and a registry, all three. The one condition behind both the
+        worker's builder (`build_app_build_reconciler`) and whether the api
+        installs the build sweep at all (MO13a), so the two cannot drift."""
+        return bool(
+            (self.app_build_builder_bin or "").strip()
+            and (self.app_build_buildkit_addr or "").strip()
+            and (self.app_build_registry or "").strip()
+        )
+
     # The same registry, named as it is reachable from outside the cluster. One
     # registry, two vantages: BuildKit pushes using the name above, and
     # *everything else* reads with this one — the supply-chain scanners, the
@@ -607,10 +672,12 @@ class Settings(BaseSettings):
     app_image_gc_interval_s: int = Field(
         default=3600, validation_alias="TAMTREE_APP_IMAGE_GC_INTERVAL_S"
     )
-    # How often the build sweep runs. Publish-to-running is what a developer
-    # feels here, so it is short — and unlike the runtime reconcile's interval,
-    # nothing about it is a security parameter.
-    app_build_interval_s: int = Field(default=30, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
+    # How often the build sweep runs as a backstop. A publish starts a sweep
+    # itself (MO13b), so this catches what that missed: a version whose
+    # packages were still resolving when its sweep ran, or a kick that never
+    # landed. 120 s bounds that wait; it was 30 s when the tick was the only
+    # way a build started. Nothing about it is a security parameter.
+    app_build_interval_s: int = Field(default=120, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
 
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).

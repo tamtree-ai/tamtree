@@ -49,6 +49,54 @@ export interface Asset {
   deleted_at?: string | null;
   /** When a run last saved or reached it. */
   last_used_at?: string | null;
+  /** H1: the folder it sits in; null is the library's top level. */
+  folder?: string | null;
+  /** H1: when it leaves the library on its own (a knowledge upload's 24 hours). */
+  expires_at?: string | null;
+  /** H1: when it is next deleted without anyone asking — trashed by its expiry
+   *  or by retention, or purged from the trash. Null: it stays. */
+  deletes_at?: string | null;
+}
+
+/** H1: where knowledge uploads wait to be indexed. Managed: files arrive from
+ *  the knowledge wizard and leave 24 hours later. */
+export const KNOWLEDGE_FOLDER = 'knowledge';
+/** The `folder` filter value for the top level (files in no folder). */
+export const ROOT_FOLDER = '/';
+
+export interface AssetFolder {
+  name: string;
+  files: number;
+  size_bytes: number;
+  updated_at: string;
+  next_expiry: string | null;
+  managed: boolean;
+}
+
+export const listAssetFolders = () => api<{ items: AssetFolder[] }>('/api/assets/folders');
+
+/**
+ * H1: "Deletes in 3 days" — when `deletes_at` says the library will drop this
+ * file on its own, in the largest whole unit that reads naturally. `null`
+ * when nothing is scheduled. Past-due reads as "Deletes soon": the hourly
+ * sweep has not reached it yet.
+ */
+export function deletesInLabel(
+  deletesAt: string | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!deletesAt) return null;
+  const ms = new Date(deletesAt).getTime() - now.getTime();
+  if (Number.isNaN(ms)) return null;
+  if (ms <= 0) return 'Deletes soon';
+  const hours = ms / 3_600_000;
+  if (hours < 1) return 'Deletes in under an hour';
+  if (hours < 48) {
+    const whole = Math.floor(hours);
+    return `Deletes in ${whole} hour${whole === 1 ? '' : 's'}`;
+  }
+  const days = Math.floor(hours / 24);
+  return `Deletes in ${days} days`;
 }
 
 /** List order: newest first (the default) or largest first. */
@@ -66,6 +114,8 @@ export interface AssetFilters {
   created_before?: string;
   /** Only the assets this run saved (flat list only). */
   run_id?: string;
+  /** H1: one folder by name, or `ROOT_FOLDER` for files in no folder. */
+  folder?: string;
   order?: AssetOrder;
   limit?: number;
   offset?: number;
@@ -94,6 +144,7 @@ function filterParams(filters: AssetFilters): URLSearchParams {
   if (filters.created_after) params.set('created_after', filters.created_after);
   if (filters.created_before) params.set('created_before', filters.created_before);
   if (filters.run_id) params.set('run_id', filters.run_id);
+  if (filters.folder) params.set('folder', filters.folder);
   if (filters.order && filters.order !== 'newest') params.set('order', filters.order);
   if (filters.limit != null) params.set('limit', String(filters.limit));
   if (filters.offset != null) params.set('offset', String(filters.offset));
@@ -147,6 +198,8 @@ export interface AssetUploadFields {
   tags?: string;
   /** A JSON object string. */
   metadata?: string;
+  /** H1: the folder to file it in. `knowledge` puts it on a 24-hour clock. */
+  folder?: string;
 }
 
 /**
@@ -164,6 +217,7 @@ export async function uploadAsset(file: File, fields: AssetUploadFields = {}): P
   if (fields.kind) form.append('kind', fields.kind);
   if (fields.tags) form.append('tags', fields.tags);
   if (fields.metadata) form.append('metadata', fields.metadata);
+  if (fields.folder) form.append('folder', fields.folder);
 
   const response = await fetch('/api/assets', {
     method: 'POST',
@@ -187,6 +241,9 @@ export async function uploadAsset(file: File, fields: AssetUploadFields = {}): P
 export interface AssetUpdate {
   name?: string;
   metadata?: Record<string, unknown>;
+  /** H1: move it; `null` for the top level. Moving a file out of `knowledge`
+   *  keeps it (its clock stays behind). Nothing moves into `knowledge`. */
+  folder?: string | null;
 }
 
 export const updateAsset = (id: string, body: AssetUpdate) =>
@@ -289,4 +346,15 @@ export function formatBytes(bytes: number): string {
     unit += 1;
   }
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+/** H1: the soonest `deletes_at` among some files — what an output with several
+ *  files says about itself, since it starts going when its first file does. */
+export function soonestDeletesAt(items: Pick<Asset, 'deletes_at'>[]): string | null {
+  let soonest: string | null = null;
+  for (const item of items) {
+    if (!item.deletes_at) continue;
+    if (soonest === null || new Date(item.deletes_at) < new Date(soonest)) soonest = item.deletes_at;
+  }
+  return soonest;
 }

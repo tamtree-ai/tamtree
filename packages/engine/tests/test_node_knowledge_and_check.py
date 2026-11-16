@@ -46,6 +46,7 @@ class SpyRetriever:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,
@@ -53,8 +54,8 @@ class SpyRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append(
             {

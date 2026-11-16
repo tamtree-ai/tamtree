@@ -28,27 +28,33 @@
  */
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { CheckSquare, Upload } from 'lucide-react';
+import { CheckSquare, ChevronRight, Folder, Upload } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
+import { DeletesIn } from '../components/assets/DeletesIn';
 import { AssetTrash } from './AssetTrash';
 import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
+import { cn } from '../lib/utils';
 import {
   assetKindLabel,
   assetSourceLabel,
   formatBytes,
   getAssetFacets,
+  KNOWLEDGE_FOLDER,
+  listAssetFolders,
   listAssetGroups,
   listAssets,
+  soonestDeletesAt,
   type Asset,
+  type AssetFolder,
   type AssetFacets,
   type AssetGroup,
   type AssetFilters,
@@ -59,6 +65,8 @@ import {
 const PAGE_SIZE = 24;
 
 interface FilterState {
+  /** H1: one folder by name; '' is the whole library. */
+  folder: string;
   kind: string;
   source: '' | AssetSource;
   tags: string;
@@ -67,7 +75,15 @@ interface FilterState {
   before: string;
 }
 
-const EMPTY_FILTERS: FilterState = { kind: '', source: '', tags: '', q: '', after: '', before: '' };
+const EMPTY_FILTERS: FilterState = {
+  folder: '',
+  kind: '',
+  source: '',
+  tags: '',
+  q: '',
+  after: '',
+  before: '',
+};
 
 type GroupBy = 'output' | 'file';
 
@@ -77,6 +93,36 @@ const GROUP_BY_OPTIONS = [
 ];
 
 const GROUP_BY_KEY = 'tamtree.assets.groupBy';
+
+const SOURCE_OPTIONS = [
+  { value: '', label: 'Any source' },
+  { value: 'uploaded', label: 'Uploaded' },
+  { value: 'generated', label: 'Generated' },
+];
+
+/** `Created` is a preset chip, not a pair of date pickers: two native date
+ *  fields were the widest, tallest thing on the toolbar, for a filter people
+ *  reach for as "lately", not as a calendar range. Value = days back. */
+const CREATED_OPTIONS = [
+  { value: '', label: 'Any time' },
+  { value: '1', label: 'Today' },
+  { value: '7', label: 'Last 7 days' },
+  { value: '30', label: 'Last 30 days' },
+  { value: '90', label: 'Last 90 days' },
+];
+
+/** The local date `days - 1` days ago as `YYYY-MM-DD` ("Today" is 1 day). */
+function daysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - (days - 1));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Which preset `after` came from, or `''` for none. */
+function createdPreset(after: string): string {
+  if (!after) return '';
+  return CREATED_OPTIONS.find((o) => o.value && daysAgo(Number(o.value)) === after)?.value ?? '';
+}
 
 const ORDER_OPTIONS = [
   { value: 'newest', label: 'Newest' },
@@ -120,6 +166,7 @@ function toQuery(filters: FilterState, offset: number, order: AssetOrder = 'newe
   const tag = tagList(filters.tags);
   return {
     order,
+    folder: filters.folder || undefined,
     kind: filters.kind || undefined,
     source: filters.source || undefined,
     tag: tag.length > 0 ? tag : undefined,
@@ -133,13 +180,26 @@ function toQuery(filters: FilterState, offset: number, order: AssetOrder = 'newe
 
 export function AssetsPage() {
   const navigate = useNavigate();
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const canWrite = useCan('write:assets');
 
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  /* H1: the folder lives in the URL — the knowledge wizard links straight to
+     `/assets?folder=knowledge` — so opening one is a place you can link to. */
+  const [params, setParams] = useSearchParams();
+  const [filters, setFiltersState] = useState<FilterState>(() => ({
+    ...EMPTY_FILTERS,
+    folder: params.get('folder') ?? '',
+  }));
+  const setFilters = (next: FilterState | ((prev: FilterState) => FilterState)) =>
+    setFiltersState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      if (resolved.folder !== prev.folder) {
+        setParams(resolved.folder ? { folder: resolved.folder } : {}, { replace: true });
+      }
+      return resolved;
+    });
+  const folders = useQuery({ queryKey: ['asset-folders'], queryFn: listAssetFolders });
   const [offset, setOffset] = useState(0);
   const [view, setView] = useListView('assets');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [groupBy, setGroupByState] = useState<GroupBy>(readGroupBy);
   const grouped = groupBy === 'output';
   const [tab, setTab] = useState<Tab>('library');
@@ -209,12 +269,14 @@ export function AssetsPage() {
   const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
   const shown = grouped ? groupItems.length : items.length;
 
-  /** Only what the revealed row holds — the search box is on the toolbar and
-   *  the kind chips are on screen beneath it. */
+  /** What `Clear filters` on the toolbar resets beyond the search box. */
   const activeFilters = [filters.source, filters.tags, filters.after, filters.before].filter(
     Boolean,
   ).length;
-  const narrowed = activeFilters > 0 || Boolean(filters.q) || Boolean(filters.kind);
+  const narrowed =
+    activeFilters > 0 || Boolean(filters.q) || Boolean(filters.kind) || Boolean(filters.folder);
+  /** Nothing to search, filter or sort yet — the empty state stands alone. */
+  const emptyLibrary = Boolean(active.data) && shown === 0 && !narrowed;
 
   return (
     /* Plain `LIST_PAGE_FRAME` again. The page used to be a flex row with its own
@@ -250,7 +312,8 @@ export function AssetsPage() {
         <AssetTrash canWrite={canWrite} />
       ) : (
       <>
-      <FilterBar
+      {!emptyLibrary && (
+      <AssetToolbar
         order={order}
         onOrder={(value) => {
           setOrder(value);
@@ -262,11 +325,9 @@ export function AssetsPage() {
         onChange={patchFilter}
         view={view}
         onView={setView}
-        open={filtersOpen}
-        onToggleOpen={() => setFiltersOpen((open) => !open)}
         activeCount={activeFilters}
         onClear={() => {
-          setFilters(EMPTY_FILTERS);
+          setFilters((prev) => ({ ...EMPTY_FILTERS, folder: prev.folder }));
           setOffset(0);
         }}
         groupBy={groupBy}
@@ -274,6 +335,13 @@ export function AssetsPage() {
         showSource={
           Boolean(filters.source) || facets.isError || (facets.data?.sources.uploaded ?? 0) > 0
         }
+      />
+      )}
+
+      <FolderBar
+        folders={folders.data?.items ?? []}
+        current={filters.folder}
+        onOpen={(folder) => patchFilter({ folder })}
       />
 
       {facets.data && (
@@ -507,12 +575,12 @@ function SelectCell({ id, ids, label, selection }: { id: string; ids: string[]; 
 }
 
 /**
- * Search and the view toggle stay on the toolbar; the other five filters hide
- * behind the `Filters` disclosure. Five controls in one row was the whole
- * width of the page before a single asset appeared — and four of the five are
- * usually untouched, which is exactly what a disclosure with a count is for.
+ * One toolbar row: search, then the filters as dropdown chips the same 28px
+ * height as Sort — always in view — then view, grouping, sort and select at
+ * the far end. Tags are not here: the `#tag` chips under the toolbar already
+ * pick them, with counts. Hidden while the library is empty.
  */
-function FilterBar({
+function AssetToolbar({
   order,
   onOrder,
   selecting,
@@ -521,8 +589,6 @@ function FilterBar({
   onChange,
   view,
   onView,
-  open,
-  onToggleOpen,
   activeCount,
   onClear,
   groupBy,
@@ -538,8 +604,6 @@ function FilterBar({
   onChange: (patch: Partial<FilterState>) => void;
   view: 'cards' | 'table';
   onView: (view: 'cards' | 'table') => void;
-  open: boolean;
-  onToggleOpen: () => void;
   activeCount: number;
   onClear: () => void;
   groupBy: GroupBy;
@@ -560,12 +624,6 @@ function FilterBar({
         }}
         trailing={
           <>
-            <FilterButton
-              open={open}
-              onToggle={onToggleOpen}
-              count={activeCount}
-              controls="asset-filters"
-            />
             <ViewToggle
               value={view}
               onChange={onView}
@@ -602,53 +660,29 @@ function FilterBar({
             )}
           </>
         }
-      />
-
-      <FilterRow id="asset-filters" open={open} onClear={activeCount > 0 ? onClear : undefined}>
-      {showSource && (
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-source">Source</Label>
-        <select
-          id="asset-source"
-          className={fieldClass}
-          value={filters.source}
-          onChange={(event) => onChange({ source: event.target.value as '' | AssetSource })}
-        >
-          <option value="">Any source</option>
-          <option value="uploaded">Uploaded</option>
-          <option value="generated">Generated</option>
-        </select>
-      </div>
-      )}
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-tags">Tags</Label>
-        <Input
-          id="asset-tags"
-          className="max-w-[12rem]"
-          placeholder="e.g. brand, hero"
-          value={filters.tags}
-          onChange={(event) => onChange({ tags: event.target.value })}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-after">Created after</Label>
-        <Input
-          id="asset-after"
-          type="date"
-          value={filters.after}
-          onChange={(event) => onChange({ after: event.target.value })}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-before">Created before</Label>
-        <Input
-          id="asset-before"
-          type="date"
-          value={filters.before}
-          onChange={(event) => onChange({ before: event.target.value })}
-        />
-      </div>
-      </FilterRow>
+      >
+        <FilterBar onClear={activeCount > 0 ? onClear : undefined}>
+          {showSource && (
+            <FilterChip
+              label={SOURCE_OPTIONS.find((o) => o.value && o.value === filters.source)?.label ?? 'Source'}
+              options={SOURCE_OPTIONS}
+              selected={filters.source || undefined}
+              defaultValue=""
+              onSelect={(value) => onChange({ source: value as '' | AssetSource })}
+            />
+          )}
+          <FilterChip
+            label={
+              CREATED_OPTIONS.find((o) => o.value && o.value === createdPreset(filters.after))
+                ?.label ?? 'Created'
+            }
+            options={CREATED_OPTIONS}
+            selected={createdPreset(filters.after) || undefined}
+            defaultValue=""
+            onSelect={(value) => onChange({ after: value ? daysAgo(Number(value)) : '', before: '' })}
+          />
+        </FilterBar>
+      </ListToolbar>
     </>
   );
 }
@@ -747,6 +781,7 @@ function AssetCard({ asset }: { asset: Asset }) {
         <span className="text-xs text-ink-3">
           {assetKindLabel(asset.kind)} · {formatBytes(asset.size_bytes)}
         </span>
+        <DeletesIn at={asset.deletes_at} />
       </div>
     </Link>
   );
@@ -761,7 +796,7 @@ function AssetTable({
   order: AssetOrder;
   selection?: Selection;
 }) {
-  const columns = selection ? 6 : 5;
+  const columns = selection ? 7 : 6;
   return (
     <Table>
       <thead>
@@ -775,7 +810,8 @@ function AssetTable({
           <Th className="pr-3">Kind</Th>
           <Th className="pr-3">Source</Th>
           <Th className="pr-3">Size</Th>
-          <Th>Added</Th>
+          <Th className="pr-3">Added</Th>
+          <Th>Deletes</Th>
         </Tr>
       </thead>
       <tbody>
@@ -794,7 +830,10 @@ function AssetTable({
             <Td className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
             <Td className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
             <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
-            <Td className="text-ink-2">{formatTimestamp(asset.created_at)}</Td>
+            <Td className="pr-3 text-ink-2">{formatTimestamp(asset.created_at)}</Td>
+            <Td>
+              <DeletesIn at={asset.deletes_at} /> {!asset.deletes_at && <span className="text-ink-3">—</span>}
+            </Td>
           </Tr>
           )),
         ])}
@@ -846,7 +885,11 @@ function OutputCard({ group }: { group: AssetGroup }) {
               ? `${assetKindLabel(single.kind)} · ${formatBytes(single.size_bytes)}`
               : `${group.items.length} files · ${formatBytes(group.size_bytes)}`}
           </span>
-          <span className="ml-auto shrink-0" title={formatTimestamp(group.created_at)}>
+          <DeletesIn at={soonestDeletesAt(group.items)} className="ml-auto shrink-0" />
+          <span
+            className={cn('shrink-0', !soonestDeletesAt(group.items) && 'ml-auto')}
+            title={formatTimestamp(group.created_at)}
+          >
             {relativeTime(group.created_at)}
           </span>
         </>
@@ -864,7 +907,7 @@ function OutputTable({
   order: AssetOrder;
   selection?: Selection;
 }) {
-  const columns = selection ? 6 : 5;
+  const columns = selection ? 7 : 6;
   return (
     <TableFrame className="mt-6" label="Outputs">
       <Table>
@@ -880,6 +923,7 @@ function OutputTable({
             <Th>Contents</Th>
             <Th numeric>Size</Th>
             <Th>Added</Th>
+            <Th>Deletes</Th>
           </Tr>
         </thead>
         <tbody>
@@ -917,6 +961,13 @@ function OutputTable({
                 <Td className="text-ink-2" title={formatTimestamp(group.created_at)}>
                   {relativeTime(group.created_at)}
                 </Td>
+                <Td>
+                  {soonestDeletesAt(group.items) ? (
+                    <DeletesIn at={soonestDeletesAt(group.items)} />
+                  ) : (
+                    <span className="text-ink-3">—</span>
+                  )}
+                </Td>
               </Tr>
             );
             }),
@@ -936,5 +987,74 @@ function SectionRow({ label, columns }: { label: string; columns: number }) {
         {label}
       </Td>
     </Tr>
+  );
+}
+
+/**
+ * H1: the library's folders. At the top level, a tile per folder; inside one,
+ * the way back out. A folder is a name with files in it, so there is no empty
+ * folder to show. The `knowledge` folder is Tamtree's: its files arrive from
+ * the knowledge wizard and are deleted 24 hours after upload, which it says.
+ */
+function FolderBar({
+  folders,
+  current,
+  onOpen,
+}: {
+  folders: AssetFolder[];
+  current: string;
+  onOpen: (folder: string) => void;
+}) {
+  if (current) {
+    const folder = folders.find((entry) => entry.name === current);
+    return (
+      <div className="mt-4 flex flex-col gap-3">
+        <nav aria-label="Folder" className="flex items-center gap-1 text-sm">
+          <button type="button" className="text-brand hover:underline" onClick={() => onOpen('')}>
+            All assets
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 text-ink-3" aria-hidden />
+          <span className="flex items-center gap-1.5 font-medium text-ink">
+            <Folder className="h-4 w-4 text-ink-3" aria-hidden />
+            {current}
+          </span>
+        </nav>
+        {(folder?.managed || current === KNOWLEDGE_FOLDER) && (
+          <Notice tone="info" title="Files here are deleted 24 hours after upload">
+            They were uploaded to build a knowledge base, and wait here to be indexed. Each one
+            moves to the trash when its 24 hours are up. Move a file out of this folder to keep it.
+          </Notice>
+        )}
+      </div>
+    );
+  }
+  if (folders.length === 0) return null;
+  return (
+    <section aria-label="Folders" className="mt-4">
+      <h2 className="text-sm font-semibold text-ink">Folders</h2>
+      <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3">
+        {folders.map((folder) => (
+          <button
+            key={folder.name}
+            type="button"
+            onClick={() => onOpen(folder.name)}
+            className="flex items-start gap-3 rounded border border-line bg-surface p-3 text-left hover:border-line-2"
+          >
+            <Folder className="mt-0.5 h-5 w-5 shrink-0 text-ink-3" aria-hidden />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate text-sm font-medium text-ink">{folder.name}</span>
+              <span className="text-xs text-ink-3">
+                {folder.files === 1 ? '1 file' : `${folder.files} files`} ·{' '}
+                {formatBytes(folder.size_bytes)}
+              </span>
+              {folder.managed && (
+                <span className="text-xs text-ink-3">Deleted 24 hours after upload</span>
+              )}
+              <DeletesIn at={folder.next_expiry} />
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

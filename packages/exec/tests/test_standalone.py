@@ -38,6 +38,7 @@ def test_the_module_list_is_the_one_the_package_ships() -> None:
         "tamtree_exec._sandbox_shim",
         "tamtree_exec.app_calling",
         "tamtree_exec.code_execution",
+        "tamtree_exec.code_run_policy",
         "tamtree_exec.sandbox",
     }
 

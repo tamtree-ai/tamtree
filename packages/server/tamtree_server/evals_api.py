@@ -56,6 +56,7 @@ from tamtree_server.case_seeding import (
     suggest_flow_checks,
 )
 from tamtree_server.case_template import case_template, template_filename
+from tamtree_server.crew_turns import crew_turn_input
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
 __all__ = ["ensure_flow_suite", "evals_router", "flow_tests_router"]
@@ -367,6 +368,20 @@ async def _require_suite(conn: AsyncConnection, suite_id: str) -> Any:
     if row is None:
         raise ApiError(404, "not_found", f"eval suite {suite_id} not found")
     return row
+
+
+async def _crew_suite(conn: AsyncConnection, suite: Any) -> bool:
+    """Whether the suite tests a crew. A crew has no steps to scope, stub or
+    configure, so its case is a turn (`{message, history}`) with no fixture —
+    as one saved from a turn is (conversation-debugging L2)."""
+    if suite.flow_id is None:
+        return False
+    flow_type = (
+        await conn.execute(
+            text("SELECT flow_type FROM flows WHERE id = :id"), {"id": suite.flow_id}
+        )
+    ).scalar()
+    return bool(flow_type == "crew")
 
 
 def _manifests(deps: V1Deps) -> dict[str, NodeManifest]:
@@ -688,7 +703,11 @@ async def create_case(
     case_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
-        if suite.kind == "flow_tests" and fixture_json is None:
+        if (
+            suite.kind == "flow_tests"
+            and fixture_json is None
+            and not await _crew_suite(conn, suite)
+        ):
             raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(
@@ -742,7 +761,12 @@ async def update_case(
     sets.append("updated_at = now()")
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
-        if suite.kind == "flow_tests" and "fixture" in fields and body.fixture is None:
+        if (
+            suite.kind == "flow_tests"
+            and "fixture" in fields
+            and body.fixture is None
+            and not await _crew_suite(conn, suite)
+        ):
             raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(
@@ -792,7 +816,10 @@ async def seed_case_from_run(
         await _require_suite(conn, suite_id)
         run = (
             await conn.execute(
-                text("SELECT input_ref, output_ref FROM runs WHERE id = :run_id"),
+                text(
+                    "SELECT r.input_ref, r.output_ref, r.conversation_id, f.flow_type"
+                    " FROM runs r JOIN flows f ON f.id = r.flow_id WHERE r.id = :run_id"
+                ),
                 {"run_id": run_id},
             )
         ).first()
@@ -801,7 +828,16 @@ async def seed_case_from_run(
 
         case_input: dict[str, Any] = {}
         input_read = False
-        if run.input_ref and deps.object_store is not None:
+        # conversation-debugging L2: a crew's chat turn is its message and the
+        # turns before it (H1 replays them), not the run's trigger doc.
+        crew_turn = (
+            await crew_turn_input(conn, deps.object_store, run_id, str(run.conversation_id))
+            if run.flow_type == "crew" and run.conversation_id is not None
+            else None
+        )
+        if crew_turn is not None:
+            case_input, input_read = crew_turn, True
+        elif run.input_ref and deps.object_store is not None:
             doc = await deps.object_store.get_json(run.input_ref)
             if doc is not None:
                 input_read = True
@@ -1598,12 +1634,17 @@ async def create_flow_case_from_run(
     flow_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
 ) -> SeededEvalCaseOut:
     """5.2 Save as test case from a run open in the editor (or the run
-    drawer), into the flow's own suite. Always a workflow case: a missing
-    `scope` is the whole flow."""
-    if body.scope is None:
-        body = body.model_copy(update={"scope": {"kind": "flow"}})
+    drawer), into the flow's own suite. A workflow case, a missing `scope`
+    being the whole flow — except a crew's (conversation-debugging L2): a
+    crew has no steps to scope, so its case is a turn's message, the turns
+    before it and a check on the reply."""
     async with _tx(deps, ctx.workspace_id) as conn:
         suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+        flow_type = (
+            await conn.execute(text("SELECT flow_type FROM flows WHERE id = :id"), {"id": flow_id})
+        ).scalar()
+    if body.scope is None and flow_type != "crew":
+        body = body.model_copy(update={"scope": {"kind": "flow"}})
     return await seed_case_from_run(suite_id, run_id, body, ctx, deps)
 
 

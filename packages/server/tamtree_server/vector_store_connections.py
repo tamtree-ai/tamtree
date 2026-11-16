@@ -23,21 +23,37 @@ the wrong thing at the wrong time.
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from tamtree_kernel.breaker import BreakerStatus
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.manifest import ParamField
-from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
+from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.store_health import (
+    StoreHealthOut,
+    check_store_health,
+    host_breakers,
+    host_budget,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vector_store_resolution import (
+    CONNECTION_SELECT,
+    adapter_for_connection,
+    connection_params,
+    resolve_kb_adapter,
+)
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
+# `adapter_for_connection` and `resolve_kb_adapter` live in
+# `vector_store_resolution` so the workers can reach them without this router
+# (MO7); they stay importable from here (D7).
 __all__ = [
     "adapter_for_connection",
     "resolve_kb_adapter",
@@ -50,10 +66,7 @@ connections_router = APIRouter(
 )
 vector_store_connections_router = connections_router
 
-_SELECT = (
-    "SELECT id, name, provider, credential_id, params, created_at, updated_at"
-    " FROM vector_store_connections"
-)
+_SELECT = CONNECTION_SELECT
 
 
 class ConnectionCreate(BaseModel):
@@ -83,6 +96,20 @@ class ConnectionOut(BaseModel):
     params: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    #: knowledge-plugins B1: this API process's breaker for the connection —
+    #: `healthy`, `degraded` (recent failures, or one probe in flight) or
+    #: `open` (searches refused until the cooldown passes). A worker keeps its
+    #: own; this is the view from where the request landed.
+    health: Literal["healthy", "degraded", "open"] = "healthy"
+
+
+def connection_health(registry: Any, workspace_id: str, connection_id: str) -> BreakerStatus:
+    """The breaker state retrieval keeps for a connection (`connection:<id>`)."""
+    board = getattr(getattr(registry, "host", None), "breakers", None)
+    if board is None:
+        return "healthy"
+    status: BreakerStatus = board.status(workspace_id, f"connection:{connection_id}")
+    return status
 
 
 class ConnectionPage(BaseModel):
@@ -90,15 +117,12 @@ class ConnectionPage(BaseModel):
 
 
 def _out(row: Any) -> ConnectionOut:
-    params = row.params
-    if isinstance(params, str):
-        params = json.loads(params or "{}")
     return ConnectionOut(
         id=str(row.id),
         name=str(row.name),
         provider=str(row.provider),
         credential_id=str(row.credential_id) if row.credential_id is not None else None,
-        params=dict(params or {}),
+        params=connection_params(row),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -130,10 +154,13 @@ def _validate_params(fields: list[ParamField], params: dict[str, Any]) -> dict[s
     resolved: dict[str, Any] = {}
     for name, field in declared.items():
         if name not in params or params[name] in (None, ""):
-            if field.required:
-                raise ApiError(422, "validation_error", f"{field.label} is required")
+            # A required field with a default is satisfied by it. The form shows
+            # the default as already chosen and posts only what the user
+            # touched, so refusing here failed a save the probe had just passed.
             if field.default is not None:
                 resolved[name] = field.default
+            elif field.required:
+                raise ApiError(422, "validation_error", f"{field.label} is required")
             continue
         resolved[name] = _coerce(field, params[name])
     return resolved
@@ -196,27 +223,6 @@ def validate_connection(
     return _validate_params(fields, params)
 
 
-async def adapter_for_connection(
-    deps_registry: Any,
-    *,
-    provider: str,
-    params: dict[str, Any],
-    credential: dict[str, str],
-) -> VectorStoreAdapter:
-    """The adapter instance bound to one connection's configuration.
-
-    Split from `validate_connection` because they run in different places and at
-    different times: validation is a write-path concern in the API, this is a
-    read/ingest-path concern in the worker, and the worker must not re-refuse a
-    connection that was valid when it was saved — a plugin uninstalled since is
-    an operational failure, not a validation error.
-    """
-    adapter = resolve_adapter(deps_registry, provider)
-    if not isinstance(adapter, ConnectionConfigurable):
-        raise UnknownVectorStoreError(provider, sorted(deps_registry.vector_stores()))
-    return adapter.for_connection(params=params, credential=credential)
-
-
 @connections_router.get("")
 async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
     async with deps.db.begin() as conn:
@@ -224,7 +230,10 @@ async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
         )
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
-    return ConnectionPage(items=[_out(row) for row in rows])
+    items = [_out(row) for row in rows]
+    for item in items:
+        item.health = connection_health(deps.registry, ctx.workspace_id, item.id)
+    return ConnectionPage(items=items)
 
 
 @connections_router.post("", status_code=201)
@@ -351,44 +360,39 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
     return Response(status_code=204)
 
 
-async def resolve_kb_adapter(
-    conn: Any,
-    registry: Any,
-    *,
-    workspace_id: str,
-    vector_store: str,
-    connection_id: str | None,
-) -> VectorStoreAdapter:
-    """The adapter a knowledge base's vectors live in — connection first (D-K12).
+@connections_router.post("/{connection_id}/health")
+async def connection_health_check(
+    connection_id: str, ctx: WorkspaceDep, deps: DepsDep, refresh: bool = False
+) -> StoreHealthOut:
+    """B5: probe this connection's store, cached for a short while.
 
-    Precedence is connection → the `vector_store` column → the built-in default,
-    and the second two are exactly what they were before P8: a KB with no
-    connection resolves as it always did, including the legacy environment path
-    the extracted Qdrant plugin reads through `registry.host.setting()` (BC1).
-
-    The credential is decrypted through `registry.host`, which is the only place
-    that may (BC-D). A host that is absent — an ephemeral registry in a test —
-    gives an empty credential rather than failing: an adapter that needs one
-    will say so far more clearly than a `NoneType` here would.
-
-    Takes an open connection rather than an engine because both call sites
-    already hold one with the tenant GUC set, and opening a second would read
-    the row outside the transaction that decided to.
+    The adapter's own `health()` when it has one (`HealthCheckable`), and this
+    process's breaker either way. Separate from the extensions probe, which
+    validates a configuration *before* it is saved; this asks whether a saved
+    one is reachable now.
     """
-    if not connection_id:
-        return resolve_adapter(registry, vector_store)
-    row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
-    if row is None:
-        # The FK makes this unreachable through the API; it is reachable through
-        # a hand-edited row, and a clear error beats an AttributeError.
-        raise UnknownVectorStoreError(vector_store, sorted(registry.vector_stores()))
-    connection = _out(row)
-    credential: dict[str, str] = {}
-    if connection.credential_id and getattr(registry, "host", None) is not None:
-        credential = await registry.host.credential(workspace_id, connection.credential_id)
-    return await adapter_for_connection(
-        registry,
-        provider=connection.provider,
-        params=connection.params,
-        credential=credential,
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"connection {connection_id} not found")
+        try:
+            adapter = await resolve_kb_adapter(
+                conn,
+                deps.registry,
+                workspace_id=ctx.workspace_id,
+                vector_store=str(row.provider),
+                connection_id=connection_id,
+            )
+        except UnknownVectorStoreError as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    return await check_store_health(
+        adapter,
+        workspace_id=ctx.workspace_id,
+        key=f"connection:{connection_id}",
+        breakers=host_breakers(deps.registry),
+        budget=host_budget(deps.registry),
+        refresh=refresh,
     )

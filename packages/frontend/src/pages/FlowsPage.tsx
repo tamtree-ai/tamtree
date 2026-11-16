@@ -30,7 +30,7 @@ import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterButton, FilterChip, FilterRow, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -237,6 +237,61 @@ export function starterDefinitionFor(
   manifests: Map<string, NodeManifest>,
 ): FlowDefinition {
   return kind === 'crew' ? crewStarterDefinition(manifests) : pipelineStarterDefinition(manifests);
+}
+
+/** Create a workflow from its type's starter — the New workflow dialog's
+ *  call, shared with the Crew step's "+ New crew…" (CE9). Names are unique per
+ *  workspace, so the untouched default ("New pipeline") collides from the
+ *  second workflow on — and an error under a name nobody chose asks the author
+ *  to solve a problem they did not make. The default numbers itself instead; a
+ *  name the author typed still gets the error, since only they know what it
+ *  should be instead. */
+export async function createStarterFlow({
+  kind,
+  name,
+  isDefault,
+  manifests,
+}: {
+  kind: WorkflowKind;
+  name: string;
+  isDefault: boolean;
+  manifests: Map<string, NodeManifest>;
+}): Promise<StudioFlow> {
+  const definition = starterDefinitionFor(kind, manifests);
+  /* The next free number is read from the workspace's own names rather than
+     found by trying 2, 3, 4… one POST at a time: that walk gave up at 50, and a
+     workspace with fifty "New pipeline N" drafts could not create from the
+     default at all. A few tries remain for a name taken between the read and
+     the POST. */
+  const refused: string[] = [];
+  let candidate = name;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await createFlow(candidate, definition, kind);
+    } catch (error) {
+      const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
+      if (!isDefault || !taken || attempt >= 4) throw error;
+      refused.push(candidate);
+      const listed = await api<{ items: { name: string }[] }>('/api/flows').catch(() => ({
+        items: [],
+      }));
+      candidate = nextFreeName(name, [...listed.items.map((flow) => flow.name), ...refused]);
+    }
+  }
+}
+
+/** `New pipeline 51` when the workspace has `New pipeline` and `New pipeline 2`
+ *  … `New pipeline 50`: one past the highest number already used with this
+ *  base. Gaps are not refilled, so the newest draft is always the highest. */
+export function nextFreeName(base: string, names: readonly string[]): string {
+  let highest = 1;
+  for (const name of names) {
+    if (name === base) continue;
+    if (!name.startsWith(`${base} `)) continue;
+    const suffix = name.slice(base.length + 1);
+    if (/^\d+$/.test(suffix)) highest = Math.max(highest, Number(suffix));
+  }
+  return `${base} ${highest + 1}`;
 }
 
 /** Plain-language copy for an export refusal — 422 `secret_material_found`
@@ -1030,14 +1085,13 @@ export function FlowsPage() {
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('flows');
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
 
   const create = useMutation({
-    mutationFn: async ({
+    mutationFn: ({
       kind: workflowKind,
       name,
       isDefault,
@@ -1049,20 +1103,7 @@ export function FlowsPage() {
       const manifests = new Map(
         (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
       );
-      const definition = starterDefinitionFor(workflowKind, manifests);
-      /* Names are unique per workspace, so the untouched default ("New
-         pipeline") collides from the second workflow on — and an error under a
-         name nobody chose asks the author to solve a problem they did not make.
-         The default numbers itself instead; a name the author typed still
-         gets the error, since only they know what it should be instead. */
-      for (let n = 1; ; n += 1) {
-        try {
-          return await createFlow(n === 1 ? name : `${name} ${n}`, definition, workflowKind);
-        } catch (error) {
-          const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
-          if (!isDefault || !taken || n >= 50) throw error;
-        }
-      }
+      return createStarterFlow({ kind: workflowKind, name, isDefault, manifests });
     },
     onSuccess: (flow) => {
       setDialogOpen(false);
@@ -1335,12 +1376,6 @@ export function FlowsPage() {
             }}
             trailing={
               <>
-                <FilterButton
-                  open={filtersOpen}
-                  onToggle={() => setFiltersOpen((open) => !open)}
-                  count={activeFilters}
-                  controls="flow-filters"
-                />
                 <ViewToggle
                   value={view}
                   onChange={setView}
@@ -1357,59 +1392,55 @@ export function FlowsPage() {
                 />
               </>
             }
-          />
-
-          <FilterRow
-            id="flow-filters"
-            open={filtersOpen}
-            onClear={activeFilters > 0 ? clearFilters : undefined}
           >
-            <FilterChip
-              label="Folder"
-              options={[
-                { value: '', label: 'Any folder' },
-                ...(folders.data?.items ?? []).map((folder) => ({
-                  value: folder.id,
-                  label: folder.name,
-                })),
-              ]}
-              selected={folderFilter || undefined}
-              onSelect={(value) => {
-                setFolderFilter(value);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Tag"
-              options={[
-                { value: '', label: 'Any tag' },
-                ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
-              ]}
-              selected={tagFilter || undefined}
-              onSelect={(value) => {
-                setTagFilter(value);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Type"
-              options={TYPE_OPTIONS}
-              selected={typeFilter || undefined}
-              onSelect={(value) => {
-                setTypeFilter(value as TypeFilter);
-                setPage(1);
-              }}
-            />
-            <FilterChip
-              label="Status"
-              options={STATUS_OPTIONS}
-              selected={statusFilter || undefined}
-              onSelect={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setPage(1);
-              }}
-            />
-          </FilterRow>
+            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+              <FilterChip
+                label="Folder"
+                options={[
+                  { value: '', label: 'Any folder' },
+                  ...(folders.data?.items ?? []).map((folder) => ({
+                    value: folder.id,
+                    label: folder.name,
+                  })),
+                ]}
+                selected={folderFilter || undefined}
+                onSelect={(value) => {
+                  setFolderFilter(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Tag"
+                options={[
+                  { value: '', label: 'Any tag' },
+                  ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
+                ]}
+                selected={tagFilter || undefined}
+                onSelect={(value) => {
+                  setTagFilter(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Type"
+                options={TYPE_OPTIONS}
+                selected={typeFilter || undefined}
+                onSelect={(value) => {
+                  setTypeFilter(value as TypeFilter);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Status"
+                options={STATUS_OPTIONS}
+                selected={statusFilter || undefined}
+                onSelect={(value) => {
+                  setStatusFilter(value as StatusFilter);
+                  setPage(1);
+                }}
+              />
+            </FilterBar>
+          </ListToolbar>
 
           <Tabs
             className="mt-3"
@@ -1544,6 +1575,10 @@ export function FlowsPage() {
           onKindChange={setKind}
           onCreate={(name, isDefault) => create.mutate({ kind, name, isDefault })}
           onClose={() => setDialogOpen(false)}
+          onBrowseTemplates={() => {
+            setDialogOpen(false);
+            void navigate('/templates');
+          }}
           creating={create.isPending}
           error={
             create.isError

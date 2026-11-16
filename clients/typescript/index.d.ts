@@ -197,12 +197,37 @@ export interface paths {
         put?: never;
         /**
          * Post Conversation Message
-         * @description §6.9 conversation routing, implemented exactly: the row lock
-         *     serializes racing messages; a live workflow gets the `human_input`
-         *     signal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to
-         *     the same thread.
+         * @description §6.9 conversation routing: the row lock serializes racing messages.
+         *     A crew waiting on a person takes the message; a crew still working
+         *     queues it as the next turn, under its own run; with no live workflow it
+         *     starts a fresh turn bound to the same thread. `429
+         *     conversation_queue_full` once five messages are already waiting.
          */
         post: operations["post_conversation_message_v1_conversations__conversation_id__message_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversation_id}/turns/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Conversation Turn Retry
+         * @description Retry a conversation's failed latest turn from where it failed (answer
+         *     delivery R1). A new run resumes the turn's last checkpoint on the same
+         *     thread: what it finished is kept, and only the unfinished work runs
+         *     again. `409 conflict` unless the turn is the latest, failed, and failed on
+         *     a retryable or platform error, with no turn in progress.
+         */
+        post: operations["post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -932,7 +957,9 @@ export interface paths {
          *     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
          *     behind the studio's capture setting, and the object key that points at
          *     one (`payload_ref`) is stripped here rather than handed to a client that
-         *     has no route to resolve it.
+         *     has no route to resolve it. The same goes for what capture adds to the tool
+         *     rows (conversation debugging T6b): a tool call's `arguments` follow the
+         *     prompt rule, and a whole result's `result_ref` is another such key.
          */
         get: operations["get_run_events_v1_runs__run_id__events_get"];
         put?: never;
@@ -1485,6 +1512,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /** Description */
             description?: string | null;
             /**
@@ -1535,6 +1564,31 @@ export interface components {
             persona_conflict: boolean;
             /** Verdict */
             verdict: string;
+        };
+        /** AgentDriftListOut */
+        AgentDriftListOut: {
+            /** Items */
+            items: components["schemas"]["AgentDriftOut"][];
+        };
+        /**
+         * AgentDriftOut
+         * @description CE20: one agent the live version pinned that has moved on since.
+         */
+        AgentDriftOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Current Version */
+            current_version: number;
+            /** Member Index */
+            member_index: number | null;
+            /** Node Id */
+            node_id: string;
+            /** Pinned Version */
+            pinned_version: number;
+            /** Place */
+            place: string;
         };
         /** AgentInsights */
         AgentInsights: {
@@ -1593,6 +1647,8 @@ export interface components {
         AgentOut: {
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1732,6 +1788,8 @@ export interface components {
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][] | null;
             /** Description */
             description?: string | null;
             /** Instructions */
@@ -1800,6 +1858,8 @@ export interface components {
             agent_id: string;
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1950,12 +2010,10 @@ export interface components {
          * AppRuntimeOut
          * @description What this workspace's compute looks like, in the order an admin asks it.
          *
-         *     `tier` is the answer to the SEC-D3 question and takes three values, not two:
-         *     `app_runtime` (the pod runs this workspace's code), `subprocess` (the
-         *     self-host sandbox does), and `unavailable` — a hosted workspace with no
-         *     usable runtime, where the honest answer is that nothing may run code here.
-         *     Reporting that third state as `subprocess` would be the exact lie the
-         *     no-fallback rule exists to prevent.
+         *     `tier` is where this workspace's App steps run: `app_runtime` (its pod
+         *     can take them) or `unavailable` (no usable runtime, so App steps cannot
+         *     run). It says nothing about Code steps, which always run in the app's own
+         *     sandbox.
          */
         AppRuntimeOut: {
             /** Agent Version */
@@ -2090,6 +2148,29 @@ export interface components {
             /** Tags */
             tags: components["schemas"]["FacetCount"][];
         };
+        /** AssetFolderOut */
+        AssetFolderOut: {
+            /** Files */
+            files: number;
+            /** Managed */
+            managed: boolean;
+            /** Name */
+            name: string;
+            /** Next Expiry */
+            next_expiry: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AssetFolderPage */
+        AssetFolderPage: {
+            /** Items */
+            items: components["schemas"]["AssetFolderOut"][];
+        };
         /**
          * AssetGroupOut
          * @description One output in the library — every asset a run saved, or one upload.
@@ -2202,6 +2283,12 @@ export interface components {
             created_by_run_id: string | null;
             /** Deleted At */
             deleted_at?: string | null;
+            /** Deletes At */
+            deletes_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Folder */
+            folder?: string | null;
             /** Id */
             id: string;
             /** Kind */
@@ -2236,6 +2323,8 @@ export interface components {
         };
         /** AssetPatch */
         AssetPatch: {
+            /** Folder */
+            folder?: string | null;
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -2395,6 +2484,8 @@ export interface components {
         Body_upload_asset_api_assets_post: {
             /** File */
             file: string;
+            /** Folder */
+            folder?: string | null;
             /** Kind */
             kind?: string | null;
             /** Metadata */
@@ -2454,6 +2545,38 @@ export interface components {
             unpriced_block_count?: number | null;
             /** Warn Threshold Pct */
             warn_threshold_pct?: number | null;
+        };
+        /**
+         * BuiltinToolEntry
+         * @description One switched-on built-in, as stored. `allow_autonomous` is the same
+         *     per-attachment opt-out of the approval gate a catalog tool carries.
+         */
+        BuiltinToolEntry: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
+            /** Approval */
+            approval?: ("always" | "after_untrusted_content" | "never") | null;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "web_fetch" | "http_request" | "web_search" | "current_datetime" | "code_run";
+        };
+        /**
+         * BuiltinToolStatus
+         * @description CE6/CE7: whether a built-in can be switched on in this workspace. What
+         *     each tool is (its label and description) is the editor's copy.
+         */
+        BuiltinToolStatus: {
+            /** Available */
+            available: boolean;
+            /** Hint */
+            hint?: string | null;
+            /** Id */
+            id: string;
         };
         /** CallbackIn */
         CallbackIn: {
@@ -2928,6 +3051,23 @@ export interface components {
             /** Set Hash */
             set_hash: string | null;
         };
+        /**
+         * ComposerAgentsIn
+         * @description A turn's proposed definition, about to be applied (LA7).
+         */
+        ComposerAgentsIn: {
+            definition: components["schemas"]["FlowDefinition"];
+        };
+        /**
+         * ComposerAgentsOut
+         * @description The same definition with every `new_agent` record replaced by the
+         *     `agent_id` of the agent created for it.
+         */
+        ComposerAgentsOut: {
+            /** Agent Ids */
+            agent_ids: string[];
+            definition: components["schemas"]["FlowDefinition"];
+        };
         /** ComposerChatTurn */
         ComposerChatTurn: {
             /** Content */
@@ -3012,6 +3152,12 @@ export interface components {
             created_at: string;
             /** Credential Id */
             credential_id: string | null;
+            /**
+             * Health
+             * @default healthy
+             * @enum {string}
+             */
+            health: "healthy" | "degraded" | "open";
             /** Id */
             id: string;
             /** Name */
@@ -3195,6 +3341,22 @@ export interface components {
              * @default false
              */
             simulate_untrusted: boolean;
+        };
+        /**
+         * ConversationMessageAccepted
+         * @description `run_id` is the run that answers the message — for a `queued` message,
+         *     its own run, which starts when the turn in front of it ends.
+         */
+        ConversationMessageAccepted: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string;
         };
         /** ConversationOut */
         ConversationOut: {
@@ -3591,6 +3753,8 @@ export interface components {
         };
         /** DocumentCreate */
         DocumentCreate: {
+            /** Asset Id */
+            asset_id?: string | null;
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -3655,6 +3819,8 @@ export interface components {
         };
         /** DocumentOut */
         DocumentOut: {
+            /** Asset Id */
+            asset_id?: string | null;
             /** Chunk Count */
             chunk_count: number;
             /**
@@ -4272,6 +4438,8 @@ export interface components {
         ExtensionManifest: {
             /** Badges */
             badges?: string[];
+            /** Cost Hint */
+            cost_hint?: ("free" | "llm_per_chunk" | "llm_per_query" | "paid_api") | null;
             /** Credentials */
             credentials?: components["schemas"]["CredentialRequirement"][];
             /**
@@ -4291,6 +4459,7 @@ export interface components {
             name: string;
             /** Params */
             params?: components["schemas"]["ParamField"][];
+            requires_service?: components["schemas"]["RequiredService"] | null;
             /**
              * Supports Probe
              * @default false
@@ -4302,6 +4471,8 @@ export interface components {
              * @enum {string}
              */
             tier: "declarative" | "code";
+            /** Use Cases */
+            use_cases?: string[];
             /**
              * Version
              * @default 1
@@ -4329,6 +4500,8 @@ export interface components {
             enabled: boolean;
             /** Family */
             family: string;
+            /** Health */
+            health?: ("healthy" | "degraded" | "open") | null;
             manifest: components["schemas"]["ExtensionManifest"];
             /** Name */
             name: string;
@@ -4361,6 +4534,8 @@ export interface components {
         };
         /** FeedbackListOut */
         FeedbackListOut: {
+            /** Author User Id */
+            author_user_id?: string | null;
             /** Comment */
             comment: string;
             /**
@@ -4378,6 +4553,12 @@ export interface components {
             run_id: string;
             /** Seeded Case Id */
             seeded_case_id: string | null;
+            /**
+             * Source
+             * @default end_user
+             * @enum {string}
+             */
+            source: "end_user" | "studio";
         };
         /** FeedbackOut */
         FeedbackOut: {
@@ -4879,6 +5060,37 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /** GoldenCaseOut */
+        GoldenCaseOut: {
+            /** Assertions */
+            assertions: {
+                [key: string]: unknown;
+            }[];
+            /** Input */
+            input: string;
+            /** Name */
+            name: string;
+            /** Source Document Id */
+            source_document_id: string;
+        };
+        /** GoldenSetOut */
+        GoldenSetOut: {
+            /** Cases */
+            cases: components["schemas"]["GoldenCaseOut"][];
+        };
+        /** GoldenSetRequest */
+        GoldenSetRequest: {
+            /**
+             * Count
+             * @default 10
+             */
+            count: number;
+            /**
+             * K
+             * @default 5
+             */
+            k: number;
+        };
         /** GrantAdditionOut */
         GrantAdditionOut: {
             /** Kind */
@@ -4925,50 +5137,6 @@ export interface components {
             endpoints?: components["schemas"]["GrantEndpointOut"][];
             /** Settings */
             settings?: string[];
-        };
-        /**
-         * GraphEntityChunkOut
-         * @description One chunk that mentions an entity, for the side panel.
-         */
-        GraphEntityChunkOut: {
-            /** Chunk Id */
-            chunk_id: string;
-            /** Document Id */
-            document_id: string;
-            /** Document Title */
-            document_title: string;
-            /** Text */
-            text: string;
-        };
-        /** GraphEntityDetailOut */
-        GraphEntityDetailOut: {
-            /** Chunks */
-            chunks: components["schemas"]["GraphEntityChunkOut"][];
-            entity: components["schemas"]["GraphEntityOut"];
-            /** Related */
-            related: string[];
-        };
-        /** GraphEntityOut */
-        GraphEntityOut: {
-            /** Chunk Count */
-            chunk_count: number;
-            /** Description */
-            description: string;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Type */
-            type: string;
-        };
-        /** GraphRelationOut */
-        GraphRelationOut: {
-            /** Label */
-            label: string;
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
         };
         /**
          * GuardrailBucketOut
@@ -5778,6 +5946,8 @@ export interface components {
         };
         /** KbCreate */
         KbCreate: {
+            /** Backing */
+            backing?: ("vector_store" | "provider") | null;
             /**
              * Chunk Overlap Pct
              * @default 15
@@ -5803,24 +5973,26 @@ export interface components {
              * @default cosine
              */
             distance_metric: string;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            };
             /**
              * Embed Profile
              * @default
              */
             embed_profile: string;
-            /**
-             * Graph Enabled
-             * @default false
-             */
-            graph_enabled: boolean;
-            /**
-             * Graph Profile
-             * @default
-             */
-            graph_profile: string;
             /** Name */
             name: string;
+            pipeline?: components["schemas"]["KbPipeline"] | null;
             prep?: components["schemas"]["PrepIn"] | null;
+            /** Provider */
+            provider?: string | null;
+            /** Provider Config */
+            provider_config?: {
+                [key: string]: unknown;
+            };
+            query_pipeline?: components["schemas"]["KbQueryPipeline"] | null;
             /**
              * Rerank Profile
              * @default
@@ -5828,6 +6000,11 @@ export interface components {
             rerank_profile: string;
             /** Rerank Top N */
             rerank_top_n?: number | null;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
@@ -5852,31 +6029,25 @@ export interface components {
              */
             retriever_top_k: number;
             /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "draft" | "active";
+            /**
              * Sync Frequency
              * @default manual
              */
             sync_frequency: string;
-            /**
-             * Vector Store
-             * @default pgvector
-             */
-            vector_store: string;
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
-        };
-        /** KbGraphOut */
-        KbGraphOut: {
-            /** Entities */
-            entities: components["schemas"]["GraphEntityOut"][];
-            /** Relations */
-            relations: components["schemas"]["GraphRelationOut"][];
-            /** Total Entities */
-            total_entities: number;
         };
         /** KbOut */
         KbOut: {
             /** Active Document Count */
             active_document_count: number;
+            /** Backing */
+            backing: string | null;
             /** Chunk Count */
             chunk_count: number;
             /** Chunk Overlap Pct */
@@ -5896,6 +6067,10 @@ export interface components {
             distance_metric: string;
             /** Document Count */
             document_count: number;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            };
             /** Embed Dim */
             embed_dim: number;
             /** Embed Model */
@@ -5904,26 +6079,39 @@ export interface components {
             embed_profile: string;
             /** Error Document Count */
             error_document_count: number;
-            /** Graph Enabled */
-            graph_enabled: boolean;
-            /** Graph Entity Count */
-            graph_entity_count: number;
-            /** Graph Profile */
-            graph_profile: string;
             /** Id */
             id: string;
             /** Last Synced At */
             last_synced_at: string | null;
             /** Name */
             name: string;
+            /** Pipeline */
+            pipeline?: {
+                [key: string]: unknown;
+            } | null;
             /** Prep */
             prep: {
                 [key: string]: unknown;
             };
+            /** Provider */
+            provider: string | null;
+            /** Provider Config */
+            provider_config: {
+                [key: string]: unknown;
+            };
+            /** Query Pipeline */
+            query_pipeline?: {
+                [key: string]: unknown;
+            } | null;
             /** Rerank Profile */
             rerank_profile: string;
             /** Rerank Top N */
             rerank_top_n: number | null;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
             /** Retriever Filters */
             retriever_filters: {
                 [key: string]: unknown;
@@ -5938,6 +6126,12 @@ export interface components {
             retriever_neighbor_radius: number;
             /** Retriever Top K */
             retriever_top_k: number;
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "draft" | "active";
             /** Sync Frequency */
             sync_frequency: string;
             /**
@@ -5955,10 +6149,50 @@ export interface components {
             /** Items */
             items: components["schemas"]["KbOut"][];
         };
+        /** KbPipeline */
+        KbPipeline: {
+            chunker?: components["schemas"]["StageRef"] | null;
+            /** Enrichers */
+            enrichers?: components["schemas"]["StageRef"][];
+            /**
+             * On Error
+             * @default fallback
+             * @enum {string}
+             */
+            on_error: "fallback" | "fail";
+            parser?: components["schemas"]["StageRef"] | null;
+        };
+        /**
+         * KbQueryPipeline
+         * @description D3: what a search of this KB does before it retrieves.
+         *
+         *     `transforms` run in order (`condense` first if it is used: it rewrites the
+         *     question the others then vary). `profile` is the chat model they call, `""`
+         *     for the workspace default. `weight` is this KB's share in a federated
+         *     search's fusion.
+         */
+        KbQueryPipeline: {
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /** Transforms */
+            transforms?: components["schemas"]["StageRef"][];
+            /**
+             * Weight
+             * @default 1
+             */
+            weight: number;
+        };
         /** KbSearchRequest */
         KbSearchRequest: {
             /** Alpha */
             alpha?: number | null;
+            /** Also Search */
+            also_search?: string[];
+            /** Budget Profile */
+            budget_profile?: string | null;
             /**
              * Explain
              * @default false
@@ -5968,20 +6202,34 @@ export interface components {
             filters?: {
                 [key: string]: string | number | boolean;
             } | null;
-            /** Graph Expand */
-            graph_expand?: boolean | null;
+            /** Full Context */
+            full_context?: boolean | null;
             /** K */
             k?: number | null;
+            /** Max Rounds */
+            max_rounds?: number | null;
             /** Mode */
             mode?: string | null;
             /** Neighbor Radius */
             neighbor_radius?: number | null;
+            /**
+             * Order
+             * @default rank
+             * @enum {string}
+             */
+            order: "rank" | "edges";
+            /** Principal */
+            principal?: string | null;
             /** Query */
             query: string;
             /** Rerank */
             rerank?: boolean | null;
             /** Threshold */
             threshold?: number | null;
+            /** Token Budget */
+            token_budget?: number | null;
+            /** Transforms */
+            transforms?: string[] | null;
         };
         /** KbSearchResponse */
         KbSearchResponse: {
@@ -5991,6 +6239,8 @@ export interface components {
         };
         /** KbUpdate */
         KbUpdate: {
+            /** Backing */
+            backing?: ("vector_store" | "provider") | null;
             /** Chunk Overlap Pct */
             chunk_overlap_pct?: number | null;
             /** Chunk Strategy */
@@ -6001,19 +6251,29 @@ export interface components {
             description?: string | null;
             /** Distance Metric */
             distance_metric?: string | null;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            } | null;
             /** Embed Profile */
             embed_profile?: string | null;
-            /** Graph Enabled */
-            graph_enabled?: boolean | null;
-            /** Graph Profile */
-            graph_profile?: string | null;
             /** Name */
             name?: string | null;
+            pipeline?: components["schemas"]["KbPipeline"] | null;
             prep?: components["schemas"]["PrepIn"] | null;
+            /** Provider */
+            provider?: string | null;
+            /** Provider Config */
+            provider_config?: {
+                [key: string]: unknown;
+            } | null;
+            query_pipeline?: components["schemas"]["KbQueryPipeline"] | null;
             /** Rerank Profile */
             rerank_profile?: string | null;
             /** Rerank Top N */
             rerank_top_n?: number | null;
+            /** Restricted */
+            restricted?: boolean | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
@@ -6030,8 +6290,6 @@ export interface components {
             retriever_top_k?: number | null;
             /** Sync Frequency */
             sync_frequency?: string | null;
-            /** Vector Store */
-            vector_store?: string | null;
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
         };
@@ -6353,6 +6611,13 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Permissions */
+            permissions?: string[];
+            /**
+             * Resource Scoped
+             * @default false
+             */
+            resource_scoped: boolean;
             /** Role */
             role: string;
             /** Workspace Id */
@@ -6458,6 +6723,11 @@ export interface components {
          *     `edited_args` substitutes the tool arguments for `edit`).
          */
         MessageIn: {
+            /**
+             * Client Message Id
+             * @description Your idempotency key for this message, unique within the conversation. A retry with the same key returns the first outcome instead of a second turn.
+             */
+            client_message_id?: string | null;
             /**
              * Content
              * @default
@@ -7355,12 +7625,20 @@ export interface components {
         PluginOut: {
             /** Enabled */
             enabled: boolean;
+            /** Error */
+            error?: string | null;
             /** Kinds */
             kinds: string[];
             /** Name */
             name: string;
             /** Node Count */
             node_count: number;
+            /**
+             * Status
+             * @default loaded
+             * @enum {string}
+             */
+            status: "loaded" | "failed";
             /** Updated At */
             updated_at?: string | null;
             /** Version */
@@ -7712,6 +7990,13 @@ export interface components {
             feedback_deleted: number;
             /** Kb Documents Deleted */
             kb_documents_deleted: number;
+            /** Kb Documents Pending */
+            kb_documents_pending?: string[];
+            /**
+             * Kb Partial
+             * @default false
+             */
+            kb_partial: boolean;
             /** Memories Deleted */
             memories_deleted: number;
             /** Runs Deleted */
@@ -8046,6 +8331,17 @@ export interface components {
         ReplayIn: {
             /** From Step */
             from_step: string;
+        };
+        /**
+         * RequiredService
+         * @description A service an extension needs (C4): a Docker Compose profile for running
+         *     it locally, and a link to its cloud setup.
+         */
+        RequiredService: {
+            /** Cloud Docs Url */
+            cloud_docs_url?: string | null;
+            /** Docker Profile */
+            docker_profile?: string | null;
         };
         /** ResourceSummary */
         ResourceSummary: {
@@ -8543,6 +8839,11 @@ export interface components {
              * @default false
              */
             is_context: boolean;
+            /**
+             * Kb Id
+             * @default
+             */
+            kb_id: string;
             /** Keyword Rank */
             keyword_rank: number | null;
             /** Metadata */
@@ -8555,16 +8856,6 @@ export interface components {
             score: number;
             /** Text */
             text: string;
-            /**
-             * Via
-             * @default
-             */
-            via: string;
-            /**
-             * Via Entity
-             * @default
-             */
-            via_entity: string;
         };
         /**
          * SecuritySummary
@@ -8948,6 +9239,30 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** StageRef */
+        StageRef: {
+            /** Name */
+            name: string;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        /** StageTraceOut */
+        StageTraceOut: {
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Duration Ms */
+            duration_ms: number;
+            /** Input Count */
+            input_count: number;
+            /** Name */
+            name: string;
+            /** Output Count */
+            output_count: number;
+        };
         /**
          * StepContractOut
          * @description What every downstream consumer reads: the pill menu, the form seeder,
@@ -9006,6 +9321,10 @@ export interface components {
             node_id: string | null;
             /** Node Type */
             node_type: string;
+            /** Output Preview */
+            output_preview?: {
+                [key: string]: unknown;
+            } | null;
             /** Output Ref */
             output_ref: string | null;
             /** Status */
@@ -9147,6 +9466,33 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** StoreHealthOut */
+        StoreHealthOut: {
+            /**
+             * Breaker
+             * @enum {string}
+             */
+            breaker: "healthy" | "degraded" | "open";
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Ok */
+            ok: boolean | null;
+        };
         /**
          * StoredField
          * @description What the edit page may show of one stored field. `preview` is the value
@@ -9183,6 +9529,171 @@ export interface components {
             detail: string;
             /** Kind */
             kind: string;
+        };
+        /**
+         * StudioConversationGroupOut
+         * @description A conversation's turns folded into one row of the grouped list (chat
+         *     run grouping A2). `matching_turns` is how many turns the list's filters
+         *     matched — the conversation is listed when any one does (O1) — and equals
+         *     `turns` when nothing is filtered. `latest` is the latest turn *overall*,
+         *     not the latest match, so its status says how the chat stands now.
+         */
+        StudioConversationGroupOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** End User Id */
+            end_user_id?: string | null;
+            /** Failed Turns */
+            failed_turns: number;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /**
+             * Flagged Turns
+             * @default 0
+             */
+            flagged_turns: number;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            /** Last Reply */
+            last_reply?: string | null;
+            latest: components["schemas"]["StudioRunOut"];
+            /** Matching Turns */
+            matching_turns: number;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
+            /**
+             * Rated Down
+             * @default 0
+             */
+            rated_down: number;
+            /**
+             * Rated Up
+             * @default 0
+             */
+            rated_up: number;
+            /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
+            /** Title */
+            title?: string | null;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Turns */
+            turns: number;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
+        };
+        /**
+         * StudioConversationOut
+         * @description `GET /api/conversations/{id}` (A7): a whole chat to read as one.
+         *
+         *     `turns` and `transcript` are one page — the newest `CONVERSATION_PAGE`
+         *     turns before `before_turn`, oldest first — and `next_before_turn` asks
+         *     for the page before it. The totals are over **every** turn. A turn in
+         *     `trimmed_run_ids` has no transcript events left (trace retention, or an
+         *     erasure): its answer may survive in its output, but its messages are gone.
+         */
+        StudioConversationOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** End User Id */
+            end_user_id: string | null;
+            /** End User Name */
+            end_user_name: string | null;
+            /** Failed Turns */
+            failed_turns: number;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /**
+             * Last Active At
+             * Format: date-time
+             */
+            last_active_at: string;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
+            /** Next Before Turn */
+            next_before_turn: number | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
+            /**
+             * Preview Untrusted
+             * @default false
+             */
+            preview_untrusted: boolean;
+            /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Transcript */
+            transcript: components["schemas"]["StudioTranscriptEntry"][];
+            /** Trimmed Run Ids */
+            trimmed_run_ids: string[];
+            /** Turn Count */
+            turn_count: number;
+            /** Turns */
+            turns: components["schemas"]["StudioRunOut"][];
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /** StudioFlowCreate */
         StudioFlowCreate: {
@@ -9290,6 +9801,28 @@ export interface components {
             override_managed: boolean;
         };
         /**
+         * StudioRunGroupItem
+         * @description One row of `GET /api/runs/grouped`: a run that belongs to no
+         *     conversation (`kind = "run"`, `run` set) or a whole conversation
+         *     (`kind = "conversation"`, `conversation` set).
+         */
+        StudioRunGroupItem: {
+            conversation?: components["schemas"]["StudioConversationGroupOut"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "run" | "conversation";
+            run?: components["schemas"]["StudioRunOut"] | null;
+        };
+        /** StudioRunGroupPage */
+        StudioRunGroupPage: {
+            /** Items */
+            items: components["schemas"]["StudioRunGroupItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * StudioRunOut
          * @description A run as the executions list sees it: `RunOut` plus the flow's name,
          *     how the run started, and how many steps have been recorded so far.
@@ -9303,6 +9836,8 @@ export interface components {
         StudioRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -9363,6 +9898,8 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0
@@ -9455,6 +9992,10 @@ export interface components {
              * @default executed
              */
             origin: string;
+            /** Output Preview */
+            output_preview?: {
+                [key: string]: unknown;
+            } | null;
             /** Output Ref */
             output_ref: string | null;
             /** Ports */
@@ -9545,6 +10086,8 @@ export interface components {
         StudioTestRunOut: {
             /** Completed At */
             completed_at: string | null;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -9607,11 +10150,44 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /** Turn */
+            turn?: number | null;
             /**
              * Unpriced Steps
              * @default 0
              */
             unpriced_steps: number;
+        };
+        /**
+         * StudioTranscriptEntry
+         * @description One line of a conversation's transcript (A7), tagged with the turn it
+         *     belongs to. `user` is a person's message (`human_message`, so an approval
+         *     verdict sets `decision`); `question` is the crew asking, mid-turn
+         *     (`awaiting_human`, `question_kind` input or approval); `answer` is the
+         *     turn's output; `error` is how a failed turn broke; `notice` is any other
+         *     ending (a cancel). `seq` orders entries within a turn and is null on the
+         *     ending, which always comes last.
+         */
+        StudioTranscriptEntry: {
+            /** Created At */
+            created_at?: string | null;
+            /** Decision */
+            decision?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "user" | "question" | "answer" | "error" | "notice";
+            /** Question Kind */
+            question_kind?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Seq */
+            seq?: number | null;
+            /** Text */
+            text: string;
+            /** Turn */
+            turn: number;
         };
         /** SuiteImport */
         SuiteImport: {
@@ -10057,10 +10633,21 @@ export interface components {
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**
+             * Retry
+             * @default side_effect
+             * @enum {string}
+             */
+            retry: "idempotent" | "side_effect";
+            /**
              * Side Effecting
              * @default false
              */
             side_effecting: boolean;
+            /**
+             * Untrusted Source
+             * @default false
+             */
+            untrusted_source: boolean;
         };
         /** ToolTestRequest */
         ToolTestRequest: {
@@ -10267,6 +10854,42 @@ export interface components {
             items: components["schemas"]["TriggerHealthOut"][];
         };
         /**
+         * TurnRetryAccepted
+         * @description `run_id` is the new run that resumes the failed turn.
+         */
+        TurnRetryAccepted: {
+            /** Replay Of Run Id */
+            replay_of_run_id: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /** TurnTry */
+        TurnTry: {
+            /** Completed At */
+            completed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
+        /** TurnTryOut */
+        TurnTryOut: {
+            /** Replay Of Run Id */
+            replay_of_run_id: string;
+            /** Run Id */
+            run_id: string;
+        };
+        /** TurnTryPage */
+        TurnTryPage: {
+            /** Items */
+            items: components["schemas"]["TurnTry"][];
+        };
+        /**
          * UnpricedModel
          * @description T15: a `(provider, model)` pair that spent tokens nothing could price.
          *
@@ -10382,15 +11005,12 @@ export interface components {
         UsedConfigOut: {
             /** Alpha */
             alpha: number | null;
+            /** Degraded */
+            degraded?: string | null;
             /** Distance Metric */
             distance_metric: string;
             /** Embed Profile */
             embed_profile: string;
-            /**
-             * Graph Expanded
-             * @default false
-             */
-            graph_expanded: boolean;
             /** K */
             k: number;
             /** Mode */
@@ -10405,6 +11025,8 @@ export interface components {
              * @default false
              */
             reranked: boolean;
+            /** Stages */
+            stages?: components["schemas"]["StageTraceOut"][];
             /** Vector Store */
             vector_store: string;
         };
@@ -10484,20 +11106,6 @@ export interface components {
              * @enum {string}
              */
             type: "string" | "number" | "boolean" | "json";
-        };
-        /** VectorStoreOut */
-        VectorStoreOut: {
-            /** Name */
-            name: string;
-            /** Native Hybrid */
-            native_hybrid: boolean;
-            /** Native Keyword */
-            native_keyword: boolean;
-        };
-        /** VectorStorePage */
-        VectorStorePage: {
-            /** Items */
-            items: components["schemas"]["VectorStoreOut"][];
         };
         /**
          * VersionDeleteIn
@@ -10659,6 +11267,8 @@ export interface components {
              * @default []
              */
             attachments: components["schemas"]["AttachmentRef"][];
+            /** Client Message Id */
+            client_message_id?: string | null;
             /**
              * Content
              * @default
@@ -10669,6 +11279,13 @@ export interface components {
         };
         /** WidgetMessageOut */
         WidgetMessageOut: {
+            /**
+             * Disposition
+             * @description How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set — treat an unknown value like `queued`.
+             */
+            disposition: string;
+            /** Message Id */
+            message_id: string;
             /** Run Id */
             run_id: string;
             /** Token */
@@ -10751,6 +11368,11 @@ export interface components {
         /** WorkspaceOut */
         WorkspaceOut: {
             /**
+             * Agents May Run Code
+             * @default true
+             */
+            agents_may_run_code: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -10771,6 +11393,8 @@ export interface components {
          *     instance default).
          */
         WorkspacePatch: {
+            /** Agents May Run Code */
+            agents_may_run_code?: boolean | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** Name */
@@ -11259,7 +11883,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageAccepted"];
+                    "application/json": components["schemas"]["ConversationMessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnRetryAccepted"];
                 };
             };
             /** @description Validation Error */

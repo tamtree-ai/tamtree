@@ -18,8 +18,21 @@ services:
     # is still valid) and is never started.
     profiles: ["_managed-pg-disabled"]
 
-  temporal:
+  # The schema job and the server read the same database settings; both get
+  # the managed cluster's. The server keeps waiting on the schema job only.
+  temporal-schema:
     depends_on: !override []
+    environment:
+      DB: postgres12
+      DB_PORT: "${db_port}"
+      POSTGRES_USER: ${db_user}
+      POSTGRES_PWD: ${db_password}
+      POSTGRES_SEEDS: ${db_host}
+      DBNAME: ${temporal_db}
+      VISIBILITY_DBNAME: ${temporal_visibility_db}
+      SQL_TLS_ENABLED: "${sql_tls}"
+
+  temporal:
     environment:
       DB: postgres12
       DB_PORT: "${db_port}"

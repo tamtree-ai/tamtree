@@ -4,6 +4,7 @@ import type { NodeInstance, NodeManifest } from '../editor/types';
 import type { FlowCase } from '../lib/evals';
 import {
   caseFromForm,
+  crewCaseFromForm,
   effectiveParams,
   emptyForm,
   evalsCoverage,
@@ -212,5 +213,49 @@ describe('recorded pins on the case page', () => {
     // A hand-written stub always replays; an unpinned one never does.
     expect(evalsCoverage([{ step: 'code', port: 'main', items: '{}' }], nodes, manifests).tested).toBe(1);
     expect(evalsCoverage([stub('send', { replay: false })], nodes, manifests).tested).toBe(2);
+  });
+});
+
+describe('a crew’s case is a turn (conversation-debugging)', () => {
+  const TURN = {
+    message: 'Who wrote it?',
+    history: [
+      { role: 'user', content: 'Which novel has a white whale?' },
+      { role: 'assistant', content: 'Moby-Dick.' },
+    ],
+  };
+  const CREW_CASE: FlowCase = {
+    ...CASE,
+    input: TURN,
+    fixture: null,
+    assertions: [{ type: 'contains', value: 'Melville' }, { type: 'judge', rubric: 'names the author' }],
+  };
+
+  it('opens a case with no fixture on its own input', () => {
+    expect(JSON.parse(formFromCase(CREW_CASE).payload)).toEqual(TURN);
+  });
+
+  it('saves the turn as the input, with checks on the reply and no step', () => {
+    const form = formFromCase(CREW_CASE);
+    form.checks = [...form.checks, { target: 'lead', type: 'equals', path: '', value: 'x' }];
+    const result = crewCaseFromForm(form);
+    expect(result).toEqual({
+      ok: true,
+      name: 'Big invoice',
+      input: TURN,
+      assertions: [
+        { type: 'contains', value: 'Melville' },
+        { type: 'equals', value: 'x' },
+        { type: 'judge', rubric: 'names the author' },
+      ],
+    });
+  });
+
+  it('needs one object with a message', () => {
+    expect(crewCaseFromForm({ ...emptyForm(), payload: '[]' })).toMatchObject({ ok: false });
+    expect(crewCaseFromForm({ ...emptyForm(), payload: '{"message": " "}' })).toEqual({
+      ok: false,
+      error: 'The turn needs a message.',
+    });
   });
 });

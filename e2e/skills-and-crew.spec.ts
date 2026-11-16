@@ -22,6 +22,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -74,31 +75,23 @@ test('Crew chat: a test message on the seeded Support Assistant gets a reply', a
   page,
 }) => {
   await login(page);
-  await page.goto('/flows');
-  // Not a table row any more: `/flows` was rebuilt onto the shared listing
-  // shape (EntityCard + ViewToggle, cards by default) on main, which left this
-  // `tr` locator matching nothing. Unrelated to skills — fixed here because
-  // this spec is the one that noticed.
-  const crewCard = page.getByRole('link', { name: 'Support Assistant (crew)', exact: true }).first();
-  await expect(crewCard).toBeVisible();
-  await crewCard.click();
-  await page.waitForURL('**/flows/*/edit');
+  await openFlowByName(page, 'Support Assistant (crew)');
 
   const rootNode = page.locator('.react-flow__node', { hasText: 'Agent' });
   await expect(rootNode).toBeVisible();
 
   // §6.9 conversations always route to the published version (never the
   // mutable draft, unlike a pipeline test-run) — publish once if needed.
-  const publishButton = page.getByRole('button', { name: 'Publish' });
+  const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
-    await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
+    await page.getByTestId('publish-confirm').click(); // C1: the optional "What changed?"
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
-  const chatPanel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  const chatPanel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(chatPanel).toBeVisible();
-  await chatPanel.getByRole('button', { name: 'Send a test message' }).click();
+  await chatPanel.getByRole('button', { name: 'Say hello' }).click();
 
   // The optimistic user bubble, then the worker's real reply over SSE.
   await expect(chatPanel.getByText('Hello')).toBeVisible();

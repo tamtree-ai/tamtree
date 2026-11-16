@@ -78,7 +78,7 @@ import {
   type ScaffoldFamilyPage,
   type ScaffoldTier,
 } from '../lib/scaffolds';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 const FAMILY_LABEL: Record<string, string> = {
   nodes: 'Nodes',
@@ -142,14 +142,22 @@ function PluginRow({
 }) {
   return (
     <Tr>
-      <Td className="font-medium text-ink">{plugin.name}</Td>
-      <Td>v{plugin.version}</Td>
+      <Td className="font-medium text-ink">
+        {plugin.name}
+        {plugin.status === 'failed' && (
+          <span className="block text-xs font-normal text-danger-ink">
+            Failed to load{plugin.error ? `: ${plugin.error}` : ''}
+          </span>
+        )}
+      </Td>
+      <Td>{plugin.version ? `v${plugin.version}` : '—'}</Td>
       <Td>{plugin.kinds.join(', ')}</Td>
       <Td>{plugin.node_count}</Td>
       <Td>
+        {/* A quarantined plugin has nothing loaded to switch on or off. */}
         <Switch
           checked={plugin.enabled}
-          disabled={busy}
+          disabled={busy || plugin.status === 'failed'}
           onCheckedChange={onToggle}
           aria-label={`${plugin.enabled ? 'Disable' : 'Enable'} ${plugin.name}`}
         />
@@ -866,6 +874,9 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
 export function ExtensionsPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('installed');
+  // Built-ins ship with the product: nobody adds or removes them, so the list
+  // starts as "what you added" (nav-focus). One switch brings them back.
+  const [showBuiltIn, setShowBuiltIn] = useState(false);
 
   const plugins = useQuery({ queryKey: ['plugins'], queryFn: listPlugins });
   const toggle = useMutation({
@@ -911,8 +922,7 @@ export function ExtensionsPage() {
   // admin, hide unconditionally rather than guess; only an admin/owner account
   // actually reaches `_refuse_on_hosted()` server-side, so only for them is
   // `not_available` a reliable signal.
-  const session = useSession();
-  const isAdminOrOwner = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const isAdminOrOwner = useCan('write:settings'); // reading the plugin set
 
   // The tab is withheld until that first response has settled rather than shown
   // optimistically and pulled: a hosted operator must never get as far as
@@ -931,7 +941,7 @@ export function ExtensionsPage() {
   // the GET is admin — so an admin can legitimately read this tab and not
   // write to it. Disabling the form beats a 403 on submit; the server is still
   // the boundary.
-  const canDeclare = session.data?.role === 'owner';
+  const canDeclare = useCan('declare:plugins');
 
   // Static reference content, fetched only once the tab is opened: it is a
   // documentation surface nobody lands on, and unlike the plugin set its
@@ -949,6 +959,7 @@ export function ExtensionsPage() {
   const families = new Map<string, Extension[]>();
   for (const item of extensions.data?.items ?? []) {
     if (item.family === 'nodes' && item.tier === 'code') continue;
+    if (!showBuiltIn && item.manifest.group_label === 'Built-in') continue;
     const group = families.get(item.family) ?? [];
     group.push(item);
     families.set(item.family, group);
@@ -997,6 +1008,17 @@ export function ExtensionsPage() {
 
         <TabsContent value="installed" className="mt-6">
           <div className="flex flex-col gap-6">
+            <label className="flex items-center gap-2 text-sm text-ink-2">
+              <Switch
+                checked={showBuiltIn}
+                onCheckedChange={setShowBuiltIn}
+                aria-label="Show built-in"
+              />
+              Show built-in
+              <span className="text-xs text-ink-3">
+                Ships with Tamtree. Hidden unless you want to check what is available.
+              </span>
+            </label>
             <NodesSection plugins={plugins} toggle={toggle} />
 
             {extensions.isLoading && (

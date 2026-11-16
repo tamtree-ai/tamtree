@@ -24,6 +24,8 @@ class MeOut:
         workspace_id (str):
         workspace_name (str):
         capabilities (Union['MeCapabilities', None, Unset]):
+        permissions (Union[Unset, list[str]]):
+        resource_scoped (Union[Unset, bool]):  Default: False.
     """
 
     email: str
@@ -33,6 +35,8 @@ class MeOut:
     workspace_id: str
     workspace_name: str
     capabilities: Union["MeCapabilities", None, Unset] = UNSET
+    permissions: Union[Unset, list[str]] = UNSET
+    resource_scoped: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +62,12 @@ class MeOut:
         else:
             capabilities = self.capabilities
 
+        permissions: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.permissions, Unset):
+            permissions = self.permissions
+
+        resource_scoped = self.resource_scoped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,6 +82,10 @@ class MeOut:
         )
         if capabilities is not UNSET:
             field_dict["capabilities"] = capabilities
+        if permissions is not UNSET:
+            field_dict["permissions"] = permissions
+        if resource_scoped is not UNSET:
+            field_dict["resource_scoped"] = resource_scoped
 
         return field_dict
 
@@ -109,6 +123,10 @@ class MeOut:
 
         capabilities = _parse_capabilities(d.pop("capabilities", UNSET))
 
+        permissions = cast(list[str], d.pop("permissions", UNSET))
+
+        resource_scoped = d.pop("resource_scoped", UNSET)
+
         me_out = cls(
             email=email,
             id=id,
@@ -117,6 +135,8 @@ class MeOut:
             workspace_id=workspace_id,
             workspace_name=workspace_name,
             capabilities=capabilities,
+            permissions=permissions,
+            resource_scoped=resource_scoped,
         )
 
         me_out.additional_properties = d

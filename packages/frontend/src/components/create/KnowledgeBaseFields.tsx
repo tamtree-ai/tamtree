@@ -15,7 +15,7 @@ export interface KnowledgeBaseFormState {
   description: string;
   embedProfile: string;
   vectorStore: string;
-  /** P8.1: the connection chosen, or null for the built-in store. */
+  /** The connection chosen, or null while none is (ADR D1: no built-in store). */
   vectorStoreConnectionId: string | null;
 }
 
@@ -23,15 +23,13 @@ export const EMPTY_KNOWLEDGE_BASE_FORM: KnowledgeBaseFormState = {
   name: '',
   description: '',
   embedProfile: '',
-  // The built-in store, named the way the server names it. Not read from the
-  // inventory: a default has to exist before the inventory has answered, and
-  // this is the one the server would have used anyway.
-  vectorStore: 'pgvector',
+  vectorStore: '',
   vectorStoreConnectionId: null,
 };
 
 export function knowledgeBaseFormCanSave(form: KnowledgeBaseFormState): boolean {
-  return form.name.trim() !== '';
+  // ADR D1: a knowledge base needs a store before it can exist.
+  return form.name.trim() !== '' && form.vectorStoreConnectionId !== null;
 }
 
 export function KnowledgeBaseFields({

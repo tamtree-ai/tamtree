@@ -8,6 +8,7 @@ import type { Plugin } from '../lib/plugins';
 import type { ComponentState, PluginSet, PluginSetRevision, Rollout } from '../lib/pluginSet';
 import type { ScaffoldFamilyPage, ScaffoldTier } from '../lib/scaffolds';
 import { ExtensionsPage } from './ExtensionsPage';
+import { withPermissions } from '../test/permissions';
 
 // Radix Tabs switches on mousedown, not click — a bare fireEvent.click never
 // dispatches mousedown (precedent: `components/ui/tabs.test.tsx`).
@@ -157,6 +158,28 @@ describe('ExtensionsPage', () => {
       expect(String(patched?.[0])).toContain('/api/plugins/tamtree-nodes-community');
       expect(JSON.parse(String(patched?.[1]?.body))).toEqual({ enabled: false });
     });
+  });
+
+  it('hides built-in extensions until "Show built-in" is switched on', async () => {
+    stubApi(
+      [],
+      [
+        extension(),
+        extension({
+          name: 'corevec',
+          manifest: manifest({
+            name: 'corevec',
+            display_name: 'CoreVector',
+            group_label: 'Built-in',
+          }),
+        }),
+      ],
+    );
+    mount();
+    expect(await screen.findByText('AcmeVector')).toBeInTheDocument();
+    expect(screen.queryByText('CoreVector')).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Show built-in' }));
+    expect(await screen.findByText('CoreVector')).toBeInTheDocument();
   });
 
   it('groups other-family extensions into sections with tier badges and family detail', async () => {
@@ -356,14 +379,14 @@ function stubDeclared(stub: DeclaredStub = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'owner@example.com',
         name: 'Owner',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role: stub.role ?? 'owner',
-      });
+      }));
     }
     if (url.includes('/api/plugins')) return json({ items: [] });
     if (url.includes('/api/extensions')) return json({ items: [] });

@@ -1,7 +1,7 @@
 [plugin]
 name = "tamtree-ai"
 version = "0.1.0.dev0"
-kinds = ["node", "reranker"]
+kinds = ["node", "reranker", "query_transform", "search_provider"]
 
 [capabilities]
 permissions = ["network"]
@@ -12,3 +12,5 @@ sdk = "^2.0"
 [entry_points]
 "tamtree.nodes" = "tamtree_ai.nodes:AI_NODES"
 "tamtree.rerankers" = "tamtree_ai.rerankers:RERANKERS"
+"tamtree.query_transforms" = "tamtree_ai.query_transforms:QUERY_TRANSFORMS"
+"tamtree.search_providers" = "tamtree_ai.search_providers:SEARCH_PROVIDERS"

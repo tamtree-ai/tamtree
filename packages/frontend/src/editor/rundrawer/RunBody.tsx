@@ -14,10 +14,12 @@ import { useState } from 'react';
 import { SegmentedTabs } from '../../components/ui';
 import type { Connection, PinnedItem } from '../types';
 import type { RunEventOut } from '../../lib/flows';
+import { CrewRunBody, type CrewFocus } from '../../components/runs/CrewRunBody';
 import { RunBannerStrip } from '../../components/runs/runtree/RunBannerStrip';
 import { RunDetail } from '../../components/runs/runtree/RunDetail';
 import { RunTimeline } from '../../components/runs/RunTimeline';
 import { RunTree } from '../../components/runs/runtree/RunTree';
+import { PaneStrip } from '../../components/runs/StepRow';
 import type { ManifestLookup } from '../../components/runs/runtree/RunNodeTile';
 import { RunTreeState, runTreeState } from '../../components/runs/runtree/RunTreeStates';
 import { parsePath, type RunNode } from '../../components/runs/runtree/run-tree';
@@ -89,6 +91,17 @@ export interface RunBodyProps {
    * place to keep the `expanded` rule.
    */
   manifestOf?: ManifestLookup;
+  /** C4: the run worked as one conversation (a crew), so its story is the
+   *  trace, in parts — not a tree of steps it never recorded. */
+  conversation?: boolean;
+  /** F1: the conversation the run is a turn of, so a crew's pane reads the
+   *  whole of it. */
+  conversationId?: string | null;
+  /** A crew's pane lists this run's steps alone: the host shows the
+   *  conversation's turns itself (the editor's conversation panel). */
+  crewTurns?: 'all' | 'own';
+  /** F4: the crew pane's picked turn and step, for the canvas. */
+  onCrewFocus?: (focus: CrewFocus) => void;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -106,6 +119,10 @@ export function RunBody({
   traceEvents,
   traceLoading,
   manifestOf,
+  conversation,
+  conversationId,
+  crewTurns,
+  onCrewFocus,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -179,6 +196,25 @@ export function RunBody({
       body
     );
 
+  /* C4: ahead of the tree's own states — "No steps have been recorded yet" is
+     exactly what a crew run would otherwise get. */
+  if (conversation && runId) {
+    return framed(
+      <CrewRunBody
+        key={runId}
+        runId={runId}
+        conversationId={conversationId ?? null}
+        turns={crewTurns}
+        onFocus={onCrewFocus}
+        events={traceEvents}
+        loading={Boolean(traceLoading)}
+        runStatus={tree.context.runStatus}
+        expanded={expanded}
+        steps={tree.steps}
+      />,
+    );
+  }
+
   const { state, ready } = runTreeState(tree);
   if (state) return framed(<RunTreeState state={state} dense />);
 
@@ -192,7 +228,9 @@ export function RunBody({
           /* One 26px strip, and only in the mode that has the room for it. The
              labels are the run's two questions rather than the two components'
              names: `Steps` is what happened, `Timing` is where the time went. */
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-2 py-1">
+          <PaneStrip
+            caption={timing ? 'Each bar is one step, to scale.' : 'What happened, in order.'}
+          >
             <SegmentedTabs
               value={timing ? 'timing' : 'steps'}
               onChange={(next) => setTiming(next === 'timing')}
@@ -203,10 +241,7 @@ export function RunBody({
               size="sm"
               aria-label="Left view"
             />
-            <span className="truncate text-xs text-ink-3">
-              {timing ? 'Each bar is one step, to scale.' : 'What happened, in order.'}
-            </span>
-          </div>
+          </PaneStrip>
         )}
         {showsTiming ? (
           <div className="min-h-0 flex-1 overflow-auto">
@@ -257,6 +292,9 @@ export function RunBody({
             searchable={expanded}
             query={tree.query}
             onQueryChange={tree.setQuery}
+            /* The crew pane's caption, in the workflow's words. Docked only:
+               expanded, the Steps / Timing strip above already says it. */
+            caption={expanded ? undefined : stepsCaption(ready.root)}
           />
         )}
       </div>
@@ -354,4 +392,10 @@ function findByPath(node: RunNode | null, path: string): RunNode | null {
     if (found) return found;
   }
   return null;
+}
+
+/** The docked tree's caption: how many steps the run has at its top level. */
+function stepsCaption(root: RunNode | null): string {
+  const count = root?.children?.length ?? 0;
+  return `This run · ${count} ${count === 1 ? 'step' : 'steps'}. Pick one to see what it did.`;
 }

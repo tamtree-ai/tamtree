@@ -19,7 +19,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -85,7 +85,9 @@ class AgentRootNode:
 def _crew_definition(agent_id: str | None) -> dict[str, Any]:
     """A crew flow whose lead either references a standalone agent (the
     incident's shape) or carries its config inline (the healthy neighbour —
-    nothing for it to resolve, so nothing for it to trip over)."""
+    nothing for it to resolve, so nothing for it to trip over). Publish
+    refuses an inline lead since LA2, so the neighbour is a version published
+    before it, which still runs (D12): see `_legacy_published_flow`."""
     params: dict[str, Any] = {"agent_id": agent_id} if agent_id else {}
     lead = {"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": params}
     return {
@@ -110,7 +112,11 @@ class ResolvingRunner:
         self.attempts: list[str] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         run = segment["run"]
@@ -265,6 +271,37 @@ async def _published_flow(api: httpx.AsyncClient, name: str, agent_id: str | Non
     return flow_id
 
 
+async def _legacy_published_flow(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str, name: str
+) -> str:
+    """A crew whose live version has an inline lead — published before LA2
+    refused one, so written here as Publish wrote it then."""
+    definition = _crew_definition(None)
+    created = await api.post(
+        "/v1/flows", json={"name": name, "definition": definition, "publish": False}
+    )
+    assert created.status_code == 201, created.text
+    flow_id, version_id = str(created.json()["id"]), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 1, CAST(:definition AS jsonb), 'published')"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "fid": flow_id,
+                "definition": json.dumps(definition),
+            },
+        )
+        await conn.execute(
+            text("UPDATE flows SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": flow_id},
+        )
+    return flow_id
+
+
 async def _start_run(api: httpx.AsyncClient, flow_id: str) -> tuple[str, str]:
     conversation = await api.post("/v1/conversations", json={"flow_id": flow_id})
     assert conversation.status_code == 201, conversation.text
@@ -362,7 +399,7 @@ async def incident(
         with pytest.raises(WorkflowFailureError):
             await temporal_env.client.get_workflow_handle(workflow_id).result()
 
-        healthy = await _published_flow(api, "healthy-crew", None)
+        healthy = await _legacy_published_flow(api, admin_engine, workspace_id, "healthy-crew")
         healthy_run, healthy_workflow = await _start_run(api, healthy)
         await temporal_env.client.get_workflow_handle(healthy_workflow).result()
 

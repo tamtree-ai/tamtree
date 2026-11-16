@@ -110,12 +110,11 @@ def _client(url: str, user: str, password: str, args: argparse.Namespace) -> Asy
     """
     from opensearchpy import AsyncOpenSearch
 
-    kwargs: dict[str, Any] = {
-        "hosts": [url],
-        "http_auth": (user, password),
-        "timeout": 30,
-        "max_retries": 2,
-    }
+    kwargs: dict[str, Any] = {"hosts": [url], "timeout": 30, "max_retries": 2}
+    # No user means a cluster with no security plugin: send no Authorization
+    # header rather than an empty basic one.
+    if user:
+        kwargs["http_auth"] = (user, password)
     if url.startswith("https://"):
         kwargs["verify_certs"] = not args.no_verify_certs
         kwargs["ssl_show_warn"] = False
@@ -135,6 +134,8 @@ def _app_credential(args: argparse.Namespace) -> dict[str, str]:
         if args.header_name:
             credential["header_name"] = args.header_name
         return credential
+    if mode == "none":
+        return {}
     # SigV4 keys come from the standard AWS environment rather than from flags:
     # putting a secret access key in a shell command puts it in shell history.
     return {
@@ -211,6 +212,9 @@ async def _check_knn(client: AsyncOpenSearch, report: _Report) -> None:
 async def provision(client: AsyncOpenSearch, args: argparse.Namespace, report: _Report) -> None:
     report.step("Provisioning")
     await _put_template(client, args, report)
+    if args.auth_mode == "none":
+        report.ok("no role or user to provision — the cluster has no security plugin")
+        return
     if args.auth_mode != "basic" or not args.app_user:
         report.warn(
             "skipping the role and user — they are the security plugin's internal "

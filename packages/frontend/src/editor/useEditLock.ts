@@ -25,6 +25,13 @@ import {
 } from '../lib/flows';
 
 export const RENEW_MS = 20_000;
+/** One early re-ask when the first answer is "held elsewhere". A reload lets go
+ *  of the old page's lock with a keepalive DELETE on `pagehide`, and on a fast
+ *  connection the new page's first ask can reach the server before it lands —
+ *  so the author was shut out of their own canvas, "You are editing ·
+ *  read-only", until the next 20 s tick. The re-ask closes that race; a real
+ *  second editor just answers "held" again. */
+export const RECHECK_MS = 1_500;
 export const IDLE_MS = 2 * 60_000;
 
 export type EditLockState =
@@ -73,6 +80,7 @@ export function useEditLock(
     /* A malformed answer (no `held`) leaves the canvas editable: the server
        still refuses a write that isn't the holder's. */
     const next: EditLockState = lock.held === false ? { kind: 'locked', lock } : { kind: 'held', lock };
+    stateRef.current = next;
     setState(next);
     if (was === 'locked' && next.kind === 'held') onRegainedRef.current?.();
   }, []);
@@ -89,7 +97,12 @@ export function useEditLock(
   useEffect(() => {
     if (!enabled) return;
     setState({ kind: 'pending' });
-    void ask();
+    let recheck: number | undefined;
+    void ask().then(() => {
+      if (stateRef.current.kind === 'locked') {
+        recheck = window.setTimeout(() => void ask(), RECHECK_MS);
+      }
+    });
     const markActive = () => {
       lastActivity.current = Date.now();
     };
@@ -116,6 +129,7 @@ export function useEditLock(
     window.addEventListener('pagehide', onLeave);
     return () => {
       clearInterval(timer);
+      window.clearTimeout(recheck);
       window.removeEventListener('pointerdown', markActive);
       window.removeEventListener('keydown', markActive);
       document.removeEventListener('visibilitychange', onVisible);

@@ -215,6 +215,14 @@ export interface StepOut {
    * nothing, as for `logs`. Absent on a server that predates the field.
    */
   findings?: StepFinding[] | null;
+  /**
+   * run-detail-usefulness W2: a few fields of the first item the step produced
+   * (at most 8, long strings clipped server-side), so a row can say what came
+   * out without fetching the output. `null` for a step that produced nothing,
+   * a row still running, or a run recorded before the field shipped; absent on
+   * a server that predates it.
+   */
+  output_preview?: Record<string, unknown> | null;
 }
 
 /** One finding on a step (SDK `EnvelopeFinding`). */
@@ -297,6 +305,119 @@ export interface StudioRun extends RunOut {
    * whose flow produced nothing to point at.
    */
   output_ref: string | null;
+  /**
+   * Chat run grouping A1: the conversation a chat run is one turn of, and its
+   * 1-based place among **all** that conversation's runs — never among the
+   * rows a filter left. Null on a pipeline run; optional for a server that
+   * predates them.
+   */
+  conversation_id?: string | null;
+  turn?: number | null;
+}
+
+/** A conversation folded into one row of the grouped list (server
+ *  `StudioConversationGroupOut`, A2). `matching_turns` is how many turns the
+ *  filters matched (equal to `turns` unfiltered); `latest` is the latest turn
+ *  overall, not the latest match. */
+export interface StudioConversationGroup {
+  conversation_id: string;
+  flow_id: string;
+  flow_name: string;
+  turns: number;
+  matching_turns: number;
+  failed_turns: number;
+  first_at: string;
+  last_active_at: string;
+  latest: StudioRun;
+  /** The chat's first message, cut short: its name in the history picker. */
+  title?: string | null;
+  /** The widget visitor the chat belongs to; null for an editor (or API) chat. */
+  end_user_id?: string | null;
+  total_cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  /** F5: turns the guardrails acted on (trust status above `clean`). */
+  flagged_turns?: number;
+  /** F5: what the lead last said in the latest turn, cut short; null while
+   *  it runs, when it ended without a reply, or for a run from before B1. */
+  last_reply?: string | null;
+  /** L3: turns whose newest rating (either source) is a thumb up / down. */
+  rated_up?: number;
+  rated_down?: number;
+  /**
+   * run-detail-usefulness C3: the step counts behind `total_cost_usd`, summed
+   * over every turn (what `StudioRun` carries for one run). Absent on a server
+   * that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
+  /** N4: the turns' steps and their finished wall clock, summed. Absent on a
+   *  server that predates them. */
+  step_count?: number;
+  duration_ms?: number;
+}
+
+export type StudioRunGroupItem =
+  | { kind: 'run'; run: StudioRun; conversation?: null }
+  | { kind: 'conversation'; conversation: StudioConversationGroup; run?: null };
+
+export interface StudioRunGroupPage {
+  items: StudioRunGroupItem[];
+  next_cursor: string | null;
+}
+
+/** One line of a chat's transcript (server `StudioTranscriptEntry`, A7). */
+export interface TranscriptEntry {
+  run_id: string;
+  turn: number;
+  /** `user` a person's message (an approval verdict sets `decision`);
+   *  `question` the crew asking mid-turn; `answer` the turn's output;
+   *  `error` how a failed turn broke; `notice` any other ending. */
+  kind: 'user' | 'question' | 'answer' | 'error' | 'notice';
+  text: string;
+  seq?: number | null;
+  created_at?: string | null;
+  decision?: string | null;
+  question_kind?: string | null;
+}
+
+/** `GET /api/conversations/{id}` (A7): one page of turns, oldest first, with
+ *  totals over the whole chat. */
+export interface StudioConversation {
+  conversation_id: string;
+  flow_id: string;
+  flow_name: string;
+  created_at: string;
+  last_active_at: string;
+  end_user_id: string | null;
+  end_user_name: string | null;
+  /** The editor's "Chat as a customer" preview, fixed when the chat began.
+   *  Optional as the generated client has it (the server defaults it). */
+  preview_untrusted?: boolean;
+  turn_count: number;
+  failed_turns: number;
+  total_cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  /**
+   * run-detail-usefulness C3: the step counts behind `total_cost_usd`, summed
+   * over every turn (what `StudioRun` carries for one run). Absent on a server
+   * that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
+  /** N4: the turns' steps and their finished wall clock, summed. Absent on a
+   *  server that predates them. */
+  step_count?: number;
+  duration_ms?: number;
+  turns: StudioRun[];
+  transcript: TranscriptEntry[];
+  /** Turns whose events have passed trace retention or were erased. */
+  trimmed_run_ids: string[];
+  /** Pass back as `beforeTurn` for the page before this one. */
+  next_before_turn: number | null;
 }
 
 /**
@@ -601,6 +722,24 @@ export const deleteFlowVersions = (id: string, versions: number[], preview = fal
 export const getFlowVersion = (id: string, version: number) =>
   api<FlowVersionDetail>(`/api/flows/${id}/versions/${version}`);
 
+/** CE20: an agent the live version pinned that has moved on since. */
+export interface AgentDrift {
+  /** A node id, or `node#members[i]` for a member. */
+  place: string;
+  node_id: string;
+  member_index: number | null;
+  agent_id: string;
+  agent_name: string;
+  /** What the live flow runs. */
+  pinned_version: number;
+  /** What the next Publish pins. */
+  current_version: number;
+}
+
+/** CE20: the live version's agents that have a newer version. */
+export const getAgentDrift = (id: string) =>
+  api<{ items: AgentDrift[] }>(`/api/flows/${id}/agent-drift`);
+
 /**
  * **The workflow a run actually executed**, whichever way it was recorded.
  *
@@ -870,19 +1009,43 @@ export interface RunListFilters {
   until?: number;
 }
 
-export const listRuns = (
-  options: RunListFilters & { cursor?: string; limit?: number } = {},
-) => {
+function runListQuery(
+  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number },
+): string {
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
   if (options.status) params.set('status', options.status);
   if (options.trustStatus) params.set('trust_status', options.trustStatus);
   if (options.since != null) params.set('since', String(options.since));
   if (options.until != null) params.set('until', String(options.until));
+  if (options.conversationId) params.set('conversation_id', options.conversationId);
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.limit) params.set('limit', String(options.limit));
   const query = params.toString();
-  return api<StudioRunPage>(`/api/runs${query ? `?${query}` : ''}`);
+  return query ? `?${query}` : '';
+}
+
+/** `conversationId` (A1) narrows to one chat's turns — still newest first. */
+export const listRuns = (
+  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number } = {},
+) => api<StudioRunPage>(`/api/runs${runListQuery(options)}`);
+
+export const getConversation = (id: string, beforeTurn?: number) =>
+  api<StudioConversation>(
+    `/api/conversations/${id}${beforeTurn ? `?before_turn=${beforeTurn}` : ''}`,
+  );
+
+/** A2: the same list with each conversation folded into one row. The same
+ *  filters; a conversation is listed when any of its turns matches. `q` (F5)
+ *  searches what was said — a person's message or a reply — and leaves runs
+ *  outside a chat out. */
+export const listRunsGrouped = ({
+  q,
+  ...options
+}: RunListFilters & { cursor?: string; limit?: number; q?: string } = {}) => {
+  const query = runListQuery(options);
+  const search = q?.trim() ? `${query ? '&' : '?'}q=${encodeURIComponent(q.trim())}` : '';
+  return api<StudioRunGroupPage>(`/api/runs/grouped${query}${search}`);
 };
 
 export const getRun = (id: string) => api<StudioRun>(`/api/runs/${id}`);
@@ -1013,6 +1176,12 @@ export const TRACE_EVENT_TYPES =
 export const getRunEvents = (runId: string, types = TRACE_EVENT_TYPES) =>
   api<{ items: RunEventOut[]; next_after_seq: number | null }>(
     `/api/runs/${runId}/events?types=${encodeURIComponent(types)}&limit=500`,
+  );
+
+/** One page of a run's persisted trace after `afterSeq` (OB-T1). */
+export const getRunEventsAfter = (runId: string, types: string, afterSeq = 0) =>
+  api<{ items: RunEventOut[]; next_after_seq: number | null }>(
+    `/api/runs/${runId}/events?types=${encodeURIComponent(types)}&after_seq=${afterSeq}&limit=500`,
   );
 
 export const getRunEventPayload = (runId: string, seq: number) =>
@@ -1205,3 +1374,22 @@ export const explainStep = (
     method: 'POST',
     body,
   });
+
+/** conversation-debugging L1: one crew turn tried on the draft. */
+export interface TurnTry {
+  id: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
+/** L1: re-run a finished crew turn on the draft (its message, the turns before
+ *  it replayed), simulated. The new run is scratch work no list shows. */
+export const tryTurnOnDraft = (runId: string) =>
+  api<{ run_id: string; replay_of_run_id: string }>(`/api/runs/${runId}/try-on-draft`, {
+    method: 'POST',
+  });
+
+/** L1: the turn's tries on the draft, newest first. */
+export const listTurnTries = (runId: string) =>
+  api<{ items: TurnTry[] }>(`/api/runs/${runId}/tries`);

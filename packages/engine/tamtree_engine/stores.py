@@ -9,6 +9,7 @@ an S3-compatible store lands with WS8.
 """
 
 import contextlib
+import hashlib
 import json
 import re
 import secrets
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from tamtree_kernel.events import RunEvent, TokenEvent
     from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
     from tamtree_plugin_sdk.http_client import SafeHttpClient
+    from temporalio.client import Client
 
     from tamtree_engine.digest import DigestRunSpec
     from tamtree_engine.models import (
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
         AppBuildTarget,
         AppDeploymentReconcileResult,
         CaseRunRefused,
+        ClaimedReply,
         CodePackageResolveResult,
         DigestAdded,
         DigestEntry,
@@ -55,7 +58,9 @@ if TYPE_CHECKING:
         ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
+        ExpiredMessage,
         GuardrailDriftTarget,
+        HumanMessage,
         IngestPlan,
         IngestResult,
         KbSyncDueKb,
@@ -73,6 +78,7 @@ if TYPE_CHECKING:
         RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
+        StrandedConversation,
         TriggeredRun,
         UsageTotals,
     )
@@ -81,6 +87,7 @@ __all__ = [
     "AgentSource",
     "CallbackDirectory",
     "CodePackageGateway",
+    "ConversationQueueSweeper",
     "DigestStore",
     "ErrorReporter",
     "EvalGateway",
@@ -113,14 +120,34 @@ __all__ = [
     "TraceStore",
     "WorkspaceObjectStore",
     "WorkspaceRuntimeReconciler",
+    "crew_fs_key",
+    "crew_member_fs_key",
     "draft_definition_key",
+    "member_reply_key",
     "nested_trigger_input_key",
     "run_options_key",
     "run_scratch_key",
     "step_output_key",
     "tool_calls_key",
+    "tool_result_key",
     "trigger_input_key",
 ]
+
+
+def crew_fs_key(workspace_id: str, run_id: str) -> str:
+    """A crew run's scratch filesystem doc. The same key as
+    `tamtree_ai.fsbackend.crew_fs_key`, restated because the engine does not
+    import `tamtree_ai`; CE15's `code_run` activity reads and writes it while
+    the segment that owns it is parked."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs.json"
+
+
+def crew_member_fs_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew economy B1: one delegation's own scratch filesystem doc. Members
+    run at the same time, each writing its doc back whole, so they cannot share
+    the lead's. Under the run, so deleting the run's prefix reaches it. The
+    same key as `tamtree_ai.fsbackend.crew_member_fs_key`."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs/{lead_turn}-{call_id}.json"
 
 
 def step_output_key(workspace_id: str, run_id: str, node_id: str) -> str:
@@ -170,6 +197,27 @@ def tool_calls_key(workspace_id: str, run_id: str) -> str:
     double-record), and the eval gateway reads them back for the
     `tool_called`/`tool_not_called` assertions."""
     return f"ws/{workspace_id}/runs/{run_id}/toolcalls.json"
+
+
+def tool_result_key(workspace_id: str, run_id: str, idempotency_key: str, call_id: str) -> str:
+    """Crew step mode S3: a `run_tool` result too big for workflow history.
+    Keyed by the call's idempotency key, so a retried activity overwrites its
+    own doc; the harness reads back the key it is handed.
+
+    Crew economy A1: not by the bare call id. Some providers number ids per
+    reply, so two members working at once can both hold `call_0`; the
+    idempotency key carries the member's delegation and turn as well. It is
+    hashed because it holds `:` and a provider-chosen id, neither of which
+    belongs in an object path. With no idempotency key, the call id."""
+    name = hashlib.sha256(idempotency_key.encode()).hexdigest()[:32] if idempotency_key else call_id
+    return f"ws/{workspace_id}/runs/{run_id}/tool-results/{name}.json"
+
+
+def member_reply_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew step mode S4b: a member's reply too big for workflow history.
+    Keyed by its delegation, so a retried step overwrites its own doc; the
+    lead's `task` reads it back when the delegation resumes."""
+    return f"ws/{workspace_id}/runs/{run_id}/member-replies/{lead_turn}-{call_id}.json"
 
 
 def nested_trigger_input_key(workspace_id: str, run_id: str, step_prefix: str) -> str:
@@ -362,10 +410,15 @@ class RunStore(Protocol):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> str | None:
         """Returns the run-level `output_ref` assembled on a `succeeded`
         terminal transition (else `None`) — the caller's terminal event
-        carries it straight through, no second read."""
+        carries it straight through, no second read.
+
+        `output_ref` names the run's output outright and wins over the one
+        assembled from its steps: a crew turn's answer is no step's output
+        (chat run grouping A7)."""
         ...
 
     async def record_step(self, record: "StepRecord") -> None: ...
@@ -381,12 +434,96 @@ class RunStore(Protocol):
         run's `run_steps` usage columns, for the terminal event."""
         ...
 
+    async def largest_output_tokens(
+        self, workspace_id: str, run_id: str, *, member: str | None
+    ) -> int:
+        """Crew economy C1: the most output one step of this agent has
+        recorded in the run — the lead's (`member=None`) or one member's,
+        across its delegations — read from its `crew.usage` rows. 0 if none."""
+        ...
+
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        """CE13: what the steps under `step_prefix` of this run have cost so
+        far. A crew's lead, members and pipeline-as-tool children all write
+        their rows under the crew's prefix, so one sum covers them; `""` is the
+        whole run."""
+        ...
+
+    async def reserve_cost(
+        self,
+        workspace_id: str,
+        run_id: str,
+        key: str,
+        amount_usd: float,
+        *,
+        cap_usd: float,
+        step_prefix: str = "",
+    ) -> bool:
+        """Crew step mode S4d: reserve `amount_usd` of the run's cost cap for
+        one model call, keyed so a retried step replaces its own reservation.
+        The key starts with `step_prefix`, which scopes the reservations
+        counted as well as the spend.
+        True when the spend under `step_prefix`, every other live reservation
+        and this one fit under `cap_usd`, atomically for the run; False, and
+        nothing reserved, when they do not."""
+        ...
+
+    async def release_cost(self, workspace_id: str, run_id: str, key: str | None = None) -> None:
+        """S4d: drop a settled reservation (its usage rows are recorded), or
+        every one the run holds when `key` is None (the run has ended)."""
+        ...
+
+    async def agents_may_run_code(self, workspace_id: str) -> bool:
+        """CE15: the workspace admin's "Agents may run code" switch, read
+        before every `code_run` call so turning it off takes effect at once."""
+        ...
+
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         """§6.9 `finalize_conversation`: NULL `current_workflow_id` iff it
         still equals `workflow_id` — compare-and-swap so a finishing workflow
         never clobbers the pointer a racing message just re-wrote."""
+        ...
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: "Client"
+    ) -> str | None:
+        """Chat midturn message B3, at every ending of a chat turn: start the
+        conversation's oldest queued turn on `temporal`, or clear the pointer
+        when nothing waits. A compare-and-swap on `workflow_id` like
+        `clear_conversation`, which it replaces. Returns the run started."""
+        ...
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> "ClaimedReply | None":
+        """Chat midturn message B3: when a chat crew parks on a question,
+        take the conversation's oldest waiting message as the reply —
+        delivered to `run_id`, its own queued run cancelled. None when
+        nothing waits."""
+        ...
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> "HumanMessage | None":
+        """O9 (design §4.1): a turn's first message, read from
+        `conversation_messages` when the Update that should have carried it
+        never landed — and marked delivered to `run_id`, as `deliver_message`
+        does. None when it is no longer this turn's to answer."""
+        ...
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        """Chat midturn message B3: mark a `conversation_messages` row
+        delivered to `run_id`, from `pending`. True when this run has it (now,
+        or on a retry); False when it was cancelled, expired or delivered to
+        another run, and the turn has nothing to answer.
+
+        Serialized on the conversation's row lock, which routing holds while it
+        offers the message: the crew can accept it before routing commits, and
+        the row only becomes visible then."""
         ...
 
     async def create_triggered_run(
@@ -695,11 +832,20 @@ class SegmentRunner(Protocol):
     deepagents/langchain out of the engine), so the seam speaks plain
     dicts — a `CrewSegmentInput` dump in, a `SegmentResult`-shaped dict
     (plus an optional `"steps"` list of `StepRecord`-shaped dicts for the
-    delegation trace) out. `heartbeat` is called once per superstep so the
-    activity's 90 s heartbeat window (§6.5) stays fed."""
+    delegation trace) out. `heartbeat` is called once per superstep and from
+    a background ticker so the activity's 90 s heartbeat window (§6.5) stays
+    fed; each call may pass one details dict, `{"usage_steps": [...]}` — the
+    segment's usage rows so far, kept by Temporal across attempts so a dead
+    attempt's spend is still ledgered (crew segment resilience A3)."""
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        # Crew step mode S4d: hold the run's cap for each model call's
+        # estimate. Passed only when the run has a cap.
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]: ...
 
     async def extract_memory(self, payload: dict[str, Any]) -> None:
@@ -730,7 +876,9 @@ class AgentSource(Protocol):
     `allow_general_subagents`/`memory_mode`. None ⇒ the agent is gone or has no
     published version."""
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
 
 @runtime_checkable
@@ -840,8 +988,6 @@ class GuardrailGateway(Protocol):
     async def detect_drift(self, target: "GuardrailDriftTarget") -> list[str]:
         """One workspace's drift pass; returns the alerts that rose."""
         ...
-
-    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]: ...
 
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
         """Workspace policy documents as {"name", "content", "enforcement"}
@@ -1178,6 +1324,32 @@ class AppBuilder(Protocol):
 
 
 @runtime_checkable
+class ConversationQueueSweeper(Protocol):
+    """Chat midturn message B4 (design §5): the recovery half of the
+    conversation queue, swept in `tamtree-system`. The normal path is a turn's
+    own `advance_conversation`; this finds the conversations it missed. Like
+    `KbSyncScanner` it reads across workspaces, and every row it returns
+    carries the workspace it belongs to."""
+
+    async def expire_waiting(self, *, older_than_s: int, limit: int) -> list["ExpiredMessage"]:
+        """Mark messages waiting longer than `older_than_s` `expired` and
+        cancel their queued runs. Returns what expired."""
+        ...
+
+    async def stranded(self, *, older_than_s: int, limit: int) -> list["StrandedConversation"]:
+        """Conversations with a message waiting longer than `older_than_s`,
+        oldest first — whether or not their turn is still running; the sweep
+        asks Temporal that."""
+        ...
+
+    async def recover(
+        self, conversation: "StrandedConversation", *, temporal: "Client"
+    ) -> str | None:
+        """Run the advance for `conversation` against the pointer it was read
+        with. Returns the run started, if any."""
+        ...
+
+
 class KbSyncScanner(Protocol):
     """P6.1 (D-K7) scheduled-re-sync seam: which knowledge bases are due for a
     re-sync, and which of their documents can actually be re-fetched.

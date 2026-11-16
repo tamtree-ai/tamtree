@@ -7,7 +7,7 @@ next step boundary and a crew at the segment boundary — no further step or
 segment activity is dispatched.
 """
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -76,6 +76,7 @@ class BudgetedRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         if validate_transition(self.status, status):
             self.status = status
@@ -99,6 +100,28 @@ class BudgetedRunStore(PollStoreStubs):
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         return None
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: object
+    ) -> str | None:
+        # Nothing ever waits in this fake's queue: an advance clears the pointer.
+        await self.clear_conversation(workspace_id, conversation_id, workflow_id=workflow_id)
+        return None
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        return True
 
     async def create_triggered_run(
         self,
@@ -370,7 +393,11 @@ class UsageSegmentRunner:
         self.calls: list[dict[str, Any]] = []
 
     async def run_segment(
-        self, segment: dict[str, Any], *, heartbeat: Callable[[], None]
+        self,
+        segment: dict[str, Any],
+        *,
+        heartbeat: Callable[..., None],
+        reserve: Callable[[float], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         heartbeat()
         self.calls.append(segment)

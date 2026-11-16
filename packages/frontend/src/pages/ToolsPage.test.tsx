@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 
@@ -11,6 +11,7 @@ import type { McpServer, Tool } from '../lib/tools';
 import { McpServerNewPage } from './McpServerNewPage';
 import { ToolsPage } from './ToolsPage';
 import { HeaderHarness } from '../test/header-harness';
+import { withPermissions } from '../test/permissions';
 
 // Radix Tabs switches on mousedown, not click.
 function selectTab(name: RegExp) {
@@ -117,7 +118,7 @@ function stubApi({
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith('/api/auth/me')) {
-      return json({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role });
+      return json(withPermissions({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role }));
     }
     if (url.includes('/api/mcp-servers/rollup')) {
       return json(rollupData ?? rollup(servers.map((s) => rollupItem({ server_id: s.id, tool_count: s.tool_count }))));
@@ -162,7 +163,15 @@ function mount() {
   );
 }
 
+/* The fixtures were synced on 2026-07-31; without a fixed clock every server
+   ages past the 30-day "not synced" line and lands in the attention queue. */
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-08-01T00:00:00Z'));
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -245,7 +254,7 @@ describe('ToolsPage', () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/auth/me')) {
-        return json({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role: 'admin' });
+        return json(withPermissions({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role: 'admin' }));
       }
       if (url.includes('/api/mcp-servers/rollup')) {
         return json(rollup(servers.map((s) => rollupItem({ server_id: s.id, tool_count: s.tool_count }))));

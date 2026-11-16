@@ -198,6 +198,7 @@ class FakeRetriever:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,
@@ -205,8 +206,8 @@ class FakeRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append(
             {
@@ -224,13 +225,70 @@ class FakeRetriever:
                 # asserting the node *asked* for one reads `.calls`; one
                 # asserting a reranker's behaviour belongs in `packages/ai`.
                 "rerank": rerank,
-                # Recorded, not honoured, for the reason `rerank` is: this fake
-                # has no graph, and a made-up one would let a node test pass
-                # against an expansion the real service would never produce.
-                "graph_expand": graph_expand,
                 "explain": explain,
+                # 2.14.0: only when the node asked for several bases, so a
+                # one-base call records exactly what it always did.
+                **({"kb_ids": list(kb_ids)} if kb_ids else {}),
+                # Recorded, not honoured: one round of term overlap is all this
+                # fake does.
+                **({"max_rounds": max_rounds} if max_rounds else {}),
             }
         )
+        if kb_ids:
+            # Federated: each base searched alone, merged by score — a stand-in
+            # for fusion, not a model of it. Each chunk names its base.
+            payloads = [
+                await self._search_one(
+                    workspace_id,
+                    base,
+                    query,
+                    k=k,
+                    threshold=threshold,
+                    neighbor_radius=neighbor_radius,
+                    explain=explain,
+                )
+                for base in kb_ids
+            ]
+            merged = sorted(
+                (
+                    dataclasses.replace(chunk, kb_id=base)
+                    for base, payload in zip(kb_ids, payloads, strict=True)
+                    for chunk in payload.chunks
+                    if not chunk.is_context
+                ),
+                key=lambda chunk: -chunk.score,
+            )[: k if k is not None else 5]
+            first = payloads[0].used
+            return RetrievalPayload(
+                chunks=merged,
+                chunk_ids=[chunk.id for chunk in merged],
+                used=dataclasses.replace(first, kb_ids=list(kb_ids)),
+            )
+        return await self._search_one(
+            workspace_id,
+            kb_id,
+            query,
+            k=k,
+            mode=mode,
+            alpha=alpha,
+            threshold=threshold,
+            neighbor_radius=neighbor_radius,
+            explain=explain,
+        )
+
+    async def _search_one(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        alpha: float | None = None,
+        threshold: float | None = None,
+        neighbor_radius: int | None = None,
+        explain: bool = False,
+    ) -> RetrievalPayload:
         if (workspace_id, kb_id) not in self._corpus:
             raise LookupError(f"knowledge base {kb_id!r} not found")
 
@@ -462,6 +520,7 @@ class FakeExecutionContext:
         # shape is unchanged, the keys are no longer a closed three-value set.
         self._model_collections = model_collections or {}
         self._agents = agents or {}  # agent_id -> resolved config (None => unpublished)
+        self.agent_calls: list[tuple[str, str | None]] = []  # (agent_id, version_id)
         self._skills = skills or {}  # skill_version_id -> stored version row
         self._tool_runtime = tool_runtime
         self.tool_calls: list[tuple[ToolSpec, dict[str, Any]]] = []  # what `run_tool` accepted
@@ -687,7 +746,12 @@ class FakeExecutionContext:
                 return route
         return [await self.model_profile(None)]
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
+        # A fake keeps one config per agent, so a pin (CE19) reads the same
+        # one; the call is recorded so a test can see the pin was passed.
+        self.agent_calls.append((agent_id, version_id))
         agent = self._agents.get(agent_id)
         return dict(agent) if agent is not None else None
 
@@ -706,12 +770,18 @@ class FakeExecutionContext:
         mode: str | None = None,
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
+        kb_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """P6.2: the seeded chunks for `kb_id`, truncated to `k` and floored by
         `min_score` so a node's own clamping is exercised. An unknown KB raises,
-        like the real retriever; a known KB with no hits is an empty list."""
-        if kb_id not in self._chunks:
-            raise KeyError(f"knowledge base {kb_id!r} not found")
+        like the real retriever; a known KB with no hits is an empty list.
+
+        2.14.0: with `kb_ids`, every named base's chunks, each tagged with its
+        `kb_id`, highest score first — a stand-in for fusion, not a model of it."""
+        bases = list(kb_ids) if kb_ids else [kb_id]
+        for base in bases:
+            if base not in self._chunks:
+                raise KeyError(f"knowledge base {base!r} not found")
         self.searches.append(
             {
                 "kb_id": kb_id,
@@ -720,9 +790,14 @@ class FakeExecutionContext:
                 "mode": mode,
                 "min_score": min_score,
                 "filters": filters,
+                **({"kb_ids": bases} if kb_ids else {}),
             }
         )
-        hits = [dict(chunk) for chunk in self._chunks[kb_id]]
+        if kb_ids:
+            hits = [{**chunk, "kb_id": base} for base in bases for chunk in self._chunks[base]]
+            hits.sort(key=lambda chunk: -float(chunk.get("score", 0.0)))
+        else:
+            hits = [dict(chunk) for chunk in self._chunks[kb_id]]
         if min_score is not None:
             hits = [chunk for chunk in hits if float(chunk.get("score", 0.0)) >= min_score]
         return hits[:k] if k is not None else hits

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { withPermissions } from '../test/permissions';
 import { ObservabilityPage } from './ObservabilityPage';
 
 const STATUS = {
@@ -44,7 +45,7 @@ function stubApi(
     async (input) => {
       const url = String(input);
       let body: unknown = {};
-      if (url.includes('/api/auth/me')) body = { id: 'u1', email: 'a@b.c', role: opts.role ?? 'admin' };
+      if (url.includes('/api/auth/me')) body = withPermissions({ id: 'u1', email: 'a@b.c', role: opts.role ?? 'admin' });
       else if (url.includes('/api/observability/status')) body = opts.status ?? STATUS;
       else if (url.includes('/api/observability/test-trace')) {
         body = opts.testTrace ?? { sent: true, ok: true, error: null, reason: null };

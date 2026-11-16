@@ -53,8 +53,32 @@ from tamtree_plugin_sdk.functions import (
     PollHandle,
     WaitMode,
 )
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.knowledge_provider import (
+    Deletable,
+    HealthCheckable,
+    Ingestable,
+    IngestDocument,
+    KnowledgeProvider,
+    ProviderCapabilities,
+    ProviderHealth,
+    RetrievalRequest,
+    Syncable,
+)
 from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.pipeline import (
+    Block,
+    ChunkDraft,
+    ChunkEnricher,
+    Chunker,
+    ChunkerConfig,
+    DocumentInfo,
+    DocumentParser,
+    PipelineContext,
+    QueryTransform,
+    QueryVariant,
+)
 from tamtree_plugin_sdk.records import (
     RecordConflict,
     RecordFilter,
@@ -66,6 +90,7 @@ from tamtree_plugin_sdk.records import (
     RecordSource,
 )
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider, SearchResult
 from tamtree_plugin_sdk.suspension import (
     STATE_MAX_BYTES,
     PollOutcome,
@@ -79,6 +104,7 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeFunctionConnection,
     FakeIngestContext,
 )
+from tamtree_plugin_sdk.testing.pipeline import FakePipelineContext
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 if TYPE_CHECKING:
@@ -86,6 +112,7 @@ if TYPE_CHECKING:
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
+    ChunkIterable,
     NeighborSearchable,
     ScoredChunk,
     VectorStoreAdapter,
@@ -464,6 +491,19 @@ class VectorStoreAdapterContract:
         assert results and results[0].chunk.id == "c1"
         assert all(isinstance(r, ScoredChunk) for r in results)
 
+    async def test_search_returns_the_text_and_metadata_it_was_given(self) -> None:
+        """2.14.0 (ADR D1): the store is the only place a chunk's text lives.
+        Tamtree keeps no copy, so a store that held only vectors and ids would
+        answer every search with nothing to read."""
+        adapter = self.make_adapter()
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        chunk = self.make_chunk("c9", "the text must come back", [1.0, 0.0])
+        chunk = chunk.model_copy(update={"metadata": {"page": 3, "tag": "kept"}})
+        await adapter.upsert("ws_a", "kb1", [chunk])
+        (hit,) = [r for r in await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)]
+        assert hit.chunk.text == "the text must come back"
+        assert hit.chunk.metadata.get("page") == 3 and hit.chunk.metadata.get("tag") == "kept"
+
     async def test_keyword_search_finds_upserted_chunk(self) -> None:
         adapter = self.make_adapter()
         await self._seed(adapter)
@@ -475,6 +515,19 @@ class VectorStoreAdapterContract:
         await self._seed(adapter)
         results = await adapter.hybrid_search("ws_a", "kb1", "green tea", [1.0, 0.0], 5)
         assert results and results[0].chunk.id == "c1"
+
+    async def test_iter_chunks_reads_back_every_chunk_in_order(self) -> None:
+        """2.14.0 optional `ChunkIterable`: skipped for a store without it."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkIterable):
+            pytest.skip("adapter does not implement ChunkIterable")
+        await self._seed(adapter)
+        chunks = [chunk async for chunk in adapter.iter_chunks("ws_a", "kb1")]
+        assert {chunk.id for chunk in chunks} == {"c1", "c2"}
+        assert all(chunk.text for chunk in chunks)
+        only = [c async for c in adapter.iter_chunks("ws_a", "kb1", document_id="nope")]
+        assert only == []
+        assert [c async for c in adapter.iter_chunks("ws_b", "kb1")] == []
 
     async def test_tenant_isolation_is_unbypassable(self) -> None:
         adapter = self.make_adapter()
@@ -693,6 +746,50 @@ class RerankerContract:
     async def test_empty_candidates_returns_empty(self) -> None:
         reranker = self.make_reranker()
         assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
+
+
+class SearchProviderContract:
+    """Conformance for `tamtree.search_providers` (crew-essentials CE6).
+
+    Override `make_provider`. A provider that calls out over HTTP also
+    overrides `make_http` to return a `SafeHttpClient` whose wire is a recorded
+    transport answering `query()`, so the suite never reaches the network."""
+
+    def make_provider(self) -> SearchProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_credential(self) -> dict[str, str]:
+        return {"api_key": "contract-test-key"}
+
+    def make_http(self) -> SafeHttpClient:
+        return SafeHttpClient()
+
+    def query(self) -> str:
+        return "how do I brew green tea"
+
+    async def _search(self, k: int) -> list[SearchResult]:
+        provider = self.make_provider()
+        async with self.make_http() as http:
+            return await provider.search(
+                self.query(), k, credential=self.make_credential(), http=http
+            )
+
+    async def test_declares_name_and_credential_type(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, SearchProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.display_name, str) and provider.display_name
+        assert isinstance(provider.credential_type, str) and provider.credential_type
+
+    async def test_results_are_capped_at_k(self) -> None:
+        """`k` is what the model asked for and what its context is sized on."""
+        assert len(await self._search(2)) <= 2
+
+    async def test_results_are_absolute_web_urls(self) -> None:
+        for result in await self._search(3):
+            assert isinstance(result, SearchResult)
+            assert result.url.startswith(("http://", "https://")), result.url
+            assert result.title
 
 
 #: What `FunctionProviderContract.make_connection` must be able to stage. Each is
@@ -1094,3 +1191,263 @@ class RecordSourceContract:
         missing = RecordRef(source=source.name, location=location, id="nope", key_column="Title")
         with pytest.raises(RecordNotFound):
             await source.update(ctx, missing, {"Status": "DONE"})
+
+
+# -- knowledge providers (2.14.0) ------------------------------------------------
+
+
+class KnowledgeProviderContract:
+    """Conformance for `tamtree.knowledge_providers` (knowledge-plugins, ADR D1).
+
+    Override `make_provider()`. Every test seeds its documents through `seed()`,
+    which defaults to `ingest` and so works for any provider declaring it. A
+    provider that owns its own ingestion (a managed service that syncs from S3)
+    overrides `seed()` to point at a recorded corpus instead, and
+    `make_kb()` to name it.
+
+    The isolation test is the one that matters most: it seeds `ws_a` and searches
+    `ws_b` for the same `kb_id`, and anything but an empty result fails.
+    """
+
+    DOCS: ClassVar[dict[str, str]] = {
+        "tea": "green tea brewing guide: steep at eighty degrees",
+        "coffee": "black coffee roasting notes for a dark espresso",
+        "cocoa": "cocoa from bean to bar, and why tea is not involved",
+    }
+
+    def make_provider(self) -> KnowledgeProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_kb(self) -> str:
+        return "kb_contract"
+
+    async def seed(
+        self, provider: KnowledgeProvider, workspace_id: str, kb_id: str, docs: dict[str, str]
+    ) -> None:
+        if not isinstance(provider, Ingestable):
+            raise NotImplementedError(
+                "this provider does not ingest; override seed() to stage its corpus"
+            )
+        outcomes = await provider.ingest(
+            workspace_id,
+            kb_id,
+            [
+                IngestDocument(
+                    document_id=doc_id, title=doc_id, mime_type="text/plain", content=text.encode()
+                )
+                for doc_id, text in docs.items()
+            ],
+        )
+        assert [o.error for o in outcomes if o.error] == []
+
+    async def _seeded(self) -> tuple[KnowledgeProvider, str]:
+        provider, kb = self.make_provider(), self.make_kb()
+        await self.seed(provider, "ws_a", kb, self.DOCS)
+        return provider, kb
+
+    async def test_declares_name_and_capabilities(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, KnowledgeProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.capabilities, ProviderCapabilities)
+
+    async def test_declared_capabilities_match_the_implemented_protocols(self) -> None:
+        """A capability Studio offers must be one the provider can perform."""
+        provider = self.make_provider()
+        assert provider.capabilities.ingest == isinstance(provider, Ingestable)
+        assert provider.capabilities.sync == isinstance(provider, Syncable)
+
+    async def test_search_finds_a_seeded_document(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert payload.chunks and payload.chunks[0].document_id == "coffee"
+        assert payload.chunks[0].text, "a hit carries its text; the run record shows it"
+
+    async def test_search_returns_at_most_k(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea coffee cocoa", k=1)
+        )
+        assert len(payload.chunks) <= 1
+
+    async def test_chunk_ids_are_the_chunks_in_order(self) -> None:
+        """The groundedness judge and the run record both read `chunk_ids`."""
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea", k=3)
+        )
+        assert payload.chunk_ids == [chunk.id for chunk in payload.chunks]
+
+    async def test_an_empty_kb_is_an_empty_result_not_an_error(self) -> None:
+        provider = self.make_provider()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id="kb_empty", query="tea", k=3)
+        )
+        assert payload.chunks == [] and payload.chunk_ids == []
+
+    async def test_tenant_isolation_is_unbypassable(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_b", kb_id=kb, query="green tea", k=3)
+        )
+        assert payload.chunks == []
+
+    async def test_delete_removes_a_document(self) -> None:
+        provider, kb = await self._seeded()
+        if not isinstance(provider, Deletable):
+            pytest.skip("provider does not implement Deletable")
+        await provider.delete("ws_a", kb, ["coffee"])
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert all(chunk.document_id != "coffee" for chunk in payload.chunks)
+
+    async def test_health_reports_without_searching(self) -> None:
+        provider = self.make_provider()
+        if not isinstance(provider, HealthCheckable):
+            pytest.skip("provider does not implement HealthCheckable")
+        assert isinstance(await provider.health(), ProviderHealth)
+
+
+# -- ingest and query stages (2.14.0, ADR D2) ---------------------------------------
+
+
+class DocumentParserContract:
+    """Conformance for `tamtree.document_parsers`. Override `make_parser()`, and
+    `sample()` with a document in one of the mime types the parser declares."""
+
+    def make_parser(self) -> DocumentParser:
+        raise NotImplementedError("override make_parser()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def sample(self) -> tuple[bytes, str, str]:
+        """`(data, mime_type, filename)` with at least one sentence of text."""
+        return b"A first paragraph of text.\n\nA second one.", "text/plain", "sample.txt"
+
+    async def test_declares_name_and_mime_types(self) -> None:
+        parser = self.make_parser()
+        assert isinstance(parser, DocumentParser)
+        assert isinstance(parser.name, str) and parser.name
+        assert parser.mime_types and all("/" in mime for mime in parser.mime_types)
+
+    async def test_parses_its_sample_into_blocks_with_text(self) -> None:
+        data, mime, filename = self.sample()
+        blocks = await self.make_parser().parse(data, mime, filename, self.make_context())
+        assert blocks and all(isinstance(block, Block) for block in blocks)
+        assert any(block.text.strip() for block in blocks)
+
+    async def test_an_empty_document_is_no_blocks_not_an_error(self) -> None:
+        _data, mime, filename = self.sample()
+        assert await self.make_parser().parse(b"", mime, filename, self.make_context()) == []
+
+
+class ChunkerContract:
+    """Conformance for `tamtree.chunkers`. Override `make_chunker()`."""
+
+    BLOCKS: ClassVar[list[Block]] = [
+        Block(text="Introduction", kind="heading", headings_path=["Guide"]),
+        Block(
+            text=" ".join(f"Sentence number {i} explains a detail." for i in range(60)),
+            headings_path=["Guide", "Details"],
+        ),
+    ]
+
+    def make_chunker(self) -> Chunker:
+        raise NotImplementedError("override make_chunker()")
+
+    def make_config(self) -> ChunkerConfig:
+        return ChunkerConfig(target_tokens=120, overlap_pct=10, mime_type="text/markdown")
+
+    async def test_declares_a_name(self) -> None:
+        chunker = self.make_chunker()
+        assert isinstance(chunker, Chunker)
+        assert isinstance(chunker.name, str) and chunker.name
+
+    async def test_chunks_blocks_into_drafts_that_cover_the_text(self) -> None:
+        drafts = await self.make_chunker().chunk(list(self.BLOCKS), self.make_config())
+        assert drafts and all(isinstance(draft, ChunkDraft) for draft in drafts)
+        assert all(draft.text.strip() for draft in drafts)
+        joined = " ".join(draft.text for draft in drafts)
+        assert "Sentence number 0" in joined and "Sentence number 59" in joined
+
+    async def test_no_blocks_is_no_chunks(self) -> None:
+        assert await self.make_chunker().chunk([], self.make_config()) == []
+
+
+class ChunkEnricherContract:
+    """Conformance for `tamtree.chunk_enrichers`. Override `make_enricher()`,
+    and `params()` if it needs any to do something."""
+
+    CHUNKS: ClassVar[list[ChunkDraft]] = [
+        ChunkDraft(text="The refund window is 30 days.", metadata={"page": 1}),
+        ChunkDraft(text="Contact support@example.com for help.", metadata={"page": 2}),
+    ]
+
+    def make_enricher(self) -> ChunkEnricher:
+        raise NotImplementedError("override make_enricher()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    def document(self) -> DocumentInfo:
+        return DocumentInfo(document_id="doc1", title="Policy", uri="policy.md")
+
+    async def _enriched(self) -> list[ChunkDraft]:
+        return await self.make_enricher().enrich(
+            self.document(), list(self.CHUNKS), self.make_context(), self.params()
+        )
+
+    async def test_declares_a_name(self) -> None:
+        enricher = self.make_enricher()
+        assert isinstance(enricher, ChunkEnricher)
+        assert isinstance(enricher.name, str) and enricher.name
+
+    async def test_every_chunk_that_came_in_comes_out_in_order(self) -> None:
+        """Synthetic chunks may be added; the source chunks are never dropped
+        or reordered — they are what the document says."""
+        out = await self._enriched()
+        assert all(isinstance(draft, ChunkDraft) for draft in out)
+        sources = [draft for draft in out if not draft.is_synthetic]
+        assert len(sources) == len(self.CHUNKS)
+        assert [d.metadata.get("page") for d in sources] == [1, 2]
+
+    async def test_the_input_is_not_mutated(self) -> None:
+        before = list(self.CHUNKS)
+        chunks = list(self.CHUNKS)
+        await self.make_enricher().enrich(
+            self.document(), chunks, self.make_context(), self.params()
+        )
+        assert chunks == before
+
+
+class QueryTransformContract:
+    """Conformance for `tamtree.query_transforms`. Override `make_transform()`."""
+
+    def make_transform(self) -> QueryTransform:
+        raise NotImplementedError("override make_transform()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    async def test_declares_a_name(self) -> None:
+        transform = self.make_transform()
+        assert isinstance(transform, QueryTransform)
+        assert isinstance(transform.name, str) and transform.name
+
+    async def test_returns_at_least_one_query_to_run(self) -> None:
+        variants = await self.make_transform().transform(
+            "what is the refund window?", [], self.make_context(), self.params()
+        )
+        assert variants and all(isinstance(v, QueryVariant) for v in variants)
+        assert all(v.text.strip() for v in variants)
+        assert all(v.weight > 0 for v in variants)

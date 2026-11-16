@@ -9,22 +9,20 @@
  * right trade against inventing a second identifier that has to be kept in sync
  * with the label nobody would think to look for.
  *
- * **A fold is the user's standing answer and nothing overrides it.** An earlier
- * cut auto-unfolded whichever group held the current route, so a rail item
- * reached from outside the sidebar was never hidden — but that unfold was
- * written back to storage, so folding Connect while working inside Connect
- * lasted exactly until the next reload. A control that does not stay put is
- * worse than an unhelpful one. Where you are is still answered, by the bar's
- * breadcrumb.
+ * **The group holding the current page is locked open** (see
+ * `useCollapsedGroups`). The lock is display-only and is never written to
+ * storage, so leaving the page restores whatever you had chosen.
  *
  * Guarded on both sides: `localStorage` throws rather than returning null under
  * a blocked-cookies setting and in private-mode Safari, and a remembered
  * preference is worth less than a sidebar that renders.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-const KEY = 'tamtree.nav.collapsed';
+// v2: the groups were renamed and regrouped (nav-focus), so the old labels
+// would read as "everything open". Resetting once is the accepted cost.
+const KEY = 'tamtree.nav.collapsed.v2';
 
 /** Reads the collapsed groups. Never throws; anything unparseable is `fallback`. */
 export function readCollapsed(fallback: readonly string[] = []): Set<string> {
@@ -50,27 +48,58 @@ export function writeCollapsed(labels: Iterable<string>): void {
 }
 
 export interface CollapsedGroups {
+  /** What to draw as folded. Never contains the `locked` group. */
   collapsed: Set<string>;
   toggle: (label: string) => void;
 }
 
 /**
- * The remembered collapse state as state. `defaults` applies only on a first
- * visit; after that the stored set wins, including when it is empty.
+ * The remembered collapse state as state. `defaults` is both the first-visit
+ * answer and the full list of foldable groups.
+ *
+ * **One open at a time.** Opening a group folds the other foldable ones, so the
+ * rail stays about one task. **The group you are standing in is `locked`:** it
+ * always draws open, cannot be folded, and opening another group leaves it be —
+ * the active page is never hidden. (An earlier cut let a fold win even then;
+ * the rail grew too long for that to stay kind.)
  */
-export function useCollapsedGroups(defaults: readonly string[] = []): CollapsedGroups {
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(defaults));
+export function useCollapsedGroups(
+  defaults: readonly string[] = [],
+  locked: string | null = null,
+  pathname: string = '',
+): CollapsedGroups {
+  const [stored, setStored] = useState<Set<string>>(() => readCollapsed(defaults));
 
-  const toggle = useCallback((label: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      // delete() reports whether it removed anything, which is exactly the
-      // "was it collapsed" question this toggle turns on.
-      if (!next.delete(label)) next.add(label);
-      writeCollapsed(next);
-      return next;
-    });
-  }, []);
+  // On every landing (refresh or nav click) only the group holding the page may
+  // be open: none for a main-list page, otherwise just the locked one.
+  useEffect(() => {
+    const next = new Set(defaults.filter((label) => label !== locked));
+    setStored(next);
+    writeCollapsed(next);
+    // Keyed on the route, not on `defaults` identity, so it fires per navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, locked]);
 
+  const toggle = useCallback(
+    (label: string) => {
+      if (label === locked) return;
+      setStored((prev) => {
+        let next: Set<string>;
+        if (prev.has(label)) {
+          // Opening: everything else foldable folds, except the locked group.
+          next = new Set(defaults.filter((other) => other !== label && other !== locked));
+        } else {
+          next = new Set(prev);
+          next.add(label);
+        }
+        writeCollapsed(next);
+        return next;
+      });
+    },
+    [defaults, locked],
+  );
+
+  const collapsed = new Set(stored);
+  if (locked) collapsed.delete(locked);
   return { collapsed, toggle };
 }

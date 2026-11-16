@@ -1,10 +1,8 @@
 """App Runtime admin surface — `/api/app-runtime` (D16, batch 3).
 
-The one screen that answers "where does this workspace's code actually run?".
-SEC-D3 requires it in as many words — *the admin surface must state which tier
-is active* — because the difference between a subprocess sandbox and a
-per-workspace pod is invisible from the editor and decides what the workspace
-may safely run.
+The one screen that answers "can this workspace's App steps run, and where?".
+Only App steps: Code steps and `code_run` are built-in code execution and
+always run in the app's own sandbox, whatever this screen says.
 
 **Desired state here, observed state from the reconciler.** A `POST` records
 that this workspace wants a runtime; a `DELETE` records that it no longer does.
@@ -26,6 +24,7 @@ the connectors surface set the precedent (host only, never credential material).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -54,6 +53,8 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
+logger = logging.getLogger(__name__)
+
 __all__ = ["app_runtime_router"]
 
 app_runtime_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
@@ -72,12 +73,10 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class AppRuntimeOut(BaseModel):
     """What this workspace's compute looks like, in the order an admin asks it.
 
-    `tier` is the answer to the SEC-D3 question and takes three values, not two:
-    `app_runtime` (the pod runs this workspace's code), `subprocess` (the
-    self-host sandbox does), and `unavailable` — a hosted workspace with no
-    usable runtime, where the honest answer is that nothing may run code here.
-    Reporting that third state as `subprocess` would be the exact lie the
-    no-fallback rule exists to prevent.
+    `tier` is where this workspace's App steps run: `app_runtime` (its pod
+    can take them) or `unavailable` (no usable runtime, so App steps cannot
+    run). It says nothing about Code steps, which always run in the app's own
+    sandbox.
     """
 
     tier: str
@@ -194,9 +193,7 @@ def _out(
 
 
 def _tier(lifted: bool) -> str:
-    if lifted:
-        return "app_runtime"
-    return "unavailable" if Settings().is_hosted_profile() else "subprocess"
+    return "app_runtime" if lifted else "unavailable"
 
 
 @app_runtime_router.get("/app-runtime")
@@ -262,10 +259,28 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
             target_id=ctx.workspace_id,
             metadata={"previous_status": existing.status if existing else None},
         )
+    await _ensure_reconcile(deps)
     # Nothing is provisioned yet, so nothing is lifted yet — say so rather than
     # implying the tier changed the moment the row was written.
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
     return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
+
+
+async def _ensure_reconcile(deps: V1Deps) -> None:
+    """The row just written is the reconciler's to act on, and on a self-host box
+    with no chart or endpoint the api's boot may have removed its Schedule (MO13a,
+    D10). Best-effort, like the boot's own: if Temporal is unreachable now, the
+    next boot sees the row and installs it."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_server.system_schedules import ensure_app_runtime_schedule
+
+    try:
+        await ensure_app_runtime_schedule(
+            deps.temporal_system, interval_s=Settings().app_runtime_health_interval_s
+        )
+    except Exception as exc:
+        logger.warning("app-runtime schedule ensure after a request failed: %s", exc)
 
 
 class AppRuntimeChannelIn(BaseModel):

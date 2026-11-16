@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import { proposalTarget, RunDetailPage } from './RunDetailPage';
+import { crewProposalTarget, proposalTarget, RunDetailPage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -339,6 +339,30 @@ describe('run detail usage and timeline', () => {
     expect(screen.getByText('Nothing was flagged on this run.')).toBeTruthy();
   });
 
+  it('draws no separator around a clean run\'s missing badge (C5)', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    const header = (await screen.findByRole('heading', { name: 'Support Assistant' })).closest(
+      'header',
+    );
+    // The badge is an element that renders nothing for `clean`; left in the
+    // row it would sit between two dots: `Done · · Started by …`.
+    expect(header?.textContent?.replace(/\s/g, '')).not.toContain('··');
+  });
+
+  it('copies the full run id, not the short one it shows (C5)', async () => {
+    stubApi(baseRoutes());
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    mount();
+
+    await screen.findByRole('heading', { name: 'Support Assistant' });
+    expect(screen.getByText(`run_${RUN_ID.slice(0, 8)}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the full run ID' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(RUN_ID));
+  });
+
   it('draws no timeline at all when the run recorded no steps', async () => {
     // A crew chat run is the real case: it writes no `run_steps` rows, so
     // there is no wall-clock to apportion and the strip must stay away.
@@ -388,19 +412,101 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    expect(await screen.findByTestId('agent-trace')).toBeTruthy();
-    expect(screen.getByText('send_refund')).toBeTruthy();
-    expect(screen.getByText('Refund sent.')).toBeTruthy();
-    // ...and the step section explains itself rather than reading as a
-    // failure. V2 draws no workspace at all for a stepless run — an empty
-    // split panel saying "no steps" would be the page failing, not the run.
-    expect(screen.getByText(/worked as a single agent/)).toBeTruthy();
+    // Phase 1: the drawer's crew pane (step tree + inspector), not the old
+    // transcript, and no "Step by step" under it: a stepless run with events
+    // is a crew until its definition says otherwise.
+    const pane = await screen.findByTestId('crew-run-body');
+    expect(within(pane).getAllByText(/send_refund/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('agent-trace')).toBeNull();
+    expect(screen.queryByText('Step by step')).toBeNull();
     expect(screen.queryByText('No steps were recorded for this run.')).toBeNull();
     expect(screen.queryByRole('tree', { name: 'Execution tree' })).toBeNull();
   });
 });
 
+describe('crewProposalTarget', () => {
+  const node = (over: object) =>
+    ({ id: '1', kind: 'call', depth: 1, member: null, ...over }) as Parameters<
+      typeof crewProposalTarget
+    >[0];
+  it('targets the member for its own steps and the delegation that asked it', () => {
+    expect(crewProposalTarget(node({ depth: 2, member: 'researcher' })).body).toEqual({
+      member_name: 'researcher',
+    });
+    expect(
+      crewProposalTarget(node({ kind: 'delegation', member: 'researcher' })).label,
+    ).toBe('researcher’s instructions');
+  });
+  it('targets the crew for the lead and the turn', () => {
+    expect(crewProposalTarget(node({})).body).toEqual({});
+    expect(crewProposalTarget(node({ kind: 'turn', depth: 0 })).label).toBe(
+      'the crew’s instructions',
+    );
+  });
+});
+
 describe('trace-to-fix actions', () => {
+  it('a crew run reads in the crew pane, and a fix goes to the member picked', async () => {
+    // The bookkeeping rows ("delegate:…") used to fill a "Step by step" of
+    // their own; the definition says crew, so the crew pane replaces it.
+    const ev = (seq: number, event: string, member: string | null, payload: object) => ({
+      seq,
+      event,
+      member,
+      iteration: 1,
+      step_id: 'crew',
+      created_at: '2026-07-06T10:00:01Z',
+      payload,
+    });
+    const fetchMock = stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/definition`]: {
+          source: 'version',
+          flow_version: 3,
+          definition: { api_version: 'tamtree.dev/v1', flow_type: 'crew', nodes: [], connections: [] },
+        },
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [step({ node_type: 'crew.delegate', node_id: 'delegate:1:researcher' })],
+        },
+        [`/api/runs/${RUN_ID}/events`]: {
+          items: [
+            ev(1, 'act', null, { act_type: 'delegate', target: 'researcher', call_id: 'c1' }),
+            ev(2, 'act', 'researcher', {
+              act_type: 'tool',
+              target: 'web_search',
+              call_id: 'c2',
+              delegation_id: 'c1',
+            }),
+            ev(3, 'observe', 'researcher', { summary: 'Found it.', call_id: 'c2', delegation_id: 'c1' }),
+            ev(4, 'observe', null, { summary: 'Done.', call_id: 'c1' }),
+          ],
+          next_after_seq: null,
+        },
+        '/api/change-proposals': { id: 'p1', status: 'open' },
+      }),
+    );
+    mount();
+
+    const pane = await screen.findByTestId('crew-run-body');
+    expect(screen.queryByText('Step by step')).toBeNull();
+    fireEvent.click(await within(pane).findByText('Asked researcher'));
+    fireEvent.click(within(pane).getByText('Suggest a fix'));
+    fireEvent.change(
+      await screen.findByLabelText(/What should researcher’s instructions say instead\?/),
+      { target: { value: 'Cite it.' } },
+    );
+    fireEvent.click(screen.getByText('Save suggestion'));
+
+    expect(await screen.findByText(/Suggestion saved/)).toBeTruthy();
+    const created = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/change-proposals') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(created?.[1]?.body))).toMatchObject({
+      run_id: RUN_ID,
+      member_name: 'researcher',
+    });
+  });
+
   it('adds the selected step as an eval case in a chosen suite', async () => {
     const fetchMock = stubApi(
       baseRoutes({
@@ -1356,7 +1462,7 @@ describe('the workflow that ran', () => {
 
     const tree = await screen.findByRole('tree', { name: 'Execution tree' });
     fireEvent.click(within(tree).getByText('Greet'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Input' }));
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Input' }), { button: 0 });
 
     // Both halves in the reader's words: §4.3 names the source too, so the
     // sentence does not read `Greet received 1 item from start.` under a header
@@ -1478,3 +1584,61 @@ describe('the workflow that ran', () => {
     expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
   });
 });
+
+describe('a chat turn walks its conversation (A5)', () => {
+  const CHAT = '01980000-0000-7000-8000-0000000000c1';
+  const turnRun = (id: string, turn: number) => ({
+    ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+    id,
+    trigger_type: 'chat',
+    conversation_id: CHAT,
+    turn,
+  });
+
+  function chatRoutes() {
+    const base = baseRoutes();
+    return {
+      ...base,
+      [`/api/runs/${RUN_ID}`]: turnRun(RUN_ID, 2),
+      // `?conversation_id=` answers newest first, as the API does; the flow
+      // walk is not asked for at all.
+      '/api/runs': {
+        items: [turnRun('turn-3', 3), turnRun(RUN_ID, 2), turnRun('turn-1', 1)],
+        next_cursor: null,
+      },
+    };
+  }
+
+  it('says which turn of how many, and links to the conversation', async () => {
+    stubApi(chatRoutes());
+    mount();
+
+    const link = await screen.findByRole('link', { name: 'conversation' });
+    expect(link).toHaveAttribute('href', `/conversations/${CHAT}`);
+    // The meta line, and the pager (N3).
+    expect((await screen.findAllByText(/Turn 2 of 3/)).length).toBeGreaterThan(0);
+    // N3: said as a button too, beside Open workflow.
+    expect(screen.getByRole('link', { name: 'Open conversation' })).toHaveAttribute(
+      'href',
+      `/conversations/${CHAT}`,
+    );
+  });
+
+  it('walks the chat’s turns, not the workflow’s runs', async () => {
+    const fetchMock = stubApi(chatRoutes());
+    mount();
+
+    const group = await screen.findByRole('group', { name: 'Other turns of this conversation' });
+    await waitFor(() => {
+      expect(within(group).getByRole('button', { name: 'Next turn' })).toBeEnabled();
+    });
+    expect(within(group).getByRole('button', { name: 'Previous turn' })).toBeEnabled();
+    // N3: the pager says which turn, oldest to newest, not Newer / Older.
+    expect(within(group).getByText('Turn 2 of 3')).toBeInTheDocument();
+    expect(within(group).queryByText('Newer')).toBeNull();
+    const asked = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(asked.some((url) => url.includes(`conversation_id=${CHAT}`))).toBe(true);
+    expect(asked.some((url) => url.includes('flow_id=flow-1'))).toBe(false);
+  });
+});
+

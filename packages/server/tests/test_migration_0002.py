@@ -47,6 +47,10 @@ NON_TENANT_TABLES = {
     "plugin_set_boot_reports",
     # Operator-scoped by design (D-E7, migration 0083) — see the module docstring.
     "error_reports",
+    # Crew step mode H-5b (migration 1793500000): one row per provider key,
+    # named by a hash of the provider and key, with no workspace. Workspaces on
+    # the platform's own key share its limit, which is the point.
+    "provider_rate_buckets",
 }
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 

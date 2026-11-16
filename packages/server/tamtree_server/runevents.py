@@ -71,6 +71,20 @@ _INSERT = (
     " CAST(:payload AS jsonb))"
 )
 
+# run-detail-usefulness C4 (decision 3): a crew's steps are its step tree's
+# work rows, every model call and every act (a delegation or a tool call), at
+# any depth. Stored on the run as its terminal event is written: the trace is
+# pruned by retention, and the list must not lose the count with it. The
+# terminal event forces this flush, so the run's own buffered rows are in the
+# same batch. A workflow run (a crew-as-node included) is left NULL: its steps
+# are its `run_steps` rows.
+_CREW_STEP_COUNT = (
+    "UPDATE runs SET crew_step_count = (SELECT count(*) FROM run_events e"
+    " WHERE e.run_id = :run_id AND e.event IN ('llm_call', 'act'))"
+    " WHERE id = :run_id"
+    " AND EXISTS (SELECT 1 FROM flows f WHERE f.id = runs.flow_id AND f.flow_type = 'crew')"
+)
+
 
 def _ts_ns(value: Any) -> int:
     """An event's ISO `ts` as epoch nanoseconds — the span clock for tool calls,
@@ -103,6 +117,8 @@ class _PendingAct:
     target: str
     act_type: str
     start_ns: int
+    call_id: str | None = None
+    member: str | None = None
 
 
 def _row(event: RunEvent, workspace_id: str) -> dict[str, Any]:
@@ -244,8 +260,36 @@ class PersistentRunEventSink:
             logger.warning(
                 "run_events flush failed; dropped %d trace row(s)", len(pending), exc_info=True
             )
+        else:
+            await self._store_crew_step_counts(by_workspace)
         await self._emit_llm_spans(pending)
         self._emit_tool_spans(pending)
+
+    async def _store_crew_step_counts(self, by_workspace: dict[str, list[dict[str, Any]]]) -> None:
+        """C4: count a finished crew run's steps off the rows just written.
+
+        Its own transaction, after the insert has committed: a failure here
+        costs the count (the list falls back to the run's rows), never the
+        trace rows. Never raises, for the same reason the flush doesn't."""
+        ended = {
+            workspace_id: [row["run_id"] for row in rows if row["event"] in TERMINAL_EVENTS]
+            for workspace_id, rows in by_workspace.items()
+        }
+        if not any(ended.values()):
+            return
+        try:
+            async with self._engine.begin() as conn:
+                for workspace_id, run_ids in ended.items():
+                    if not run_ids:
+                        continue
+                    await conn.execute(
+                        text("SELECT set_config('app.workspace_id', :ws, true)"),
+                        {"ws": workspace_id},
+                    )
+                    for run_id in run_ids:
+                        await conn.execute(text(_CREW_STEP_COUNT), {"run_id": run_id})
+        except Exception:
+            logger.warning("crew step count not stored", exc_info=True)
 
     async def _emit_llm_spans(self, rows: list[dict[str, Any]]) -> None:
         """OB-T3: each captured model call as a `gen_ai.chat` span under its step.
@@ -295,11 +339,13 @@ class PersistentRunEventSink:
         """OB2-T5: each tool call as an `execute_tool` span, from the act/observe
         pair that brackets it.
 
-        The events carry no call id, so the pairing is positional within an
-        iteration: one AI message can request several tools at once, and the
-        results come back in the order they were requested. That is the only
-        correlation the §17.4 vocabulary offers — widening it would mean adding
-        a field to a frozen event, which this task is not the place for.
+        As of CE1 an act and its observe carry the tool call's `call_id`, and
+        the pairing is exact. Events from an older worker carry none, so the
+        fallback is positional within an iteration: one AI message can request
+        several tools at once, and the results come back in the order they
+        were requested. Only acts without a `call_id` take part in the
+        positional match — a crew member's steps share the lead's iteration
+        and would otherwise close the lead's delegation.
 
         An `observe` with no pending act is dropped rather than guessed at: the
         `write_todos` tool reports as a `think` event but still produces a tool
@@ -321,10 +367,14 @@ class PersistentRunEventSink:
                             target=str(payload.get("target") or ""),
                             act_type=str(payload.get("act_type") or "tool"),
                             start_ns=_ts_ns(payload.get("ts")),
+                            call_id=payload.get("call_id"),
+                            member=payload.get("member"),
                         )
                     )
                     continue
-                act = self._take_pending_act(row["run_id"], int(payload.get("iteration") or 0))
+                act = self._take_pending_act(
+                    row["run_id"], int(payload.get("iteration") or 0), payload.get("call_id")
+                )
                 if act is None:
                     continue
                 record_tool_call(
@@ -334,7 +384,7 @@ class PersistentRunEventSink:
                     seq=act.seq,
                     tool_name=act.target,
                     act_type=act.act_type,
-                    member=payload.get("member"),
+                    member=act.member or payload.get("member"),
                     start_ns=act.start_ns,
                     end_ns=max(_ts_ns(payload.get("ts")), act.start_ns),
                     summary=payload.get("summary"),
@@ -342,13 +392,20 @@ class PersistentRunEventSink:
             except Exception:  # pragma: no cover - defensive: telemetry is never fatal
                 logger.debug("tool span emission failed", exc_info=True)
 
-    def _take_pending_act(self, run_id: str, iteration: int) -> _PendingAct | None:
-        """The oldest unobserved act of this iteration, removed from the queue."""
+    def _take_pending_act(
+        self, run_id: str, iteration: int, call_id: str | None = None
+    ) -> _PendingAct | None:
+        """The act this observe ends, removed from the queue: the one with its
+        `call_id`, or for an observe without one, the oldest unobserved act of
+        this iteration that has none either."""
         pending = self._pending_acts.get(run_id)
         if not pending:
             return None
         for index, act in enumerate(pending):
-            if act.iteration == iteration:
+            if call_id is not None:
+                if act.call_id == call_id:
+                    return pending.pop(index)
+            elif act.call_id is None and act.iteration == iteration:
                 return pending.pop(index)
         return None
 
@@ -456,15 +513,19 @@ class PgTraceStore:
                 )
                 # OB-T2: the bodies live in the object store; collect their keys
                 # before the referencing rows go away. A no-op until capture
-                # writes its first `llm_call` row.
+                # writes its first `llm_call` row. Conversation debugging T6b:
+                # an `observe` row's whole tool result (`result_ref`) too.
                 payload_refs = [
                     str(row.payload_ref)
                     for row in (
                         await conn.execute(
                             text(
-                                "SELECT payload->>'payload_ref' AS payload_ref FROM run_events"
+                                "SELECT COALESCE(payload->>'payload_ref', payload->>'result_ref')"
+                                " AS payload_ref FROM run_events"
                                 " WHERE workspace_id = :ws AND created_at < :cutoff"
-                                " AND event = 'llm_call' AND payload->>'payload_ref' IS NOT NULL"
+                                " AND event IN ('llm_call', 'observe')"
+                                " AND COALESCE(payload->>'payload_ref', payload->>'result_ref')"
+                                " IS NOT NULL"
                                 " LIMIT :limit"
                             ),
                             {

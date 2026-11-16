@@ -31,6 +31,15 @@ describe('RunMapLegend', () => {
     ).toBeInTheDocument();
   });
 
+  it('on a crew’s map, calls an idle member not asked and explains the lines', () => {
+    render(<RunMapLegend states={['succeeded', 'idle']} runFinished crew />);
+    expect(screen.getByText('Not asked')).toBeInTheDocument();
+    expect(screen.queryByText('Didn’t run')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('A line to a member says how many times the lead asked it.'),
+    ).toBeInTheDocument();
+  });
+
   it('draws nothing for a map with no tiles on it', () => {
     const { container } = render(<RunMapLegend states={[]} runFinished />);
     expect(container).toBeEmptyDOMElement();

@@ -156,6 +156,19 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
         ],
         test_url_field="test_url",
     ),
+    # CE6 (D1): the key behind the built-in `web_search` tool. A workspace
+    # holding one of these has web search set up; Tavily's own `search`
+    # provider (`tamtree_ai.search_providers`) reads `api_key`.
+    "tavily": CredentialTypeSpec(
+        type="tavily",
+        display_name="Tavily API key",
+        description=(
+            "Web search for agents (the built-in web_search tool). The free tier"
+            " covers 1,000 searches a month; get a key at tavily.com."
+        ),
+        auth_kind="api_key",
+        fields=[CredentialFieldSpec(name="api_key", label="API key", secret=True)],
+    ),
     "oauth2": CredentialTypeSpec(
         type="oauth2",
         display_name="OAuth2",
@@ -399,6 +412,40 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="yes",
+            ),
+        ],
+    ),
+    # knowledge-plugins A5: a knowledge base on the core `http` provider. Same
+    # shape as `https_function` and for the same reason: the URL is on the
+    # credential, so the token and the signature only ever go to its origin.
+    "knowledge_http": CredentialTypeSpec(
+        type="knowledge_http",
+        display_name="Knowledge service (HTTP)",
+        description=(
+            "A service that stores and searches your knowledge, speaking Tamtree's "
+            "knowledge HTTP contract. Requests are signed with Standard Webhooks when "
+            "a signing secret is set."
+        ),
+        auth_kind="bearer",
+        fields=[
+            CredentialFieldSpec(
+                name="url",
+                label="Service URL",
+                secret=False,
+                placeholder="https://knowledge.example.com",
+            ),
+            CredentialFieldSpec(
+                name="token",
+                label="Bearer token (optional)",
+                secret=True,
+                required=False,
+            ),
+            CredentialFieldSpec(
+                name="signing_secret",
+                label="Signing secret (optional)",
+                secret=True,
+                required=False,
+                placeholder="whsec_…",
             ),
         ],
     ),

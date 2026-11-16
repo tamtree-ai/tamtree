@@ -22,7 +22,8 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
 import httpx
 import jsonschema
 from tamtree_kernel import AuditEntry, FlowDefinition, NodeInstance
-from tamtree_kernel.errors import RunError, TamtreeRunError
+from tamtree_kernel.contract import output_schema
+from tamtree_kernel.errors import RunError, TamtreeRunError, classify
 from tamtree_kernel.events import (
     AwaitingHumanEvent,
     RunCompleteEvent,
@@ -77,6 +78,7 @@ from tamtree_engine.activities.boundary import (
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import (
     DbAssetStore,
+    expire_assets,
     finished_run_ids,
     live_asset_keys,
     sweep_asset_trash,
@@ -97,6 +99,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetExpiryInput,
+    AssetExpiryResult,
     AssetTrashPurgeInput,
     AssetTrashPurgeResult,
     BinaryGcInput,
@@ -153,6 +157,7 @@ from tamtree_engine.models import (
     WorkflowPlan,
     capped_findings,
     capped_logs,
+    capped_output_preview,
     capped_variables,
 )
 from tamtree_engine.polling import (
@@ -296,6 +301,10 @@ _STAND_IN: dict[str, Literal["recorded", "case", "pinned"]] = {
 # background task for as long as the node is running, so crash detection keeps
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
+
+#: Where a top-level crew turn's answer is kept (chat run grouping A7): the
+#: lead's step id, which its `llm_call` events already carry as `step_id`.
+CREW_ANSWER_NODE_ID = "crew"
 
 # V4.3: an approval gate lists at most this many attachments for its reviewer
 # to inspect, and a `subject` line at most this long — both ride the
@@ -520,6 +529,23 @@ def _check_input_contract(schema: Any, items: list[Item]) -> str | None:
                 f" input: {violation.message}"
             )
     return None
+
+
+def _optional_usd(raw: Any) -> float | None:
+    """CE13: a cost-cap param as dollars, or None when unset. A value that is
+    not a positive number is refused rather than read as "no limit" — an
+    author who typed a limit meant to have one."""
+    if raw in (None, ""):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = -1.0
+    if value <= 0:
+        raise TamtreeRunError.of(
+            "workflow.invalid_definition", f"the cost limit must be a positive amount, not {raw!r}"
+        )
+    return value
 
 
 def _wait_seconds(node: NodeInstance) -> float:
@@ -768,6 +794,11 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     when the node raised it with `retryable=False` (2.8.0). Blame and
     retryability are separate questions, and a step that failed on its own
     terms can still succeed on attempt two.
+
+    A fourth shape, a `TamtreeRunError`, is a node that classified its own
+    failure, and it is passed through as it was classified rather than
+    second-guessed here. Its own code decides whether a retry happens: only
+    `transient.*` gets one.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -790,6 +821,14 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
         # banner over their own `KeyError` apologised for an outage that never
         # happened while hiding the traceback's last line.
         return (RunError.of("workflow.step_failed", str(error), node_id=node_id),)
+    if isinstance(error, TamtreeRunError):
+        # A node that already knows its classification: a model provider
+        # refusing the step's profile (`resource.model_access_denied`, raised
+        # by `tamtree_ai`'s `translating`), an Agent step's answer missing its
+        # schema. Unread, it was retried as an anonymous node error and ended
+        # `platform.unexpected`. `classify` keeps the code, anchors it to this
+        # step, and still sanitizes a `platform`/`transient` sentence (D-E3).
+        return (classify(error, node_id=node_id),)
     return ()
 
 
@@ -979,6 +1018,20 @@ class PipelineActivities:
             max_per_workspace=inp.max_per_workspace,
         )
         return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
+
+    @activity.defn
+    @run_error_boundary
+    async def sweep_expired_assets(self, inp: AssetExpiryInput) -> AssetExpiryResult:
+        """H1: move live assets past their `expires_at` to the trash. A worker
+        with no DB handle has no library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetExpiryResult()
+        expired = await expire_assets(
+            self._ctx.asset_db,
+            now=datetime.now(UTC),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetExpiryResult(expired=expired)
 
     @activity.defn
     @run_error_boundary
@@ -1384,6 +1437,7 @@ class PipelineActivities:
                 duration_ms=0,
                 items_out=items_out,
                 ports=ports,
+                output_preview=capped_output_preview(doc),
                 # Its zero cost means "not re-run", not "free": whatever these
                 # items cost was paid by the run they were pinned from.
                 origin="pinned",
@@ -1610,6 +1664,8 @@ class PipelineActivities:
                 node_id=node.id,
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
+        crew_max_cost_usd: float | None = None
+        crew_output_schema: dict[str, Any] | None = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
@@ -1618,6 +1674,8 @@ class PipelineActivities:
             )
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
+            crew_max_cost_usd = _optional_usd(node.params.get("max_cost_usd"))
+            crew_output_schema = output_schema(node.params.get("output_schema"))
         if role == "subflow":
             subflow_flow_id, published = await self._resolve_child_flow(
                 run, node, "flow_id", "sub-workflow node", "flow"
@@ -1654,6 +1712,8 @@ class PipelineActivities:
             crew_flow_id=crew_flow_id,
             crew_flow_version=crew_flow_version,
             crew_task_queue=crew_task_queue,
+            crew_max_cost_usd=crew_max_cost_usd,
+            crew_output_schema=crew_output_schema,
             subflow_flow_id=subflow_flow_id,
             subflow_flow_version=subflow_flow_version,
             subflow_task_queue=subflow_task_queue,
@@ -2515,9 +2575,14 @@ class PipelineActivities:
                 # is the node passing on the other side's word that the answer
                 # will not change — a Cloud Function that rejected its input
                 # would otherwise be re-run, minutes each time, to say so again.
+                #
+                # A `TamtreeRunError` carries its own answer: only a
+                # `transient.*` code (a provider that was busy) is worth
+                # another attempt.
                 non_retryable=(
                     isinstance(error, NodeConfigurationError | ExpressionError)
                     or (isinstance(error, StepExecutionError) and not error.retryable)
+                    or (isinstance(error, TamtreeRunError) and not error.error.retryable)
                     or phase == "callback"
                 ),
             ) from error
@@ -2542,13 +2607,11 @@ class PipelineActivities:
         await self._revoke_tokens(inp.run.workspace_id, exec_ctx.prepared_tokens)
         activity.heartbeat()
         ref = self._output_key(inp.run, inp.node_id)
-        await self._store().put_json(
-            ref,
-            {
-                port: [item.model_dump(mode="json", by_alias=True) for item in items]
-                for port, items in outputs.items()
-            },
-        )
+        stored = {
+            port: [item.model_dump(mode="json", by_alias=True) for item in items]
+            for port, items in outputs.items()
+        }
+        await self._store().put_json(ref, stored)
         duration_ms = int((time.monotonic() - started) * 1000)
         usage = await self._price_usage(exec_ctx.usage)
         # S2: the same dict `emitted_ports` is derived from, counted instead of
@@ -2583,6 +2646,7 @@ class PipelineActivities:
                 logs=capped_logs(exec_ctx.logs),
                 sent=exec_ctx.sent_record(),
                 findings=capped_findings(exec_ctx.findings),
+                output_preview=capped_output_preview(stored),
             )
         )
         await self._publish(
@@ -3165,7 +3229,10 @@ class PipelineActivities:
             if inp.binary
             else None
         )
-        item = {"json": {"answer": inp.answer}, "binary": binary}
+        # CE14: a crew with an `output_schema` answered with an object, and
+        # its fields are the item — what `$json["field"]` downstream reads.
+        payload = inp.structured if inp.structured is not None else {"answer": inp.answer}
+        item = {"json": payload, "binary": binary}
         await self._store().put_json(ref, {"main": [item]})
         definition = await self._definition(inp.run)
         await self._record_step(
@@ -3946,6 +4013,22 @@ class PipelineActivities:
                 )
         return released
 
+    async def _persist_run_answer(self, inp: FinalizeRunInput) -> str | None:
+        """Chat run grouping A7: a succeeded crew turn's answer, written as
+        the run's output in the item shape a crew node already emits
+        (`persist_crew_node_output`), so `GET …/runs/{id}/output` and the
+        conversation view read it like any run's. Keyed per run, so a retried
+        finalize overwrites the same doc. `None` — and the run's output is
+        assembled from its steps as before — when there is no answer."""
+        if inp.status != "succeeded" or (inp.answer is None and inp.structured is None):
+            return None
+        if self._ctx.object_store is None:
+            return None
+        ref = self._output_key(inp.run, CREW_ANSWER_NODE_ID)
+        payload = inp.structured if inp.structured is not None else {"answer": inp.answer}
+        await self._store().put_json(ref, {"main": [{"json": payload}]})
+        return ref
+
     @activity.defn
     @run_error_boundary
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
@@ -3979,9 +4062,14 @@ class PipelineActivities:
         elif inp.status == "cancelled" and inp.cancel_reason:
             error = {"message": inp.cancel_reason, "node_id": inp.failed_node_id or ""}
         run_output_ref: str | None = None
+        answer_ref = await self._persist_run_answer(inp)
         if self._ctx.runs is not None:
             run_output_ref = await self._ctx.runs.transition_run(
-                inp.run.workspace_id, inp.run.run_id, inp.status, error=error
+                inp.run.workspace_id,
+                inp.run.run_id,
+                inp.status,
+                error=error,
+                output_ref=answer_ref,
             )
         if inp.status == "cancelled" and inp.cancel_reason == "budget_exceeded":
             await self._audit_budget_kill(inp)
@@ -4667,14 +4755,16 @@ class _NodeExecutionContext:
             raise KeyError(f"workspace has no {what}")
         return profiles
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
         """The Agent step's published-agent read. Bound to this run's
         workspace, so a node can never name another tenant's agent. Unavailable
         on workers booted without a DB handle (in-memory/dev) — fail loudly
         there, like `ctx.assets`, rather than pretend the agent is missing."""
         if self._agents is None:
             raise RuntimeError("agent source is not configured on this worker")
-        return await self._agents.resolve_agent(self.workspace_id, agent_id)
+        return await self._agents.resolve_agent(self.workspace_id, agent_id, version_id=version_id)
 
     async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]:
         """P4.8 slot ④: the pinned skill versions, workspace-bound like
@@ -4696,6 +4786,7 @@ class _NodeExecutionContext:
         mode: str | None = None,
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
+        kb_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """P6.2 retrieval for a pipeline node, bound to this run's workspace so
         a node can never search another tenant's knowledge base. Same service,
@@ -4720,14 +4811,18 @@ class _NodeExecutionContext:
                 "this worker has no knowledge backend configured, so this step "
                 "cannot search a knowledge base"
             )
+        # D2: `kb_ids` only when there are several, so a one-base search is
+        # the call it always was.
+        federated = kb_ids is not None and len(kb_ids) > 1
         payload = await self._retriever.search(
             self.workspace_id,
-            kb_id,
+            kb_ids[0] if federated and kb_ids else kb_id,
             query,
             k=k,
             mode=mode,
             threshold=min_score,
             filters=filters,
+            kb_ids=kb_ids if federated else None,
         )
         return [
             {
@@ -4737,6 +4832,7 @@ class _NodeExecutionContext:
                 "document_id": chunk.document_id,
                 "ord": chunk.ord,
                 "metadata": dict(chunk.metadata),
+                **({"kb_id": chunk.kb_id} if federated else {}),
             }
             for chunk in payload.chunks
             if not chunk.is_context

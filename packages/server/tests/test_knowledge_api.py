@@ -27,6 +27,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -37,6 +38,10 @@ class _FakeStore(VectorStoreAdapterBase):
 
     def __init__(self) -> None:
         self.deleted: list[tuple[str, str]] = []
+
+    def for_connection(self, *, params: dict[str, Any], credential: dict[str, str]) -> "_FakeStore":
+        # The same instance, so what a bound copy deletes stays observable.
+        return self
 
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
         return None
@@ -81,11 +86,9 @@ class _FakeStore(VectorStoreAdapterBase):
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
     # Register the pgvector adapter so the vector_store validation (P6.3) accepts
     # the default 'pgvector' on create/patch and DELETE can purge its vectors.
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -133,6 +136,17 @@ class _FixedMetricStore(_FakeStore):
     capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False, fixed_metric=True)
 
 
+async def _connection_to(client: httpx.AsyncClient, provider: str) -> str:
+    """A vector-store connection to a registered store, in the caller's workspace."""
+    resp = await client.post(
+        "/api/vector-store-connections",
+        json={"name": f"{provider}-{uuid.uuid4().hex[:6]}", "provider": provider, "params": {}},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    return str(resp.json()["id"])
+
+
 async def _seed_one_chunk(admin: AsyncEngine, kb_id: str) -> None:
     """Give a KB one document and one chunk, so it counts as populated.
 
@@ -146,26 +160,26 @@ async def _seed_one_chunk(admin: AsyncEngine, kb_id: str) -> None:
             )
         ).scalar_one()
         document_id = str(uuid.uuid4())
+        # ADR D1: the chunk itself lives in the store; what Tamtree counts is
+        # the document row's `chunk_count`.
         await conn.execute(
             text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
-                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status,"
+                " chunk_count) VALUES (:id, :ws, :kb, 'upload', 'ready', 1)"
             ),
             {"id": document_id, "ws": workspace_id, "kb": kb_id},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO kb_chunks (id, workspace_id, kb_id, document_id, ord, text)"
-                " VALUES (:id, :ws, :kb, :doc, 0, 'seeded chunk')"
-            ),
-            {"id": str(uuid.uuid4()), "ws": workspace_id, "kb": kb_id, "doc": document_id},
         )
 
 
 async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
     created = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Handbook", "description": "HR docs", "embed_profile": "fake"},
+        json={
+            **await api_memory_backing(api),
+            "name": "Handbook",
+            "description": "HR docs",
+            "embed_profile": "fake",
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
@@ -175,7 +189,8 @@ async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert kb["chunk_target_tokens"] == 800
     assert kb["chunk_overlap_pct"] == 15
     assert kb["retriever_mode"] == "hybrid"
-    assert kb["vector_store"] == "pgvector"  # P6.3 default store
+    assert kb["vector_store"] == "memory"  # from the connection (ADR D1)
+    assert kb["backing"] == "vector_store"
     assert kb["document_count"] == 0 and kb["chunk_count"] == 0
 
     listed = await api.get("/api/knowledge-bases")
@@ -191,7 +206,7 @@ async def test_kb_crud_roundtrip(api: httpx.AsyncClient) -> None:
 
 
 async def test_duplicate_name_conflicts(api: httpx.AsyncClient) -> None:
-    body = {"name": "Docs", "embed_profile": "fake"}
+    body = {**await api_memory_backing(api), "name": "Docs", "embed_profile": "fake"}
     first = await api.post("/api/knowledge-bases", json=body, headers=CSRF)
     assert first.status_code == 201, first.text
     second = await api.post("/api/knowledge-bases", json=body, headers=CSRF)
@@ -202,7 +217,12 @@ async def test_patch_updates_config(api: httpx.AsyncClient) -> None:
     kb = (
         await api.post(
             "/api/knowledge-bases",
-            json={"name": "Faq", "embed_profile": "fake", "chunk_target_tokens": 500},
+            json={
+                **await api_memory_backing(api),
+                "name": "Faq",
+                "embed_profile": "fake",
+                "chunk_target_tokens": 500,
+            },
             headers=CSRF,
         )
     ).json()
@@ -221,7 +241,9 @@ async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.Asy
     # Defaults (P6.7): top-k 5, no score floor, no default filters.
     default = (
         await api.post(
-            "/api/knowledge-bases", json={"name": "RC", "embed_profile": "fake"}, headers=CSRF
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "RC", "embed_profile": "fake"},
+            headers=CSRF,
         )
     ).json()
     assert default["retriever_top_k"] == 5
@@ -231,6 +253,7 @@ async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.Asy
     created = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Tuned",
             "embed_profile": "fake",
             "retriever_top_k": 8,
@@ -268,13 +291,23 @@ async def test_retriever_config_defaults_roundtrip_and_validation(api: httpx.Asy
     # Out-of-range top-k and a non-scalar filter value are clean 422s.
     bad_k = await api.post(
         "/api/knowledge-bases",
-        json={"name": "BadK", "embed_profile": "fake", "retriever_top_k": 99},
+        json={
+            **await api_memory_backing(api),
+            "name": "BadK",
+            "embed_profile": "fake",
+            "retriever_top_k": 99,
+        },
         headers=CSRF,
     )
     assert bad_k.status_code == 422, bad_k.text
     bad_filter = await api.post(
         "/api/knowledge-bases",
-        json={"name": "BadF", "embed_profile": "fake", "retriever_filters": {"x": [1, 2]}},
+        json={
+            **await api_memory_backing(api),
+            "name": "BadF",
+            "embed_profile": "fake",
+            "retriever_filters": {"x": [1, 2]},
+        },
         headers=CSRF,
     )
     assert bad_filter.status_code == 422, bad_filter.text
@@ -289,7 +322,9 @@ async def test_tuning_defaults_are_the_pre_p1_behaviour(api: httpx.AsyncClient) 
     predates this migration already has."""
     kb = (
         await api.post(
-            "/api/knowledge-bases", json={"name": "Untuned", "embed_profile": "fake"}, headers=CSRF
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "Untuned", "embed_profile": "fake"},
+            headers=CSRF,
         )
     ).json()
     assert kb["retriever_hybrid_alpha"] is None
@@ -300,6 +335,7 @@ async def test_alpha_and_metric_roundtrip(api: httpx.AsyncClient) -> None:
     created = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Tuned hybrid",
             "embed_profile": "fake",
             "retriever_hybrid_alpha": 0.8,
@@ -348,7 +384,12 @@ async def test_out_of_range_tuning_is_a_clean_422(
 ) -> None:
     resp = await api.post(
         "/api/knowledge-bases",
-        json={"name": f"Bad {uuid.uuid4().hex[:6]}", "embed_profile": "fake", **body},
+        json={
+            **await api_memory_backing(api),
+            "name": f"Bad {uuid.uuid4().hex[:6]}",
+            "embed_profile": "fake",
+            **body,
+        },
         headers=CSRF,
     )
     assert resp.status_code == 422, resp.text
@@ -371,7 +412,12 @@ async def test_metric_change_is_refused_on_a_populated_fixed_metric_store(
         kb = (
             await client.post(
                 "/api/knowledge-bases",
-                json={"name": "Fixed metric", "embed_profile": "fake", "vector_store": "fixed"},
+                json={
+                    "backing": "vector_store",
+                    "vector_store_connection_id": await _connection_to(client, "fixed"),
+                    "name": "Fixed metric",
+                    "embed_profile": "fake",
+                },
                 headers=CSRF,
             )
         ).json()
@@ -414,7 +460,11 @@ async def test_metric_change_is_allowed_on_a_populated_flexible_store(
     kb = (
         await api.post(
             "/api/knowledge-bases",
-            json={"name": "Flexible metric", "embed_profile": "fake"},
+            json={
+                **await api_memory_backing(api),
+                "name": "Flexible metric",
+                "embed_profile": "fake",
+            },
             headers=CSRF,
         )
     ).json()
@@ -435,7 +485,7 @@ async def test_changing_embed_profile_clears_dim(
     kb = (
         await api.post(
             "/api/knowledge-bases",
-            json={"name": "Reindex", "embed_profile": "fake"},
+            json={**await api_memory_backing(api), "name": "Reindex", "embed_profile": "fake"},
             headers=CSRF,
         )
     ).json()
@@ -455,65 +505,181 @@ async def test_changing_embed_profile_clears_dim(
     assert patched.json()["embed_dim"] == 0
 
 
-async def test_unknown_vector_store_rejected_on_create(api: httpx.AsyncClient) -> None:
-    resp = await api.post(
+async def test_a_knowledge_base_must_say_where_its_knowledge_lives(
+    api: httpx.AsyncClient,
+) -> None:
+    """ADR D1: nothing defaults the backing — no store is chosen for a customer."""
+    missing = await api.post(
+        "/api/knowledge-bases", json={"name": "Nowhere", "embed_profile": "fake"}, headers=CSRF
+    )
+    assert missing.status_code == 422, missing.text
+
+    no_connection = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Bad store", "embed_profile": "fake", "vector_store": "qdrant"},
+        json={"name": "No store", "embed_profile": "fake", "backing": "vector_store"},
         headers=CSRF,
     )
-    assert resp.status_code == 422, resp.text
-    assert "qdrant" in resp.json()["error"]["message"]
+    assert no_connection.status_code == 422, no_connection.text
+    assert "connection" in no_connection.json()["error"]["message"]
+
+    unknown_provider = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "No provider", "backing": "provider", "provider": "pinecone"},
+        headers=CSRF,
+    )
+    assert unknown_provider.status_code == 422, unknown_provider.text
+    assert "pinecone" in unknown_provider.json()["error"]["message"]
 
 
-async def test_unknown_vector_store_rejected_on_patch(api: httpx.AsyncClient) -> None:
+async def test_a_vector_store_kb_takes_its_store_from_the_connection(
+    api: httpx.AsyncClient,
+) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={**await api_memory_backing(api), "name": "Bound", "embed_profile": "fake"},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert (kb["backing"], kb["vector_store"], kb["provider"]) == ("vector_store", "memory", None)
+
+
+async def test_a_provider_kb_names_a_registered_provider(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            "name": "Over HTTP",
+            "backing": "provider",
+            "provider": "http",
+            "provider_config": {"capabilities": {"filters": True}},
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert (kb["backing"], kb["provider"], kb["vector_store"]) == ("provider", "http", "")
+    assert kb["provider_config"] == {"capabilities": {"filters": True}}
+
+
+async def test_a_provider_that_fills_itself_refuses_documents(api: httpx.AsyncClient) -> None:
+    """O5: Studio's upload screens are for a provider that ingests; one that
+    syncs from its own sources is told so instead of queueing a dead document."""
     kb = (
         await api.post(
             "/api/knowledge-bases",
-            json={"name": "Repoint", "embed_profile": "fake"},
+            json={
+                "name": "Search only",
+                "backing": "provider",
+                "provider": "http",
+                "provider_config": {
+                    "url": "https://kb.example.com",
+                    "capabilities": {"filters": True},
+                },
+            },
+            headers=CSRF,
+        )
+    ).json()
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb['id']}/documents",
+        json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "provider_has_no_ingest"
+
+
+async def test_an_unbound_kb_refuses_documents_and_search_with_needs_storage(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ADR D1: a template-carried KB arrives unbound; until someone chooses a
+    store it holds nothing and answers nothing, and says why."""
+    created = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "Soon unbound", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET backing = NULL, vector_store = NULL,"
+                " vector_store_connection_id = NULL WHERE id = :id"
+            ),
+            {"id": created["id"]},
+        )
+    kb = (await api.get(f"/api/knowledge-bases/{created['id']}")).json()
+    assert kb["backing"] is None
+
+    document = await api.post(
+        f"/api/knowledge-bases/{kb['id']}/documents",
+        json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+        headers=CSRF,
+    )
+    assert document.status_code == 409, document.text
+    assert document.json()["error"]["code"] == "needs_storage"
+    # Search on an unbound KB is `test_knowledge_retrieval`'s, whose app has the
+    # model resolver a search needs.
+
+    # Binding it is one PATCH, and then it is an ordinary KB.
+    bound = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json=await api_memory_backing(api), headers=CSRF
+    )
+    assert bound.status_code == 200, bound.text
+    assert bound.json()["backing"] == "vector_store"
+
+
+async def test_rebinding_to_an_unknown_connection_is_refused(api: httpx.AsyncClient) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "Repoint", "embed_profile": "fake"},
             headers=CSRF,
         )
     ).json()
     resp = await api.patch(
         f"/api/knowledge-bases/{kb['id']}",
-        json={"vector_store": "chroma"},
+        json={"vector_store_connection_id": str(uuid.uuid4())},
         headers=CSRF,
     )
     assert resp.status_code == 422, resp.text
-    assert "chroma" in resp.json()["error"]["message"]
+    assert "not found" in resp.json()["error"]["message"]
 
 
-async def test_changing_vector_store_clears_dim_and_purges_old(
+async def test_moving_a_kb_to_another_store_clears_dim_and_purges_the_old_one(
     ws_app: FastAPI, admin_engine: AsyncEngine
 ) -> None:
-    # A second registered store lets us exercise a real repoint: a KB on the
-    # observable fake store is moved to pgvector, so we can assert both the
-    # reindex semantics (embed_dim cleared) and the best-effort purge of the
-    # *old* store.
+    """A repoint has reindex semantics (embed_dim cleared), and the *old*
+    store is purged of this KB's content, best-effort, through the old binding."""
     fake = _FakeStore()
-    ws_app.state.v1.registry.register(GROUP_VECTOR_STORES, "memory", fake, plugin="test-fake")
+    ws_app.state.v1.registry.register(GROUP_VECTOR_STORES, "observed", fake, plugin="test-fake")
     client = await _register(ws_app)
     try:
         kb = (
             await client.post(
                 "/api/knowledge-bases",
-                json={"name": "Repoint OK", "embed_profile": "fake", "vector_store": "memory"},
+                json={
+                    "backing": "vector_store",
+                    "vector_store_connection_id": await _connection_to(client, "observed"),
+                    "name": "Repoint OK",
+                    "embed_profile": "fake",
+                },
                 headers=CSRF,
             )
         ).json()
-        assert kb["vector_store"] == "memory"
+        assert kb["vector_store"] == "observed"
         async with admin_engine.begin() as conn:
             await conn.execute(
                 text("UPDATE knowledge_bases SET embed_dim = 8 WHERE id = :id"), {"id": kb["id"]}
             )
         patched = await client.patch(
             f"/api/knowledge-bases/{kb['id']}",
-            json={"vector_store": "pgvector"},
+            json=await api_memory_backing(client),
             headers=CSRF,
         )
         assert patched.status_code == 200, patched.text
-        assert patched.json()["vector_store"] == "pgvector"
-        assert patched.json()["embed_dim"] == 0  # store changed → reindex
-        # The old (fake) store was purged of this KB's vectors, best-effort.
+        assert patched.json()["vector_store"] == "memory"
+        assert patched.json()["embed_dim"] == 0
         assert any(kb["id"] == purged_kb for _ws, purged_kb in fake.deleted)
     finally:
         await client.aclose()
@@ -531,7 +697,11 @@ async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
         kb = (
             await alice.post(
                 "/api/knowledge-bases",
-                json={"name": "Alice KB", "embed_profile": "fake"},
+                json={
+                    **await api_memory_backing(alice),
+                    "name": "Alice KB",
+                    "embed_profile": "fake",
+                },
                 headers=CSRF,
             )
         ).json()
@@ -545,7 +715,9 @@ async def test_rls_isolates_across_workspaces(ws_app: FastAPI) -> None:
 
 async def _create_kb(api: httpx.AsyncClient, name: str = "Docs KB") -> str:
     kb = await api.post(
-        "/api/knowledge-bases", json={"name": name, "embed_profile": "fake"}, headers=CSRF
+        "/api/knowledge-bases",
+        json={**await api_memory_backing(api), "name": name, "embed_profile": "fake"},
+        headers=CSRF,
     )
     assert kb.status_code == 201, kb.text
     return str(kb.json()["id"])
@@ -933,8 +1105,8 @@ async def test_a_field_map_with_nothing_to_search_on_is_refused(api: httpx.Async
 async def _seed_chunk_metadata(
     admin: AsyncEngine, kb_id: str, metadata: list[dict[str, Any]]
 ) -> None:
-    """One chunk per metadata dict, written past RLS — the point is to reach the
-    state a completed ingest leaves behind, not to exercise ingestion."""
+    """The state a completed ingest leaves behind, written past RLS: the document
+    row with the metadata key *names* the chunk writer records (ADR D1)."""
     async with admin.begin() as conn:
         workspace_id = (
             await conn.execute(
@@ -944,35 +1116,27 @@ async def _seed_chunk_metadata(
         document_id = str(uuid.uuid4())
         await conn.execute(
             text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
-                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status,"
+                " chunk_count, metadata_keys)"
+                " VALUES (:id, :ws, :kb, 'upload', 'ready', :count, :keys)"
             ),
-            {"id": document_id, "ws": workspace_id, "kb": kb_id},
+            {
+                "id": document_id,
+                "ws": workspace_id,
+                "kb": kb_id,
+                "count": len(metadata),
+                "keys": sorted({key for entry in metadata for key in entry}),
+            },
         )
-        for ord_, entry in enumerate(metadata):
-            await conn.execute(
-                text(
-                    "INSERT INTO kb_chunks"
-                    " (id, workspace_id, kb_id, document_id, ord, text, metadata)"
-                    " VALUES (:id, :ws, :kb, :doc, :ord, 'chunk', CAST(:meta AS jsonb))"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "ws": workspace_id,
-                    "kb": kb_id,
-                    "doc": document_id,
-                    "ord": ord_,
-                    "meta": json.dumps(entry),
-                },
-            )
 
 
 async def test_metadata_keys_lists_what_can_be_filtered_on(
     ws_app: FastAPI, admin_engine: AsyncEngine
 ) -> None:
-    """Read from the chunks rather than from a declared schema, because there is
-    no declared schema — keys arrive from structure, from the document row and
-    from a P4.1 field map alike."""
+    """Read from what ingest recorded rather than from a declared schema, because
+    there is no declared schema — keys arrive from structure, from the document
+    row and from a P4.1 field map alike. Names only (ADR D1): a value is
+    knowledge content and stays in the customer's store."""
     api = await _register(ws_app)
     try:
         kb_id = await _create_kb(api, "Filterable")
@@ -988,15 +1152,7 @@ async def test_metadata_keys_lists_what_can_be_filtered_on(
         assert resp.status_code == 200, resp.text
         keys = {key["name"]: key["sample_values"] for key in resp.json()["keys"]}
         assert set(keys) == {"country", "page", "public", "headings_path", "title"}
-        assert sorted(keys["country"]) == ["AU", "LK"]
-        # Numbers and booleans are suggestable; a JSON array is not — an equality
-        # filter against `headings_path` is written as an array, so offering the
-        # text of one would produce a filter that matches nothing.
-        assert sorted(keys["page"]) == ["1", "2"]
-        assert keys["public"] == ["true"]
-        assert keys["headings_path"] == []
-        # A long value is prose, not a filter value. The key still lists.
-        assert keys["title"] == []
+        assert all(values == [] for values in keys.values())
     finally:
         await api.aclose()
 
@@ -1033,7 +1189,7 @@ async def test_sync_frequency_defaults_to_manual_and_roundtrips(api: httpx.Async
     created = (
         await api.post(
             "/api/knowledge-bases",
-            json={"name": "Sync KB", "embed_profile": "fake"},
+            json={**await api_memory_backing(api), "name": "Sync KB", "embed_profile": "fake"},
             headers=CSRF,
         )
     ).json()
@@ -1054,7 +1210,12 @@ async def test_sync_frequency_defaults_to_manual_and_roundtrips(api: httpx.Async
 async def test_sync_frequency_can_be_set_at_create(api: httpx.AsyncClient) -> None:
     created = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Six Hourly KB", "embed_profile": "fake", "sync_frequency": "6h"},
+        json={
+            **await api_memory_backing(api),
+            "name": "Six Hourly KB",
+            "embed_profile": "fake",
+            "sync_frequency": "6h",
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
@@ -1066,7 +1227,12 @@ async def test_an_unknown_sync_frequency_is_a_clean_422(api: httpx.AsyncClient) 
     validation error rather than a value the sweep would silently never match."""
     bad_create = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Hourly KB", "embed_profile": "fake", "sync_frequency": "hourly"},
+        json={
+            **await api_memory_backing(api),
+            "name": "Hourly KB",
+            "embed_profile": "fake",
+            "sync_frequency": "hourly",
+        },
         headers=CSRF,
     )
     assert bad_create.status_code == 422, bad_create.text
@@ -1395,13 +1561,11 @@ async def test_the_listing_counts_active_and_failed_documents(
 @pytest.fixture
 def volume_api_app(app_engine: AsyncEngine, tmp_path: Path) -> tuple[FastAPI, Path]:
     """An app whose registry serves `local_volume` for one tmp root."""
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     root = tmp_path / "vol"
     root.mkdir()
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     registry.register(
         GROUP_KNOWLEDGE_SOURCES,
         "local_volume",
@@ -1836,304 +2000,222 @@ async def test_indexing_runs_on_another_workspaces_kb_is_404(
         await other.aclose()
 
 
-# -- P10.1 (D-K13) knowledge graph settings ------------------------------------
+async def test_a_pipeline_naming_an_uninstalled_stage_is_refused(api: httpx.AsyncClient) -> None:
+    """C3: said at write time, not discovered as a fallback on every ingest."""
+    resp = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Piped",
+            "pipeline": {"parser": {"name": "docling"}, "enrichers": [{"name": "raptor"}]},
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    message = resp.json()["error"]["message"]
+    assert "parser 'docling'" in message and "enricher 'raptor'" in message
 
 
-async def test_the_graph_is_off_by_default(api: httpx.AsyncClient) -> None:
-    """BC1. Extraction costs a chat call per handful of chunks, so a knowledge
-    base created without mentioning it must be exactly the pre-P10 one."""
-    kb = (
-        await api.post(
-            "/api/knowledge-bases",
-            json={"name": "Ungraphed", "embed_profile": "fake"},
-            headers=CSRF,
-        )
-    ).json()
-    assert kb["graph_enabled"] is False
-    assert kb["graph_profile"] == ""
-    assert kb["graph_entity_count"] == 0
-
-
-async def test_graph_settings_roundtrip(api: httpx.AsyncClient) -> None:
+async def test_a_pipeline_of_built_ins_round_trips_and_can_be_cleared(
+    api: httpx.AsyncClient,
+) -> None:
     created = await api.post(
         "/api/knowledge-bases",
         json={
-            "name": "Graphed",
-            "embed_profile": "fake",
-            "graph_enabled": True,
-            "graph_profile": "chat",
+            **await api_memory_backing(api),
+            "name": "Built-in stages",
+            "pipeline": {"parser": {"name": "markdown"}, "chunker": {"name": "heading"}},
         },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
     kb = created.json()
-    assert kb["graph_enabled"] is True
-    assert kb["graph_profile"] == "chat"
+    assert kb["pipeline"]["parser"]["name"] == "markdown"
+    assert kb["pipeline"]["on_error"] == "fallback"
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"pipeline": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["pipeline"] is None
 
-    # `false` is a real setting rather than an omission — a toggle that could be
-    # turned on and not off would be the worst possible half of this feature.
-    patched = await api.patch(
-        f"/api/knowledge-bases/{kb['id']}",
-        json={"graph_enabled": False},
+
+async def test_a_query_pipeline_round_trips_and_names_unknown_transforms(
+    api: httpx.AsyncClient,
+) -> None:
+    """D3: the built-in transforms are installed, a made-up one is refused at
+    write time, and `null` turns them off."""
+    refused = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Transformed",
+            "query_pipeline": {"transforms": [{"name": "multi_query"}, {"name": "rag-fusion"}]},
+        },
         headers=CSRF,
     )
-    assert patched.status_code == 200, patched.text
-    assert patched.json()["graph_enabled"] is False
-    assert patched.json()["graph_profile"] == "chat"  # untouched
+    assert refused.status_code == 422, refused.text
+    assert "rag-fusion" in refused.json()["error"]["message"]
 
-
-async def test_enabling_the_graph_does_not_touch_the_change_detection_state(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
-) -> None:
-    """The settings card says "re-index to build the graph for existing
-    documents" precisely because enabling must not silently re-embed a whole
-    knowledge base on its next sweep — so `content_hash`/`config_fingerprint`
-    are deliberately untouched by the toggle."""
-    kb = (
-        await api.post(
-            "/api/knowledge-bases", json={"name": "Later", "embed_profile": "fake"}, headers=CSRF
-        )
-    ).json()
-    async with admin_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO kb_documents (workspace_id, kb_id, source_kind, uri,"
-                " content_hash, config_fingerprint) SELECT workspace_id, id, 'upload', 'a.md',"
-                " 'HASH', 'FINGERPRINT' FROM knowledge_bases WHERE id = :kb"
-            ),
-            {"kb": kb["id"]},
-        )
-
-    await api.patch(f"/api/knowledge-bases/{kb['id']}", json={"graph_enabled": True}, headers=CSRF)
-    async with admin_engine.connect() as conn:
-        row = (
-            await conn.execute(
-                text("SELECT content_hash, config_fingerprint FROM kb_documents WHERE kb_id = :kb"),
-                {"kb": kb["id"]},
-            )
-        ).one()
-    assert (row.content_hash, row.config_fingerprint) == ("HASH", "FINGERPRINT")
-
-
-# -- P10.3 (D-K13): the graph explorer's data ----------------------------------
-
-
-async def _seed_graph_rows(
-    admin: AsyncEngine, kb_id: str, entities: dict[str, int], edges: list[tuple[str, str]]
-) -> dict[str, str]:
-    """Entities with a given number of linked chunks, and edges between them.
-
-    The chunks are stub rows rather than real ingests: what these endpoints
-    answer is a join over `kb_chunk_entities`, and driving a whole embed
-    pipeline to produce rows to count would test the ingest, not the query.
-    """
-    async with admin.begin() as conn:
-        ws = str(
-            (
-                await conn.execute(
-                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
-                )
-            ).scalar_one()
-        )
-        doc = str(uuid.uuid4())
-        await conn.execute(
-            text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, uri, title)"
-                " VALUES (:id, :ws, :kb, 'upload', 'notes.md', 'Notes')"
-            ),
-            {"id": doc, "ws": ws, "kb": kb_id},
-        )
-        ids: dict[str, str] = {}
-        ordinal = 0
-        for name, chunk_count in entities.items():
-            entity = str(uuid.uuid4())
-            ids[name] = entity
-            await conn.execute(
-                text(
-                    "INSERT INTO kb_entities (id, workspace_id, kb_id, name, canonical, type,"
-                    " description) VALUES (:id, :ws, :kb, :name, :canon, 'org', :desc)"
-                ),
-                {
-                    "id": entity,
-                    "ws": ws,
-                    "kb": kb_id,
-                    "name": name,
-                    "canon": name.lower(),
-                    "desc": f"about {name}",
-                },
-            )
-            for _ in range(chunk_count):
-                chunk = str(uuid.uuid4())
-                await conn.execute(
-                    text(
-                        "INSERT INTO kb_chunks (id, workspace_id, kb_id, document_id, ord, text)"
-                        " VALUES (:id, :ws, :kb, :doc, :ord, :text)"
-                    ),
-                    {
-                        "id": chunk,
-                        "ws": ws,
-                        "kb": kb_id,
-                        "doc": doc,
-                        "ord": ordinal,
-                        "text": f"a passage mentioning {name}",
-                    },
-                )
-                await conn.execute(
-                    text(
-                        "INSERT INTO kb_chunk_entities"
-                        " (workspace_id, kb_id, document_id, chunk_id, entity_id)"
-                        " VALUES (:ws, :kb, :doc, :chunk, :entity)"
-                    ),
-                    {"ws": ws, "kb": kb_id, "doc": doc, "chunk": chunk, "entity": entity},
-                )
-                ordinal += 1
-        for source, target in edges:
-            await conn.execute(
-                text(
-                    "INSERT INTO kb_relations (id, workspace_id, kb_id, source_entity_id,"
-                    " target_entity_id, label) VALUES (:id, :ws, :kb, :s, :t, 'works with')"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "ws": ws,
-                    "kb": kb_id,
-                    "s": ids[source],
-                    "t": ids[target],
-                },
-            )
-    return ids
-
-
-async def _graph_kb(api: httpx.AsyncClient) -> str:
     created = await api.post(
         "/api/knowledge-bases",
-        json={"name": f"Graphed {uuid.uuid4().hex[:6]}", "embed_profile": "fake"},
+        json={
+            **await api_memory_backing(api),
+            "name": "Transformed",
+            "query_pipeline": {
+                "transforms": [{"name": "condense"}, {"name": "multi_query", "params": {"n": 2}}],
+                "weight": 2,
+            },
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
-    return str(created.json()["id"])
-
-
-async def test_the_graph_endpoint_returns_entities_ranked_by_how_often_they_appear(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
-) -> None:
-    """Node size and the cut order are the same number, because the most
-    connected topics are the ones someone opening a graph is looking for."""
-    kb = await _graph_kb(api)
-    await _seed_graph_rows(admin_engine, kb, {"Acme": 3, "Widget": 1, "Zephyr": 2}, [])
-
-    resp = await api.get(f"/api/knowledge-bases/{kb}/graph")
-    assert resp.status_code == 200, resp.text
-    payload = resp.json()
-    assert [e["name"] for e in payload["entities"]] == ["Acme", "Zephyr", "Widget"]
-    assert [e["chunk_count"] for e in payload["entities"]] == [3, 2, 1]
-    assert payload["total_entities"] == 3
-
-
-async def test_a_relation_whose_other_end_the_cap_removed_is_not_drawn(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
-) -> None:
-    """An edge to a node that is not on the canvas renders as a line to nowhere.
-    A cut graph looking slightly sparser than it is, is honest; one with dangling
-    edges looks broken."""
-    kb = await _graph_kb(api)
-    await _seed_graph_rows(
-        admin_engine,
-        kb,
-        {"Acme": 5, "Widget": 4, "Fringe": 1},
-        [("Acme", "Widget"), ("Acme", "Fringe")],
+    kb = created.json()
+    assert [t["name"] for t in kb["query_pipeline"]["transforms"]] == ["condense", "multi_query"]
+    assert kb["query_pipeline"]["weight"] == 2
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"query_pipeline": None}, headers=CSRF
     )
-
-    resp = await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 2})
-    assert resp.status_code == 200, resp.text
-    payload = resp.json()
-    assert [e["name"] for e in payload["entities"]] == ["Acme", "Widget"]
-    assert len(payload["relations"]) == 1, "the edge to the cut node is gone with it"
-    # …and the count is of everything, so the UI can say what it is not showing.
-    assert payload["total_entities"] == 3
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["query_pipeline"] is None
 
 
-async def test_an_empty_graph_is_an_empty_answer_not_an_error(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
+# -- knowledge-plugins H2: drafts ----------------------------------------------
+
+
+async def test_a_draft_saves_unbound_takes_no_documents_and_publishes_once_bound(
+    api: httpx.AsyncClient,
 ) -> None:
-    """Every knowledge base that never enabled the graph answers this way, which
-    is what lets the tab render an empty state rather than a failure."""
-    kb = await _graph_kb(api)
-    resp = await api.get(f"/api/knowledge-bases/{kb}/graph")
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {"entities": [], "relations": [], "total_entities": 0}
+    """The wizard saves a draft from its first step, before anyone has chosen
+    where the knowledge lives. A draft keeps the wizard's state, takes no
+    documents, and finishing it needs a home."""
+    only_a_name = await api.post("/api/knowledge-bases", json={"name": "Not yet"}, headers=CSRF)
+    assert only_a_name.status_code == 422  # only a draft may be unbound
 
-
-async def test_the_graph_limit_is_validated(api: httpx.AsyncClient) -> None:
-    kb = await _graph_kb(api)
-    assert (
-        await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 0})
-    ).status_code == 422
-    assert (
-        await api.get(f"/api/knowledge-bases/{kb}/graph", params={"limit": 5000})
-    ).status_code == 422
-
-
-async def test_the_graph_of_a_kb_in_another_workspace_is_404(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
-) -> None:
-    """BC3, and the same answer a deleted KB gives — telling them apart would
-    confirm the other one exists."""
-    other_ws, other_kb = str(uuid.uuid4()), str(uuid.uuid4())
-    async with admin_engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
-            {"id": other_ws, "s": f"ws-{other_ws[:8]}"},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, 'Elsewhere', 'fake')"
-            ),
-            {"id": other_kb, "ws": other_ws},
-        )
-    assert (await api.get(f"/api/knowledge-bases/{other_kb}/graph")).status_code == 404
-
-
-async def test_an_entity_detail_carries_its_relations_and_its_passages(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
-) -> None:
-    kb = await _graph_kb(api)
-    ids = await _seed_graph_rows(
-        admin_engine,
-        kb,
-        {"Acme": 2, "Widget": 1, "Zephyr": 1},
-        [("Acme", "Widget"), ("Zephyr", "Acme")],
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Handbook", "status": "draft", "draft": {"step": 1}},
+        headers=CSRF,
     )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["status"] == "draft" and kb["backing"] is None and kb["draft"] == {"step": 1}
+    listed = (await api.get("/api/knowledge-bases")).json()["items"]
+    assert [(item["name"], item["status"]) for item in listed] == [("Handbook", "draft")]
 
-    resp = await api.get(f"/api/knowledge-bases/{kb}/graph/entities/{ids['Acme']}")
-    assert resp.status_code == 200, resp.text
-    payload = resp.json()
-    assert payload["entity"]["name"] == "Acme"
-    assert payload["entity"]["description"] == "about Acme"
-    assert payload["entity"]["chunk_count"] == 2
-    # Both directions: the panel answers "what is this connected to", which has
-    # no direction, and one edge points each way here.
-    assert payload["related"] == ["Widget", "Zephyr"]
-    assert len(payload["chunks"]) == 2
-    assert payload["chunks"][0]["document_title"] == "Notes"
-    assert "Acme" in payload["chunks"][0]["text"]
+    saved = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"draft": {"step": 4, "asset_ids": ["a"]}},
+        headers=CSRF,
+    )
+    assert saved.json()["draft"] == {"step": 4, "asset_ids": ["a"]}
+
+    document = await api.post(
+        f"/api/knowledge-bases/{kb['id']}/documents",
+        json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+        headers=CSRF,
+    )
+    assert document.status_code == 409 and document.json()["error"]["code"] == "draft"
+
+    homeless = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert homeless.status_code == 409 and homeless.json()["error"]["code"] == "needs_storage"
+
+    await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json=await api_memory_backing(api), headers=CSRF
+    )
+    published = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    assert published.json()["status"] == "active" and published.json()["draft"] == {}
+    again = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert again.status_code == 200 and again.json()["status"] == "active"
+
+    late = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"draft": {"step": 2}}, headers=CSRF
+    )
+    assert late.status_code == 409
 
 
-async def test_an_unknown_entity_is_404(api: httpx.AsyncClient) -> None:
-    kb = await _graph_kb(api)
-    resp = await api.get(f"/api/knowledge-bases/{kb}/graph/entities/{uuid.uuid4()}")
-    assert resp.status_code == 404
+async def test_an_upload_document_reads_its_bytes_from_an_asset(api: httpx.AsyncClient) -> None:
+    """H1: the wizard's files go to Assets first; Finish names them by id."""
+    kb_id = await _create_kb(api)
+    asset = (
+        await api.post(
+            "/api/assets",
+            files={"file": ("policy.md", b"# Leave\nTwenty days.", "text/markdown")},
+            data={"folder": "knowledge"},
+            headers=CSRF,
+        )
+    ).json()
+
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "asset_id": asset["id"]},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["uri"] == "policy.md"
+    assert created.json()["mime_type"] == "text/markdown"
+
+    await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+    gone = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "asset_id": asset["id"]},
+        headers=CSRF,
+    )
+    assert gone.status_code == 409 and gone.json()["error"]["code"] == "asset_expired"
 
 
-async def test_an_entity_of_another_knowledge_base_is_404(
-    api: httpx.AsyncClient, admin_engine: AsyncEngine
+async def test_reingest_reads_an_upload_from_its_asset_while_it_is_in_assets(
+    api: httpx.AsyncClient,
 ) -> None:
-    """The entity id alone is not authority: it is scoped by the kb in the path,
-    so a real id from a neighbouring base reads as absent (BC3)."""
-    mine = await _graph_kb(api)
-    theirs = await _graph_kb(api)
-    ids = await _seed_graph_rows(admin_engine, theirs, {"Acme": 1}, [])
+    """H4: an upload made from an asset remembers it. Re-ingest and re-index
+    read the file from Assets while it is there; once it is gone (trashed,
+    expired, deleted) the document needs a re-upload, as before."""
+    kb_id = await _create_kb(api)
+    asset = (
+        await api.post(
+            "/api/assets",
+            files={"file": ("policy.pdf", b"%PDF-1.4 leave policy", "application/pdf")},
+            data={"folder": "knowledge"},
+            headers=CSRF,
+        )
+    ).json()
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "asset_id": asset["id"]},
+            headers=CSRF,
+        )
+    ).json()
+    assert doc["asset_id"] == asset["id"]
 
-    resp = await api.get(f"/api/knowledge-bases/{mine}/graph/entities/{ids['Acme']}")
-    assert resp.status_code == 404
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] != "needs_reupload"
+    reindexed = (await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)).json()
+    assert [d["status"] for d in reindexed["items"]] != ["needs_reupload"]
+
+    await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)  # to the trash
+    gone = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert gone.json()["status"] == "needs_reupload"
+
+
+async def test_reingest_of_an_upload_with_no_asset_still_needs_the_file(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    assert doc["asset_id"] is None
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert again.json()["status"] == "needs_reupload"

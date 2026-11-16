@@ -159,7 +159,7 @@ async def append_plugin_set(
 ) -> PluginSetRevisionOut:
     """Append a revision. Declaring is not installing — see the module docstring.
 
-    Owner-only, in `STUDIO_AUTHZ_MATRIX` — the rule is blanket, so it belongs in
+    Owner-only, in `ROUTE_TABLE` — the rule is blanket, so it belongs in
     the matrix rather than in here where a reviewer would have to go looking."""
     _refuse_on_hosted()
     settings = Settings()

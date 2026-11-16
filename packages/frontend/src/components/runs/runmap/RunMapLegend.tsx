@@ -68,14 +68,20 @@ export interface RunMapLegendProps {
   /** What `cardStateWord` needs to tell *Queued* from *Didn't run* — the same
    *  absence read at two different times. */
   runFinished: boolean;
+  /** K1: a crew's map. Its only idle tiles are members the lead did not ask,
+   *  and its lines carry how often the lead asked, not items. */
+  crew?: boolean;
 }
 
-export function RunMapLegend({ states, runFinished }: RunMapLegendProps) {
+export function RunMapLegend({ states, runFinished, crew = false }: RunMapLegendProps) {
   const seen = new Map<string, string>();
   for (const state of states) {
     // Keyed on the **word**, so `idle` and `skipped` on a finished run — which
     // resolve to the same sentence — never both appear.
-    const word = cardStateWord(state, runFinished);
+    const word =
+      crew && (state === 'idle' || state === 'queued')
+        ? 'Not asked'
+        : cardStateWord(state, runFinished);
     if (!seen.has(word)) seen.set(word, AS_STATUS[state]);
   }
   if (seen.size === 0) return null;
@@ -96,7 +102,9 @@ export function RunMapLegend({ states, runFinished }: RunMapLegendProps) {
         </span>
       ))}
       <span className="ml-auto">
-        The number on an arrow is how many items moved to the next step.
+        {crew
+          ? 'A line to a member says how many times the lead asked it.'
+          : 'The number on an arrow is how many items moved to the next step.'}
       </span>
     </>
   );

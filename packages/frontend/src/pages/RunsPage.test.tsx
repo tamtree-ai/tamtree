@@ -1,9 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioRun, TriggerAttention } from '../lib/flows';
+import type {
+  StudioConversationGroup,
+  StudioRun,
+  StudioRunGroupItem,
+  TriggerAttention,
+} from '../lib/flows';
 import { RunsPage } from './RunsPage';
 
 const run = (overrides: Partial<StudioRun>): StudioRun => ({
@@ -42,12 +47,11 @@ const attentionItem = (overrides: Partial<TriggerAttention> = {}): TriggerAttent
 /** Route the stubbed fetch by URL: the page loads runs *and* the workspace
  *  "needs attention" strip, so the two endpoints must answer independently. */
 /**
- * The filters are `FilterChip`s behind the Filters disclosure now, not native
- * `<select>`s — press Filters, open the chip's menu, pick the item. The state
- * they write is unchanged: the URL search params (OB-T7).
+ * The filters are `FilterChip`s in the toolbar, not native `<select>`s —
+ * open the chip's menu, pick the item. The state they write is unchanged: the
+ * URL search params (OB-T7).
  */
 function pickFilter(chip: RegExp, option: string | RegExp) {
-  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
   fireEvent.pointerDown(screen.getByRole('button', { name: chip }), {
     button: 0,
     pointerType: 'mouse',
@@ -55,8 +59,43 @@ function pickFilter(chip: RegExp, option: string | RegExp) {
   fireEvent.click(screen.getByRole('menuitem', { name: option }));
 }
 
+/** Checks, Time range and the like wait behind `+ Filter` until picked. */
+function addFilter(name: string) {
+  fireEvent.pointerDown(screen.getByRole('button', { name: /^\+ Filter/ }), {
+    button: 0,
+    pointerType: 'mouse',
+  });
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
+const conversation = (overrides: Partial<StudioConversationGroup> = {}): StudioConversationGroup => ({
+  conversation_id: '01980000-0000-7000-8000-0000000000c1',
+  flow_id: 'crew-1',
+  flow_name: 'Support Crew',
+  turns: 3,
+  matching_turns: 3,
+  failed_turns: 1,
+  first_at: '2026-07-06T09:00:00',
+  last_active_at: '2026-07-06T11:00:00',
+  latest: run({ id: 'turn-3', flow_name: 'Support Crew', trigger_type: 'chat', turn: 3 }),
+  total_cost_usd: 0.42,
+  tokens_in: 10,
+  tokens_out: 5,
+  ...overrides,
+});
+
+/** `/api/runs/grouped` answers `groups` when given, else the plain `runs`
+ *  wrapped as `kind: "run"` items — so every flat-list case below also holds
+ *  for the grouped list a viewer gets by default. `turns` answers
+ *  `?conversation_id=` (newest first, as the API does). */
 function stubApi(
-  opts: { runs?: StudioRun[]; attention?: TriggerAttention[]; flows?: Array<{ id: string; name: string }> } = {},
+  opts: {
+    runs?: StudioRun[];
+    groups?: StudioRunGroupItem[];
+    turns?: StudioRun[];
+    attention?: TriggerAttention[];
+    flows?: Array<{ id: string; name: string }>;
+  } = {},
 ) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -64,7 +103,14 @@ function stubApi(
       ? { items: opts.attention ?? [] }
       : url.includes('/api/flows')
         ? { items: opts.flows ?? [] }
-        : { items: opts.runs ?? [], next_cursor: null };
+        : url.includes('/api/runs/grouped')
+          ? {
+              items: opts.groups ?? (opts.runs ?? []).map((item) => ({ kind: 'run', run: item })),
+              next_cursor: null,
+            }
+          : url.includes('conversation_id=')
+            ? { items: opts.turns ?? [], next_cursor: null }
+            : { items: opts.runs ?? [], next_cursor: null };
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -81,7 +127,11 @@ function mount(entry = '/runs') {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]}>
-        <RunsPage />
+        <Routes>
+          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/runs/:id" element={<p>run page</p>} />
+          <Route path="/conversations/:id" element={<p>conversation page</p>} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -95,7 +145,10 @@ function runsRequest(fetchMock: ReturnType<typeof stubApi>): URL {
   return new URL(String(call?.[0]), 'http://test');
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 describe('RunsPage', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
@@ -273,7 +326,6 @@ describe('runs explorer filters (OB-T7)', () => {
     // The status chip reads back the *effective* status, so the shortcut and
     // the filter cannot show two different answers. (The old select expressed
     // that by disabling itself; a chip says it by what it is set to.)
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     expect(screen.getByRole('button', { name: /^Failed/ })).toBeTruthy();
   });
 
@@ -347,6 +399,7 @@ describe('runs explorer filters (OB-T7)', () => {
     mount();
     await screen.findByText('Support Assistant');
 
+    addFilter('Checks');
     pickFilter(/^Any checks/, 'Checks acted');
     await screen.findByText('Support Assistant');
 
@@ -363,9 +416,114 @@ describe('runs explorer filters (OB-T7)', () => {
     expect(runsRequest(fetchMock).searchParams.get('trust_status')).toBe('blocked');
     // The chip reads its value out of the URL, which is what makes the list a
     // link you can send someone.
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
     expect(screen.getByRole('button', { name: /^Blocked/ })).toBeTruthy();
     // ...and it counts as a filter, so "clear filters" is offered.
     expect(screen.getAllByText('Clear filters').length).toBeGreaterThan(0);
   });
 });
+
+describe('RunsPage — chats grouped by conversation (A3)', () => {
+  const chat = conversation();
+  const groups: StudioRunGroupItem[] = [
+    { kind: 'conversation', conversation: chat },
+    { kind: 'run', run: run({ id: 'hook-1', flow_name: 'Order feed', trigger_type: 'webhook' }) },
+  ];
+
+  it('groups chats by default, one row per conversation', async () => {
+    const fetchMock = stubApi({ groups });
+    mount();
+
+    expect(await screen.findByText('Chat · 3 turns')).toBeInTheDocument();
+    expect(screen.getByText('Order feed')).toBeInTheDocument();
+    expect(runsRequest(fetchMock).pathname).toBe('/api/runs/grouped');
+    expect(screen.getByRole('checkbox', { name: 'Group chats' })).toBeChecked();
+    // Unfiltered, every turn matched — saying so would be noise.
+    expect(screen.queryByText(/of 3 turns/)).not.toBeInTheDocument();
+  });
+
+  it('words a chat’s total from its turns’ counts, never free when unpriced (C3)', async () => {
+    stubApi({
+      groups: [
+        {
+          kind: 'conversation',
+          conversation: conversation({
+            total_cost_usd: 0,
+            metered_steps: 4,
+            pinned_steps: 0,
+            unpriced_steps: 4,
+          }),
+        },
+      ],
+    });
+    mount();
+
+    const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
+    expect(row?.textContent).not.toContain('free');
+    expect(row?.lastElementChild?.textContent).toBe('—');
+  });
+
+  it('totals a chat’s steps and finished time on its row (N4)', async () => {
+    stubApi({
+      groups: [
+        { kind: 'conversation', conversation: conversation({ step_count: 14, duration_ms: 6500 }) },
+      ],
+    });
+    mount();
+
+    const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
+    const cells = Array.from(row?.querySelectorAll('td') ?? []).map((td) => td.textContent);
+    expect(cells.slice(-3, -1)).toEqual(['14', '6.5 s']);
+  });
+
+  it('says how many turns matched while a status filter is on (O1)', async () => {
+    stubApi({ groups: [{ kind: 'conversation', conversation: conversation({ matching_turns: 1 }) }] });
+    mount('/runs?failures=1');
+
+    expect(await screen.findByText('1 of 3 turns failed')).toBeInTheDocument();
+  });
+
+  it('expands a chat into its turns, oldest first, each opening its own run', async () => {
+    const fetchMock = stubApi({
+      groups,
+      turns: [3, 2, 1].map((turn) =>
+        run({ id: `turn-${turn}`, flow_name: 'Support Crew', trigger_type: 'chat', turn }),
+      ),
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Show the 3 turns/ }));
+
+    const labels = await screen.findAllByText(/^Turn \d$/);
+    expect(labels.map((label) => label.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
+    expect(runsRequest(fetchMock).searchParams.get('conversation_id')).toBe(chat.conversation_id);
+    // The chevron expands; it does not open the conversation.
+    expect(screen.queryByText('conversation page')).not.toBeInTheDocument();
+
+    fireEvent.click(labels[1]);
+    expect(await screen.findByText('run page')).toBeInTheDocument();
+  });
+
+  it('opens the conversation view from the chat row itself', async () => {
+    stubApi({ groups });
+    mount();
+    fireEvent.click(await screen.findByText('Chat · 3 turns'));
+
+    expect(await screen.findByText('conversation page')).toBeInTheDocument();
+  });
+
+  it('turned off, lists every run flat and remembers the choice', async () => {
+    const fetchMock = stubApi({ runs: [run({ trigger_type: 'chat', turn: 2 })] });
+    const view = mount();
+    await screen.findByText('Support Assistant');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Group chats' }));
+
+    await vi.waitFor(() => expect(runsRequest(fetchMock).pathname).toBe('/api/runs'));
+    // A chat turn in the flat list still says which turn it is.
+    expect(await screen.findByText(/· Turn 2/)).toBeInTheDocument();
+
+    view.unmount();
+    mount();
+    await screen.findByText('Support Assistant');
+    expect(screen.getByRole('checkbox', { name: 'Group chats' })).not.toBeChecked();
+  });
+});
+

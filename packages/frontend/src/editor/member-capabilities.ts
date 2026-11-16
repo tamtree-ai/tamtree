@@ -288,8 +288,71 @@ export function memberFacetOrigin(
   member: MemberRecord,
   facet: InheritableFacet,
 ): MemberFacetOrigin {
-  if (!memberAgentId(member)) return 'standalone';
-  return facetIsOwn(member, facet) ? 'own' : 'base';
+  return facetOrigin(member, facet, memberAgentId(member) !== null);
+}
+
+/**
+ * `memberFacetOrigin` for a record whose base agent is named elsewhere — the
+ * crew lead's `overrides` (CE16), whose base is the lead node's own
+ * `agent_id`. `_apply_lead_overrides` reads the record by the member's rules,
+ * so the answer is the same function of the same keys.
+ */
+export function facetOrigin(
+  record: MemberRecord,
+  facet: InheritableFacet,
+  hasBase: boolean,
+): MemberFacetOrigin {
+  if (!hasBase) return 'standalone';
+  return facetIsOwn(record, facet) ? 'own' : 'base';
+}
+
+/** Built-ins inherit like the other `_AGENT_INHERITED_FIELDS`: the key's
+ *  presence is the whole question (CE17). */
+export function builtinsOrigin(record: MemberRecord, hasBase: boolean): MemberFacetOrigin {
+  if (!hasBase) return 'standalone';
+  return 'builtin_tools' in record ? 'own' : 'base';
+}
+
+/**
+ * Remove one tool from the list a record is *using* — its own, or the base
+ * agent's it inherits — as the record's own list (CE17). Ending at none must
+ * say none: an empty `tool_ids` alone hands the field back to the agent.
+ */
+export function withoutToolPatch(using: readonly string[], toolId: string): Partial<MemberRecord> {
+  const next = using.filter((id) => id !== toolId);
+  return next.length ? { tool_ids: next, tools: undefined } : noToolsPatch();
+}
+
+/** Add tools to the list a record is using, so adding one under a base agent
+ *  keeps the agent's and adds to them rather than replacing them (CE17). */
+export function withToolsPatch(
+  using: readonly string[],
+  toolIds: readonly string[],
+): Partial<MemberRecord> {
+  return { tool_ids: [...using, ...toolIds.filter((id) => !using.includes(id))], tools: undefined };
+}
+
+/** The skills counterparts. `skills: []` is already an explicit "none". */
+export function withoutSkillPatch(using: readonly string[], skillId: string): Partial<MemberRecord> {
+  return { skills: using.filter((id) => id !== skillId) };
+}
+
+export function withSkillsPatch(
+  using: readonly string[],
+  skillIds: readonly string[],
+): Partial<MemberRecord> {
+  return { skills: [...using, ...skillIds.filter((id) => !using.includes(id))] };
+}
+
+/** Apply a member-shaped patch to a record: an `undefined` value deletes the
+ *  key, which is what hands a field back to the base agent. The rule
+ *  `applyMemberEdit` applies to a member, for the lead's `overrides`. */
+export function patchRecord(record: MemberRecord, patch: Partial<MemberRecord>): MemberRecord {
+  const next: MemberRecord = { ...record, ...patch };
+  for (const key of Object.keys(patch)) {
+    if (patch[key] === undefined) delete next[key];
+  }
+  return next;
 }
 
 function facetIsOwn(member: MemberRecord, facet: InheritableFacet): boolean {
@@ -344,4 +407,115 @@ export function noToolsPatch(): Partial<MemberRecord> {
  *  array is already the explicit refusal and this is just its name. */
 export function noSkillsPatch(): Partial<MemberRecord> {
   return { skills: [] };
+}
+
+/** Every section a crew record can override, as the panel's switches name
+ *  them: the inheritable facets plus built-in tools (whose key is the whole
+ *  question — see `builtinsOrigin`). */
+export type CrewFacet = InheritableFacet | 'builtin_tools';
+
+export const CREW_FACETS: readonly CrewFacet[] = [
+  'instructions',
+  'model',
+  'builtin_tools',
+  'tools',
+  'skills',
+  'persona',
+];
+
+/**
+ * CE24. Which version of the base agent each overridden section started from,
+ * so the panel can say when the agent has changed that section since. An
+ * editor-only key: `MemberConfig` ignores keys it does not declare, so the
+ * harness never reads it (pinned by `test_harness`).
+ */
+export const OVERRIDE_BASE_VERSIONS = 'override_base_versions';
+
+export function overrideBaseVersions(record: MemberRecord): Partial<Record<CrewFacet, number>> {
+  const raw = record[OVERRIDE_BASE_VERSIONS];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Partial<Record<CrewFacet, number>> = {};
+  for (const facet of CREW_FACETS) {
+    const value = (raw as Record<string, unknown>)[facet];
+    if (typeof value === 'number') out[facet] = value;
+  }
+  return out;
+}
+
+/** Record that `facet` was overridden starting from base version `version`.
+ *  No version (the agent has not loaded) records nothing: no note, never a
+ *  wrong one. */
+export function stampBaseVersionPatch(
+  record: MemberRecord,
+  facet: CrewFacet,
+  version: number | undefined,
+): Partial<MemberRecord> {
+  if (version === undefined) return {};
+  return { [OVERRIDE_BASE_VERSIONS]: { ...overrideBaseVersions(record), [facet]: version } };
+}
+
+/** Forget `facet`'s starting version — with its reset. The key goes once
+ *  nothing is left in it, so a record with no overrides carries no residue. */
+export function clearBaseVersionPatch(
+  record: MemberRecord,
+  facet: CrewFacet,
+): Partial<MemberRecord> {
+  const rest = overrideBaseVersions(record);
+  delete rest[facet];
+  return { [OVERRIDE_BASE_VERSIONS]: Object.keys(rest).length ? rest : undefined };
+}
+
+/** Hand one section back to the base agent, starting version and all. */
+export function followBasePatch(record: MemberRecord, facet: CrewFacet): Partial<MemberRecord> {
+  const reset = facet === 'builtin_tools' ? { builtin_tools: undefined } : resetFacetPatch(facet);
+  return { ...reset, ...clearBaseVersionPatch(record, facet) };
+}
+
+/** *Use base* for the whole agent: every section back at once, as one patch
+ *  so it is one undo step (CE23). Policies are untouched — they only add. */
+export function followBaseForAllPatch(): Partial<MemberRecord> {
+  return {
+    ...resetFacetPatch('instructions'),
+    ...resetFacetPatch('model'),
+    ...resetFacetPatch('tools'),
+    ...resetFacetPatch('skills'),
+    ...resetFacetPatch('persona'),
+    builtin_tools: undefined,
+    [OVERRIDE_BASE_VERSIONS]: undefined,
+  };
+}
+
+/** The fields of an agent version a section reads, enough to tell whether the
+ *  agent changed *that section* between two versions. */
+export interface AgentFacetSource {
+  instructions: string;
+  model_profile_name: string | null;
+  model_tier: string | null;
+  persona_id: string | null;
+  skill_version_ids: string[];
+  tool_ids: string[];
+  builtin_tools?: { id: string; allow_autonomous?: boolean }[];
+}
+
+/** One section's value in an agent version, as a comparable string. Lists are
+ *  sorted: reordering is not a change anyone needs telling about. */
+export function agentFacetValue(agent: AgentFacetSource, facet: CrewFacet): string {
+  switch (facet) {
+    case 'instructions':
+      return agent.instructions;
+    case 'model':
+      return JSON.stringify([agent.model_profile_name, agent.model_tier]);
+    case 'tools':
+      return JSON.stringify([...agent.tool_ids].sort());
+    case 'skills':
+      return JSON.stringify([...agent.skill_version_ids].sort());
+    case 'persona':
+      return agent.persona_id ?? '';
+    case 'builtin_tools':
+      return JSON.stringify(
+        [...(agent.builtin_tools ?? [])]
+          .map((entry) => [entry.id, entry.allow_autonomous ?? false])
+          .sort(),
+      );
+  }
 }

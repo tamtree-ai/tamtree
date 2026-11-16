@@ -1,7 +1,7 @@
 """Production `ToolRuntime` wiring (P5.5): routes by `ToolSpec.kind` — plus
 the P7.4 simulate-mode wrapper (WS4)."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -18,10 +18,12 @@ IdempotencyFactory = Callable[[str], Any]
 class CompositeToolRuntime:
     """Dispatches tool execution to the v1 runtimes (code + curated + MCP HTTP + native).
 
-    `code_runtime` is whichever driver `build_tool_runtime` selected — the
-    worker's subprocess sandbox or the workspace's App Runtime pod (D16). This
-    class does not know which, and must not: the point of the driver model is
-    that everything above `ToolRuntime.execute()` is written once.
+    `code_runtime` runs `kind="code"`: the Code node, crew code tools and
+    `code_run`. It is always the main app's own sandbox — code execution is
+    built in and never depends on the App Runtime. `app_runtime` runs
+    `kind="app"`: the App node's hosted application (D16), which has nowhere
+    else to run. Left unset, an App falls to `code_runtime`, which refuses it
+    by naming the missing App Runtime.
     """
 
     name = "composite"
@@ -30,14 +32,20 @@ class CompositeToolRuntime:
         self,
         *,
         code_runtime: ToolRuntime | None = None,
+        app_runtime: ToolRuntime | None = None,
         curated_runtime: ToolRuntime | None = None,
         idempotency_factory: IdempotencyFactory | None = None,
         http_client: Any | None = None,
         native_runtimes: dict[str, ToolRuntime] | None = None,
         mcp_auth_resolver: AuthResolver | None = None,
         mcp_block_private: bool = True,
+        availability: dict[str, Callable[[str], Awaitable[str | None]]] | None = None,
     ) -> None:
         self._subprocess = code_runtime
+        self._app = app_runtime
+        # Crew economy C5: availability for a built-in with no native runtime
+        # (`code_run` runs in the engine, not here), by entrypoint.
+        self._availability = dict(availability or {})
         # Injected rather than imported: the curated runtime lives in
         # `tamtree_nodes`, which this package may not depend on (§20.2). The
         # host resolves it out of the plugin registry and passes it in.
@@ -50,6 +58,24 @@ class CompositeToolRuntime:
         self._idempotency_factory = idempotency_factory
         # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
         self._native = dict(native_runtimes or {})
+
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        """Native entrypoints that cannot run in this workspace, each with the
+        reason (crew segment resilience B1). Only a runtime that defines
+        `unavailable(workspace_id)` is asked; the rest are taken as runnable."""
+        missing: dict[str, str] = {}
+        for entrypoint, runtime in self._native.items():
+            check = getattr(runtime, "unavailable", None)
+            if check is None:
+                continue
+            reason = await check(workspace_id)
+            if reason is not None:
+                missing[entrypoint] = reason
+        for entrypoint, available in self._availability.items():
+            reason = await available(workspace_id)
+            if reason is not None:
+                missing[entrypoint] = reason
+        return missing
 
     def _store(self, workspace_id: str) -> Any | None:
         if self._idempotency_factory is None:
@@ -74,13 +100,12 @@ class CompositeToolRuntime:
             if cached is not None:
                 return ToolResult.model_validate({**cached, "deduplicated": True})
 
-        # `app` rides the same driver as `code` (D16, D-RT8): two node types at
-        # the surface, one execution path underneath, so every entitlement,
-        # limit and audit rule is written once. On a deployment with no App
-        # Runtime configured the subprocess driver refuses it by kind, which is
-        # the right answer — an App has nowhere to run there.
+        # Code and App are separate products on separate drivers: code runs in
+        # this app's sandbox, an App in its hosted runtime. With no App Runtime
+        # configured, an App reaches the sandbox, which refuses it by kind.
         if tool.kind in ("code", "app"):
-            if self._subprocess is None:
+            driver = self._app if tool.kind == "app" and self._app is not None else self._subprocess
+            if driver is None:
                 result = ToolResult(
                     ok=False,
                     output=None,
@@ -88,7 +113,7 @@ class CompositeToolRuntime:
                     duration_ms=0,
                 )
             else:
-                result = await self._subprocess.execute(
+                result = await driver.execute(
                     tool,
                     input,
                     workspace_id=workspace_id,
@@ -160,6 +185,10 @@ class RecordedToolCall(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     key: str | None = None
     mocked: bool = False
+    #: knowledge-plugins G1: the passages a retrieval tool returned, in rank
+    #: order (`{id, text, document_id, kb_id}`), so a retrieval assertion can
+    #: judge what the run was shown. Empty for every other tool.
+    retrieved: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SimulatedToolRuntime:
@@ -176,6 +205,11 @@ class SimulatedToolRuntime:
     def __init__(self, inner: ToolRuntime | None = None) -> None:
         self._inner = inner
         self.calls: list[RecordedToolCall] = []
+
+    async def unavailable_natives(self, workspace_id: str) -> dict[str, str]:
+        """The wrapped runtime's answer: simulate mode binds the same tools."""
+        check = getattr(self._inner, "unavailable_natives", None)
+        return {} if check is None else dict(await check(workspace_id))
 
     async def execute(
         self,
@@ -205,7 +239,7 @@ class SimulatedToolRuntime:
                 error="tool runtime is not configured",
                 duration_ms=0,
             )
-        return await self._inner.execute(
+        result = await self._inner.execute(
             tool,
             input,
             workspace_id=workspace_id,
@@ -213,3 +247,28 @@ class SimulatedToolRuntime:
             limits=limits,
             binary_store=binary_store,
         )
+        if result.ok and isinstance(result.output, dict):
+            record.retrieved = _passages(result.output.get("chunks"))
+        return result
+
+
+#: A recorded passage keeps enough text to judge it, not the whole chunk.
+_PASSAGE_CHARS = 2000
+
+
+def _passages(chunks: object) -> list[dict[str, Any]]:
+    """The `{id, text, document_id, kb_id}` of each retrieved chunk, in order."""
+    if not isinstance(chunks, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for chunk in chunks:
+        if isinstance(chunk, dict) and chunk.get("id") is not None:
+            out.append(
+                {
+                    "id": str(chunk["id"]),
+                    "text": str(chunk.get("text") or "")[:_PASSAGE_CHARS],
+                    "document_id": str(chunk.get("document_id") or ""),
+                    "kb_id": str(chunk.get("kb_id") or ""),
+                }
+            )
+    return out

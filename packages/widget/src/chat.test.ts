@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   appendUserMessage,
   applyWidgetEvent,
+  followNextRun,
   initialChatState,
   resolveInterrupt,
+  settleUserMessage,
+  unqueueMessage,
 } from './chat';
 
 describe('applyWidgetEvent', () => {
@@ -263,5 +266,53 @@ describe('applyWidgetEvent — Phase 3 "grounded" transparency (T3.1/T3.2)', () 
     );
     expect(noticed.notice).not.toBeNull();
     expect(appendUserMessage(noticed, 'thanks').notice).toBeNull();
+  });
+});
+
+describe('chat midturn message (B6)', () => {
+  const contents = (state: ReturnType<typeof initialChatState>) =>
+    state.messages.map((m) => `${m.role}:${m.content}${m.queued ? ' (queued)' : ''}`);
+
+  it('sorts the next turn after the last one, though its wire seq restarts at 1', () => {
+    let state = followNextRun(appendUserMessage(initialChatState(), 'Hello'));
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'Hello', seq: 1 });
+    state = applyWidgetEvent(state, { event: 'token', delta: 'Hi there' });
+    state = applyWidgetEvent(state, { event: 'run_complete', status: 'succeeded', seq: 2 });
+    state = followNextRun(appendUserMessage(state, 'how things'));
+    state = applyWidgetEvent(state, { event: 'human_message', content: 'how things', seq: 1 });
+    state = applyWidgetEvent(state, { event: 'token', delta: 'Fine' });
+    expect(contents(state)).toEqual([
+      'user:Hello',
+      'assistant:Hi there',
+      'user:how things',
+      'assistant:Fine',
+    ]);
+  });
+
+  it('keeps a queued message below the reply still arriving', () => {
+    let state = followNextRun(appendUserMessage(initialChatState(), 'refund me'));
+    state = applyWidgetEvent(state, { event: 'token', delta: 'Looking' });
+    state = settleUserMessage(appendUserMessage(state, 'ORD-42'), 'ORD-42', 'msg-2', true);
+    state = applyWidgetEvent(state, { event: 'token', delta: ' it up', seq: 0 });
+    state = applyWidgetEvent(state, { event: 'step_complete', seq: 5 });
+    expect(contents(state)).toEqual([
+      'user:refund me',
+      'assistant:Looking it up',
+      'user:ORD-42 (queued)',
+    ]);
+  });
+
+  it('a delivered message_status takes it out of the queue, where the transcript is', () => {
+    let state = followNextRun(appendUserMessage(initialChatState(), 'refund me'));
+    state = settleUserMessage(appendUserMessage(state, 'ORD-42'), 'ORD-42', 'msg-2', true);
+    state = applyWidgetEvent(state, {
+      event: 'message_status',
+      message_id: 'msg-2',
+      status: 'delivered',
+      seq: 3,
+    });
+    state = applyWidgetEvent(state, { event: 'token', delta: 'Refunded' });
+    expect(contents(state)).toEqual(['user:refund me', 'user:ORD-42', 'assistant:Refunded']);
+    expect(unqueueMessage(state, 'msg-2')).toBe(state);
   });
 });

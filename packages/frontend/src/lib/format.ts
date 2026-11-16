@@ -12,6 +12,18 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
+/** A list row's age, as short as it can be read: `now`, `5m`, `3h`, `2d`,
+ *  `6w`, then the date. For narrow right-hand columns (the chat history). */
+export function compactAge(iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, (now - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${Math.floor(minutes)}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
+  if (minutes < 365 * 24 * 60) return `${Math.floor(minutes / (7 * 24 * 60))}w`;
+  return new Date(iso).toLocaleDateString();
+}
+
 export function formatTimestamp(iso: string, now = new Date()): string {
   const when = new Date(iso);
   const time = when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -35,9 +47,19 @@ export function formatDuration(ms: number | null | undefined): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`;
   const totalSeconds = Math.round(ms / 1000);
   if (totalSeconds < 60) return `${totalSeconds} s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes} m ${String(seconds).padStart(2, '0')} s`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (totalSeconds < 3600) {
+    return `${Math.floor(totalSeconds / 60)} m ${pad(totalSeconds % 60)} s`;
+  }
+  // Past an hour the seconds are noise and are dropped, past a day the minutes.
+  // The scale is picked from the rounded seconds, so 59 m 59.6 s reads
+  // `1 h 00 m`, never `60 m 00 s`.
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 24 * 60) {
+    return `${Math.floor(totalMinutes / 60)} h ${pad(totalMinutes % 60)} m`;
+  }
+  const totalHours = Math.floor(totalMinutes / 60);
+  return `${Math.floor(totalHours / 24)} d ${totalHours % 24} h`;
 }
 
 /** Token counts, abbreviated once they stop being worth reading digit by digit. */
@@ -120,6 +142,9 @@ export interface RunCostBasis {
   pinnedSteps: number;
   /** Steps whose calls nothing could price. */
   unpricedSteps: number;
+  /** The run's tokens, when known. A run written before its usage rows
+   *  carried a `cost_source` has no metered step and still spent these. */
+  tokens?: number;
 }
 
 /**
@@ -149,7 +174,13 @@ export function runCostNote(basis: RunCostBasis): string | undefined {
     const steps = basis.unpricedSteps === 1 ? '1 step' : `${basis.unpricedSteps} steps`;
     notes.push(`${steps} made calls that could not be priced`);
   }
-  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) notes.push('Nothing in this run reports usage');
+  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) {
+    notes.push(
+      (basis.tokens ?? 0) > 0
+        ? 'This run used tokens, but what they cost was not recorded'
+        : 'Nothing in this run reports usage',
+    );
+  }
   return notes.length ? notes.join(' · ') : undefined;
 }
 

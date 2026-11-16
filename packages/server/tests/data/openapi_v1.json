@@ -8,6 +8,13 @@
             "title": "Allow General Subagents",
             "type": "boolean"
           },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {
@@ -156,6 +163,73 @@
           "verdict"
         ],
         "title": "AgentDeltaOut",
+        "type": "object"
+      },
+      "AgentDriftListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDriftOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentDriftListOut",
+        "type": "object"
+      },
+      "AgentDriftOut": {
+        "description": "CE20: one agent the live version pinned that has moved on since.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "current_version": {
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "member_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Index"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "pinned_version": {
+            "title": "Pinned Version",
+            "type": "integer"
+          },
+          "place": {
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "node_id",
+          "member_index",
+          "agent_id",
+          "agent_name",
+          "pinned_version",
+          "current_version"
+        ],
+        "title": "AgentDriftOut",
         "type": "object"
       },
       "AgentInsights": {
@@ -337,6 +411,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -779,6 +860,20 @@
             ],
             "title": "Allow General Subagents"
           },
+          "builtin_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BuiltinToolEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Tools"
+          },
           "description": {
             "anyOf": [
               {
@@ -1031,6 +1126,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -1504,7 +1606,7 @@
         "type": "object"
       },
       "AppRuntimeOut": {
-        "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is the answer to the SEC-D3 question and takes three values, not two:\n`app_runtime` (the pod runs this workspace's code), `subprocess` (the\nself-host sandbox does), and `unavailable` \u2014 a hosted workspace with no\nusable runtime, where the honest answer is that nothing may run code here.\nReporting that third state as `subprocess` would be the exact lie the\nno-fallback rule exists to prevent.",
+        "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is where this workspace's App steps run: `app_runtime` (its pod\ncan take them) or `unavailable` (no usable runtime, so App steps cannot\nrun). It says nothing about Code steps, which always run in the app's own\nsandbox.",
         "properties": {
           "agent_version": {
             "anyOf": [
@@ -1993,6 +2095,69 @@
         "title": "AssetFacetsOut",
         "type": "object"
       },
+      "AssetFolderOut": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_expiry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Expiry"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "files",
+          "size_bytes",
+          "updated_at",
+          "next_expiry",
+          "managed"
+        ],
+        "title": "AssetFolderOut",
+        "type": "object"
+      },
+      "AssetFolderPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetFolderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetFolderPage",
+        "type": "object"
+      },
       "AssetGroupOut": {
         "description": "One output in the library \u2014 every asset a run saved, or one upload.\n`key` is the run id, else the lone asset's id; `cover` is the asset that\npictures the output (an image, else a video), if any.",
         "properties": {
@@ -2287,6 +2452,41 @@
             ],
             "title": "Deleted At"
           },
+          "deletes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletes At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2372,6 +2572,18 @@
       },
       "AssetPatch": {
         "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -2803,6 +3015,17 @@
             "title": "File",
             "type": "string"
           },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "kind": {
             "anyOf": [
               {
@@ -2993,6 +3216,79 @@
           "monthly_limit_usd"
         ],
         "title": "BudgetPut",
+        "type": "object"
+      },
+      "BuiltinToolEntry": {
+        "additionalProperties": false,
+        "description": "One switched-on built-in, as stored. `allow_autonomous` is the same\nper-attachment opt-out of the approval gate a catalog tool carries.",
+        "properties": {
+          "allow_autonomous": {
+            "default": false,
+            "title": "Allow Autonomous",
+            "type": "boolean"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "enum": [
+                  "always",
+                  "after_untrusted_content",
+                  "never"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
+          },
+          "id": {
+            "enum": [
+              "web_fetch",
+              "http_request",
+              "web_search",
+              "current_datetime",
+              "code_run"
+            ],
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BuiltinToolEntry",
+        "type": "object"
+      },
+      "BuiltinToolStatus": {
+        "description": "CE6/CE7: whether a built-in can be switched on in this workspace. What\neach tool is (its label and description) is the editor's copy.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "available"
+        ],
+        "title": "BuiltinToolStatus",
         "type": "object"
       },
       "CallbackIn": {
@@ -4300,6 +4596,40 @@
         "title": "ComponentStateOut",
         "type": "object"
       },
+      "ComposerAgentsIn": {
+        "description": "A turn's proposed definition, about to be applied (LA7).",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "ComposerAgentsIn",
+        "type": "object"
+      },
+      "ComposerAgentsOut": {
+        "description": "The same definition with every `new_agent` record replaced by the\n`agent_id` of the agent created for it.",
+        "properties": {
+          "agent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agent Ids",
+            "type": "array"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          }
+        },
+        "required": [
+          "definition",
+          "agent_ids"
+        ],
+        "title": "ComposerAgentsOut",
+        "type": "object"
+      },
       "ComposerChatTurn": {
         "properties": {
           "content": {
@@ -4478,6 +4808,16 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "health": {
+            "default": "healthy",
+            "enum": [
+              "healthy",
+              "degraded",
+              "open"
+            ],
+            "title": "Health",
+            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -4936,6 +5276,31 @@
           "flow_id"
         ],
         "title": "ConversationCreate",
+        "type": "object"
+      },
+      "ConversationMessageAccepted": {
+        "description": "`run_id` is the run that answers the message \u2014 for a `queued` message,\nits own run, which starts when the turn in front of it ends.",
+        "properties": {
+          "disposition": {
+            "description": "How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set \u2014 treat an unknown value like `queued`.",
+            "title": "Disposition",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "message_id",
+          "disposition"
+        ],
+        "title": "ConversationMessageAccepted",
         "type": "object"
       },
       "ConversationOut": {
@@ -5931,6 +6296,17 @@
       },
       "DocumentCreate": {
         "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
           "config": {
             "additionalProperties": true,
             "title": "Config",
@@ -6073,6 +6449,17 @@
       },
       "DocumentOut": {
         "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
           "chunk_count": {
             "title": "Chunk Count",
             "type": "integer"
@@ -7667,6 +8054,23 @@
             "title": "Badges",
             "type": "array"
           },
+          "cost_hint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "free",
+                  "llm_per_chunk",
+                  "llm_per_query",
+                  "paid_api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Hint"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/CredentialRequirement"
@@ -7727,6 +8131,16 @@
             "title": "Params",
             "type": "array"
           },
+          "requires_service": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequiredService"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "supports_probe": {
             "default": false,
             "title": "Supports Probe",
@@ -7740,6 +8154,13 @@
             ],
             "title": "Tier",
             "type": "string"
+          },
+          "use_cases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Use Cases",
+            "type": "array"
           },
           "version": {
             "default": 1,
@@ -7783,6 +8204,22 @@
           "family": {
             "title": "Family",
             "type": "string"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "healthy",
+                  "degraded",
+                  "open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
           },
           "manifest": {
             "$ref": "#/components/schemas/ExtensionManifest"
@@ -7874,6 +8311,17 @@
       },
       "FeedbackListOut": {
         "properties": {
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
           "comment": {
             "title": "Comment",
             "type": "string"
@@ -7909,6 +8357,15 @@
               }
             ],
             "title": "Seeded Case Id"
+          },
+          "source": {
+            "default": "end_user",
+            "enum": [
+              "end_user",
+              "studio"
+            ],
+            "title": "Source",
+            "type": "string"
           }
         },
         "required": [
@@ -9252,6 +9709,74 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GoldenCaseOut": {
+        "properties": {
+          "assertions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assertions",
+            "type": "array"
+          },
+          "input": {
+            "title": "Input",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_document_id": {
+            "title": "Source Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "input",
+          "assertions",
+          "source_document_id"
+        ],
+        "title": "GoldenCaseOut",
+        "type": "object"
+      },
+      "GoldenSetOut": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/GoldenCaseOut"
+            },
+            "title": "Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cases"
+        ],
+        "title": "GoldenSetOut",
+        "type": "object"
+      },
+      "GoldenSetRequest": {
+        "properties": {
+          "count": {
+            "default": 10,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "k": {
+            "default": 5,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "K",
+            "type": "integer"
+          }
+        },
+        "title": "GoldenSetRequest",
+        "type": "object"
+      },
       "GrantAdditionOut": {
         "properties": {
           "kind": {
@@ -9356,119 +9881,6 @@
           }
         },
         "title": "GrantsOut",
-        "type": "object"
-      },
-      "GraphEntityChunkOut": {
-        "description": "One chunk that mentions an entity, for the side panel.",
-        "properties": {
-          "chunk_id": {
-            "title": "Chunk Id",
-            "type": "string"
-          },
-          "document_id": {
-            "title": "Document Id",
-            "type": "string"
-          },
-          "document_title": {
-            "title": "Document Title",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "chunk_id",
-          "document_id",
-          "document_title",
-          "text"
-        ],
-        "title": "GraphEntityChunkOut",
-        "type": "object"
-      },
-      "GraphEntityDetailOut": {
-        "properties": {
-          "chunks": {
-            "items": {
-              "$ref": "#/components/schemas/GraphEntityChunkOut"
-            },
-            "title": "Chunks",
-            "type": "array"
-          },
-          "entity": {
-            "$ref": "#/components/schemas/GraphEntityOut"
-          },
-          "related": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Related",
-            "type": "array"
-          }
-        },
-        "required": [
-          "entity",
-          "related",
-          "chunks"
-        ],
-        "title": "GraphEntityDetailOut",
-        "type": "object"
-      },
-      "GraphEntityOut": {
-        "properties": {
-          "chunk_count": {
-            "title": "Chunk Count",
-            "type": "integer"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "type": {
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "type",
-          "description",
-          "chunk_count"
-        ],
-        "title": "GraphEntityOut",
-        "type": "object"
-      },
-      "GraphRelationOut": {
-        "properties": {
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "target": {
-            "title": "Target",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source",
-          "target",
-          "label"
-        ],
-        "title": "GraphRelationOut",
         "type": "object"
       },
       "GuardrailBucketOut": {
@@ -11431,6 +11843,21 @@
       },
       "KbCreate": {
         "properties": {
+          "backing": {
+            "anyOf": [
+              {
+                "enum": [
+                  "vector_store",
+                  "provider"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backing"
+          },
           "chunk_overlap_pct": {
             "default": 15,
             "maximum": 50.0,
@@ -11462,19 +11889,14 @@
             "title": "Distance Metric",
             "type": "string"
           },
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
           "embed_profile": {
             "default": "",
             "title": "Embed Profile",
-            "type": "string"
-          },
-          "graph_enabled": {
-            "default": false,
-            "title": "Graph Enabled",
-            "type": "boolean"
-          },
-          "graph_profile": {
-            "default": "",
-            "title": "Graph Profile",
             "type": "string"
           },
           "name": {
@@ -11483,10 +11905,46 @@
             "title": "Name",
             "type": "string"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "prep": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "additionalProperties": true,
+            "title": "Provider Config",
+            "type": "object"
+          },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbQueryPipeline"
               },
               {
                 "type": "null"
@@ -11510,6 +11968,11 @@
               }
             ],
             "title": "Rerank Top N"
+          },
+          "restricted": {
+            "default": false,
+            "title": "Restricted",
+            "type": "boolean"
           },
           "retriever_filters": {
             "additionalProperties": {
@@ -11573,15 +12036,19 @@
             "title": "Retriever Top K",
             "type": "integer"
           },
+          "status": {
+            "default": "active",
+            "enum": [
+              "draft",
+              "active"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
           "sync_frequency": {
             "default": "manual",
             "pattern": "^(manual|6h|daily|weekly)$",
             "title": "Sync Frequency",
-            "type": "string"
-          },
-          "vector_store": {
-            "default": "pgvector",
-            "title": "Vector Store",
             "type": "string"
           },
           "vector_store_connection_id": {
@@ -11602,40 +12069,22 @@
         "title": "KbCreate",
         "type": "object"
       },
-      "KbGraphOut": {
-        "properties": {
-          "entities": {
-            "items": {
-              "$ref": "#/components/schemas/GraphEntityOut"
-            },
-            "title": "Entities",
-            "type": "array"
-          },
-          "relations": {
-            "items": {
-              "$ref": "#/components/schemas/GraphRelationOut"
-            },
-            "title": "Relations",
-            "type": "array"
-          },
-          "total_entities": {
-            "title": "Total Entities",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "entities",
-          "relations",
-          "total_entities"
-        ],
-        "title": "KbGraphOut",
-        "type": "object"
-      },
       "KbOut": {
         "properties": {
           "active_document_count": {
             "title": "Active Document Count",
             "type": "integer"
+          },
+          "backing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backing"
           },
           "chunk_count": {
             "title": "Chunk Count",
@@ -11670,6 +12119,11 @@
             "title": "Document Count",
             "type": "integer"
           },
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
           "embed_dim": {
             "title": "Embed Dim",
             "type": "integer"
@@ -11685,18 +12139,6 @@
           "error_document_count": {
             "title": "Error Document Count",
             "type": "integer"
-          },
-          "graph_enabled": {
-            "title": "Graph Enabled",
-            "type": "boolean"
-          },
-          "graph_entity_count": {
-            "title": "Graph Entity Count",
-            "type": "integer"
-          },
-          "graph_profile": {
-            "title": "Graph Profile",
-            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -11718,10 +12160,50 @@
             "title": "Name",
             "type": "string"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline"
+          },
           "prep": {
             "additionalProperties": true,
             "title": "Prep",
             "type": "object"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "additionalProperties": true,
+            "title": "Provider Config",
+            "type": "object"
+          },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Pipeline"
           },
           "rerank_profile": {
             "title": "Rerank Profile",
@@ -11737,6 +12219,11 @@
               }
             ],
             "title": "Rerank Top N"
+          },
+          "restricted": {
+            "default": false,
+            "title": "Restricted",
+            "type": "boolean"
           },
           "retriever_filters": {
             "additionalProperties": true,
@@ -11776,6 +12263,15 @@
           "retriever_top_k": {
             "title": "Retriever Top K",
             "type": "integer"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "draft",
+              "active"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "sync_frequency": {
             "title": "Sync Frequency",
@@ -11820,15 +12316,15 @@
           "rerank_profile",
           "rerank_top_n",
           "distance_metric",
+          "backing",
           "vector_store",
           "vector_store_connection_id",
+          "provider",
+          "provider_config",
           "embed_model",
           "sync_frequency",
           "last_synced_at",
           "prep",
-          "graph_enabled",
-          "graph_profile",
-          "graph_entity_count",
           "document_count",
           "active_document_count",
           "error_document_count",
@@ -11855,6 +12351,77 @@
         "title": "KbPage",
         "type": "object"
       },
+      "KbPipeline": {
+        "properties": {
+          "chunker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enrichers": {
+            "items": {
+              "$ref": "#/components/schemas/StageRef"
+            },
+            "maxItems": 10,
+            "title": "Enrichers",
+            "type": "array"
+          },
+          "on_error": {
+            "default": "fallback",
+            "enum": [
+              "fallback",
+              "fail"
+            ],
+            "title": "On Error",
+            "type": "string"
+          },
+          "parser": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "KbPipeline",
+        "type": "object"
+      },
+      "KbQueryPipeline": {
+        "description": "D3: what a search of this KB does before it retrieves.\n\n`transforms` run in order (`condense` first if it is used: it rewrites the\nquestion the others then vary). `profile` is the chat model they call, `\"\"`\nfor the workspace default. `weight` is this KB's share in a federated\nsearch's fusion.",
+        "properties": {
+          "profile": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Profile",
+            "type": "string"
+          },
+          "transforms": {
+            "items": {
+              "$ref": "#/components/schemas/StageRef"
+            },
+            "maxItems": 5,
+            "title": "Transforms",
+            "type": "array"
+          },
+          "weight": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 10.0,
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "title": "KbQueryPipeline",
+        "type": "object"
+      },
       "KbSearchRequest": {
         "properties": {
           "alpha": {
@@ -11869,6 +12436,26 @@
               }
             ],
             "title": "Alpha"
+          },
+          "also_search": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "Also Search",
+            "type": "array"
+          },
+          "budget_profile": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Profile"
           },
           "explain": {
             "default": false,
@@ -11899,7 +12486,7 @@
             ],
             "title": "Filters"
           },
-          "graph_expand": {
+          "full_context": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -11908,7 +12495,7 @@
                 "type": "null"
               }
             ],
-            "title": "Graph Expand"
+            "title": "Full Context"
           },
           "k": {
             "anyOf": [
@@ -11922,6 +12509,19 @@
               }
             ],
             "title": "K"
+          },
+          "max_rounds": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rounds"
           },
           "mode": {
             "anyOf": [
@@ -11947,6 +12547,27 @@
               }
             ],
             "title": "Neighbor Radius"
+          },
+          "order": {
+            "default": "rank",
+            "enum": [
+              "rank",
+              "edges"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "principal": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal"
           },
           "query": {
             "maxLength": 2000,
@@ -11975,6 +12596,34 @@
               }
             ],
             "title": "Threshold"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "maximum": 2000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget"
+          },
+          "transforms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transforms"
           }
         },
         "required": [
@@ -12005,6 +12654,21 @@
       },
       "KbUpdate": {
         "properties": {
+          "backing": {
+            "anyOf": [
+              {
+                "enum": [
+                  "vector_store",
+                  "provider"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backing"
+          },
           "chunk_overlap_pct": {
             "anyOf": [
               {
@@ -12066,6 +12730,18 @@
             ],
             "title": "Distance Metric"
           },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
+          },
           "embed_profile": {
             "anyOf": [
               {
@@ -12076,28 +12752,6 @@
               }
             ],
             "title": "Embed Profile"
-          },
-          "graph_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Graph Enabled"
-          },
-          "graph_profile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Graph Profile"
           },
           "name": {
             "anyOf": [
@@ -12112,10 +12766,53 @@
             ],
             "title": "Name"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "prep": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrepIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Config"
+          },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbQueryPipeline"
               },
               {
                 "type": "null"
@@ -12145,6 +12842,17 @@
               }
             ],
             "title": "Rerank Top N"
+          },
+          "restricted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restricted"
           },
           "retriever_filters": {
             "anyOf": [
@@ -12244,17 +12952,6 @@
               }
             ],
             "title": "Sync Frequency"
-          },
-          "vector_store": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vector Store"
           },
           "vector_store_connection_id": {
             "anyOf": [
@@ -13159,6 +13856,18 @@
             "title": "Name",
             "type": "string"
           },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "resource_scoped": {
+            "default": false,
+            "title": "Resource Scoped",
+            "type": "boolean"
+          },
           "role": {
             "title": "Role",
             "type": "string"
@@ -13399,6 +14108,20 @@
       "MessageIn": {
         "description": "A chat reply, or \u2014 for a run parked on a \u00a76.8 approval gate \u2014 an\nexplicit decision (`content` doubles as the reject/respond message,\n`edited_args` substitutes the tool arguments for `edit`).",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your idempotency key for this message, unique within the conversation. A retry with the same key returns the first outcome instead of a second turn.",
+            "title": "Client Message Id"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -15527,6 +16250,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "kinds": {
             "items": {
               "type": "string"
@@ -15541,6 +16275,15 @@
           "node_count": {
             "title": "Node Count",
             "type": "integer"
+          },
+          "status": {
+            "default": "loaded",
+            "enum": [
+              "loaded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "updated_at": {
             "anyOf": [
@@ -16319,6 +17062,18 @@
             "title": "Kb Documents Deleted",
             "type": "integer"
           },
+          "kb_documents_pending": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kb Documents Pending",
+            "type": "array"
+          },
+          "kb_partial": {
+            "default": false,
+            "title": "Kb Partial",
+            "type": "boolean"
+          },
           "memories_deleted": {
             "title": "Memories Deleted",
             "type": "integer"
@@ -17094,6 +17849,36 @@
           "from_step"
         ],
         "title": "ReplayIn",
+        "type": "object"
+      },
+      "RequiredService": {
+        "additionalProperties": false,
+        "description": "A service an extension needs (C4): a Docker Compose profile for running\nit locally, and a link to its cloud setup.",
+        "properties": {
+          "cloud_docs_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud Docs Url"
+          },
+          "docker_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docker Profile"
+          }
+        },
+        "title": "RequiredService",
         "type": "object"
       },
       "ResourceSummary": {
@@ -18160,6 +18945,11 @@
             "title": "Is Context",
             "type": "boolean"
           },
+          "kb_id": {
+            "default": "",
+            "title": "Kb Id",
+            "type": "string"
+          },
           "keyword_rank": {
             "anyOf": [
               {
@@ -18186,16 +18976,6 @@
           },
           "text": {
             "title": "Text",
-            "type": "string"
-          },
-          "via": {
-            "default": "",
-            "title": "Via",
-            "type": "string"
-          },
-          "via_entity": {
-            "default": "",
-            "title": "Via Entity",
             "type": "string"
           }
         },
@@ -19209,6 +19989,60 @@
         "title": "SourceOut",
         "type": "object"
       },
+      "StageRef": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "StageRef",
+        "type": "object"
+      },
+      "StageTraceOut": {
+        "properties": {
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "input_count": {
+            "title": "Input Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_count": {
+            "title": "Output Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "duration_ms",
+          "input_count",
+          "output_count",
+          "detail"
+        ],
+        "title": "StageTraceOut",
+        "type": "object"
+      },
       "StepContractOut": {
         "additionalProperties": false,
         "description": "What every downstream consumer reads: the pill menu, the form seeder,\nthe validator. None of them knows where the schema came from \u2014 that is the\npoint of resolving it in one place \u2014 except to *show* the provenance.",
@@ -19377,6 +20211,18 @@
           "node_type": {
             "title": "Node Type",
             "type": "string"
+          },
+          "output_preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Preview"
           },
           "output_ref": {
             "anyOf": [
@@ -19748,6 +20594,63 @@
         "title": "StepTestStepOut",
         "type": "object"
       },
+      "StoreHealthOut": {
+        "properties": {
+          "breaker": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "open"
+            ],
+            "title": "Breaker",
+            "type": "string"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          }
+        },
+        "required": [
+          "ok",
+          "breaker",
+          "checked_at"
+        ],
+        "title": "StoreHealthOut",
+        "type": "object"
+      },
       "StoredField": {
         "description": "What the edit page may show of one stored field. `preview` is the value\nfor a plain field, `\u2022\u2022\u2022\u2022` plus the last four characters for a `masked`\none, and absent for a `secret` one \u2014 whose value never leaves the server.",
         "properties": {
@@ -19827,6 +20730,300 @@
           "detail"
         ],
         "title": "StrippedOut",
+        "type": "object"
+      },
+      "StudioConversationGroupOut": {
+        "description": "A conversation's turns folded into one row of the grouped list (chat\nrun grouping A2). `matching_turns` is how many turns the list's filters\nmatched \u2014 the conversation is listed when any one does (O1) \u2014 and equals\n`turns` when nothing is filtered. `latest` is the latest turn *overall*,\nnot the latest match, so its status says how the chat stands now.",
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "failed_turns": {
+            "title": "Failed Turns",
+            "type": "integer"
+          },
+          "first_at": {
+            "format": "date-time",
+            "title": "First At",
+            "type": "string"
+          },
+          "flagged_turns": {
+            "default": 0,
+            "title": "Flagged Turns",
+            "type": "integer"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "last_active_at": {
+            "format": "date-time",
+            "title": "Last Active At",
+            "type": "string"
+          },
+          "last_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/StudioRunOut"
+          },
+          "matching_turns": {
+            "title": "Matching Turns",
+            "type": "integer"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
+          "rated_down": {
+            "default": 0,
+            "title": "Rated Down",
+            "type": "integer"
+          },
+          "rated_up": {
+            "default": 0,
+            "title": "Rated Up",
+            "type": "integer"
+          },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "turns": {
+            "title": "Turns",
+            "type": "integer"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "flow_id",
+          "flow_name",
+          "turns",
+          "matching_turns",
+          "failed_turns",
+          "first_at",
+          "last_active_at",
+          "latest",
+          "total_cost_usd",
+          "tokens_in",
+          "tokens_out"
+        ],
+        "title": "StudioConversationGroupOut",
+        "type": "object"
+      },
+      "StudioConversationOut": {
+        "description": "`GET /api/conversations/{id}` (A7): a whole chat to read as one.\n\n`turns` and `transcript` are one page \u2014 the newest `CONVERSATION_PAGE`\nturns before `before_turn`, oldest first \u2014 and `next_before_turn` asks\nfor the page before it. The totals are over **every** turn. A turn in\n`trimmed_run_ids` has no transcript events left (trace retention, or an\nerasure): its answer may survive in its output, but its messages are gone.",
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "end_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Name"
+          },
+          "failed_turns": {
+            "title": "Failed Turns",
+            "type": "integer"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "last_active_at": {
+            "format": "date-time",
+            "title": "Last Active At",
+            "type": "string"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "next_before_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before Turn"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
+          "preview_untrusted": {
+            "default": false,
+            "title": "Preview Untrusted",
+            "type": "boolean"
+          },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/StudioTranscriptEntry"
+            },
+            "title": "Transcript",
+            "type": "array"
+          },
+          "trimmed_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trimmed Run Ids",
+            "type": "array"
+          },
+          "turn_count": {
+            "title": "Turn Count",
+            "type": "integer"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/StudioRunOut"
+            },
+            "title": "Turns",
+            "type": "array"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "flow_id",
+          "flow_name",
+          "created_at",
+          "last_active_at",
+          "end_user_id",
+          "end_user_name",
+          "turn_count",
+          "failed_turns",
+          "total_cost_usd",
+          "tokens_in",
+          "tokens_out",
+          "turns",
+          "transcript",
+          "trimmed_run_ids",
+          "next_before_turn"
+        ],
+        "title": "StudioConversationOut",
         "type": "object"
       },
       "StudioFlowCreate": {
@@ -20103,6 +21300,72 @@
         "title": "StudioFlowUpdate",
         "type": "object"
       },
+      "StudioRunGroupItem": {
+        "description": "One row of `GET /api/runs/grouped`: a run that belongs to no\nconversation (`kind = \"run\"`, `run` set) or a whole conversation\n(`kind = \"conversation\"`, `conversation` set).",
+        "properties": {
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioConversationGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "conversation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "StudioRunGroupItem",
+        "type": "object"
+      },
+      "StudioRunGroupPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudioRunGroupItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "StudioRunGroupPage",
+        "type": "object"
+      },
       "StudioRunOut": {
         "description": "A run as the executions list sees it: `RunOut` plus the flow's name,\nhow the run started, and how many steps have been recorded so far.\n\nThe usage rollup (OB-T5) is the run row's own, written by\n`record_run_status` in the terminal transition \u2014 server truth beats summing\nsteps on the client, which would drift the moment steps are paginated. It\nreads zero until the run ends, which is why the header falls back to the\nstep sum while a run is still going.",
         "properties": {
@@ -20117,6 +21380,17 @@
               }
             ],
             "title": "Completed At"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
           },
           "created_at": {
             "format": "date-time",
@@ -20283,6 +21557,17 @@
           "trust_status": {
             "title": "Trust Status",
             "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn"
           },
           "unpriced_steps": {
             "default": 0,
@@ -20524,6 +21809,18 @@
             "default": "executed",
             "title": "Origin",
             "type": "string"
+          },
+          "output_preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Preview"
           },
           "output_ref": {
             "anyOf": [
@@ -20785,6 +22082,17 @@
             ],
             "title": "Completed At"
           },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -20958,6 +22266,17 @@
             "title": "Trust Status",
             "type": "string"
           },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn"
+          },
           "unpriced_steps": {
             "default": 0,
             "title": "Unpriced Steps",
@@ -20983,6 +22302,87 @@
           "trace_id"
         ],
         "title": "StudioTestRunOut",
+        "type": "object"
+      },
+      "StudioTranscriptEntry": {
+        "description": "One line of a conversation's transcript (A7), tagged with the turn it\nbelongs to. `user` is a person's message (`human_message`, so an approval\nverdict sets `decision`); `question` is the crew asking, mid-turn\n(`awaiting_human`, `question_kind` input or approval); `answer` is the\nturn's output; `error` is how a failed turn broke; `notice` is any other\nending (a cancel). `seq` orders entries within a turn and is null on the\nending, which always comes last.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "question",
+              "answer",
+              "error",
+              "notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "question_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Kind"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "turn": {
+            "title": "Turn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "turn",
+          "kind",
+          "text"
+        ],
+        "title": "StudioTranscriptEntry",
         "type": "object"
       },
       "SuiteImport": {
@@ -22125,9 +23525,23 @@
             ],
             "title": "Mcp Server Id"
           },
+          "retry": {
+            "default": "side_effect",
+            "enum": [
+              "idempotent",
+              "side_effect"
+            ],
+            "title": "Retry",
+            "type": "string"
+          },
           "side_effecting": {
             "default": false,
             "title": "Side Effecting",
+            "type": "boolean"
+          },
+          "untrusted_source": {
+            "default": false,
+            "title": "Untrusted Source",
             "type": "boolean"
           }
         },
@@ -22639,6 +24053,95 @@
         "title": "TriggerHealthPage",
         "type": "object"
       },
+      "TurnRetryAccepted": {
+        "description": "`run_id` is the new run that resumes the failed turn.",
+        "properties": {
+          "replay_of_run_id": {
+            "title": "Replay Of Run Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "replay_of_run_id"
+        ],
+        "title": "TurnRetryAccepted",
+        "type": "object"
+      },
+      "TurnTry": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "created_at"
+        ],
+        "title": "TurnTry",
+        "type": "object"
+      },
+      "TurnTryOut": {
+        "properties": {
+          "replay_of_run_id": {
+            "title": "Replay Of Run Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "replay_of_run_id"
+        ],
+        "title": "TurnTryOut",
+        "type": "object"
+      },
+      "TurnTryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TurnTry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TurnTryPage",
+        "type": "object"
+      },
       "UnpricedModel": {
         "description": "T15: a `(provider, model)` pair that spent tokens nothing could price.\n\nNot a `model_pricing` row \u2014 the opposite, a hole in the book, read back off\n`usage_ledger`. It is what turns \"add a price row\" from advice into a list.",
         "properties": {
@@ -22927,6 +24430,17 @@
             ],
             "title": "Alpha"
           },
+          "degraded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded"
+          },
           "distance_metric": {
             "title": "Distance Metric",
             "type": "string"
@@ -22934,11 +24448,6 @@
           "embed_profile": {
             "title": "Embed Profile",
             "type": "string"
-          },
-          "graph_expanded": {
-            "default": false,
-            "title": "Graph Expanded",
-            "type": "boolean"
           },
           "k": {
             "title": "K",
@@ -22957,6 +24466,13 @@
             "default": false,
             "title": "Reranked",
             "type": "boolean"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageTraceOut"
+            },
+            "title": "Stages",
+            "type": "array"
           },
           "vector_store": {
             "title": "Vector Store",
@@ -23143,45 +24659,6 @@
           "type"
         ],
         "title": "VariableSpec",
-        "type": "object"
-      },
-      "VectorStoreOut": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "native_hybrid": {
-            "title": "Native Hybrid",
-            "type": "boolean"
-          },
-          "native_keyword": {
-            "title": "Native Keyword",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "native_hybrid",
-          "native_keyword"
-        ],
-        "title": "VectorStoreOut",
-        "type": "object"
-      },
-      "VectorStorePage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/VectorStoreOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "VectorStorePage",
         "type": "object"
       },
       "VersionDeleteIn": {
@@ -23591,6 +25068,19 @@
             "title": "Attachments",
             "type": "array"
           },
+          "client_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Message Id"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -23609,6 +25099,15 @@
       },
       "WidgetMessageOut": {
         "properties": {
+          "disposition": {
+            "description": "How the message was handled: `started` (it began a turn), `resumed` (it answered the turn waiting on it) or `queued` (it waits behind the turn still running, as a turn of its own, `run_id`). An open set \u2014 treat an unknown value like `queued`.",
+            "title": "Disposition",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"
@@ -23626,7 +25125,9 @@
           }
         },
         "required": [
-          "run_id"
+          "run_id",
+          "message_id",
+          "disposition"
         ],
         "title": "WidgetMessageOut",
         "type": "object"
@@ -23849,6 +25350,11 @@
       },
       "WorkspaceOut": {
         "properties": {
+          "agents_may_run_code": {
+            "default": true,
+            "title": "Agents May Run Code",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -23890,6 +25396,17 @@
       "WorkspacePatch": {
         "description": "Partial update: only the fields present in the request body change\n(`max_concurrent_runs: null` explicitly clears the cap back to the\ninstance default).",
         "properties": {
+          "agents_may_run_code": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents May Run Code"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -24790,7 +26307,7 @@
     },
     "/v1/conversations/{conversation_id}/message": {
       "post": {
-        "description": "\u00a76.9 conversation routing, implemented exactly: the row lock\nserializes racing messages; a live workflow gets the `human_input`\nsignal; a NULL or stale pointer starts a fresh `CrewWorkflow` bound to\nthe same thread.",
+        "description": "\u00a76.9 conversation routing: the row lock serializes racing messages.\nA crew waiting on a person takes the message; a crew still working\nqueues it as the next turn, under its own run; with no live workflow it\nstarts a fresh turn bound to the same thread. `429\nconversation_queue_full` once five messages are already waiting.",
         "operationId": "post_conversation_message_v1_conversations__conversation_id__message_post",
         "parameters": [
           {
@@ -24818,7 +26335,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageAccepted"
+                  "$ref": "#/components/schemas/ConversationMessageAccepted"
                 }
               }
             },
@@ -24836,6 +26353,55 @@
           }
         },
         "summary": "Post Conversation Message"
+      }
+    },
+    "/v1/conversations/{conversation_id}/turns/{run_id}/retry": {
+      "post": {
+        "description": "Retry a conversation's failed latest turn from where it failed (answer\ndelivery R1). A new run resumes the turn's last checkpoint on the same\nthread: what it finished is kept, and only the unfinished work runs\nagain. `409 conflict` unless the turn is the latest, failed, and failed on\na retryable or platform error, with no turn in progress.",
+        "operationId": "post_conversation_turn_retry_v1_conversations__conversation_id__turns__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnRetryAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Conversation Turn Retry"
       }
     },
     "/v1/credential-types": {
@@ -26511,7 +28077,7 @@
     },
     "/v1/runs/{run_id}/events": {
       "get": {
-        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
+        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it. The same goes for what capture adds to the tool\nrows (conversation debugging T6b): a tool call's `arguments` follow the\nprompt rule, and a whole result's `result_ref` is another such key.",
         "operationId": "get_run_events_v1_runs__run_id__events_get",
         "parameters": [
           {

@@ -106,7 +106,8 @@ export function formFromCase(testCase: FlowCase): CaseForm {
   );
   return {
     name: testCase.name,
-    payload: pretty(items.length === 1 ? items[0] : items),
+    // A case with no fixture (a crew's turn) keeps its input as it is.
+    payload: pretty(fixture ? (items.length === 1 ? items[0] : items) : testCase.input),
     variables: Object.entries(fixture?.variables ?? {}).map(([name, value]) => ({
       name,
       value: valueText(value),
@@ -218,6 +219,39 @@ export function caseFromForm(
     assertions: [...checks, ...form.otherChecks],
   };
 }
+
+/** conversation-debugging: a crew's case is a turn — the input as it is
+ *  (`{message, history}`) and checks on the reply; no fixture, since a crew
+ *  has no steps to scope, stub or configure. */
+export function crewCaseFromForm(
+  form: CaseForm,
+): { ok: true; name: string; input: Record<string, unknown>; assertions: EvalAssertion[] } | { ok: false; error: string } {
+  const payload = parseJson(form.payload, 'The turn');
+  if (!payload.ok) return payload;
+  const input = payload.value;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return { ok: false, error: 'The turn is one object: { "message": …, "history": […] }.' };
+  }
+  const message = (input as { message?: unknown }).message;
+  if (typeof message !== 'string' || message.trim() === '') {
+    return { ok: false, error: 'The turn needs a message.' };
+  }
+  const checks: EvalAssertion[] = [];
+  for (const row of form.checks) {
+    if (row.value.trim() === '' && row.path.trim() === '') continue;
+    const value = row.type === 'equals' ? parseValue(row.value) : row.value;
+    checks.push({ type: row.type, value: value as string, ...(row.path.trim() ? { path: row.path.trim() } : {}) });
+  }
+  return {
+    ok: true,
+    name: form.name.trim() || 'New test case',
+    input: input as Record<string, unknown>,
+    assertions: [...checks, ...form.otherChecks],
+  };
+}
+
+/** A new crew case's starting turn. */
+export const CREW_TURN_TEMPLATE = pretty({ message: '', history: [] });
 
 function restamp(
   basis: NonNullable<FlowFixture['basis']>,

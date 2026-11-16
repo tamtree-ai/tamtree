@@ -27,7 +27,10 @@
  */
 
 import {
+  Bot,
   Braces,
+  Gauge,
+  Hourglass,
   Clock,
   Cloud,
   Eye,
@@ -48,6 +51,7 @@ import {
   SlidersHorizontal,
   Timer,
   CalendarClock,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -58,14 +62,23 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview' | 'next-runs';
+export type CardExtra =
+  | 'branches'
+  | 'merge-inputs'
+  | 'records-preview'
+  | 'next-runs'
+  // CE17: the crew lead's agent card (its `fields`, then the six sections)
+  // and its members.
+  | 'agent-facets'
+  | 'crew-members';
 
 export interface CardSpec {
   title: string;
   icon: LucideIcon;
   /** One line under the title. Say when this matters, not what it is. */
   description?: string;
-  /** Param names this card claims, in render order. Empty for an `extra`. */
+  /** Param names this card claims, in render order. An `extra` may claim
+   *  some too, drawn above what the panel supplies (the lead's Based on). */
   fields?: string[];
   /** A card whose content the panel supplies (a run's real numbers, not
    *  fields). */
@@ -86,6 +99,10 @@ export interface CardSpec {
    *  one that returns `null`, keeps today's behaviour: `description` (or
    *  nothing) plus `CardBadge`'s count. */
   summary?: (values: Record<string, unknown>) => string | null;
+  /** Draw the card's compact settings rows above its full-width fields, for a
+   *  card whose wide field reads as the follow-on to a setting ("Wait up to",
+   *  then what to tell the agent when that runs out). */
+  settingsFirst?: boolean;
 }
 
 /** A package row, as `PackagesControl` (`ParamPanel.tsx`) itself normalizes
@@ -378,7 +395,7 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   /* D1a: the schedule, then when it would fire — on the draft, before
      anything is activated, so a wrong cron is caught by reading it. */
   'tamtree.schedule_trigger': [
-    { title: 'Schedule', icon: Timer, fields: ['cron', 'timezone'] },
+    { title: 'Schedule', icon: Timer, fields: ['cron', 'timezone', 'overlap'] },
     { title: 'Next runs', icon: CalendarClock, extra: 'next-runs' },
   ],
   'tamtree.if': [
@@ -414,12 +431,72 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
     { title: 'Config', icon: Mail, fields: ['to', 'subject'] },
     { title: 'Body', icon: FileText, fields: ['body'] },
   ],
+  /* Crew lead, in three groups. The crew first — who is in it and what it
+     answers with, the cards people come to the lead to change. Then the lead
+     agent, one card: Based on, then its six sections a line each (CE17, the
+     member panel's, over the lead's `overrides` param). Then the run rules,
+     shut, each saying what it holds. `on_max_iterations` and
+     `on_human_timeout` are named ahead of the engine params they render, so
+     each lands in its card the day the manifest grows it. */
+  'tamtree.agent': [
+    { title: 'Members', icon: Users, extra: 'crew-members' },
+    { title: 'Answer', icon: Braces, fields: ['output_schema'] },
+    { title: 'Lead agent', icon: Bot, fields: ['agent_id'], extra: 'agent-facets' },
+    {
+      title: 'Limits',
+      icon: Gauge,
+      fields: ['max_iterations', 'on_max_iterations', 'max_cost_usd'],
+      collapsible: true,
+      summary: (values) => {
+        const turns = positive(values.max_iterations);
+        const cost = positive(values.max_cost_usd);
+        const parts = [
+          turns != null ? `${turns} ${turns === 1 ? 'turn' : 'turns'}` : null,
+          cost != null ? `$${cost} a run` : null,
+        ].filter(Boolean);
+        return parts.length ? parts.join(' · ') : null;
+      },
+    },
+    {
+      title: 'When waiting for a person',
+      icon: Hourglass,
+      fields: ['human_input_timeout_s', 'on_human_timeout', 'timeout_default'],
+      settingsFirst: true,
+      collapsible: true,
+      summary: (values) => {
+        const seconds = positive(values.human_input_timeout_s);
+        return seconds != null ? `Up to ${waitInWords(seconds)}` : null;
+      },
+    },
+  ],
 };
+
+/** A positive number held by a param, or null for unset. */
+function positive(value: unknown): number | null {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof number === 'number' && Number.isFinite(number) && number > 0 ? number : null;
+}
+
+/** 7200 → "2 hours": the largest unit that divides evenly, as the field's
+ *  own unit picker shows it. */
+function waitInWords(seconds: number): string {
+  for (const [unit, size] of [
+    ['day', 86_400],
+    ['hour', 3600],
+    ['minute', 60],
+  ] as const) {
+    if (seconds % size === 0) {
+      const count = seconds / size;
+      return `${count} ${count === 1 ? unit : `${unit}s`}`;
+    }
+  }
+  return `${seconds} seconds`;
+}
 
 export interface PlannedCard {
   spec: CardSpec;
   /** The fields this card holds, in the inventory's order. Empty for an
-   *  `extra`. */
+   *  `extra` that claims none. */
   fields: ParamField[];
 }
 
@@ -450,14 +527,15 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
   const cards: PlannedCard[] = [];
 
   for (const spec of specs) {
-    if (spec.extra) {
-      cards.push({ spec, fields: [] });
-      continue;
-    }
     const held = (spec.fields ?? []).flatMap((name) => {
       const field = byName.get(name);
       return field ? [field] : [];
     });
+    if (spec.extra) {
+      held.forEach((field) => claimed.add(field.name));
+      cards.push({ spec, fields: held });
+      continue;
+    }
     if (held.length === 0) continue;
     held.forEach((field) => claimed.add(field.name));
     cards.push({ spec, fields: held });

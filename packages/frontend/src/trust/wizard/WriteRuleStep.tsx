@@ -1,6 +1,6 @@
 import { Field, Input, Label, Textarea } from '../../components/ui';
 import { EnforcementPicker } from '../EnforcementPicker';
-import { useSession } from '../../lib/session';
+import { useCan } from '../../lib/session';
 import type { RuleForm } from './AddRuleWizard';
 
 export function WriteRuleStep({
@@ -10,8 +10,7 @@ export function WriteRuleStep({
   form: RuleForm;
   onChange: (form: RuleForm) => void;
 }) {
-  const { data: session } = useSession();
-  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const canGovern = useCan('enforce:policies'); // mandatory rules
 
   return (
     <div className="grid gap-4">

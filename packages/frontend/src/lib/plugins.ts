@@ -7,6 +7,10 @@ export interface Plugin {
   enabled: boolean;
   node_count: number;
   updated_at: string | null;
+  /** B4 (ADR D3): `failed` when the plugin crashed while loading and was left
+   *  out of this boot. Absent from older servers, which means loaded. */
+  status?: 'loaded' | 'failed';
+  error?: string | null;
 }
 
 export async function listPlugins(): Promise<{ items: Plugin[] }> {

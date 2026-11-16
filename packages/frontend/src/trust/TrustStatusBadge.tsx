@@ -25,6 +25,11 @@ const BADGE: Record<string, { label: string; className: string }> = {
 /** The label alone, for prose and for tests. Empty string for `clean`. */
 export const trustStatusLabel = (status: string): string => BADGE[status]?.label ?? '';
 
+/** Whether `TrustStatusBadge` draws anything for this status. A list of
+ *  separated facts (`MetaBar`) has to ask first: the badge is a truthy element
+ *  even when it renders nothing, and the row would draw a separator around it. */
+export const hasTrustBadge = (status: string): boolean => status in BADGE;
+
 export function TrustStatusBadge({ status, dense }: { status: string; dense?: boolean }) {
   const spec = BADGE[status];
   if (!spec) return null; // clean, or a rung this build does not know

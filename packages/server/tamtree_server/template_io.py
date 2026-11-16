@@ -61,6 +61,8 @@ from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_kernel.semver import satisfies
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 
+from tamtree_server.agent_pins import PIN_PARAM
+from tamtree_server.crew_member_agents import materialize_blank_members
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     SpecVersionError,
@@ -815,15 +817,21 @@ async def export_flow_package(
         fid: FlowDefinition.model_validate(row.definition) for fid, row in flow_rows.items()
     }
 
-    # 2. agents referenced from Agent-root nodes
+    # 2. agents referenced from Agent-root nodes, and from their crew members
+    # (LA8: every member is based on an agent, so a crew travels with them).
     agent_ids: list[str] = []
     for definition in definitions.values():
         for node in definition.nodes:
             manifest = manifests.get(node.type)
-            if manifest is not None and manifest.kind == "ai_root" and node.params.get("agent_id"):
-                agent_id = str(node.params["agent_id"])
-                if agent_id not in agent_ids:
-                    agent_ids.append(agent_id)
+            if manifest is None or manifest.kind != "ai_root":
+                continue
+            refs = [node.params.get("agent_id")]
+            members = node.params.get("members")
+            if isinstance(members, list):
+                refs += [m.get("agent_id") for m in members if isinstance(m, dict)]
+            for ref in refs:
+                if ref and str(ref) not in agent_ids:
+                    agent_ids.append(str(ref))
 
     from tamtree_server.agents_api import _SELECT as _AGENT_SELECT
 
@@ -1130,6 +1138,9 @@ async def export_flow_package(
             if manifest is not None and manifest.kind == "ai_root":
                 if node["params"].get("agent_id"):
                     node["params"]["agent_id"] = agent_slugs[str(node["params"]["agent_id"])]
+                # A CE19 pin names a version in *this* workspace; the importing
+                # one pins its own at its next Publish.
+                node["params"].pop(PIN_PARAM, None)
                 if _ids(node["params"].get("skills")):
                     node["params"]["skills"] = [
                         skill_slugs[version_id] for version_id in _ids(node["params"]["skills"])
@@ -1137,7 +1148,12 @@ async def export_flow_package(
                 members = node["params"].get("members")
                 if isinstance(members, list):
                     for member in members:
-                        profile = member.get("model_profile") if isinstance(member, dict) else None
+                        if not isinstance(member, dict):
+                            continue
+                        if member.get("agent_id"):
+                            member["agent_id"] = agent_slugs[str(member["agent_id"])]
+                        member.pop(PIN_PARAM, None)
+                        profile = member.get("model_profile")
                         if profile and profile in known_profile_names:
                             member["model_profile"] = _model_slot(profile, capability="chat")
             # P9.4: a KB-bound node's `kb_id` travels as the knowledge base's
@@ -1830,12 +1846,15 @@ async def _install_template_package(
         spec = {name: kb.spec.get(name) for name in _KB_FIELDS}
         await conn.execute(
             text(
+                # ADR D1: unbound — no `backing`, no store. A template never
+                # decides where a customer's data goes; the KB refuses ingest and
+                # search with `needs_storage` until someone binds it.
                 "INSERT INTO knowledge_bases (id, workspace_id, name, description,"
                 " embed_profile, chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
-                " retriever_top_k, retriever_min_score, retriever_filters, vector_store)"
+                " retriever_top_k, retriever_min_score, retriever_filters)"
                 " VALUES (:id, :ws, :name, :description, '', :chunk_target_tokens,"
                 " :chunk_overlap_pct, :retriever_mode, :retriever_top_k, :retriever_min_score,"
-                " CAST(:retriever_filters AS jsonb), 'pgvector')"
+                " CAST(:retriever_filters AS jsonb))"
             ),
             {
                 "id": kb_id,
@@ -2147,6 +2166,7 @@ async def _install_template_package(
                             f"flow {flow.metadata.name!r} references unknown agent {agent_ref!r}",
                         )
                     node["params"]["agent_id"] = mapped_agent_id
+                node["params"].pop(PIN_PARAM, None)
                 skills_ref = node["params"].get("skills")
                 if isinstance(skills_ref, list) and skills_ref:
                     node["params"]["skills"] = [
@@ -2156,7 +2176,21 @@ async def _install_template_package(
                 members = node["params"].get("members")
                 if isinstance(members, list):
                     for member in members:
-                        if isinstance(member, dict) and member.get("model_profile"):
+                        if not isinstance(member, dict):
+                            continue
+                        member.pop(PIN_PARAM, None)
+                        member_ref = member.get("agent_id")
+                        if member_ref:
+                            mapped_member_agent = result.agents.get(str(member_ref))
+                            if mapped_member_agent is None:
+                                raise TemplateError(
+                                    "template_invalid",
+                                    f"flow {flow.metadata.name!r} member"
+                                    f" {member.get('name')!r} references unknown agent"
+                                    f" {member_ref!r}",
+                                )
+                            member["agent_id"] = mapped_member_agent
+                        if member.get("model_profile"):
                             member_slot = str(member["model_profile"])
                             if member_slot in profile_names:
                                 member["model_profile"] = profile_names[member_slot]
@@ -2203,6 +2237,9 @@ async def _install_template_package(
                         f"flow {flow.metadata.name!r} needs credential slot {cred_slot!r} bound",
                     )
                 node["credentials"][cred_type] = mapped_credential_id
+        # LA8: a package from before every member was an agent still carries
+        # blank members. They become agents here, as the migration made them.
+        await materialize_blank_members(conn, workspace_id, data, _display_name(flow))
         rewritten = FlowDefinition.model_validate(data)
         # On this connection: a package may install a `Node` resource and a flow
         # that uses it in the same transaction (H6).

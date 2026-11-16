@@ -125,10 +125,18 @@ services:
     secrets: *app-secrets
     # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
     # (docs/self-hosting/size-and-cost/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.
-    # On a 4 GB "hobby" box, lower this and postgres together — the two of them
-    # are the whole memory budget.
+    # On a 4 GB "hobby" box, lower this and postgres, but not temporal — see
+    # .env.example for the tested values.
     mem_limit: ${TAMTREE_MEM_LIMIT:-2560m}
     mem_reservation: 1g
+    logging: *json-logging
+
+  # The code executor (base file). Its memory cap bounds every run at once:
+  # each run is also capped by its own RLIMIT_AS, but many at once share this.
+  code-exec:
+    restart: unless-stopped
+    mem_limit: ${TAMTREE_CODE_EXEC_MEM_LIMIT:-2g}
+    mem_reservation: 128m
     logging: *json-logging
 
   postgres:
@@ -150,12 +158,18 @@ services:
   temporal:
     restart: unless-stopped
     environment:
-      # auto-setup serves Prometheus metrics only when told where to bind. The
+      # The server serves Prometheus metrics only when told where to bind. The
       # monitoring profile scrapes temporal:8000, and without this that target
       # is permanently red — which is worse than absent, because a red target
       # people learn to ignore is a red target that hides a real outage.
       PROMETHEUS_ENDPOINT: 0.0.0.0:8000
-    # Measured 103 MiB idle. Grows with concurrent workflow state.
+      # Without a Go memory limit the heap grows to twice its live size and the
+      # kernel swaps the slack once the cgroup cap is hit. ~78% of the default 1g;
+      # lower it with TEMPORAL_MEM_LIMIT.
+      GOMEMLIMIT: ${TEMPORAL_GOMEMLIMIT:-800MiB}
+    # Measured 103 MiB idle on a fresh install, but ~600 MiB after 25 days on a
+    # live one (sizing.md, "Measured: a long-running install"). Keep 1g even on
+    # a 4 GB box.
     mem_limit: ${TEMPORAL_MEM_LIMIT:-1g}
     mem_reservation: 128m
     logging: *json-logging
@@ -176,6 +190,9 @@ services:
       <<: *secret-env
       TAMTREE_ENV: prod
     secrets: *app-secrets
+    logging: *json-logging
+
+  temporal-schema:
     logging: *json-logging
 
   temporal-namespaces:

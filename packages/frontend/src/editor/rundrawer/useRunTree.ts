@@ -37,6 +37,8 @@ import type { NodeRunState, RunProgress } from '../run';
 import { parseStepFailure } from '../../lib/run-errors';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
+import type { RunStatus } from '../types';
+import { linkedStepId } from '../../components/runs/InspectorShell';
 import type {
   DetailContext,
   DetailView,
@@ -82,6 +84,13 @@ const EMPTY_STEPS: readonly StepOut[] = [];
 /** Stable identity for "this canvas has no edges", so the graph memo does not
  *  rebuild on every render of a flow that is one node long. */
 const EMPTY_EDGES: readonly RunGraphEdge[] = [];
+
+/** The canvas's node ids, plus any crew tile the crew facts name. */
+function withCrewIds(ids: string[], crewFacts: ReadonlyMap<string, RunStatus> | undefined): string[] {
+  if (!crewFacts || crewFacts.size === 0) return ids;
+  const known = new Set(ids);
+  return [...ids, ...[...crewFacts.keys()].filter((id) => !known.has(id))];
+}
 
 export interface UseRunTreeArgs {
   /** The run the drawer is showing: the live one, or the flow's last one. */
@@ -165,6 +174,13 @@ export interface UseRunTreeArgs {
    * the one that looks busiest.
    */
   waitingStepId?: string | null;
+  /**
+   * B4: a crew's tile states, from the caller (`crewDefinitionStates`). A crew
+   * run writes no step row for its lead or its members, so without these every
+   * crew tile reads "Didn't run" on a run that plainly did. A step row, where
+   * one exists, wins; the live stream wins over both, as it does for rows.
+   */
+  crewFacts?: ReadonlyMap<string, RunStatus>;
 }
 
 export interface RunTreeController {
@@ -245,6 +261,13 @@ export interface RunTreeController {
   context: DetailContext;
 }
 
+/** The view a row opens on. Output, except for a step still running (which
+ *  includes one held at an approval gate): nothing has come out of it yet, and
+ *  what it was given is the one thing it can answer (W1). */
+export function openingView(node: RunNode): DetailView {
+  return node.status === 'running' ? 'input' : 'output';
+}
+
 export function useRunTree({
   runId,
   live,
@@ -260,6 +283,7 @@ export function useRunTree({
   inFlight = false,
   versionMatches = false,
   waitingStepId = null,
+  crewFacts,
 }: UseRunTreeArgs): RunTreeController {
   const queryClient = useQueryClient();
   /* In flight, not merely `running`: a run parked on an approval gate is
@@ -334,6 +358,9 @@ export function useRunTree({
        measured, `skippedStepRows` would drop it, and the row would appear and
        disappear on alternate renders. */
     if (measured) walk(measured);
+    for (const [id, status] of crewFacts ?? []) {
+      if (!out.has(id)) out.set(id, { status });
+    }
     for (const [id, state] of Object.entries(live?.nodes ?? {})) {
       /* A7, the same rule `settleRunningRows` applies to the tree: once the run
          has ended, the stream's last word about a step may not be `running`. A
@@ -348,7 +375,7 @@ export function useRunTree({
       else out.set(id, { status: state.status });
     }
     return out;
-  }, [measured, live?.nodes, finished]);
+  }, [measured, crewFacts, live?.nodes, finished]);
 
   /**
    * The panel's half of the same facts — see `nodeStates` on the controller for
@@ -404,13 +431,15 @@ export function useRunTree({
   const graph = useMemo(
     () =>
       runGraph({
-        nodeIds: nodeIdsKey ? nodeIdsKey.split(ID_SEP) : [],
+        /* A crew's member tiles are not canvas nodes of the definition, so
+           they join the graph only where the crew facts say something. */
+        nodeIds: withCrewIds(nodeIdsKey ? nodeIdsKey.split(ID_SEP) : [], crewFacts),
         edges: [...edgeList],
         facts: canvasFacts,
         inFlight,
         waitingNodeId: waitingStepId,
       }),
-    [nodeIdsKey, edgeList, canvasFacts, inFlight, waitingStepId],
+    [nodeIdsKey, crewFacts, edgeList, canvasFacts, inFlight, waitingStepId],
   );
 
   /**
@@ -586,6 +615,22 @@ export function useRunTree({
     setView('output');
   }, [failureKey, failurePath, expandTo]);
 
+  /* Run-view consistency: a copied step link (`?run=<run>&step=<row id>`, the
+     inspector's Link) opens on that row, as it does for a crew. After the
+     failure reveal so the link wins, and once per run: picking another row
+     afterwards doesn't rewrite the URL, and must not be pulled back to it. */
+  const linkedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!root || !runId || linkedFor.current === runId) return;
+    linkedFor.current = runId;
+    const stepId = linkedStepId(runId);
+    if (!stepId) return;
+    const found = findRow(root, stepId);
+    if (!found) return;
+    expandTo(found.id);
+    setFocusPath(found.id);
+  }, [root, runId, expandTo]);
+
   /**
    * E3 — jump to the failure, on demand rather than on arrival.
    *
@@ -630,10 +675,10 @@ export function useRunTree({
   const select = useCallback(
     (node: RunNode) => {
       setFocusPath(node.id);
-      // Switching rows resets to Output. Input and Logs are questions about a
+      // Switching rows resets the view. Input and Logs are questions about a
       // *particular* step, and carrying "Logs" onto the next row you click
       // answers a question nobody asked.
-      setView('output');
+      setView(openingView(node));
       if (node.stepId) onSelectStep(node.stepId);
     },
     [onSelectStep],
@@ -730,4 +775,15 @@ function isWithin(
     current = parents.get(current)?.id ?? null;
   }
   return false;
+}
+
+/** The row with this id, anywhere in the tree (a linked step may sit inside a
+ *  collapsed sub-flow or loop). */
+function findRow(node: RunNode, id: string): RunNode | null {
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = findRow(child, id);
+    if (found) return found;
+  }
+  return null;
 }

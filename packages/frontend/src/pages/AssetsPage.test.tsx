@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { Asset, AssetFacets, AssetGroup } from '../lib/assets';
 import { AssetsPage } from './AssetsPage';
+import { withPermissions } from '../test/permissions';
 
 const asset = (overrides: Partial<Asset>): Asset => ({
   id: '01980000-0000-7000-8000-000000000001',
@@ -70,6 +71,7 @@ function stubApi(
   groups: AssetGroup[] = singles(assets),
   facets: AssetFacets = facetsOf(assets),
   trashed: Asset[] = [],
+  folders: unknown[] = [],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -82,16 +84,17 @@ function stubApi(
         }),
       );
     if (url.includes('/api/assets/facets')) return json(facets);
+    if (url.includes('/api/assets/folders')) return json({ items: folders });
     if (url.endsWith('/content')) return Promise.resolve(new Response(SUBTITLES));
     if (url.endsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'e@x.io',
         name: 'Ed',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (url.includes('/api/assets/bulk-delete')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { ids: string[] };
@@ -140,12 +143,12 @@ function LocationProbe() {
   return <span data-testid="location">{useLocation().pathname}</span>;
 }
 
-function mount() {
+function mount(entry = '/assets') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-      <MemoryRouter initialEntries={['/assets']}>
+      <MemoryRouter initialEntries={[entry]}>
         <LocationProbe />
         <Routes>
           <Route path="/assets" element={<AssetsPage />} />
@@ -362,16 +365,14 @@ describe('AssetsPage', () => {
     stubApi(skitFiles, 'editor', [skitGroup]);
     mount();
     await screen.findByRole('link', { name: /The Plant/ });
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    expect(screen.queryByLabelText('Source')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Source/ })).toBeNull();
   });
 
   it('offers Source once an upload exists', async () => {
     stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    expect(screen.getByLabelText('Source')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Source/ })).toBeTruthy();
   });
 
   it('heads each run of outputs with its date', async () => {
@@ -459,4 +460,50 @@ describe('AssetsPage', () => {
       true,
     );
   });
+
+  // -- knowledge-plugins H1: folders and "Deletes in" ------------------------
+
+  const KNOWLEDGE = {
+    name: 'knowledge',
+    files: 2,
+    size_bytes: 2048,
+    updated_at: '2026-10-30T00:00:00Z',
+    next_expiry: new Date(Date.now() + 20 * 3_600_000).toISOString(),
+    managed: true,
+  };
+
+  it('shows the folders as tiles, and opens one into the filter', async () => {
+    const fetchMock = stubApi([asset({})], 'editor', undefined, undefined, [], [KNOWLEDGE]);
+    mount();
+    const tile = await screen.findByRole('button', { name: /knowledge/ });
+    expect(tile).toHaveTextContent('2 files');
+    expect(tile).toHaveTextContent('Deleted 24 hours after upload');
+    fireEvent.click(tile);
+    expect(await screen.findByText('Files here are deleted 24 hours after upload')).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes('folder=knowledge')),
+      ).toBe(true),
+    );
+  });
+
+  it('opens straight into a folder from the address', async () => {
+    const fetchMock = stubApi([asset({})], 'editor', undefined, undefined, [], [KNOWLEDGE]);
+    mount('/assets?folder=knowledge');
+    expect(await screen.findByRole('button', { name: 'All assets' })).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes('folder=knowledge')),
+      ).toBe(true),
+    );
+  });
+
+  it('says when a file deletes itself', async () => {
+    const soon = new Date(Date.now() + 23.5 * 3_600_000).toISOString();
+    const expiring = asset({ deletes_at: soon, folder: 'knowledge' });
+    stubApi([expiring]);
+    mount();
+    expect(await screen.findByText('Deletes in 23 hours')).toBeInTheDocument();
+  });
 });
+

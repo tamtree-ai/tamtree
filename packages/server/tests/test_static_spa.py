@@ -45,7 +45,7 @@ def test_spa_served_when_static_dir_set(static_dir: Path, monkeypatch: pytest.Mo
     # real routes keep winning over the catch-all.
     response = client.get("/api/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "plugins_failed": 0}
 
 
 def test_no_catch_all_when_static_dir_unset(monkeypatch: pytest.MonkeyPatch) -> None:

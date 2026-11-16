@@ -232,7 +232,7 @@ There is no scheduler process. Tamtree creates two kinds of Temporal Schedule.
 | `binary-gc-sweep` | `BinaryGcWorkflow` | day |
 | `kb-sync-sweep` | `KbSyncSweepWorkflow` | 30 minutes |
 | `app-runtime-reconcile` | `WorkspaceRuntimeSweepWorkflow` | `TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S` (60 seconds) |
-| `app-build-sweep` | `AppBuildSweepWorkflow` | `TAMTREE_APP_BUILD_INTERVAL_S` (30 seconds) |
+| `app-build-sweep` | `AppBuildSweepWorkflow` | `TAMTREE_APP_BUILD_INTERVAL_S` (120 seconds; a backstop, since each publish starts a sweep itself) |
 | `app-image-gc` | `AppImageGcWorkflow` | `TAMTREE_APP_IMAGE_GC_INTERVAL_S` (1 hour) |
 
 The three App schedules run on every installation, hosted or not; with nothing to do, a tick costs one query.
@@ -253,6 +253,18 @@ The App Runtime tick is different: its interval is a security setting. Before a 
 - **Use `workflow.patched()` to change logic that running workflows depend on**, so a deploy never breaks a run in the middle of a replay.
 
 The last rule is the easiest to forget and the most expensive to break: a long-running crew conversation may be replaying history written by the previous release. `_CALLBACKS_PATCH` in `workflows.py` is an example.
+
+### The crew replay gate
+
+`packages/engine/tests/test_crew_replay.py` replays crew histories that were recorded from an earlier release and committed under `packages/engine/tests/data/histories/crew/`. It replays them against today's `CrewWorkflow` and `CrewMemberWorkflow` in the normal `pytest` run. The scenarios are a lead with parallel tools, a lead with three members, a run parked on a person, a member parked on a person, and a run that rolled over with Continue-As-New. A parked fixture ends while it waits, which is the state a deploy finds a conversation in.
+
+When it fails, your change would break a crew run that is open when it is deployed:
+
+- **Do not re-record the fixture.** Gate the change on `workflow.patched` so the old history takes the old branch, and keep the test green.
+- **When behaviour changes on purpose, add a fixture.** Give the new scenario a new name and record it with `RECORD_CREW_HISTORIES=1 uv run pytest packages/engine/tests/test_crew_replay.py`. Recording writes only missing scenarios and never overwrites a file.
+- **Retire a fixture only when no run older than the change can still be open.** That is the longest a conversation can stay parked, plus the time until the deploy.
+
+`PipelineWorkflow` has its own committed histories in `test_determinism.py`.
 
 ## How the services are deployed
 
@@ -277,6 +289,7 @@ In production a worker refuses to start if its database login is a superuser or 
 
 - **`temporalio.testing.WorkflowEnvironment`** with time skipping, for replay, determinism and signal tests. A timer of several days takes milliseconds.
 - **Determinism tests** start real `Worker`s against the test environment.
+- **Crew replay gate:** `packages/engine/tests/test_crew_replay.py` replays committed crew histories. See [The crew replay gate](#the-crew-replay-gate).
 - **Crew retries:** `packages/ai/tests/test_harness.py` checks that a retried segment resumes from its checkpoint. The chaos suite the specification asks for (`tests/chaos/test_dual_checkpoint.py`) does not exist yet.
 - **The error boundary:** `packages/engine/tests/test_error_boundary.py` walks `worker_activities()` to check every activity is wrapped.
 

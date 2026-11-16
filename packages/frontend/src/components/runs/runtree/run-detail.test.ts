@@ -530,6 +530,9 @@ describe('the pane’s vocabulary', () => {
          the sentence-length label clipping against the dock's edge, and the
          inconsistency it exposed was the better reason to drop it. */
       trace: 'Agent',
+      // The crew inspector's two, named the same (run-view consistency).
+      raw: 'Raw',
+      metadata: 'Metadata',
     });
   });
 });

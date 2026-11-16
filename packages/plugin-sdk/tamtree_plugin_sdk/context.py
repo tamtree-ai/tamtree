@@ -194,7 +194,9 @@ class ExecutionContext(Protocol):
     # routing rule's ordered list; neither ⇒ the workspace default. Same dict
     # shape as `model_profile`. Raises if the resolver yields no candidate.
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None: ...
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
     # One published reusable agent's config as a plain dict — instructions /
     # model_profile / model_tier / persona (content) / policies (contents, with
@@ -233,6 +235,7 @@ class ExecutionContext(Protocol):
         mode: str | None = None,
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
+        kb_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     # P6.2 retrieval for pipeline nodes. Returns ranked chunks as plain dicts
@@ -241,7 +244,9 @@ class ExecutionContext(Protocol):
     # an agent, so a node and an agent never see a knowledge base differently.
     # `k`/`mode`/`min_score`/`filters` fall back to the knowledge base's own
     # retriever settings; `filters` merges over the KB's (per-call keys win).
-    # `mode` is the KB vocabulary — "hybrid" | "dense" | "keyword". Raises when
+    # `mode` is the KB vocabulary — "hybrid" | "dense" | "keyword". `kb_ids`
+    # (2.14.0) searches several bases as one, fused; `kb_id` is then ignored and
+    # each chunk dict also carries its `kb_id`. Raises when
     # the KB does not resolve or no retriever is wired; an empty result is an
     # empty list, not an error. A dict (not a typed model) for the same reason
     # `model_profile` is one — the sdk stays free of the vectorstore layer.

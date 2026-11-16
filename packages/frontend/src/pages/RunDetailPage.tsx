@@ -24,21 +24,23 @@ import {
   GitBranch,
   ListTree,
   Maximize2,
+  MessagesSquare,
   Minimize2,
   MoreHorizontal,
   Pause,
-  Workflow,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { AgentTracePanel } from '../components/runs/AgentTracePanel';
+import { AgentTracePanel, isConversationRun } from '../components/runs/AgentTracePanel';
+import { CrewRunBody, crewAnswer, type CrewFocus, type CrewPicked } from '../components/runs/CrewRunBody';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunResult } from '../components/runs/RunResult';
 import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
-import { RunDetailsFold } from '../components/runs/RunDetailsFold';
+import { RunDetailsFold, checkCounts } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 /* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
    are arithmetic over the run, in a module of their own, because four states of
@@ -46,13 +48,17 @@ import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadg
 import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../components/runs/run-hero';
 import { RunProgressTrack } from '../components/runs/RunProgressTrack';
 import { RunSwitcher } from '../components/runs/RunSwitcher';
-import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { RunTimeline } from '../components/runs/RunTimeline';
-import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
+import { TrustStatusBadge, hasTrustBadge } from '../trust/TrustStatusBadge';
+import { CrewTimeline, crewTimelineSpan, RunTimeline } from '../components/runs/RunTimeline';
+import { MAP_DOCKED_MAX_H, RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
+import { crewMapOverlay } from '../components/runs/runmap/crew-map';
+import { crewStepSegments, turnStrip, turnTimeline, turnTree } from '../components/runs/step-tree';
+import { readCrewLayout } from '../editor/editor-prefs';
 import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
+  CopyButton,
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
   Field,
@@ -76,11 +82,13 @@ import {
 } from '../components/ui';
 import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
+import { crewDefinitionStates, crewTileId } from '../components/runs/crew-node-state';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
 import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
+import { workspaceHeight } from '../components/runs/runtree/workspace-layout';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
 import type { RunGraphEdge } from '../editor/run-graph';
@@ -102,6 +110,7 @@ import {
 import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+import { conversationCrumb, useConversationTurns } from '../lib/run-grouping';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
    editor's drawer reports the same cost this page does rather than a second
    arithmetic that agrees until it doesn't. */
@@ -358,6 +367,36 @@ function SuggestFixDialog({
  * changes no workflow), **Suggest a fix goes** — but only once the editor can
  * receive it, since removing it here first would simply lose the feature.
  */
+/** Where a "suggest a fix" on a crew step lands: a member's step (or the
+ *  delegation that asked it) targets that member's instructions, the lead's
+ *  and the turn's target the crew's. The crew's twin of `proposalTarget`, off
+ *  the step tree rather than a step row. */
+export function crewProposalTarget(node: CrewPicked['node']): {
+  body: Omit<CreateProposalBody, 'run_id' | 'proposed_value' | 'rationale'>;
+  label: string;
+} {
+  const member = node.depth === 2 || node.kind === 'delegation' ? node.member : null;
+  if (member) return { body: { member_name: member }, label: `${member}’s instructions` };
+  return { body: {}, label: 'the crew’s instructions' };
+}
+
+/** The crew pane's one page-only action: suggest a fix to whoever did the
+ *  picked step, once its turn has finished. No "Add to eval suite": a crew
+ *  has no test case yet (`FlowEditorPage`, Phase 2 L2). */
+function CrewStepActions({ runId, status, node }: CrewPicked) {
+  const [open, setOpen] = useState(false);
+  if (status !== 'succeeded' && status !== 'failed') return null;
+  const target = crewProposalTarget(node);
+  return (
+    <div data-testid="crew-step-actions" className="mt-3 border-t border-line pt-3">
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
+        Suggest a fix
+      </Button>
+      {open && <SuggestFixDialog runId={runId} target={target} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
 function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   const [action, setAction] = useState<'case' | 'fix' | null>(null);
   const fixTarget = proposalTarget(step);
@@ -367,11 +406,11 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
+        <Button variant="secondary" size="sm" onClick={() => setAction('case')}>
           Add to eval suite
         </Button>
         {fixTarget && (
-          <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
+          <Button variant="secondary" size="sm" onClick={() => setAction('fix')}>
             Suggest a fix
           </Button>
         )}
@@ -408,7 +447,25 @@ export function RunDetailPage() {
      name of its own, so the flow it ran is the closest thing to one — the
      same label the in-page hero carries. Declared after `runQuery` because it
      reads from it. */
-  usePageHeader({ title: runQuery.data?.flow_name || 'Run Details', icon: Gauge, back: '/runs' });
+  /* N3: a chat turn sits inside its conversation, so its trail says so —
+     `Runs › Support crew (conversation) › Turn 3` — and the middle crumb is
+     the way back to the whole chat. */
+  const chatId = runQuery.data?.conversation_id;
+  usePageHeader(
+    chatId
+      ? {
+          title: runQuery.data?.turn ? `Turn ${runQuery.data.turn}` : 'Turn',
+          icon: Gauge,
+          back: '/runs',
+          trail: [
+            {
+              to: `/conversations/${chatId}`,
+              label: conversationCrumb(runQuery.data?.flow_name),
+            },
+          ],
+        }
+      : { title: runQuery.data?.flow_name || 'Run Details', icon: Gauge, back: '/runs' },
+  );
 
   const stepsQuery = useQuery({
     queryKey: ['run-steps', id],
@@ -637,6 +694,68 @@ export function RunDetailPage() {
   const runRecord = runQuery.data ?? null;
   const traceEventsAll = traceQuery.data?.items ?? [];
   const pendingGate = runRecord ? pendingApproval(runRecord, traceEventsAll) : null;
+  /* B4: a crew's lead records no step row, so its card takes the run's own
+     status (and a member's its delegations) rather than "not started". */
+  /* F4 on this page: the turn the crew pane has picked a step of, when it is
+     not this page's own run, puts its tiles on the map, and the agent that did
+     the picked step is lit. Tied to the run it was picked under, so following
+     a link to another run drops it (the pane remounts, `key={run.id}`). */
+  const [crewFocus, setCrewFocus] = useState<(CrewFocus & { page: string }) | null>(null);
+  const pageFocus = crewFocus && crewFocus.page === id ? crewFocus : null;
+  const focusedTurn = pageFocus && pageFocus.runId !== id ? pageFocus : null;
+  /* The events the crew surfaces read (the map's tiles and members, the Timing
+     view): the picked turn's when the pane has picked another turn, this run's
+     otherwise. One choice, so the three cannot read different turns. */
+  const crewEvents = focusedTurn ? focusedTurn.events : traceQuery.data?.items;
+  const crewTurnId = focusedTurn ? focusedTurn.runId : id;
+  const crewFacts = useMemo(
+    () =>
+      crewDefinitionStates(
+        ranDefinition,
+        crewEvents,
+        focusedTurn ? focusedTurn.status : runRecord?.status,
+      ),
+    [ranDefinition, crewEvents, focusedTurn, runRecord?.status],
+  );
+  /* K1: a crew's members, drawn beside the lead where the editor draws them
+     (including where this browser's author dragged them). */
+  const crewFlowId = runRecord?.flow_id;
+  const crewOverlay = useMemo(
+    () =>
+      crewFlowId ? crewMapOverlay(ranDefinition, crewEvents, readCrewLayout(crewFlowId)) : null,
+    [ranDefinition, crewEvents, crewFlowId],
+  );
+  /* K2: the crew's steps on the turn's span, from the same step tree. */
+  const crewTree = useMemo(() => turnTree(crewEvents ?? []), [crewEvents]);
+  const crewBars = useMemo(() => turnTimeline(crewTree), [crewTree]);
+  /* A step the map or the timing view asks the crew pane to open. Tied to the
+     page it was asked on, like `crewFocus`, so another run's pane never opens
+     on it. */
+  const [crewAsk, setCrewAsk] = useState<{ runId: string; stepId: string; page: string } | null>(
+    null,
+  );
+  const crewOpen = useMemo(
+    () => (crewAsk && crewAsk.page === id ? { runId: crewAsk.runId, stepId: crewAsk.stepId } : null),
+    [crewAsk, id],
+  );
+  /* The lit tile, until the reader clicks one on the map themselves. `undefined`
+     when the picked step is the whole turn's: no one agent did it. */
+  const [crewLit, setCrewLit] = useState<string | null | undefined>(undefined);
+  const onCrewFocus = useCallback(
+    (focus: CrewFocus) => {
+      if (!id) return;
+      setCrewFocus({ ...focus, page: id });
+      if (focus.agent === undefined) {
+        setCrewLit(undefined);
+        return;
+      }
+      // K1: the map draws the members, so the one who did the step is lit. A
+      // member renamed or removed since the run has no tile, and lights the
+      // lead it worked for.
+      setCrewLit(crewTileId(ranDefinition, focus.agent) ?? crewTileId(ranDefinition, null));
+    },
+    [id, ranDefinition],
+  );
   const tree = useRunTree({
     runId: id,
     live: null,
@@ -671,6 +790,7 @@ export function RunDetailPage() {
     status: runRecord?.status as RunOverallStatus | undefined,
     inFlight: isRunInFlight(runRecord?.status),
     waitingStepId: pendingGate?.nodeId ?? null,
+    crewFacts,
   });
 
   /* Where the page lands. `useRunTree` defaults to the run root, which is the
@@ -734,11 +854,19 @@ export function RunDetailPage() {
   const steps = stepsQuery.data?.items ?? [];
   const usage = runUsage(run, steps);
   const traceEvents = traceQuery.data?.items ?? [];
+  const crewRun = ranDefinition
+    ? ranDefinition.flow_type === 'crew'
+    : steps.length === 0 && isConversationRun(steps, traceEvents);
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
   const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
     ([, items]) => items.length > 0,
   );
+  /* C8's two halves for a crew: the lead's answer (the run's output) and what
+     it was asked (the turn's first human message). */
+  const crewResult = crewRun ? crewAnswer(runOutput.data) : null;
+  const askedEvent = crewRun ? traceEvents.find((event) => event.event === 'human_message') : undefined;
+  const crewAsked = askedEvent ? String(askedEvent.payload.content ?? '') || null : null;
   /* The timeline's bar labels, from the same `describe` the tree reads — it sits
      directly above the tree and drew `Set Fields` twice for two different steps
      while the tree beside it had already stopped doing that. A run has one set
@@ -785,9 +913,30 @@ export function RunDetailPage() {
   const showingMap = canMap && mapView === 'map';
   /* What the legend has to explain: the state of every tile actually on the
      map, which is the executed version's nodes seen through the run graph. */
-  const mapStates = (ranDefinition?.nodes ?? []).map(
-    (node) => tree.graph.nodes[node.id] ?? 'idle',
-  );
+  const mapStates = [
+    ...(ranDefinition?.nodes ?? []).map((node) => tree.graph.nodes[node.id] ?? 'idle'),
+    ...(crewOverlay?.members ?? []).map((member) => tree.graph.nodes[member.id] ?? 'idle'),
+  ];
+  const crewMap = crewRun && Boolean(crewOverlay);
+  /* K1: a member's tile opens the first time the lead asked it, in the turn
+     the map is showing. A member nobody asked has nothing to open. */
+  const selectOnMap = (nodeId: string) => {
+    const member = crewOverlay?.members.find((each) => each.id === nodeId);
+    if (!member) {
+      setCrewLit(undefined);
+      selectByNodeId(nodeId);
+      return;
+    }
+    setCrewLit(nodeId);
+    const asked = crewTree.nodes.find(
+      (node) => node.kind === 'delegation' && node.member === member.name,
+    );
+    if (asked && crewTurnId && id) setCrewAsk({ runId: crewTurnId, stepId: asked.id, page: id });
+  };
+  const selectBar = (stepId: string) => {
+    if (crewTurnId && id) setCrewAsk({ runId: crewTurnId, stepId, page: id });
+  };
+  const crewSpan = crewTimelineSpan(crewBars);
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -914,9 +1063,119 @@ export function RunDetailPage() {
     usage,
     waitingStepId: pending?.nodeId ?? null,
     waitingItems: pending?.itemsCount ?? null,
+    /* K3: this page's run, so `traceEvents`, not the turn the pane picked. */
+    crew: crewRun
+      ? {
+          asked: turnStrip(turnTree(traceEvents)).members,
+          total: crewOverlay?.members.length ?? 0,
+        }
+      : null,
+    /* C1: the same counts Run details' Safety checks widget prints. */
+    checks: { ...checkCounts(traceEvents), trust: run.trust_status },
+
+    /* C4: a workflow counts against the steps of the definition that ran, as
+       the map judges them, not only the rows written so far. A crew's map is
+       its members, not steps, so it has none. */
+    /* C4: a crew's steps are its step tree's work rows. A trace retention has
+       pruned has none, and the rows are then all there is to count. */
+    crewSteps:
+      crewRun && traceEvents.length > 0
+        ? crewStepSegments(turnTree(traceEvents), run.status)
+        : null,
+    ahead: crewRun
+      ? null
+      : ranNodeIds.flatMap((nodeId) => {
+          const state = tree.graph.nodes[nodeId];
+          if (state !== 'queued' && state !== 'skipped') return [];
+          return [
+            {
+              id: nodeId,
+              name: humaniseNodeId(nodeId),
+              state: state === 'queued' ? ('idle' as const) : ('skipped' as const),
+            },
+          ];
+        }),
   };
   const progress = runProgress(hero);
   const tiles = runHeroTiles(hero);
+
+  /* C6: the map docks on top of the step pane, in the same box, instead of
+     being a section of its own above it. Clicking a tile changes the pane
+     directly under it, so both are on screen together; apart, the pane sat
+     below the fold and a click changed something the reader could not see.
+     Not sticky: the hero above already sticks, at a height that changes as it
+     condenses, and a second bar pinned under it would need that height. */
+  const mapPanel =
+    steps.length > 0 ? (
+      <div className="shrink-0 border-b border-line">
+        {showingMap ? (
+          <RunMap
+            /* No height here: `RunMap` sizes its own box to the picture
+               inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
+               measured the *window*, so a five-step run in a straight line
+               was centred in 360px of panel with two thirds of it dotted
+               background. */
+            className="bg-nested"
+            maxHeight={MAP_DOCKED_MAX_H}
+            definition={ranDefinition as FlowDefinition}
+            graph={tree.graph}
+            passes={loopPasses(tree.root)}
+            /* §4.2: how long each step took, under its tile. Off the tree,
+               which already rolled a loop's passes and a sub-flow's rows
+               into one duration per step. */
+            durations={stepDurations(tree.root)}
+            manifestOf={(type) => manifests.get(type)}
+            nameOf={humaniseNodeId}
+            crew={crewRun ? crewOverlay : null}
+            runFinished={terminal}
+            selectedId={crewRun && crewLit ? crewLit : (tree.focused?.path ?? null)}
+            onSelect={selectOnMap}
+          />
+        ) : crewRun ? (
+          <CrewTimeline
+            className="bg-surface"
+            bars={crewBars}
+            selectedId={crewOpen && crewOpen.runId === crewTurnId ? crewOpen.stepId : null}
+            onSelect={selectBar}
+          />
+        ) : (
+          <RunTimeline
+            className="bg-surface"
+            steps={steps}
+            label={stepLabel}
+            /* The axis's right-hand mark — the design's `.tl-axis`, which
+               labels the span the bars are drawn against. Without it a bar
+               two thirds of the way along the track is a proportion of
+               nothing a reader can name. */
+            totalLabel={formatDuration(runDurationMs(run))}
+            selectedNodeId={selectedStep?.node_id ?? null}
+            onSelect={selectByNodeId}
+          />
+        )}
+        {/* The design's `.legend`: a strip on the panel's bottom edge, and
+            the same strip whichever view is showing. */}
+        <RunMapFoot>
+          {showingMap ? (
+            <RunMapLegend states={mapStates} runFinished={terminal} crew={crewMap} />
+          ) : crewRun ? (
+            <span>
+              Gaps are time nobody spent working.
+              {/* The turn's span, off its bars: a picked turn is not this
+                  run, and the run's wall clock would be another turn's. */}
+              {crewSpan > 0 && ` The turn took ${formatDuration(crewSpan)} in all.`}
+            </span>
+          ) : (
+            <span>
+              Gaps are time nobody spent working. The run took{' '}
+              {formatDuration(runDurationMs(run))} in all.
+            </span>
+          )}
+        </RunMapFoot>
+      </div>
+    ) : null;
+  const mapViewTabs = canMap ? (
+    <SegmentedTabs aria-label="View" value={mapView} onChange={setMapView} options={MAP_VIEW_OPTIONS} />
+  ) : null;
 
   return (
     <div className={RUN_PAGE_FRAME}>
@@ -958,12 +1217,30 @@ export function RunDetailPage() {
               <RunStatusBadge key="status" status={run.status} />,
               /* OB2-T8: what the checks did to this run, next to how it ended —
                  the two are independent, and a blocked run that still succeeded
-                 is exactly the case a single badge would misreport. */
-              <TrustStatusBadge key="trust" status={run.trust_status} />,
+                 is exactly the case a single badge would misreport. Asked
+                 first, because a clean run's badge is an element that draws
+                 nothing, and the row would put a separator around it. */
+              hasTrustBadge(run.trust_status) ? (
+                <TrustStatusBadge key="trust" status={run.trust_status} />
+              ) : null,
               `Started by ${startedByLabel(run)}`,
+              /* A5: a chat turn says which, and links to the chat it is in. */
+              run.conversation_id ? (
+                <TurnOfConversation
+                  key="turn"
+                  conversationId={run.conversation_id}
+                  turn={run.turn ?? null}
+                />
+              ) : null,
               formatTimestamp(run.created_at),
-              <span key="id" className="font-mono">
-                run_{run.id.slice(0, 8)}
+              /* One unit, so the short id never wraps away from its copy
+                 control. The control copies the full id: the short one is for
+                 reading, and nothing can be looked up by it. Icon only: a
+                 labelled button pushed the line past the column beside the
+                 action cluster and wrapped the id onto a second line. */
+              <span key="id" className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                <span className="font-mono">run_{run.id.slice(0, 8)}</span>
+                <CopyButton iconOnly label="Copy the full run ID" value={run.id} />
               </span>,
             ]}
           />
@@ -989,7 +1266,11 @@ export function RunDetailPage() {
                 navigation between records rather than an action on this one,
                 which is the quietest thing here and belongs furthest from the
                 primary. */}
-            <RunSwitcher flowId={run.flow_id} runId={run.id} />
+            <RunSwitcher
+              flowId={run.flow_id}
+              runId={run.id}
+              conversationId={run.conversation_id}
+            />
             {/* §5: a parked run can still be stopped, but stopping is not what
                 the page is for while it is holding a question — the decision
                 is. So Stop keeps its place among the secondaries here and takes
@@ -1019,6 +1300,17 @@ export function RunDetailPage() {
                 it, so the editor fell through to "the flow's latest run" — and
                 a reader who arrived from *this* run was shown another one,
                 with nothing saying so. */}
+            {/* N3: the chat this turn is one of, said as a button and not only
+                as the meta line's one linked word. */}
+            {run.conversation_id && (
+              <Link
+                to={`/conversations/${run.conversation_id}`}
+                className={buttonClass({ variant: 'secondary' })}
+              >
+                <MessagesSquare className="h-4 w-4" aria-hidden />
+                Open conversation
+              </Link>
+            )}
             <Link
               to={`/flows/${run.flow_id}/edit?run=${run.id}`}
               className={buttonClass({ variant: 'secondary' })}
@@ -1125,6 +1417,14 @@ export function RunDetailPage() {
         }
       />
 
+      {/* C8: the answer first, then the measurements of it. */}
+      {run.status === 'succeeded' &&
+        (crewRun ? (
+          crewResult && <RunResult kind="crew" asked={crewAsked} answer={crewResult} />
+        ) : (
+          runOutputPorts.length > 0 && <RunResult kind="workflow" ports={runOutputPorts} />
+        ))}
+
       {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
           fork was visible, not merely structural — its label was
           `text-xs font-semibold uppercase tracking-wide` against the tile's
@@ -1169,133 +1469,75 @@ export function RunDetailPage() {
         onConfirm={() => cancel.mutate()}
       />
 
-      {steps.length > 0 && (
-        /* §4.2. **Map or Timing, never both stacked** — they are two answers to
-           one question (*what happened where*) and a page that prints both
-           makes the reader choose which to trust. Map is the default because
-           "where in my workflow" is the question somebody who did not write the
-           workflow arrives with; Timing is the specialist follow-up, and it is
-           the view this page has always had.
+      {/* C6: the map is no longer a section of its own — see `mapPanel`. */}
 
-           The map needs the version that ran, so it is offered only where F2
-           had something to fetch. A draft test run keeps the timeline it always
-           had rather than being shown a map of a workflow that may have been
-           edited since — which would be a picture of something that did not
-           happen. */
+      {/* A crew segment writes no StepRecord of its own, so its trace has no
+          step to hang off. Without this the agent's whole story would be
+          unreachable for exactly the runs it was written for. A crew run does
+          now carry bookkeeping rows (`crew-usage:…`, `delegate:…`), but their
+          Agent view shows only their own model calls, so a run with crew
+          events (`step_id: "crew"`) gets the transcript whatever its rows. */}
+      {/* Phase 1 (decision 3, question 2): a **crew** reads here as it does in
+          the editor's drawer — the whole conversation, each turn opening into
+          its step tree, and the picked step in an inspector — in place of the
+          transcript and the bookkeeping rows ("Step by step") it had. One
+          component on both surfaces, so the two cannot tell a crew's story
+          two ways. The definition says it is a crew; until it loads (or if
+          the version is gone) a stepless run with events is one. */}
+      {crewRun ? (
         <Section
-          /* §4.9 — **one title, and the toggle names the view.** It used to
-             swap between *Where the run went* and *Where the time went*, so the
-             heading changed under a reader who had only pressed a segmented
-             control; and a window narrowed below the map's width changed it
-             without anyone pressing anything. The map and the timeline are two
-             answers to one question, and the question is the heading. */
-          icon={Workflow}
-          title="The run, start to finish"
-          /* The map and the timeline each draw their own panel — see the map's
-             `className` for why. */
-          frame={false}
-          /* §4.2's teaching sentence, in the prop that exists for it. It used
-             to ride in `actions` behind a `hidden sm:inline` — the page said so
-             at this line, on the belief that `Section` draws `actions` instead
-             of `description`. That is true of `density="compact"` and this
-             section is `page`, which draws both. */
+          icon={Bot}
+          title="What the agent did"
           description={
-            showingMap
-              ? 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
-              : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
+            run.conversation_id
+              ? 'Every turn of this conversation. Open a turn to see its steps, and pick a step to read what it was given and what it did.'
+              : 'Pick a step on the left to read what it was given and what it did.'
           }
-          /* §4.2's legend, as small print under the picture rather than as a row
-             taken out of it. Only the states this run actually put on the map —
-             a legend of seven entries teaches a reader six things they cannot
-             see. */
-          /* No `footnote`: the legend is the design's `.legend`, a strip
-             *inside* the panel's bottom edge, and it is drawn with the picture
-             below — see `RunMapFoot`. */
+          frame={false}
           actions={
-            canMap ? (
-              /* The design's `.viewtabs` — a tinted tray with the showing view
-                 lifted out of it as a white card. It had been two bare buttons
-                 with the chosen one tinted, which is the same pixels the tray
-                 is made of arranged so that nothing says the two are
-                 alternatives. */
-              <SegmentedTabs
-                aria-label="View"
-                value={mapView}
-                onChange={setMapView}
-                options={MAP_VIEW_OPTIONS}
-              />
-            ) : undefined
+            <>
+            {!workspaceExpanded && mapViewTabs}
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={workspaceExpanded}
+              onClick={() => setWorkspaceExpanded((open) => !open)}
+              icon={
+                workspaceExpanded ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden />
+                )
+              }
+            >
+              {workspaceExpanded ? 'Shrink' : 'Expand'}
+            </Button>
+            </>
           }
         >
-          {/* **One box, with the picture and its key inside it** — the
-              design's `.panel`, which wraps `#mapbody` and `.legend` together.
-              `overflow-hidden` so the map's dotted field stops at the radius
-              rather than squaring off the corners of the frame around it.
-
-              The section draws no frame of its own (`frame={false}`) because
-              of the **interior**: the design's map is a field of its own inside
-              the box (`.map-wrap{background:<dots>,var(--nested)}`), and a
-              picture on the same white as the page has no edge to speak of no
-              matter what its border is. `border-line` and `rounded` are the
-              workspace panel's own, so the two boxes on this page are one box
-              drawn twice rather than two designs. */}
-          <div className="overflow-hidden rounded border border-line bg-surface">
-            {showingMap ? (
-              <RunMap
-                /* No height here: `RunMap` sizes its own box to the picture
-                   inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
-                   measured the *window*, so a five-step run in a straight line
-                   was centred in 360px of panel with two thirds of it dotted
-                   background. */
-                className="bg-nested"
-                definition={ranDefinition as FlowDefinition}
-                graph={tree.graph}
-                passes={loopPasses(tree.root)}
-                /* §4.2: how long each step took, under its tile. Off the tree,
-                   which already rolled a loop's passes and a sub-flow's rows
-                   into one duration per step. */
-                durations={stepDurations(tree.root)}
-                manifestOf={(type) => manifests.get(type)}
-                nameOf={humaniseNodeId}
-                runFinished={terminal}
-                selectedId={tree.focused?.path ?? null}
-                onSelect={selectByNodeId}
-              />
-            ) : (
-              <RunTimeline
-                className="bg-surface"
-                steps={steps}
-                label={stepLabel}
-                /* The axis's right-hand mark — the design's `.tl-axis`, which
-                   labels the span the bars are drawn against. Without it a bar
-                   two thirds of the way along the track is a proportion of
-                   nothing a reader can name. */
-                totalLabel={formatDuration(runDurationMs(run))}
-                selectedNodeId={selectedStep?.node_id ?? null}
-                onSelect={selectByNodeId}
-              />
-            )}
-            {/* The design's `.legend`: a strip on the panel's bottom edge, and
-                the same strip whichever view is showing. */}
-            <RunMapFoot>
-              {showingMap ? (
-                <RunMapLegend states={mapStates} runFinished={terminal} />
-              ) : (
-                <span>
-                  Gaps are time nobody spent working. The run took{' '}
-                  {formatDuration(runDurationMs(run))} in all.
-                </span>
-              )}
-            </RunMapFoot>
+          <div
+            className="flex flex-col overflow-hidden rounded border border-line bg-surface"
+            style={{ height: workspaceHeight(workspaceExpanded, Boolean(mapPanel)) }}
+          >
+            {!workspaceExpanded && mapPanel}
+            <div className="min-h-0 flex-1">
+            <CrewRunBody
+              key={run.id}
+              runId={run.id}
+              conversationId={run.conversation_id ?? null}
+              events={traceEvents}
+              loading={traceQuery.isLoading}
+              runStatus={run.status}
+              expanded={workspaceExpanded}
+              steps={steps}
+              onFocus={onCrewFocus}
+              openStep={crewOpen}
+              actions={(picked) => <CrewStepActions key={`${picked.runId}:${picked.node.id}`} {...picked} />}
+            />
+            </div>
           </div>
         </Section>
-      )}
-
-      {/* A crew run records no steps — a crew flow only runs through a
-          conversation, and a crew segment writes no StepRecord — so its trace
-          has no step to hang off. Without this the agent's whole story would
-          be unreachable for exactly the runs it was written for. */}
-      {steps.length === 0 && traceEvents.length > 0 && (
+      ) : isConversationRun(steps, traceEvents) && (
         <Section
           icon={Bot}
           title="What the agent did"
@@ -1308,6 +1550,7 @@ export function RunDetailPage() {
               events={traceEvents}
               loading={traceQuery.isLoading}
               standalone
+              steps={steps}
             />
           </div>
         </Section>
@@ -1326,7 +1569,7 @@ export function RunDetailPage() {
           empty workspace saying "no steps recorded" would read as a failure of
           the page rather than the shape of the run), and a genuinely empty
           one. */}
-      {steps.length === 0 ? (
+      {crewRun ? null : steps.length === 0 ? (
         <Section icon={ListTree} title="Step by step">
           <p className="px-5 py-5 text-sm text-ink-3">
             {!terminal
@@ -1358,6 +1601,8 @@ export function RunDetailPage() {
           /* The one control that has to cross the boundary — it belongs on this
              row and the height it changes belongs to the panel, so the state is
              the page's and the panel takes it as a prop. */
+          <>
+          {!workspaceExpanded && mapViewTabs}
           <Button
             /* The design's `.btn.sm` — a bordered 28px button, not a ghost.
                Beside a section heading with nothing else on the row, a
@@ -1377,12 +1622,14 @@ export function RunDetailPage() {
           >
             {workspaceExpanded ? 'Shrink' : 'Expand'}
           </Button>
+          </>
         }
       >
       <RunWorkspace
         runId={run.id}
         tree={tree}
         expanded={workspaceExpanded}
+        header={mapPanel}
         /* F2: the wiring of the version that ran, so the pane can say *where*
            a step's input came from. Empty while it loads, and empty for good
            if the version is gone — which is what the pane already degraded to
@@ -1434,8 +1681,33 @@ export function RunDetailPage() {
         steps={steps}
         usage={usage}
         traceLinks={traceLinks}
+        events={traceQuery.data?.items}
       />
       </div>
     </div>
   );
 }
+
+/** A5: "Turn 3 of 12 · conversation", the last word linking to the chat. The
+ *  total is the newest turn's own number, so it stays right past the window
+ *  the turns query loads. */
+function TurnOfConversation({
+  conversationId,
+  turn,
+}: {
+  conversationId: string;
+  turn: number | null;
+}) {
+  const { turns } = useConversationTurns(conversationId);
+  const total = turns.at(-1)?.turn;
+  return (
+    <span>
+      {turn ? `Turn ${turn}` : 'Turn'}
+      {total ? ` of ${total}` : ''} ·{' '}
+      <Link to={`/conversations/${conversationId}`} className="font-medium text-brand-ink hover:underline">
+        conversation
+      </Link>
+    </span>
+  );
+}
+

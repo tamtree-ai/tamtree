@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  compactAge,
   costSourceNote,
   formatDuration,
   formatRunCost,
@@ -39,6 +40,14 @@ describe('formatDuration', () => {
     expect(formatDuration(42_000)).toBe('42 s');
     expect(formatDuration(124_000)).toBe('2 m 04 s');
     expect(formatDuration(59_800)).toBe('1 m 00 s'); // rounds up, never "60 s"
+  });
+
+  it('rolls into hours and days instead of counting minutes past 60', () => {
+    expect(formatDuration(3_599_400)).toBe('59 m 59 s');
+    expect(formatDuration(3_599_600)).toBe('1 h 00 m'); // never "60 m 00 s"
+    expect(formatDuration(29_265_000)).toBe('8 h 07 m'); // 487 m 45 s
+    expect(formatDuration(86_399_600)).toBe('1 d 0 h'); // never "24 h 00 m"
+    expect(formatDuration(90_000_000)).toBe('1 d 1 h');
   });
 });
 
@@ -153,5 +162,28 @@ describe('formatRunCost', () => {
       '8 steps replayed pinned data and did not re-run',
     );
     expect(runCostNote(basis())).toBeUndefined();
+  });
+
+  it('never says nothing reported usage over a run that spent tokens', () => {
+    // Crew usage rows before c5c7ed11 had no cost_source, so no metered step.
+    expect(runCostNote(basis({ meteredSteps: 0, tokens: 1200 }))).toBe(
+      'This run used tokens, but what they cost was not recorded',
+    );
+    expect(runCostNote(basis({ meteredSteps: 0, tokens: 0 }))).toBe('Nothing in this run reports usage');
+    expect(runCostNote(basis({ meteredSteps: 0 }))).toBe('Nothing in this run reports usage');
+  });
+});
+
+describe('compactAge', () => {
+  const now = Date.parse('2026-11-09T12:00:00Z');
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+  it('says a list row’s age in as few characters as it can be read', () => {
+    expect(compactAge(ago(0.5), now)).toBe('now');
+    expect(compactAge(ago(5), now)).toBe('5m');
+    expect(compactAge(ago(3 * 60), now)).toBe('3h');
+    expect(compactAge(ago(24 * 60), now)).toBe('1d');
+    expect(compactAge(ago(5 * 24 * 60), now)).toBe('5d');
+    expect(compactAge(ago(15 * 24 * 60), now)).toBe('2w');
   });
 });

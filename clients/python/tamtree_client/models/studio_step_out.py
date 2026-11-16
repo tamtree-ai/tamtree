@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
     from ..models.studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
+    from ..models.studio_step_out_output_preview_type_0 import StudioStepOutOutputPreviewType0
     from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
     from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
@@ -77,6 +78,7 @@ class StudioStepOut:
             variables (Union['StudioStepOutVariablesType0', None]):
             findings (Union[None, Unset, list['StudioStepOutFindingsType0Item']]):
             origin (Union[Unset, str]):  Default: 'executed'.
+            output_preview (Union['StudioStepOutOutputPreviewType0', None, Unset]):
             source (Union[None, Unset, str]):
             source_run_id (Union[None, Unset, str]):
             stale (Union[Unset, bool]):  Default: False.
@@ -105,6 +107,7 @@ class StudioStepOut:
     variables: Union["StudioStepOutVariablesType0", None]
     findings: Union[None, Unset, list["StudioStepOutFindingsType0Item"]] = UNSET
     origin: Union[Unset, str] = "executed"
+    output_preview: Union["StudioStepOutOutputPreviewType0", None, Unset] = UNSET
     source: Union[None, Unset, str] = UNSET
     source_run_id: Union[None, Unset, str] = UNSET
     stale: Union[Unset, bool] = False
@@ -112,6 +115,7 @@ class StudioStepOut:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+        from ..models.studio_step_out_output_preview_type_0 import StudioStepOutOutputPreviewType0
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
@@ -206,6 +210,14 @@ class StudioStepOut:
 
         origin = self.origin
 
+        output_preview: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.output_preview, Unset):
+            output_preview = UNSET
+        elif isinstance(self.output_preview, StudioStepOutOutputPreviewType0):
+            output_preview = self.output_preview.to_dict()
+        else:
+            output_preview = self.output_preview
+
         source: Union[None, Unset, str]
         if isinstance(self.source, Unset):
             source = UNSET
@@ -251,6 +263,8 @@ class StudioStepOut:
             field_dict["findings"] = findings
         if origin is not UNSET:
             field_dict["origin"] = origin
+        if output_preview is not UNSET:
+            field_dict["output_preview"] = output_preview
         if source is not UNSET:
             field_dict["source"] = source
         if source_run_id is not UNSET:
@@ -264,6 +278,7 @@ class StudioStepOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
         from ..models.studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
+        from ..models.studio_step_out_output_preview_type_0 import StudioStepOutOutputPreviewType0
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
@@ -463,6 +478,23 @@ class StudioStepOut:
 
         origin = d.pop("origin", UNSET)
 
+        def _parse_output_preview(data: object) -> Union["StudioStepOutOutputPreviewType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                output_preview_type_0 = StudioStepOutOutputPreviewType0.from_dict(data)
+
+                return output_preview_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StudioStepOutOutputPreviewType0", None, Unset], data)
+
+        output_preview = _parse_output_preview(d.pop("output_preview", UNSET))
+
         def _parse_source(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -507,6 +539,7 @@ class StudioStepOut:
             variables=variables,
             findings=findings,
             origin=origin,
+            output_preview=output_preview,
             source=source,
             source_run_id=source_run_id,
             stale=stale,

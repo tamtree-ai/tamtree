@@ -7,9 +7,9 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Scissors, Search, Share2, Sparkles, Trash2, Wand2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2, Workflow } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
@@ -17,16 +17,15 @@ import {
   EmbeddingProfileSelect,
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
-import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
-import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
+import { PipelineSettings } from '../components/knowledge/PipelineSettings';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
 import {
   createDocument,
@@ -35,7 +34,13 @@ import {
   distanceMetricLabel,
   documentLabel,
   documentStatusLabel,
-  fileToDocument,
+  uploadToKnowledge,
+  pipelineOf,
+  queryPipelineOf,
+  storedPipeline,
+  storedQueryPipeline,
+  type KnowledgePipeline,
+  type KnowledgeQueryPipeline,
   listDocuments,
   listIndexingRuns,
   listKnowledgeBases,
@@ -152,6 +157,7 @@ function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
   if (status === 'error') return 'text-danger-ink';
   if (status === 'ingesting') return 'text-running-ink';
+  if (status === 'needs_reupload') return 'text-warn-ink';
   return 'text-ink-3';
 }
 
@@ -187,8 +193,10 @@ export interface SettingsDraft {
   storage: StorageChoice;
   sync_frequency: SyncFrequency;
   prep: PrepConfig;
-  graph_enabled: boolean;
-  graph_profile: string;
+  /** F2: the ingest and query pipelines, filled out to their full shape. */
+  pipeline: KnowledgePipeline;
+  query_pipeline: KnowledgeQueryPipeline;
+  restricted: boolean;
 }
 
 export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
@@ -219,8 +227,9 @@ export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
       output: kb.prep.output ?? 'replace',
       script: kb.prep.script ?? '',
     },
-    graph_enabled: kb.graph_enabled,
-    graph_profile: kb.graph_profile,
+    pipeline: pipelineOf(kb),
+    query_pipeline: queryPipelineOf(kb),
+    restricted: Boolean(kb.restricted),
   };
 }
 
@@ -273,9 +282,12 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
   if (stored.sync_frequency !== draft.sync_frequency) sections.push('Sync');
   if (!same(stored.prep, draft.prep)) sections.push('Prepare content');
   if (
-    !same([stored.graph_enabled, stored.graph_profile], [draft.graph_enabled, draft.graph_profile])
+    !same(
+      [stored.pipeline, stored.query_pipeline, stored.restricted],
+      [draft.pipeline, draft.query_pipeline, draft.restricted],
+    )
   ) {
-    sections.push('Knowledge graph');
+    sections.push('Pipeline');
   }
   return sections;
 }
@@ -335,13 +347,14 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   if (changed('chunk_overlap_pct')) patch.chunk_overlap_pct = Number(draft.chunk_overlap_pct);
   if (changed('embed_profile')) patch.embed_profile = draft.embed_profile;
   if (changed('storage')) {
-    patch.vector_store = draft.storage.vector_store;
+    patch.backing = 'vector_store';
     patch.vector_store_connection_id = draft.storage.vector_store_connection_id;
   }
   if (changed('sync_frequency')) patch.sync_frequency = draft.sync_frequency;
   if (changed('prep')) patch.prep = draft.prep;
-  if (changed('graph_enabled')) patch.graph_enabled = draft.graph_enabled;
-  if (changed('graph_profile')) patch.graph_profile = draft.graph_profile;
+  if (changed('pipeline')) patch.pipeline = storedPipeline(draft.pipeline);
+  if (changed('query_pipeline')) patch.query_pipeline = storedQueryPipeline(draft.query_pipeline);
+  if (changed('restricted')) patch.restricted = draft.restricted;
   return patch;
 }
 
@@ -389,6 +402,12 @@ export function KnowledgeDetailPage() {
     );
   }
 
+  // H3: a draft has no page of its own yet — it is finished in its wizard,
+  // which flags it as a draft and picks up where it was left.
+  if (kb.status === 'draft') {
+    return <Navigate to={`/knowledge/new?draft=${kb.id}`} replace />;
+  }
+
   return <KnowledgeBaseDetail kb={kb} />;
 }
 
@@ -409,12 +428,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
   };
 
-  // P10.3: the graph explorer hands a topic name to the playground — the
-  // question a node click provokes is "what does this base actually say about
-  // Acme", and the playground is the only thing on the page that answers it.
-  // Stamped rather than a bare string so asking twice about one topic refills
-  // the box both times.
-  const [graphQuery, setGraphQuery] = useState<{ text: string; at: number } | undefined>();
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmingDoc, setConfirmingDoc] = useState<KbDocument | null>(null);
@@ -445,6 +458,22 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const removeDoc = useMutation({
     mutationFn: (docId: string) => deleteDocument(kb.id, docId),
     onSuccess: invalidate,
+  });
+  // F4: an uploaded document whose original was deleted after indexing (ADR
+  // D1) cannot be re-read after a model or pipeline change. Re-uploading adds
+  // the file again, with the same tags, and removes the stale row.
+  const reuploadInput = useRef<HTMLInputElement>(null);
+  const [reuploading, setReuploading] = useState<KbDocument | null>(null);
+  const reupload = useMutation({
+    mutationFn: async ({ doc, file }: { doc: KbDocument; file: File }) => {
+      const body = await uploadToKnowledge(file);
+      await createDocument(kb.id, { ...body, tags: doc.tags });
+      await deleteDocument(kb.id, doc.id);
+    },
+    onSettled: () => {
+      setReuploading(null);
+      invalidate();
+    },
   });
   const reindex = useMutation({
     mutationFn: () => reindexKnowledgeBase(kb.id),
@@ -585,23 +614,39 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           }
         />
 
-        {/* P10.3: only when the base has a graph, and full width above the
-            grid — a force layout squeezed into a 760px column is a hairball,
-            and this is the one thing on the page worth looking at large. */}
-        {kb.graph_enabled && (
-          <Section
-            density="page"
-            icon={Share2}
-            title="Graph"
-            description="What this knowledge base has worked out its documents are about, and how those things connect."
+        <input
+          ref={reuploadInput}
+          type="file"
+          className="hidden"
+          aria-label="Choose the file to re-upload"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file && reuploading) reupload.mutate({ doc: reuploading, file });
+          }}
+        />
+
+        {kb.backing === null && (
+          // F4 (ADR D1): a knowledge base from a template never decides where
+          // a customer's data goes. Until someone does, it takes no documents
+          // and answers no searches — say so before they try either.
+          <div
+            role="status"
+            className={cn('mb-4 rounded border p-4', noticeBox('warn'))}
+            data-testid="unbound-banner"
           >
-            <div className="p-5">
-              <KnowledgeGraph
-                kb={kb}
-                onAsk={(query) => setGraphQuery({ text: query, at: Date.now() })}
-              />
-            </div>
-          </Section>
+            <p className={cn('text-sm font-semibold', noticeInk('warn'))}>
+              Choose where this knowledge lives
+            </p>
+            <p className="mt-1 text-sm text-ink-2">
+              This knowledge base came from a template, which never picks a store for you. Until
+              you choose a vector store connection or a provider, it can&apos;t take documents or
+              answer searches.
+            </p>
+            <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand hover:underline">
+              Choose storage
+            </a>
+          </div>
         )}
 
         <div className={DETAIL_GRID}>
@@ -703,13 +748,30 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 </MenuTrigger>
                               </Tooltip>
                               <MenuContent>
-                                <MenuItem
-                                  icon={<RefreshCw className="h-4 w-4" aria-hidden />}
-                                  disabled={reingest.isPending}
-                                  onSelect={() => reingest.mutate(doc.id)}
-                                >
-                                  Re-ingest
-                                </MenuItem>
+                                {/* H4: an upload with its file still in Assets
+                                    re-ingests from there, even after it was
+                                    flagged — the file may have been restored. */}
+                                {(doc.status !== 'needs_reupload' || doc.asset_id) && (
+                                  <MenuItem
+                                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+                                    disabled={reingest.isPending}
+                                    onSelect={() => reingest.mutate(doc.id)}
+                                  >
+                                    Re-ingest
+                                  </MenuItem>
+                                )}
+                                {doc.status === 'needs_reupload' && (
+                                  <MenuItem
+                                    icon={<Upload className="h-4 w-4" aria-hidden />}
+                                    disabled={reupload.isPending}
+                                    onSelect={() => {
+                                      setReuploading(doc);
+                                      reuploadInput.current?.click();
+                                    }}
+                                  >
+                                    Re-upload…
+                                  </MenuItem>
+                                )}
                                 <MenuSeparator />
                                 <MenuItem
                                   danger
@@ -728,6 +790,31 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   </Table>
                 </div>
               )}
+            </Section>
+
+            <Section
+              density="page"
+              icon={Workflow}
+              title="Pipeline"
+              description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Re-index for everything already here."
+            >
+              <div className="p-5">
+                <PipelineSettings
+                  kb={kb}
+                  value={{
+                    pipeline: draft.pipeline,
+                    query: draft.query_pipeline,
+                    restricted: draft.restricted,
+                  }}
+                  onChange={(next) =>
+                    edit({
+                      pipeline: next.pipeline,
+                      query_pipeline: next.query,
+                      restricted: Boolean(next.restricted),
+                    })
+                  }
+                />
+              </div>
             </Section>
 
             <Section
@@ -766,15 +853,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               <SyncSettings kb={kb} draft={draft} onChange={edit} />
             </Section>
 
-            <Section
-              density="page"
-              icon={Sparkles}
-              title="Knowledge graph"
-              description="Pulls out the people, organisations and topics each document names, so a search can also follow what they are connected to."
-            >
-              <GraphSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
             {/* Advanced last and collapsed: preparation rewrites content before
                 it is indexed, which most bases never need, and it must not
                 compete for attention with the settings that do. */}
@@ -795,7 +873,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </div>
 
           <div className={DETAIL_RAIL_SCROLLING}>
-            <SearchPlayground kb={kb} prefill={graphQuery} />
+            <SearchPlayground kb={kb} />
 
             {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
                 renders in its place, so the two cannot drift. */}
@@ -1112,7 +1190,8 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       // document, same as the create-knowledge-base wizard — while every
       // other source still resolves to the single document `payload()` builds.
       if (pendingFiles.length > 0) {
-        const docs = await Promise.all(pendingFiles.map((entry) => fileToDocument(entry.file)));
+        // H4: through Assets › knowledge, so Re-ingest can read them again.
+        const docs = await Promise.all(pendingFiles.map((entry) => uploadToKnowledge(entry.file)));
         let failed = 0;
         for (const document of docs) {
           try {
@@ -1173,6 +1252,11 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
           label="Choose documents"
         />
+        <p className="text-xs text-ink-3">
+          Files go to <Link to="/assets?folder=knowledge" className="underline">Assets › knowledge</Link>{' '}
+          and are deleted 24 hours after upload. Until then, Re-ingest reads them from there; after
+          that, re-upload the file.
+        </p>
       </div>
 
       {extensionSources.length > 0 && (
@@ -1609,7 +1693,7 @@ function EmbeddingSettings({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5" id="kb-storage">
         <Label>Where these vectors live</Label>
         <StoragePicker
           value={draft.storage}
@@ -1957,69 +2041,6 @@ function PrepSettings({
         </div>
       )}
 
-    </div>
-  );
-}
-
-/**
- * P10.1 (D-K13) "Knowledge graph": whether this base also extracts the things
- * its documents are about, and how they relate.
- *
- * Off by default and labelled with its cost, because the cost is per document
- * and recurring — every re-read of every document is another extraction call.
- * The one thing this card must not do is imply that switching it on has done
- * anything: enabling deliberately does not back-process what is already indexed,
- * so the card says what will, and says it before the save rather than after.
- */
-function GraphSettings({
-  kb,
-  draft,
-  onChange,
-}: {
-  kb: KnowledgeBase;
-  draft: SettingsDraft;
-  onChange: (patch: Partial<SettingsDraft>) => void;
-}) {
-  // Only worth saying once the setting is actually on and there is something it
-  // has not covered. A base with no documents has nothing to back-process, and
-  // one whose entities are already there has been re-indexed.
-  const needsReindex = draft.graph_enabled && kb.document_count > 0 && kb.graph_entity_count === 0;
-
-  return (
-    <div className="flex flex-col gap-4 p-5">
-      <label className="flex items-start gap-2 text-sm text-ink">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={draft.graph_enabled}
-          onChange={(event) => onChange({ graph_enabled: event.target.checked })}
-          aria-label="Build a knowledge graph"
-        />
-        <span>
-          Build a knowledge graph
-          <span className="block text-xs text-ink-3">
-            Uses the model on every document — expect extra cost on large knowledge bases.
-          </span>
-        </span>
-      </label>
-
-      {draft.graph_enabled && (
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`graph-profile-${kb.id}`}>Model for the graph</Label>
-          <GraphProfileSelect
-            id={`graph-profile-${kb.id}`}
-            value={draft.graph_profile}
-            onChange={(value) => onChange({ graph_profile: value })}
-          />
-        </div>
-      )}
-
-      {needsReindex && (
-        <p className="text-xs text-ink-3">
-          Re-index to build the graph for existing documents. New and changed documents are
-          covered from now on.
-        </p>
-      )}
     </div>
   );
 }

@@ -874,7 +874,7 @@ def build_app_build_reconciler(
     # works from both, so the fall back is the in-cluster name rather than a
     # refusal — a deployment with real DNS never has to say it twice.
     external_registry = (settings.app_build_external_registry or "").strip()
-    if builder_bin and addr and registry:
+    if settings.app_builder_configured():
         builder = SubprocessAppImageBuilder(
             builder_bin,
             buildkit_addr=addr,

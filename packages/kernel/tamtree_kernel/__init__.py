@@ -37,11 +37,13 @@ from tamtree_kernel.errors import (
 from tamtree_kernel.events import (
     ActEvent,
     AwaitingHumanEvent,
+    CitationsEvent,
     ComposerDoneEvent,
     FlowEditEvent,
     GuardrailEvent,
     HumanMessageEvent,
     LlmCallEvent,
+    MessageStatusEvent,
     ObserveEvent,
     RunCompleteEvent,
     RunEvent,
@@ -74,8 +76,10 @@ from tamtree_kernel.guardrails import (
 from tamtree_kernel.hooks import (
     AuditEntry,
     AuditSink,
+    AuthorizationPolicy,
     AuthProvider,
     EntitlementGate,
+    Grants,
     WorkspaceContext,
     WorkspaceResolver,
 )
@@ -87,7 +91,13 @@ from tamtree_kernel.kb_config import (
     PREP_MODES,
 )
 from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec, RecordMapping
-from tamtree_kernel.registry import LoadedPlugin, PluginError, PluginRefusedError, PluginRegistry
+from tamtree_kernel.registry import (
+    FailedPlugin,
+    LoadedPlugin,
+    PluginError,
+    PluginRefusedError,
+    PluginRegistry,
+)
 from tamtree_kernel.resources import (
     RESOURCE_API_VERSION,
     SPEC_MODELS,
@@ -140,7 +150,9 @@ __all__ = [
     "AuditEntry",
     "AuditSink",
     "AuthProvider",
+    "AuthorizationPolicy",
     "AwaitingHumanEvent",
+    "CitationsEvent",
     "ComposerDoneEvent",
     "Connection",
     "ContractField",
@@ -153,9 +165,11 @@ __all__ = [
     "EvalCaseSpec",
     "EvalGateSpec",
     "EvalSuiteSpec",
+    "FailedPlugin",
     "FlowDefinition",
     "FlowEditEvent",
     "FlowSettings",
+    "Grants",
     "GuardrailDecision",
     "GuardrailEvent",
     "GuardrailEventRecord",
@@ -170,6 +184,7 @@ __all__ = [
     "LlmCallEvent",
     "LoadedPlugin",
     "McpSlot",
+    "MessageStatusEvent",
     "ModelSlot",
     "NodeInstance",
     "NodeOutputSpec",

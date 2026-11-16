@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.step_out_error_type_0 import StepOutErrorType0
     from ..models.step_out_findings_type_0_item import StepOutFindingsType0Item
+    from ..models.step_out_output_preview_type_0 import StepOutOutputPreviewType0
     from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
 
@@ -28,6 +29,7 @@ class StepOut:
         step_index (int):
         findings (Union[None, Unset, list['StepOutFindingsType0Item']]):
         logs (Union[None, Unset, list[str]]):
+        output_preview (Union['StepOutOutputPreviewType0', None, Unset]):
         variables (Union['StepOutVariablesType0', None, Unset]):
     """
 
@@ -40,11 +42,13 @@ class StepOut:
     step_index: int
     findings: Union[None, Unset, list["StepOutFindingsType0Item"]] = UNSET
     logs: Union[None, Unset, list[str]] = UNSET
+    output_preview: Union["StepOutOutputPreviewType0", None, Unset] = UNSET
     variables: Union["StepOutVariablesType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.step_out_error_type_0 import StepOutErrorType0
+        from ..models.step_out_output_preview_type_0 import StepOutOutputPreviewType0
         from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
         duration_ms: Union[None, int]
@@ -89,6 +93,14 @@ class StepOut:
         else:
             logs = self.logs
 
+        output_preview: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.output_preview, Unset):
+            output_preview = UNSET
+        elif isinstance(self.output_preview, StepOutOutputPreviewType0):
+            output_preview = self.output_preview.to_dict()
+        else:
+            output_preview = self.output_preview
+
         variables: Union[None, Unset, dict[str, Any]]
         if isinstance(self.variables, Unset):
             variables = UNSET
@@ -114,6 +126,8 @@ class StepOut:
             field_dict["findings"] = findings
         if logs is not UNSET:
             field_dict["logs"] = logs
+        if output_preview is not UNSET:
+            field_dict["output_preview"] = output_preview
         if variables is not UNSET:
             field_dict["variables"] = variables
 
@@ -123,6 +137,7 @@ class StepOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.step_out_error_type_0 import StepOutErrorType0
         from ..models.step_out_findings_type_0_item import StepOutFindingsType0Item
+        from ..models.step_out_output_preview_type_0 import StepOutOutputPreviewType0
         from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
         d = dict(src_dict)
@@ -208,6 +223,23 @@ class StepOut:
 
         logs = _parse_logs(d.pop("logs", UNSET))
 
+        def _parse_output_preview(data: object) -> Union["StepOutOutputPreviewType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                output_preview_type_0 = StepOutOutputPreviewType0.from_dict(data)
+
+                return output_preview_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StepOutOutputPreviewType0", None, Unset], data)
+
+        output_preview = _parse_output_preview(d.pop("output_preview", UNSET))
+
         def _parse_variables(data: object) -> Union["StepOutVariablesType0", None, Unset]:
             if data is None:
                 return data
@@ -235,6 +267,7 @@ class StepOut:
             step_index=step_index,
             findings=findings,
             logs=logs,
+            output_preview=output_preview,
             variables=variables,
         )
 

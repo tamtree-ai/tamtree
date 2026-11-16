@@ -37,6 +37,12 @@ The *User feedback* suite only blocks publishing once you attach it to a workflo
 
 A rating needs a finished run. There is nothing to rate before it ends.
 
+### Rating a turn yourself
+
+While you read a crew's conversation in the run drawer or on the run page, each finished turn has a thumbs up and a thumbs down under its reply, and **Add a note** to say why. Your rating is saved with your name and marked *a builder, in the editor* on the Feedback page, so it is never mistaken for a real user's. Changing your mind adds a new rating; the newest one counts. The conversations list counts each conversation's turns rated 👍 and 👎.
+
+A thumbs down you give here does **not** add a test case. To keep a bad turn as a test, save it as one on purpose.
+
 ### Live quality watch
 
 At the bottom of the Feedback page, *Live quality watch* grades a share of live runs automatically:

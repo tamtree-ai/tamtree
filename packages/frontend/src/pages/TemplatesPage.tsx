@@ -10,7 +10,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -19,6 +19,7 @@ import {
   CardGrid,
   EmptyState,
   EntityCardSkeleton,
+  FilterBar,
   FilterChip,
   LIST_PAGE_FRAME,
   ListToolbar,
@@ -39,7 +40,7 @@ import { ImportWizard } from '../components/templates/ImportWizard';
 import { TemplateCard } from '../components/templates/TemplateCard';
 import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
 import { relativeTime } from '../lib/format';
-import { useSession } from '../lib/session';
+import { useSession, useCan } from '../lib/session';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
 import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
 import {
@@ -201,9 +202,13 @@ function StaleStamp({ federation }: { federation: CatalogFederation }) {
 function TemplatesStatStrip({
   items,
   installedCount,
+  installedPackages,
 }: {
   items: CatalogEntry[] | undefined;
+  /** Import events (`/templates/installs` rows). */
   installedCount: number | undefined;
+  /** Distinct packages among them. */
+  installedPackages: number | undefined;
 }) {
   if (!items) {
     return (
@@ -235,8 +240,12 @@ function TemplatesStatStrip({
       />
       <StatTile
         label="Installed here"
-        value={installedCount === undefined ? '—' : nf.format(installedCount)}
-        detail={installedCount === undefined ? 'Not measured' : 'Packages imported into this workspace'}
+        value={installedPackages === undefined ? '—' : nf.format(installedPackages)}
+        detail={
+          installedCount === undefined
+            ? 'Not measured'
+            : `Different packages, from ${nf.format(installedCount)} imports`
+        }
       />
     </>
   );
@@ -345,9 +354,7 @@ function InstallRow({
   );
 }
 
-/** What each import created — above the catalog, since what you already have
- *  reads before what you could add. Renders nothing on a workspace with no
- *  installs, so a fresh workspace sees the catalog unchanged. */
+/** What each import created: the Installed tab. One row per import event. */
 function InstalledPackages({ highlightInstallId }: { highlightInstallId: string | null }) {
   const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
   const [expandedId, setExpandedId] = useState<string | null>(highlightInstallId);
@@ -356,20 +363,26 @@ function InstalledPackages({ highlightInstallId }: { highlightInstallId: string 
   }, [highlightInstallId]);
 
   if (installs.isError) {
-    return (
-      <div className="mb-8">
-        <h2 className="text-base font-semibold text-ink">Installed packages</h2>
-        <p className="mt-3 text-sm text-danger-ink">Couldn’t load your installed packages.</p>
-      </div>
-    );
+    return <p className="mt-4 text-sm text-danger-ink">Couldn’t load your installed packages.</p>;
   }
 
   const items = installs.data?.items ?? [];
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        className="mt-6"
+        title="Nothing installed yet."
+        detail="Install a template from the catalog and its history shows up here."
+      />
+    );
+  }
 
   return (
-    <div className="mb-8">
-      <h2 className="text-base font-semibold text-ink">Installed packages</h2>
+    <div>
+      <p className="mt-3 text-sm text-ink-3">
+        Every import into this workspace, newest first. Installing the same template twice is two
+        entries.
+      </p>
       <div className="mt-3 overflow-hidden rounded border border-line bg-surface">
         <ul>
           {items.map((install) => (
@@ -398,7 +411,7 @@ export function TemplatesPage() {
      rule `delete_workspace_template` enforces, mirrored here so the button
      is absent rather than present-and-refused. An admin is who you escalate
      to when the publisher has left. */
-  const isAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const isAdmin = useCan('manage:templates');
   const canManage = (entry: CatalogEntry) =>
     entry.trust === 'workspace' &&
     entry.template_id != null &&
@@ -417,9 +430,12 @@ export function TemplatesPage() {
      over. Landing on `official` made the other three feel like somewhere else
      to go rather than part of one catalog. */
   const [tier, setTier] = useState<Tier>('all');
+  /* What you have imported is a view of this page, not a block above it: the
+     catalog is the point of the page, and a long install history in front of
+     it buried the templates. */
+  const [view, setView] = useState<'catalog' | 'installed'>('catalog');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const allEntries = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
   const federation: CatalogFederation = catalog.data?.federation ?? {
@@ -552,18 +568,17 @@ export function TemplatesPage() {
     <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
+        back={{ to: '/flows', label: 'Workflows' }}
         title="Templates"
         lede="Ready-made setups you install as drafts, then make your own."
         docs="user-guide/workspace/install-a-template"
         actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
       />
 
-      <InstalledPackages highlightInstallId={highlightInstallId} />
-
       {catalog.isLoading && (
         <>
           <StatStrip className="mt-6">
-            <TemplatesStatStrip items={undefined} installedCount={undefined} />
+            <TemplatesStatStrip items={undefined} installedCount={undefined} installedPackages={undefined} />
           </StatStrip>
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }, (_, i) => (
@@ -593,9 +608,16 @@ export function TemplatesPage() {
       {catalog.data && allEntries.length > 0 && (
         <>
           <StatStrip className="mt-6">
-            <TemplatesStatStrip items={allEntries} installedCount={installs.data?.items.length} />
+            <TemplatesStatStrip
+              items={allEntries}
+              installedCount={installs.data?.items.length}
+              installedPackages={
+                installs.data ? new Set(installs.data.items.map((i) => i.package_name)).size : undefined
+              }
+            />
           </StatStrip>
 
+          {view === 'catalog' && (
           <ListToolbar
             className="mt-6"
             search={{
@@ -609,21 +631,6 @@ export function TemplatesPage() {
             }}
             trailing={
               <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
-                  aria-expanded={filtersOpen}
-                  aria-controls="template-filters"
-                  onClick={() => setFiltersOpen((open) => !open)}
-                >
-                  Filters
-                  {activeFilters > 0 && (
-                    <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
-                      {activeFilters}
-                    </span>
-                  )}
-                </Button>
                 <FilterChip
                   label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
                   options={SORT_OPTIONS}
@@ -633,14 +640,41 @@ export function TemplatesPage() {
                 />
               </>
             }
-          />
-
-          {filtersOpen && (
-            <div
-              id="template-filters"
-              className="mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5"
+          >
+            <FilterBar
+              onClear={activeFilters > 0 ? clearFilters : undefined}
+              more={
+                /* D-C2: offered only when some entry actually carries an
+                   integration, so the menu never offers a dead value. */
+                integrationOptions.length > 0
+                  ? [
+                      {
+                        id: 'integration',
+                        label: 'Integration',
+                        active: Boolean(integration),
+                        onRemove: () => {
+                          setIntegration(ANY_INTEGRATION);
+                          setPage(1);
+                        },
+                        chip: (
+                          <FilterChip
+                            label="Integration"
+                            options={[
+                              { value: ANY_INTEGRATION, label: 'Any integration' },
+                              ...integrationOptions,
+                            ]}
+                            selected={integration || undefined}
+                            onSelect={(value) => {
+                              setIntegration(value);
+                              setPage(1);
+                            }}
+                          />
+                        ),
+                      },
+                    ]
+                  : []
+              }
             >
-              <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">Filter by</span>
               <FilterChip
                 label="Category"
                 options={[{ value: ANY_CATEGORY, label: 'Any category' }, ...categoryOptions]}
@@ -659,34 +693,19 @@ export function TemplatesPage() {
                   setPage(1);
                 }}
               />
-              {/* D-C2: rendered only when some entry actually carries an
-                  integration, so the rail never offers a dead value. */}
-              {integrationOptions.length > 0 && (
-                <FilterChip
-                  label="Integration"
-                  options={[
-                    { value: ANY_INTEGRATION, label: 'Any integration' },
-                    ...integrationOptions,
-                  ]}
-                  selected={integration || undefined}
-                  onSelect={(value) => {
-                    setIntegration(value);
-                    setPage(1);
-                  }}
-                />
-              )}
-              {activeFilters > 0 && (
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </div>
+            </FilterBar>
+          </ListToolbar>
           )}
 
           <Tabs
             className="mt-3"
-            value={tier}
+            value={view === 'installed' ? 'installed' : tier}
             onValueChange={(value) => {
+              if (value === 'installed') {
+                setView('installed');
+                return;
+              }
+              setView('catalog');
               setTier(value as Tier);
               setPage(1);
             }}
@@ -715,10 +734,21 @@ export function TemplatesPage() {
                   </TabsTrigger>
                 );
               })}
+              <TabsTrigger value="installed" className="ml-auto">
+                Installed{' '}
+                <TabCount
+                  count={installs.data?.items.length ?? 0}
+                  active={view === 'installed'}
+                />
+              </TabsTrigger>
               <StaleStamp federation={federation} />
             </TabsList>
           </Tabs>
 
+          {view === 'installed' ? (
+            <InstalledPackages highlightInstallId={highlightInstallId} />
+          ) : (
+            <>
           {/* The disabled tabs' reasons. They live under the strip rather than
               in a tooltip because a disabled tab cannot be focused, and a
               reason nobody using a keyboard can reach is not a reason.
@@ -818,6 +848,8 @@ export function TemplatesPage() {
               </div>
             </>
           )}
+            </>
+          )}
         </>
       )}
 
@@ -844,6 +876,7 @@ export function TemplatesPage() {
           onClose={() => setSource(null)}
           onViewPackage={(installId) => {
             setHighlightInstallId(installId);
+            setView('installed');
             setSource(null);
             void queryClient.invalidateQueries({ queryKey: ['template-catalog'] });
           }}

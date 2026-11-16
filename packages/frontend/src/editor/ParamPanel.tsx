@@ -17,6 +17,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  isValidElement,
   useId,
   useMemo,
   useRef,
@@ -45,8 +46,18 @@ import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
-import { AgentReferenceControl } from './AgentReferenceControl';
+import { AgentReferenceControl, NewAgentDefaultsContext, useAgentName } from './AgentReferenceControl';
+import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
+import {
+  AnswerShapeField,
+  CrewLeadAgentField,
+  CrewLeadFacetCards,
+  CrewMembersField,
+  DurationInput,
+  MoneyInput,
+  TurnsInput,
+} from './CrewLeadFields';
 import { CrewReferenceControl } from './CrewReferenceControl';
 import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
@@ -59,6 +70,7 @@ import {
   JsonControl,
   SelectControl,
   isFieldVisible,
+  loadOptionsMethod,
   parseJsonParam,
 } from '../components/fields/paramFields';
 import { ExpressionModeField } from './ExpressionModeField';
@@ -71,7 +83,16 @@ import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
+import {
+  CREW_LEAD_TYPES,
+  crewLeadLimitProblems,
+  type CrewLeadLimitField,
+  SCHEDULE_TRIGGER_TYPE,
+  scheduleTriggerProblems,
+  VARIABLE_ASSIGNMENTS_PARAM,
+  VARIABLE_WRITER_TYPES,
+  WEBHOOK_TRIGGER_TYPES,
+} from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { NextRunsCard } from './steppanel/NextRunsCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
@@ -130,7 +151,13 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
-import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
+import {
+  AGENT_PIN_PARAM,
+  LEAD_OVERRIDES_PARAM,
+  MEMBERS_PARAM,
+  NEW_AGENT_PARAM,
+} from './members-projection';
+import { groupParams, orderSetup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
   CredentialRequirement,
@@ -168,6 +195,11 @@ interface FieldControlProps {
   value: unknown;
   /** Step Workbench 3.1: what this field resolves to on the current item. */
   preview?: FieldPreview;
+  /** What is wrong with the value (a schedule's cron, `scheduleTriggerProblems`):
+   *  the row says so and the control turns red. `errorId` is the message's id,
+   *  set by the row. Only the literal box reads it today. */
+  error?: string | null;
+  errorId?: string;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
   /** An `options` param that may also be an expression: the select, with a
@@ -362,6 +394,58 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
 
 
 /** The single control for one field, dispatched on `field.type`. */
+/** A checklist of a `multi_options` field's choices: its static `options`, or
+ *  — D2, "Also search" on the knowledge nodes — the ones its
+ *  `load_options_method` loads. Its own component so the load is a hook. */
+function MultiOptionsChecklist({
+  field,
+  value,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const loader = field.options?.length ? undefined : loadOptionsMethod(field.load_options_method);
+  const loaded = useQuery({
+    queryKey: ['load-options', field.load_options_method],
+    queryFn: () => loader!(),
+    enabled: Boolean(loader),
+  });
+  const options = field.options?.length ? field.options : (loaded.data ?? []);
+  const selected = Array.isArray(value) ? (value as unknown[]) : [];
+  if (loader && loaded.isPending) {
+    return <p className="text-sm text-ink-3">Loading choices…</p>;
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      {options.map((option) => {
+        const checked = selected.includes(option.value);
+        return (
+          <label
+            key={option.value}
+            className="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
+          >
+            <input
+              type="checkbox"
+              className="accent-brand"
+              checked={checked}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...selected, option.value]
+                    : selected.filter((v) => v !== option.value),
+                )
+              }
+            />
+            {option.label}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 function FieldControl(props: FieldControlProps) {
   const { field, value, upstreamNames, onChange } = props;
   /* Before the switch, because it crosses types: a literal-only param is a
@@ -371,9 +455,11 @@ function FieldControl(props: FieldControlProps) {
   if (field.literal_only) {
     return (
       <input
-        className={CONTROL_CLASS}
+        className={cn(CONTROL_CLASS, props.error && 'border-danger')}
         value={toText(value)}
         aria-label={field.label}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? props.errorId : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
     );
@@ -407,36 +493,8 @@ function FieldControl(props: FieldControlProps) {
     case 'options':
       return null; // routed to SelectControl by FieldRow; unreachable here
 
-    case 'multi_options': {
-      const selected = Array.isArray(value) ? (value as unknown[]) : [];
-      return (
-        <div className="flex flex-col gap-1.5">
-          {(field.options ?? []).map((option) => {
-            const checked = selected.includes(option.value);
-            return (
-              <label
-                key={option.value}
-                className="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
-              >
-                <input
-                  type="checkbox"
-                  className="accent-brand"
-                  checked={checked}
-                  onChange={(event) =>
-                    onChange(
-                      event.target.checked
-                        ? [...selected, option.value]
-                        : selected.filter((v) => v !== option.value),
-                    )
-                  }
-                />
-                {option.label}
-              </label>
-            );
-          })}
-        </div>
-      );
-    }
+    case 'multi_options':
+      return <MultiOptionsChecklist field={field} value={value} onChange={onChange} />;
 
     case 'json':
     case 'collection':
@@ -533,18 +591,14 @@ function CredentialSlotRow({
     requirement.type;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>
-        {label}
-        {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
-      </Label>
+    <PanelField label={label} required={requirement.required ?? true}>
       <CredentialControl
         value={value}
         onChange={(next) => onChange(String(next))}
         credentialType={requirement.type}
         label={label}
       />
-    </div>
+    </PanelField>
   );
 }
 
@@ -566,8 +620,7 @@ function AssetPickerRow({
   const selectedId = value == null ? '' : String(value);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField label={field.label} required={field.required}>
       <Select value={selectedId || undefined} onValueChange={(next) => onChange('asset_id', next)}>
         <SelectTrigger aria-label={field.label}>
           <SelectValue placeholder="Choose an asset" />
@@ -586,7 +639,7 @@ function AssetPickerRow({
           Open the Asset Library →
         </Link>
       </p>
-    </div>
+    </PanelField>
   );
 }
 
@@ -640,10 +693,10 @@ function AppPinRows({
     }
   };
 
+  /* Three rows of the card, not one: each picker is a param of its own. */
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5">
-        <Label>App</Label>
+    <>
+      <PanelField label="App">
         <Select value={appId || undefined} onValueChange={chooseApp}>
           <SelectTrigger aria-label="App">
             <SelectValue placeholder="Choose an App" />
@@ -663,10 +716,9 @@ function AppPinRows({
             its entrypoints.
           </p>
         )}
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <Label>Version</Label>
+      <PanelField label="Version">
         <Select
           value={pinned || undefined}
           onValueChange={chooseVersion}
@@ -719,10 +771,9 @@ function AppPinRows({
             </button>
           </p>
         )}
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <Label>Entrypoint</Label>
+      <PanelField label="Entrypoint">
         <Select
           value={entrypoint || undefined}
           onValueChange={(next) => onChange('entrypoint', next)}
@@ -745,8 +796,8 @@ function AppPinRows({
             {offered.join(', ')}.
           </p>
         )}
-      </div>
-    </div>
+      </PanelField>
+    </>
   );
 }
 
@@ -898,11 +949,10 @@ function PackagesControl({
     status?.packages.find((p) => p.name === name)?.resolved_version ?? null;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
-        <Label>{field.label}</Label>
-        {rows.length > 0 && status && <PackageStatusChip status={status.status} />}
-      </div>
+    <PanelField
+      label={field.label}
+      accessory={rows.length > 0 && status && <PackageStatusChip status={status.status} />}
+    >
 
       {rows.length === 0 && (
         <p className="text-sm text-ink-3">
@@ -982,7 +1032,7 @@ function PackagesControl({
         <p className="text-sm text-danger-ink">{status.error}</p>
       )}
       {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1003,13 +1053,13 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
   );
 }
 
-/** D-CN8 egress for the Code node: the level, the host rows that only matter at
+/** D-CN8 egress for the Code and App nodes: the level, the host rows that only matter at
  *  `allowlist`, and the warning that full access carries. Rendered as one section
  *  because the three only make sense together — a level select on its own leaves
  *  people wondering where to type the websites.
  *
- *  D16: what this control offers is not the same everywhere. Where the workspace
- *  runs code in the App Runtime, the pod's one route out is an HTTP proxy holding
+ *  D16: what this control offers is not the same for both. An App step runs in
+ *  the App Runtime, where the pod's one route out is an HTTP proxy holding
  *  the workspace's allowlist — so 'Full internet access' does not exist, a raw
  *  socket does not connect, and a workspace whose admin has allowed nothing
  *  reaches nothing where the sandbox reached everything. All three are silent
@@ -1021,22 +1071,29 @@ function NetworkControl({
   level,
   hosts,
   onChange,
+  isAppNode,
 }: {
   field: ParamField;
   level: string;
   hosts: unknown;
   onChange: (name: string, value: unknown) => void;
+  /** Only an App step runs in the App Runtime. A Code step is built-in code
+   *  execution and always runs in this app's own sandbox. */
+  isAppNode: boolean;
 }) {
   const rows = normalizeHostRows(hosts);
   const commit = (next: string[]) => onChange('network_hosts', next);
   // Every editor session asks once; the answer changes when an admin provisions
   // a runtime, not while a step is being edited.
-  const runtime = useQuery({ queryKey: ['app-runtime'], queryFn: getAppRuntime });
-  const inAppRuntime = runtime.data?.tier === 'app_runtime';
+  const runtime = useQuery({
+    queryKey: ['app-runtime'],
+    queryFn: getAppRuntime,
+    enabled: isAppNode,
+  });
+  const inAppRuntime = isAppNode && runtime.data?.tier === 'app_runtime';
   const note = inAppRuntime ? runtime.data?.egress_note : null;
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField label={field.label}>
       <SelectControl
         field={field}
         value={level || 'off'}
@@ -1104,7 +1161,7 @@ function NetworkControl({
       {level !== 'full' && field.description && (
         <p className="text-sm text-ink-3">{field.description}</p>
       )}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1161,20 +1218,21 @@ function ModelPickerRow({
   onChange: (name: string, value: unknown) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField
+      label={field.label}
+      hint={
+        hasTier
+          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
+          : (field.description ?? 'Blank uses the workspace default.')
+      }
+    >
       <ModelPickerControl
         profileValue={profileValue}
         tierValue={tierValue}
         hasTier={hasTier}
         onChange={onChange}
       />
-      <p className="text-sm text-ink-3">
-        {hasTier
-          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
-          : (field.description ?? 'Blank uses the workspace default.')}
-      </p>
-    </div>
+    </PanelField>
   );
 }
 
@@ -1204,10 +1262,11 @@ function AlphaSliderRow({
 }) {
   const alpha = typeof value === 'number' ? value : null;
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2">
-        <Label>{field.label}</Label>
-        {alpha !== null && (
+    <PanelField
+      label={field.label}
+      hint={field.description}
+      accessory={
+        alpha !== null && (
           <button
             type="button"
             onClick={() => {
@@ -1218,8 +1277,9 @@ function AlphaSliderRow({
           >
             Use the knowledge base&rsquo;s balance
           </button>
-        )}
-      </div>
+        )
+      }
+    >
       <Slider
         aria-label="Keywords to Meaning"
         min={0}
@@ -1241,8 +1301,7 @@ function AlphaSliderRow({
         </span>
         <span>Meaning</span>
       </div>
-      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1275,9 +1334,10 @@ function FiltersRow({
       : {};
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <Label>{field.label}</Label>
+    <PanelField
+      label={field.label}
+      hint={field.description}
+      accessory={
         <button
           type="button"
           onClick={() => onChange('filters', asExpression ? {} : '')}
@@ -1285,7 +1345,8 @@ function FiltersRow({
         >
           {asExpression ? 'Use the filter builder' : 'Use an expression'}
         </button>
-      </div>
+      }
+    >
       {asExpression ? (
         <JsonControl field={field} value={value} onChange={(next) => onChange('filters', next)} />
       ) : (
@@ -1300,8 +1361,7 @@ function FiltersRow({
           idPrefix="node-filter"
         />
       )}
-      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1458,8 +1518,22 @@ function useFieldHelp(field: ParamField): string | null {
   return workbench && description ? description : null;
 }
 
-/** One labelled field block in the panel body. */
-function FieldRow(props: FieldControlProps) {
+/** A param whose control is short enough to sit at the right of its row — a
+ *  select or a literal box. Everything else (expressions, JSON, pickers) takes
+ *  the stacked row, control under the text. */
+function isInlineField(field: ParamField, optionsExpression?: boolean): boolean {
+  if (optionsExpression) return false;
+  if (field.type === 'options') return true;
+  if (field.type !== 'multi_options' && field.load_options_method) return true;
+  return Boolean(field.literal_only) && field.type === 'string';
+}
+
+/** One param as a row of its section's card (`CompactSettingRow`). A notice
+ *  and the Code pane draw their own frame and stay outside the card
+ *  (`cardRuns`). */
+function FieldRow(rowProps: FieldControlProps) {
+  const errorId = useId();
+  const props = { ...rowProps, errorId };
   const { field } = props;
   const help = useFieldHelp(field);
 
@@ -1481,18 +1555,25 @@ function FieldRow(props: FieldControlProps) {
     );
   }
 
+  const inline = isInlineField(field, props.optionsExpression);
   return (
-    <PanelField
+    <CompactSettingRow
       label={field.label}
       required={field.required}
       hint={field.type === 'agent_reference' ? null : help}
-      className={field.type === 'agent_reference' ? 'gap-1' : undefined}
+      error={props.error}
+      errorId={errorId}
+      stacked={!inline}
     >
-      <div onBlur={props.onCommit} data-param-field={field.name}>
+      <div
+        onBlur={props.onCommit}
+        data-param-field={field.name}
+        className={inline ? 'w-[208px]' : undefined}
+      >
         <FieldControlBody {...props} />
       </div>
       <PreviewLine preview={props.preview} />
-    </PanelField>
+    </CompactSettingRow>
   );
 }
 
@@ -1519,20 +1600,41 @@ function PreviewLine({ preview }: { preview?: FieldPreview }) {
   );
 }
 
-/** One row inside a compact settings card. */
-function SettingFieldRow(props: FieldControlProps) {
-  const { field, value, onChange } = props;
+/** One row inside a compact settings card. `error` tints the row and names
+ *  what is wrong (the crew lead's limits, `crewLeadLimitProblems`). */
+function SettingFieldRow(props: FieldControlProps & { error?: string | null }) {
+  const { field, value, onChange, error } = props;
   const compactSelect = field.type === 'options';
   const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
   const help = useFieldHelp(field);
+  const errorId = useId();
+  const invalid = { invalid: Boolean(error), describedBy: errorId };
   return (
-    <CompactSettingRow label={field.label} hint={help}>
+    <CompactSettingRow
+      label={field.label}
+      required={field.required}
+      hint={help}
+      error={error}
+      errorId={errorId}
+    >
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
-        className={compactSelect ? 'w-[148px]' : undefined}
+        className={
+          compactSelect
+            ? field.name === 'on_max_iterations'
+              ? 'w-[208px]'
+              : 'w-[148px]'
+            : undefined
+        }
       >
-        {isApprovalWait ? (
+        {field.name === 'human_input_timeout_s' ? (
+          <DurationInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : field.name === 'max_cost_usd' ? (
+          <MoneyInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : field.name === 'max_iterations' ? (
+          <TurnsInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : isApprovalWait ? (
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -1557,20 +1659,67 @@ function SettingFieldRow(props: FieldControlProps) {
 }
 
 
-/** T1.4 — one row of the fields list: a single full-width field, or a pair of
- *  short controls side by side once the panel is wide enough to hold them.
- *
- *  A **container** query, not a breakpoint: the inspector is a dock whose width
- *  the window cannot see, so the question "is there room for two?" can only be
- *  asked of the body itself. The same reasoning `DETAIL_GRID` records for the
- *  detail pages. The threshold is the body's own width at the panel's usual
- *  size, not at its floor: at 360px the answer is "no" and every field runs
- *  full-width, which is the point of asking the body rather than the window. */
-function FieldRowGroupView({ row, children }: { row: FieldRowGroup; children: React.ReactNode }) {
-  if (row.length < 2) return <>{children}</>;
-  return (
-    <div className="grid grid-cols-1 gap-4 @[480px]/params:grid-cols-2">{children}</div>
-  );
+/** The field types whose control draws its own frame, so `FieldRow` renders
+ *  them bare rather than as a card row. */
+const SELF_FRAMED_TYPES = new Set(['notice', 'code']);
+
+/** The panel's bespoke params that render as card rows (`PanelField` /
+ *  `CompactSettingRow`) and so belong inside a card, not between two. A
+ *  function, not a constant: some of these are declared further down. */
+const cardRowComponents = (): ReadonlySet<unknown> =>
+  new Set<unknown>([
+    SettingFieldRow,
+    CredentialSlotRow,
+    CloudConnectionRow,
+    CrewLeadAgentField,
+    ModelPickerRow,
+    FiltersRow,
+    AlphaSliderRow,
+    AppPinRows,
+    AssetPickerRow,
+    LambdaFunctionRow,
+    NetworkControl,
+    PackagesControl,
+    RecordsListRow,
+    RecordColumnRow,
+    RecordConditionsRow,
+    RecordOrderRow,
+  ]);
+
+function isCardRow(node: ReactNode): boolean {
+  if (!isValidElement<{ field?: ParamField }>(node)) return false;
+  if (node.type === FieldRow) return !SELF_FRAMED_TYPES.has(node.props.field!.type);
+  return cardRowComponents().has(node.type);
+}
+
+/** One card per run of param rows. Every section reads the same way as the
+ *  crew lead's Limits: rows in a bordered card, divided by hairlines. A field
+ *  that draws its own frame — a key/value editor, a schema builder, a picker
+ *  row, the Code pane — ends the run and stands between cards, so no card ever
+ *  wraps a second frame. */
+function cardRuns(nodes: ReactNode[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let run: ReactNode[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    const first = run[0];
+    out.push(
+      <CompactSettingsList key={`card:${isValidElement(first) ? first.key : out.length}`}>
+        {run}
+      </CompactSettingsList>,
+    );
+    run = [];
+  };
+  for (const node of nodes) {
+    if (node === null || node === undefined || node === false) continue;
+    if (isCardRow(node)) run.push(node);
+    else {
+      flush();
+      out.push(node);
+    }
+  }
+  flush();
+  return out;
 }
 
 /** P12.2 TR10e: "Trigger activity" — the registered trigger's own report, shown
@@ -1678,6 +1827,8 @@ export interface ParamPanelProps {
   runFinished?: boolean;
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
+  /** Swap this step for one of another kind, in place (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
   /** Draft history: this step's saved settings, ready to restore. */
   onSettingsHistory?: () => void;
@@ -1707,6 +1858,13 @@ export interface ParamPanelProps {
   /** The flow this step belongs to, when it is not the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. */
   belongsToFlow?: string;
+  /** A crew canvas draws the lead's members as tiles beside it, each opening
+   *  its own drawer, so the lead's raw `members` JSON is left out here. A
+   *  pipeline's Agent step has no tiles, and keeps the field. */
+  membersOnCanvas?: boolean;
+  /** A crew lead's "Add member" — the canvas's own member catalogue, so the
+   *  panel and the `+` on the canvas are one gesture. */
+  onAddMember?: () => void;
   /** C5: hovering Run from here asks the canvas to dim everything outside the
    *  scope that run would touch. */
   onRunScopeHover?: (active: boolean) => void;
@@ -1748,11 +1906,15 @@ export interface ParamPanelProps {
   /** B2: a pending composer proposal would change *this* step. Undefined
    *  otherwise, which is almost always. */
   proposedEdit?: NodeEdit;
+  /** LA3: the workflow's name, so "＋ New agent…" on a crew lead names the
+   *  agent "<crew> lead". */
+  flowName?: string;
 }
 
 export function ParamPanel({
   instance,
   proposedEdit,
+  flowName,
   manifest,
   health,
   flowId,
@@ -1778,6 +1940,7 @@ export function ParamPanel({
   onEditVariables,
   onDeclareVariable,
   onDuplicate,
+  onReplace,
   onDelete,
   onSettingsHistory,
   stepHistory,
@@ -1789,6 +1952,8 @@ export function ParamPanel({
   onStopAndRun,
   downstreamCount,
   belongsToFlow,
+  membersOnCanvas = false,
+  onAddMember,
   onRunScopeHover,
   onClose,
   inboundSources = [],
@@ -2172,6 +2337,10 @@ export function ParamPanel({
   // Stage E: the panel body, for "Open the failing …" to find its field in.
   const bodyRef = useRef<HTMLDivElement | null>(null);
   useReadOnlyGuard(bodyRef, !!readOnly);
+  // CE17: a crew lead's workbench title names its agent ("Lead · Researcher").
+  const leadAgentName = useAgentName(
+    manifest && CREW_LEAD_TYPES.has(manifest.name) ? instance?.params.agent_id : null,
+  );
 
   if (!instance || !manifest) {
     return (
@@ -2201,6 +2370,17 @@ export function ParamPanel({
      second copy of the same payload sitting above the fields was the thing
      you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
+  const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
+  // LA3: a lead's new agent is "<crew> lead" on the server's lead sentence;
+  // an Agent step's is named after the step, on a neutral one.
+  const newAgentDefaults = isCrewLead
+    ? { name: `${flowName?.trim() || 'Crew'} lead` }
+    : { name: instance.id, instructions: NEUTRAL_AGENT_INSTRUCTIONS };
+  // The same bounds the engine refuses at load, shown at the field.
+  const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
+  // Likewise the cron and time zone activation would refuse.
+  const scheduleProblems: Partial<Record<string, string>> =
+    manifest.name === SCHEDULE_TRIGGER_TYPE ? scheduleTriggerProblems(values) : {};
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
   const triggerSchemaField = isTrigger
@@ -2226,7 +2406,20 @@ export function ParamPanel({
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'))
+    .filter(
+      (field) =>
+        !(membersOnCanvas && CREW_LEAD_TYPES.has(manifest.name) && field.name === MEMBERS_PARAM),
+    )
+    // How often the engine checkpoints a crew (§6.4) — nothing an author can
+    // see change, and 0 would stall the run, so it is not offered here.
+    .filter((field) => !(isCrewLead && field.name === 'segment_max_turns'))
+    // CE16: the agent cards edit the lead's `overrides`; no raw JSON field.
+    .filter((field) => !(isCrewLead && field.name === LEAD_OVERRIDES_PARAM))
+    // CE19: Publish stamps the pinned agent version; nobody edits it.
+    .filter((field) => field.name !== AGENT_PIN_PARAM)
+    // LA7: the Composer's record, gone by the time the change is applied.
+    .filter((field) => field.name !== NEW_AGENT_PARAM);
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */
@@ -2280,8 +2473,6 @@ export function ParamPanel({
     plan.rest,
     manifest.name,
   );
-  const setupRows = orderSetup(setupPrimary);
-  const advancedRows = orderSetup(advancedPrimary);
   // §17.13: a Cloud Function step declares a slot for every connection type
   // any provider accepts, but only the chosen provider's apply — three slots
   // where one is usable reads as three things to fill in.
@@ -2339,7 +2530,20 @@ export function ParamPanel({
      inside whichever section their field bucketed into. */
   const renderField = (field: ParamField) =>
 
-            hasModelPicker && field.name === 'model_profile' ? (
+            isCrewLead && field.name === 'agent_id' ? (
+              <CrewLeadAgentField
+                key={`${instance.id}:${field.name}`}
+                value={values.agent_id ?? null}
+                onChange={(next) => onChange('agent_id', next)}
+                description={shortFieldHint(field)}
+              />
+            ) : isCrewLead && field.name === 'output_schema' ? (
+              <AnswerShapeField
+                key={`${instance.id}:${field.name}`}
+                value={values.output_schema ?? null}
+                onChange={(next) => onChange('output_schema', next)}
+              />
+            ) : hasModelPicker && field.name === 'model_profile' ? (
               <ModelPickerRow
                 key={`${instance.id}:${field.name}`}
                 field={field}
@@ -2458,6 +2662,7 @@ export function ParamPanel({
                 level={typeof values.network === 'string' ? values.network : 'off'}
                 hosts={values.network_hosts}
                 onChange={onChange}
+                isAppNode={isAppNode}
               />
             ) : isCodeNode && field.name === 'packages' ? (
               <PackagesControl
@@ -2605,6 +2810,7 @@ export function ParamPanel({
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
                 field={field}
                 preview={previews[field.name]}
+                error={scheduleProblems[field.name]}
                 value={values[field.name] ?? field.default ?? null}
                 optionsExpression={isCloudFunction && field.name === 'region'}
                 upstreamNames={upstreamNames}
@@ -2663,6 +2869,7 @@ export function ParamPanel({
     <SettingFieldRow
       key={`${instance.id}:${field.name}`}
       field={field}
+      error={limitProblems[field.name as CrewLeadLimitField]}
       value={values[field.name] ?? field.default ?? null}
       upstreamNames={upstreamNames}
       nodeNames={nodeNames}
@@ -2674,12 +2881,17 @@ export function ParamPanel({
     />
   );
 
-  const renderRows = (fields: ParamField[]) =>
-    orderSetup(fields).map((row) => (
-      <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-        {row.map(renderField)}
-      </FieldRowGroupView>
-    ));
+  /** A section's fields as card rows: the primary fields in setup order, then
+   *  the compact settings (or the other way round for `settingsFirst`). */
+  const renderSection = (
+    primary: ParamField[],
+    settings: ParamField[] = [],
+    settingsFirst = false,
+  ): ReactNode[] => {
+    const fields = orderSetup(primary).flat().map(renderField);
+    const rows = settings.map(renderSettingField);
+    return cardRuns(settingsFirst ? [...rows, ...fields] : [...fields, ...rows]);
+  };
 
   return (
     <PanelScaleContext.Provider value={inWorkbench ? 'workbench' : 'panel'}>
@@ -2722,7 +2934,9 @@ export function ParamPanel({
             ? `Runs your ${values.language === 'javascript' ? 'JavaScript' : 'Python'} in a sandbox`
             : undefined
         }
+        heading={isCrewLead && leadAgentName ? `Lead · ${leadAgentName}` : undefined}
         onDuplicate={inWorkbench ? onDuplicate : undefined}
+        onReplace={inWorkbench ? onReplace : undefined}
         onDelete={inWorkbench ? onDelete : undefined}
       />
 
@@ -2753,6 +2967,7 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <ReadOnlyProvider readOnly={!!readOnly}>
+      <NewAgentDefaultsContext.Provider value={newAgentDefaults}>
       <InsertTargetProvider resetKey={instance.id}>
       {/* One dock at a time. A Set card has an Insert data per row, so
           without this a second open picker stacks a second identical column on
@@ -2847,25 +3062,27 @@ export function ParamPanel({
             />
           )}
 
-          {isCloudFunction ? (
-            !cloudConnectionInCard && cloudConnectionRow
-          ) : googleSlotTypes.length > 0 ? (
-            <CloudConnectionRow
-              key={`${instance.id}:credential:google`}
-              types={googleSlotTypes}
-              menuOrder={googleSlotTypes}
-              bound={instance.credentials}
-              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
-            />
-          ) : (
-            slots.map((requirement) => (
-              <CredentialSlotRow
-                key={`${instance.id}:credential:${requirement.type}`}
-                requirement={requirement}
-                value={instance.credentials[requirement.type] ?? null}
-                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-              />
-            ))
+          {cardRuns(
+            isCloudFunction
+              ? [!cloudConnectionInCard && cloudConnectionRow]
+              : googleSlotTypes.length > 0
+                ? [
+                    <CloudConnectionRow
+                      key={`${instance.id}:credential:google`}
+                      types={googleSlotTypes}
+                      menuOrder={googleSlotTypes}
+                      bound={instance.credentials}
+                      onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
+                    />,
+                  ]
+                : slots.map((requirement) => (
+                    <CredentialSlotRow
+                      key={`${instance.id}:credential:${requirement.type}`}
+                      requirement={requirement}
+                      value={instance.credentials[requirement.type] ?? null}
+                      onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+                    />
+                  )),
           )}
           {isAppNode && <AppTierNotice />}
           {isKnowledgeBoundNode && (
@@ -2886,6 +3103,37 @@ export function ParamPanel({
               belongs. */}
           {(() => {
           const renderCard = ({ spec, fields }: (typeof plan.cards)[number]) => {
+            if (spec.extra === 'agent-facets') {
+              // CE17: one agent card, the member panel's — Based on, then the
+              // six sections a line each, over `overrides`.
+              const held = partitionSettingsFields(fields, manifest.name);
+              return (
+                <StepCard key={`${instance.id}:agent-facets`} title={spec.title} icon={spec.icon}>
+                  {renderSection(held.primary, held.settings)}
+                  <CrewLeadFacetCards
+                    agentId={values.agent_id ?? null}
+                    value={values[LEAD_OVERRIDES_PARAM]}
+                    onInput={(next) => (onInput ?? onChange)(LEAD_OVERRIDES_PARAM, next)}
+                    onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
+                    onCommit={onCommit ?? (() => {})}
+                    readOnly={readOnly}
+                  />
+                </StepCard>
+              );
+            }
+            if (spec.extra === 'crew-members') {
+              // Members are tiles only on a crew canvas; elsewhere, no card.
+              if (!membersOnCanvas) return null;
+              return (
+                <StepCard key={`${instance.id}:crew-members`} title={spec.title} icon={spec.icon}>
+                  <CrewMembersField
+                    instance={instance}
+                    onSelectStep={onSelectStep}
+                    onAddMember={readOnly ? undefined : onAddMember}
+                  />
+                </StepCard>
+              );
+            }
             if (spec.extra === 'branches') {
               return (
                 <BranchesCard
@@ -2922,6 +3170,7 @@ export function ParamPanel({
                   flowId={flowId}
                   cron={typeof values.cron === 'string' ? values.cron : ''}
                   timezone={typeof values.timezone === 'string' && values.timezone ? values.timezone : null}
+                  invalid={Boolean(scheduleProblems.cron || scheduleProblems.timezone)}
                 />
               );
             }
@@ -3005,18 +3254,16 @@ export function ParamPanel({
                   ) : undefined
                 }
               >
-                {isCloudFunction && holdsProvider(held.primary) ? (
-                  <>
-                    {renderRows(held.primary.filter((field) => field.name === 'provider'))}
-                    {cloudConnectionRow}
-                    {renderRows(held.primary.filter((field) => field.name !== 'provider'))}
-                  </>
-                ) : (
-                  renderRows(held.primary)
-                )}
-                {held.settings.length > 0 && (
-                  <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
-                )}
+                {isCloudFunction && holdsProvider(held.primary)
+                  ? cardRuns([
+                      ...renderSection(held.primary.filter((field) => field.name === 'provider')),
+                      cloudConnectionRow,
+                      ...renderSection(
+                        held.primary.filter((field) => field.name !== 'provider'),
+                        held.settings,
+                      ),
+                    ])
+                  : renderSection(held.primary, held.settings, spec.settingsFirst)}
               </StepCard>
             );
           };
@@ -3048,7 +3295,7 @@ export function ParamPanel({
           );
           })()}
 
-          {setupRows.length === 0 &&
+          {setupPrimary.length === 0 &&
           setupSettings.length === 0 &&
           slots.length === 0 &&
           plan.cards.length === 0 ? (
@@ -3065,16 +3312,7 @@ export function ParamPanel({
               </CompactEmpty>
             )
           ) : (
-            <>
-              {setupRows.map((row) => (
-                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                  {row.map(renderField)}
-                </FieldRowGroupView>
-              ))}
-              {setupSettings.length > 0 && (
-                <CompactSettingsList>{setupSettings.map(renderSettingField)}</CompactSettingsList>
-              )}
-            </>
+            renderSection(setupPrimary, setupSettings)
           )}
 
           {/* D1's two cards used to sit here, at the foot: the webhook capture
@@ -3112,47 +3350,60 @@ export function ParamPanel({
               looking for, never the content you land on. */}
           {hasAdvanced && (
             <StepCard
-              title="Error handling &amp; retries"
+              title={isCrewLead ? 'If the crew fails' : 'Error handling & retries'}
               icon={Settings2}
-              description="What happens when this step fails, and how it is annotated."
+              description={
+                isCrewLead
+                  ? "A failed crew runs the flow's error workflow, set in Flow settings."
+                  : 'What happens when this step fails, and how it is annotated.'
+              }
               collapsible
             >
-              {advancedRows.map((row) => (
-                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                  {row.map(renderField)}
-                </FieldRowGroupView>
-              ))}
-              {advancedSettings.length > 0 && (
-                <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
-              )}
-              {onSettingsChange && (
-                <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
-              )}
+              {renderSection(advancedPrimary, advancedSettings)}
+              {/* A crew lead is never dispatched as a step, so per-step
+                  retries and on-error never apply to it; its failures go to
+                  the flow's error workflow instead. */}
+              {isCrewLead
+                ? onEditVariables && (
+                    <button
+                      type="button"
+                      className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+                      onClick={onEditVariables}
+                    >
+                      Flow settings
+                    </button>
+                  )
+                : onSettingsChange && (
+                    <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
+                  )}
               {onNoteInput && (
-                <PanelField
-                  label="Note"
-                  htmlFor="node-note"
-                  hint="Shown on the tile as a badge — for the next person, not the engine."
-                >
-                  <textarea
-                    id="node-note"
-                    rows={3}
-                    className={cn(CONTROL_CLASS, 'leading-relaxed')}
-                    placeholder="Why this step exists, what to check before changing it…"
-                    value={instance.note ?? ''}
-                    onChange={(event) =>
-                      onNoteInput(event.target.value === '' ? null : event.target.value)
-                    }
-                    onBlur={onNoteCommit}
-                    disabled={readOnly}
-                  />
-                </PanelField>
+                <CompactSettingsList>
+                  <PanelField
+                    label="Note"
+                    htmlFor="node-note"
+                    hint="Shown on the tile as a badge — for the next person, not the engine."
+                  >
+                    <textarea
+                      id="node-note"
+                      rows={3}
+                      className={cn(CONTROL_CLASS, 'leading-relaxed')}
+                      placeholder="Why this step exists, what to check before changing it…"
+                      value={instance.note ?? ''}
+                      onChange={(event) =>
+                        onNoteInput(event.target.value === '' ? null : event.target.value)
+                      }
+                      onBlur={onNoteCommit}
+                      disabled={readOnly}
+                    />
+                  </PanelField>
+                </CompactSettingsList>
               )}
             </StepCard>
           )}
         </div>
       </InsertDockSlotProvider>
       </InsertTargetProvider>
+      </NewAgentDefaultsContext.Provider>
       </ReadOnlyProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a
@@ -3168,6 +3419,7 @@ export function ParamPanel({
         runState={runState}
         onScopeHover={onRunScopeHover}
         onDuplicate={inWorkbench ? undefined : onDuplicate}
+        onReplace={inWorkbench ? undefined : onReplace}
         onDelete={inWorkbench ? undefined : onDelete}
         onSettingsHistory={readOnly ? undefined : onSettingsHistory}
         requiredNote={inWorkbench ? manifest.params.some((field) => field.required) : undefined}

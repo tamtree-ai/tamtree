@@ -65,6 +65,27 @@ def _collect_chunk_ids(doc: Any, into: list[str]) -> None:
             _collect_chunk_ids(value, into)
 
 
+def _collect_chunk_texts(doc: Any, into: dict[str, str]) -> None:
+    """Every `{id, text}` pair anywhere in a step-output document.
+
+    knowledge-plugins A4 (ADR D1): the groundedness judge reads the chunk text
+    the step was shown, from the step's own output — every retrieval path writes
+    its chunks (`id`, `text`) beside its `chunk_ids`. It used to look the ids up
+    in `kb_chunks`, which no longer exists: chunk text lives only in the
+    customer's store, and this text is already in the run's record, so judging
+    from it stores nothing new.
+    """
+    if isinstance(doc, dict):
+        chunk_id, chunk_text = doc.get("id"), doc.get("text")
+        if isinstance(chunk_id, str | int) and isinstance(chunk_text, str):
+            into.setdefault(str(chunk_id), chunk_text)
+        for value in doc.values():
+            _collect_chunk_texts(value, into)
+    elif isinstance(doc, list):
+        for value in doc:
+            _collect_chunk_texts(value, into)
+
+
 def _document_texts(doc: Any) -> list[str]:
     """The text content of a step-output document: its string leaves, longest
     first (the answer fields), joined into one check pass per document."""
@@ -293,14 +314,17 @@ class GuardrailActivities:
         detectors = self._ctx.registry.guardrails()
         if not detectors:
             return
-        texts, chunk_ids = await self._load_texts(inp)
+        texts, chunks = await self._load_texts(inp)
         if not texts:
             return
         rules = await gateway.rules(inp.run.workspace_id)
         judge = await gateway.judge(inp.run.workspace_id, run_id=inp.run.run_id)
         config: dict[str, Any] = {}
-        if chunk_ids:
-            config["chunks"] = await gateway.chunk_texts(inp.run.workspace_id, chunk_ids)
+        if chunks:
+            config["chunks"] = chunks
+        if inp.citations:
+            # G3: the passages the answer cites, by their `[n]`.
+            config["citations"] = list(inp.citations)
         policies = await gateway.policy_docs(inp.run.workspace_id)
         if policies:
             config["policies"] = policies
@@ -373,12 +397,16 @@ class GuardrailActivities:
         return GuardrailDriftResult(alerts=await gateway.detect_drift(target))
 
     async def _load_texts(self, inp: "AsyncGuardrailInput") -> tuple[list[str], list[str]]:
-        """The response text(s) to judge plus any captured chunk ids: the
-        crew path passes the final answer inline; the pipeline path passes
-        the agent step's output ref, whose document carries both the answer
-        fields and the P6.2 `chunk_ids` capture."""
+        """The response text(s) to judge plus the text of every chunk the step
+        retrieved: the crew path passes the final answer inline; the pipeline
+        path passes the agent step's output ref, whose document carries the
+        answer fields, the P6.2 `chunk_ids` capture, and the chunks themselves.
+
+        The chunks are those the capture names, in capture order, each once. An
+        id with no text beside it in the document is dropped: there is nothing
+        left to look it up in (ADR D1)."""
         if inp.text is not None:
-            return ([inp.text] if inp.text else []), list(inp.chunk_ids)
+            return ([inp.text] if inp.text else []), []
         if inp.output_ref is None or self._ctx.object_store is None:
             return [], []
         doc = await self._ctx.object_store.get_json(inp.output_ref)
@@ -386,4 +414,7 @@ class GuardrailActivities:
             return [], []
         chunk_ids: list[str] = list(inp.chunk_ids)
         _collect_chunk_ids(doc, chunk_ids)
-        return _document_texts(doc), chunk_ids
+        by_id: dict[str, str] = {}
+        _collect_chunk_texts(doc, by_id)
+        chunks = [by_id[chunk_id] for chunk_id in dict.fromkeys(chunk_ids) if chunk_id in by_id]
+        return _document_texts(doc), chunks

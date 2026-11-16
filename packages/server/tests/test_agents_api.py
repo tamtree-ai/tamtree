@@ -525,6 +525,77 @@ async def test_create_with_tool_options_sets_allow_autonomous(
     ]
 
 
+async def test_builtin_tools_round_trip_and_copy_forward(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """CE4: built-ins are stored on the version — set on create, copied forward
+    by a PATCH that omits them, replaced by one that sends them, and readable
+    on a historical version."""
+    client, _ = api
+    entries = [
+        {"id": "web_fetch", "allow_autonomous": False},
+        {"id": "http_request", "allow_autonomous": True},
+    ]
+    created = await client.post(
+        "/api/agents",
+        # A repeated id binds once; the first entry wins.
+        json={"name": "Builtins", "builtin_tools": [*entries, {"id": "web_fetch"}]},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    assert agent["builtin_tools"] == entries
+
+    kept = await client.patch(
+        f"/api/agents/{agent['id']}", json={"memory_mode": "summary"}, headers=CSRF
+    )
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["version"] == 2
+    assert kept.json()["builtin_tools"] == entries
+
+    replaced = await client.patch(
+        f"/api/agents/{agent['id']}", json={"builtin_tools": []}, headers=CSRF
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["version"] == 3
+    assert replaced.json()["builtin_tools"] == []
+
+    v1 = await client.get(f"/api/agents/{agent['id']}/versions/1")
+    assert v1.status_code == 200, v1.text
+    assert v1.json()["builtin_tools"] == entries
+
+
+async def test_a_new_agent_starts_with_the_default_builtins(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """D5 (CE8), revised by crew economy O8: omitted, a new agent gets
+    web_fetch + current_datetime + code_run (on its default approval mode); an
+    explicit empty list is honoured."""
+    client, _ = api
+    default = await client.post("/api/agents", json={"name": "Defaults"}, headers=CSRF)
+    assert default.status_code == 201, default.text
+    entries = default.json()["builtin_tools"]
+    assert [entry["id"] for entry in entries] == ["web_fetch", "current_datetime", "code_run"]
+    assert not any(entry["allow_autonomous"] for entry in entries)
+    assert all(entry.get("approval") is None for entry in entries)
+    none = await client.post(
+        "/api/agents", json={"name": "Bare", "builtin_tools": []}, headers=CSRF
+    )
+    assert none.status_code == 201, none.text
+    assert none.json()["builtin_tools"] == []
+
+
+async def test_unknown_builtin_tool_is_refused(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    created = await client.post(
+        "/api/agents",
+        json={"name": "Typo", "builtin_tools": [{"id": "web_scrape"}]},
+        headers=CSRF,
+    )
+    assert created.status_code == 422, created.text
+    assert "web_scrape" in created.text
+
+
 async def test_omitted_tool_options_defaults_every_tool_to_false(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
@@ -766,3 +837,31 @@ async def test_description_defaults_null_and_can_be_cleared(
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["description"] is None
+
+
+async def test_a_draft_knowledge_base_cannot_be_attached(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """knowledge-plugins H2: nothing uses a draft — attaching one is refused,
+    and the same base attaches once it is published."""
+    client, workspace_id = api
+    kb = await _seed_knowledge_base(admin_engine, workspace_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'draft' WHERE id = :id"), {"id": kb}
+        )
+
+    refused = await client.post(
+        "/api/agents", json={"name": "Too soon", "knowledge_base_ids": [kb]}, headers=CSRF
+    )
+    assert refused.status_code == 409, refused.text
+    assert "draft" in refused.json()["error"]["message"]
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'active' WHERE id = :id"), {"id": kb}
+        )
+    attached = await client.post(
+        "/api/agents", json={"name": "In time", "knowledge_base_ids": [kb]}, headers=CSRF
+    )
+    assert attached.status_code == 201, attached.text

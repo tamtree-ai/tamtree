@@ -2,7 +2,7 @@
 it" step runs the real `policy_compliance` detector against a pasted reply,
 before any policy row is written. No `guardrail_event` is ever recorded here
 (§tests below assert exactly that); per-role authorization is covered
-generically by the authz-matrix suite via the route's `STUDIO_AUTHZ_MATRIX`
+generically by the authz-matrix suite via the route's `ROUTE_TABLE`
 entry.
 
 The provider is stubbed at the `build_router` seam (same seam

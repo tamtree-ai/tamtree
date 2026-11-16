@@ -33,7 +33,7 @@ import {
   type ApiKeyCreated,
   type KeyScope,
 } from '../lib/keys';
-import { useSession, useSessionActions } from '../lib/session';
+import { useSession, useSessionActions, useCan } from '../lib/session';
 import { getRegistryConfig, putRegistryConfig } from '../lib/templates';
 import {
   Activity,
@@ -113,9 +113,14 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   },
   code: {
     title: 'Code security',
-    lede: 'Which websites code steps may reach — unbounded by default.',
+    lede: 'Which websites code steps may reach, and whether agents may run code.',
     docs: 'user-guide/workspace/settings',
-    render: () => <CodeSecurityPanel />,
+    render: () => (
+      <>
+        <CodeSecurityPanel />
+        <AgentCodePanel />
+      </>
+    ),
   },
   catalog: {
     title: 'Community catalog',
@@ -281,10 +286,13 @@ function SecretReveal({
 }
 
 function RoleBadge({ role }: { role: Role }) {
+  // A member's role, coloured for display: not an access decision.
   const tone =
+    // eslint-disable-next-line no-restricted-syntax -- describes a member's role
     role === 'owner'
       ? 'bg-brand-soft text-brand-ink'
-      : role === 'admin'
+      : // eslint-disable-next-line no-restricted-syntax -- describes a member's role
+        role === 'admin'
         ? 'bg-running-soft text-running-ink'
         : 'bg-neutral-soft text-ink-2';
   return (
@@ -298,7 +306,7 @@ function RoleBadge({ role }: { role: Role }) {
 
 function WorkspacePanel() {
   const queryClient = useQueryClient();
-  const { data: me } = useSession();
+  const canDeleteWorkspace = useCan('delete:workspace');
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
   const [name, setName] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -355,7 +363,7 @@ function WorkspacePanel() {
             </Button>
           </div>
         </form>
-        {me?.role === 'owner' && <DeleteWorkspaceZone name={workspace.data.name} />}
+        {canDeleteWorkspace && <DeleteWorkspaceZone name={workspace.data.name} />}
       </div>
     </Section>
   );
@@ -488,6 +496,8 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
         </thead>
         <tbody>
           {members.map((member) => {
+            // The *target* member's role (data), against the caller's `grant:admin`.
+            // eslint-disable-next-line no-restricted-syntax -- reads another member's role
             const privileged = member.role === 'admin' || member.role === 'owner';
             const canManage = isOwner || !privileged;
             return (
@@ -1142,6 +1152,49 @@ function CodeSecurityPanel() {
   );
 }
 
+/**
+ * CE15: the workspace switch for the `code_run` built-in. On by default (code
+ * execution is built in); with it off, no agent can switch `code_run` on, and agents that already have it
+ * stop running code at their next call. Saved as soon as it is changed, and
+ * audited as `workspace.update`.
+ */
+function AgentCodePanel() {
+  const queryClient = useQueryClient();
+  const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
+  const save = useMutation({
+    mutationFn: (allowed: boolean) => updateWorkspace({ agents_may_run_code: allowed }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['workspace'], updated);
+      void queryClient.invalidateQueries({ queryKey: ['agents', 'builtin-tools'] });
+    },
+  });
+
+  if (workspace.isLoading || !workspace.data) return null;
+  const allowed = Boolean(workspace.data.agents_may_run_code);
+
+  return (
+    <Section
+      title="Agents running code"
+      description="Whether agents may use Run code: short Python programs for exact sums and reshaping data."
+    >
+      <div className="max-w-xl space-y-3 p-5">
+        <Checkbox
+          label="Agents may run code"
+          description="Lets an agent’s author switch on Run code. The code runs in a sandbox with no internet access, no stored secrets and no package installs, and every run is recorded on the run."
+          checked={allowed}
+          disabled={save.isPending}
+          onChange={(event) => save.mutate(event.target.checked)}
+        />
+        {save.isError && (
+          <p className="text-sm text-danger-ink">
+            {errorMessage(save.error, 'Could not change the setting.')}
+          </p>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 // -- Community catalog tab (Wave C, C4) ---------------------------------------
 
 /**
@@ -1499,7 +1552,9 @@ function SettingsSection({
 }
 
 export function SettingsPage() {
-  const { data: user, isLoading } = useSession();
+  const { isLoading } = useSession();
+  const isAdmin = useCan('write:settings');
+  const isOwner = useCan('grant:admin'); // assigning admin and owner
   const { pathname } = useLocation();
 
   /* Each branch below owns its own heading — `usePageHeader` lives in
@@ -1509,10 +1564,6 @@ export function SettingsPage() {
   const section = slug ? SECTIONS[slug] : undefined;
 
   if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
-
-  const role = user?.role;
-  const isAdmin = role === 'admin' || role === 'owner';
-  const isOwner = role === 'owner';
 
   /* An unknown slug is the hub, not a 404: `/settings/anything` is a URL people
      type and edit, and the hub is the honest answer to "not that". */

@@ -111,6 +111,20 @@ docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}'
 
 The `api` role alone idles at 264 MiB, so its 1 GiB limit leaves plenty of room. What needed fixing were the memory requests, which sat at or below each role's idle use; see [Kubernetes resource values](#kubernetes-resource-values).
 
+### Measured: a long-running install
+
+The figures above come from fresh installs. A hosted Hobby box (2 vCPU / 3.8 GB, all-in-one compose) measured on 2026-10-31 after 25 days of uptime looked different:
+
+| Container | Fresh install | After 25 days | Notes |
+|---|---|---|---|
+| Temporal | 103 MiB | **~600 MiB** | At a 640m cap it hit its limit 74,000 times and had ~280 MiB swapped out |
+| `tamtree` (all four roles) | 1107 MiB | 1.28 GiB, peak 1.45 GiB | Each role now starts at about 325 MiB, ~60 MiB more than the per-role table above; after hours of work they were only 20 to 45 MiB above that |
+| Postgres | 144 MiB | ~240 MiB plus page cache | Process memory and 128 MiB `shared_buffers` come to ~205 MiB; the rest of its cgroup is file cache the kernel can drop |
+
+**Size Temporal for the long run, not for idle.** Even on an install with almost no customer runs, Tamtree's system schedules start about 4,500 short workflows a day. Two app-platform sweeps are most of it: the build sweep every 30 s (`TAMTREE_APP_BUILD_INTERVAL_S`) and the runtime reconcile every 60 s (`TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S`). With the default 72-hour retention, Temporal carries about 13,000 completed executions at any time. Temporal's memory settles well above its idle figure, so give it 1 GiB on every band.
+
+On a 4 GB box the tested limits are `TAMTREE_MEM_LIMIT=1792m`, `POSTGRES_MEM_LIMIT=512m` and `TEMPORAL_MEM_LIMIT=1g`. Trim Postgres rather than Temporal: at this size Postgres needs ~205 MiB plus whatever page cache it can get, and losing some cache costs a few disk reads, while a Temporal that keeps hitting its cap swaps.
+
 ## Measured: throughput and response time
 
 The load is the acceptance test's mix: 2 webhook users for every chat user, with a fake model so the numbers measure Tamtree and not a model provider. Each step ran for 90 s; the 95th percentile (p95) is for accepting a request.

@@ -18,7 +18,7 @@
 import { newNodeInstance } from './convert';
 import type { FlowDefinition, NodeManifest } from './types';
 
-const TRIGGER_TYPE = 'tamtree.manual_trigger';
+export const MANUAL_TRIGGER_TYPE = 'tamtree.manual_trigger';
 const AGENT_TYPE = 'tamtree.agent';
 const CREW_NODE_TYPE = 'tamtree.crew';
 
@@ -52,7 +52,7 @@ export function conversionEligibility(definition: FlowDefinition): ConversionEli
 
   const [node] = definition.nodes;
   if (definition.flow_type === 'pipeline') {
-    return node.type === TRIGGER_TYPE ? 'trivial' : 'compose_only';
+    return node.type === MANUAL_TRIGGER_TYPE ? 'trivial' : 'compose_only';
   }
   if (node.type !== AGENT_TYPE) return 'compose_only';
   const members = node.params?.members;
@@ -73,7 +73,7 @@ export function pipelineFromCrewDefinition(
   crewFlowId: string,
   manifests: Map<string, NodeManifest>,
 ): FlowDefinition | null {
-  const triggerManifest = manifests.get(TRIGGER_TYPE);
+  const triggerManifest = manifests.get(MANUAL_TRIGGER_TYPE);
   const crewManifest = manifests.get(CREW_NODE_TYPE);
   if (!triggerManifest || !crewManifest) return null;
 

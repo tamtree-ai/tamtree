@@ -28,7 +28,7 @@ from tamtree_server.knowledge_indexing import (
     _upsert_with_heartbeat,
 )
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
+from tamtree_testkit.vectorstore import install_memory_store, memory_chunks, memory_kb_columns
 
 _FAKE_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",
@@ -66,9 +66,9 @@ class FakeModels:
 
 @pytest.fixture
 def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
 
 
@@ -86,28 +86,25 @@ async def _seed_kb(
             text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
             {"id": ws, "s": f"ws-{ws[:8]}"},
         )
+    backing = await memory_kb_columns(admin, ws)
+    async with admin.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, prep)"
-                " VALUES (:id, :ws, 'KB', 'fake', :tt, 25, 'fixed', CAST(:prep AS jsonb))"
+                " chunk_target_tokens, chunk_overlap_pct, chunk_strategy, prep,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, 'KB', 'fake', :tt, 25, 'fixed', CAST(:prep AS jsonb),"
+                " :backing, :vector_store, :vector_store_connection_id)"
             ),
-            {"id": kb, "ws": ws, "tt": target_tokens, "prep": json.dumps(prep or {})},
+            {"id": kb, "ws": ws, "tt": target_tokens, "prep": json.dumps(prep or {}), **backing},
         )
     return ws, kb
 
 
 async def _chunks(admin: AsyncEngine, kb_id: str) -> list[str]:
-    async with admin.connect() as conn:
-        return [
-            row.text
-            for row in (
-                await conn.execute(
-                    text("SELECT text FROM kb_chunks WHERE kb_id = :kb ORDER BY ord"),
-                    {"kb": kb_id},
-                )
-            ).all()
-        ]
+    """The KB's chunk texts, read from the store — the only place they live."""
+    del admin
+    return [chunk.text for chunk in memory_chunks(kb_id)]
 
 
 async def _documents(admin: AsyncEngine, kb_id: str) -> list[Any]:
@@ -241,14 +238,7 @@ async def test_changed_metadata_alone_forces_a_rewrite(
     )
     assert second.items[0].skipped is False
 
-    async with admin_engine.connect() as conn:
-        metadata = _as_json(
-            (
-                await conn.execute(
-                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb LIMIT 1"), {"kb": kb}
-                )
-            ).scalar_one()
-        )
+    metadata = memory_chunks(kb)[0].metadata
     assert metadata["team"] == "b"
 
 
@@ -284,14 +274,7 @@ async def test_document_metadata_reaches_every_chunk(
         kb,
         [IndexItem(text="Body.", doc_key="k", metadata={"title": "Handbook", "team": "billing"})],
     )
-    async with admin_engine.connect() as conn:
-        metadata = _as_json(
-            (
-                await conn.execute(
-                    text("SELECT metadata FROM kb_chunks WHERE kb_id = :kb LIMIT 1"), {"kb": kb}
-                )
-            ).scalar_one()
-        )
+    metadata = memory_chunks(kb)[0].metadata
     assert metadata["source_kind"] == "workflow"
     assert metadata["doc_key"] == "k"
     assert metadata["team"] == "billing"
@@ -621,9 +604,9 @@ class _LocalProvider:
 def local_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
     from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS
 
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(GROUP_EMBEDDING_PROVIDERS, "localonnx", _LocalProvider(), plugin="p")
     return reg
 

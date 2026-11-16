@@ -46,6 +46,28 @@ import { shortRunId } from './use-editor-run';
    `queued` chip sat on `bg-surface-2` where the badge painted `bg-neutral-soft`.
    The words were unified in D-V1 for exactly this reason; everything else about
    a status went on being re-typed. */
+/**
+ * The run's status and its headline in the chip's words. Exported for the
+ * toolbar's mode chip, which stands in for this chip once a run on a run's
+ * data has settled (toolbar-modes `showRunChip`) and must say the same thing.
+ */
+export function runChipStatus(
+  progress: RunProgress | null,
+  run: StudioRun | null,
+  now: number,
+): { status: string; summary: ReturnType<typeof runSummary> | null; headline: string } {
+  const status: string = progress?.status ?? run?.status ?? 'failed';
+  const summary = progress ? runSummary(progress, progress.totalSteps, progress.startedAt, now) : null;
+  // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
+  // rather than "Failed" — so the record's plain word is the fallback, not the
+  // other way round.
+  // With neither, the POST was refused and no run exists ("No runs yet" in
+  // the drawer agrees), so this is not a run that failed — it never started.
+  const headline =
+    summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
+  return { status, summary, headline };
+}
+
 export interface RunChipProps {
   /** The live run — handed in only while it *is* the pinned one, so the ticker
    *  can never describe an execution the canvas is not showing. */
@@ -144,17 +166,7 @@ export function RunChip({
   /* The stream when there is one — it is ahead of any fetch — and the record
      otherwise. `failed` is the last resort, and it is reached only by a
      trigger error, where the POST itself is what failed. */
-  const status: string = progress?.status ?? run?.status ?? 'failed';
-  const summary = progress
-    ? runSummary(progress, progress.totalSteps, progress.startedAt, now)
-    : null;
-  // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
-  // rather than "Failed" — so the record's plain word is the fallback, not the
-  // other way round.
-  // With neither, the POST was refused and no run exists ("No runs yet" in
-  // the drawer agrees), so this is not a run that failed — it never started.
-  const headline =
-    summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
+  const { status, summary, headline } = runChipStatus(progress ?? null, run ?? null, now);
   /* A pinned past run has no stream, so its reason comes off the record. */
   const recordError = typeof run?.error?.message === 'string' ? run.error.message : null;
   const error = progress?.error ?? triggerError ?? recordError;

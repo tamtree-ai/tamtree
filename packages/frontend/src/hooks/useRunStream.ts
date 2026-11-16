@@ -28,10 +28,15 @@ export const RUN_STREAM_EVENTS = [
   'human_message',
   'guardrail',
   'usage',
+  // knowledge-plugins E2: the sources behind an answer, after its tokens.
+  'citations',
   // §20.3 composer turns. Additive: every other consumer simply never sees
   // these names, because only the composer stream emits them.
   'flow_edit',
   'composer_done',
+  // Chat midturn message B6: a queued message's outcome. Without the entry a
+  // live chat never hears that the running turn took it.
+  'message_status',
 ] as const;
 
 export type RunStreamEventName = (typeof RUN_STREAM_EVENTS)[number];

@@ -25,7 +25,7 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, generate_api_key, require_workspace
-from tamtree_server.key_scopes import scopes_above_role
+from tamtree_server.authz import AuthzDep
 from tamtree_server.v1 import V1_SCOPES, ApiError, DepsDep, V1Deps
 
 __all__ = ["keys_router"]
@@ -137,7 +137,9 @@ def _session_user_id(ctx: Any) -> str | None:
 
 
 @keys_router.post("/keys", status_code=201)
-async def create_key(body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep) -> KeyCreated:
+async def create_key(
+    body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> KeyCreated:
     invalid = [s for s in body.scopes if s not in V1_SCOPES]
     if invalid or not body.scopes:
         raise ApiError(
@@ -149,12 +151,12 @@ async def create_key(body: KeyCreate, deps: DepsDep, ctx: WorkspaceDep) -> KeyCr
     # M1.4: a key is never more than its minter. Enforced again at every use
     # against the minter's then-current role; refused here so nobody is handed
     # a key whose scopes silently do nothing.
-    above = scopes_above_role(body.scopes, ctx.role or "")
+    above = [scope for scope in body.scopes if not authz.can(scope)]
     if above:
         raise ApiError(
             422,
             "validation_error",
-            f"your role ({ctx.role or 'none'}) cannot mint a key with {above}",
+            f"you cannot mint a key with {above}: you do not hold them",
             detail={"above_role": above},
         )
     token, prefix, key_hash = generate_api_key(ctx.workspace_id)

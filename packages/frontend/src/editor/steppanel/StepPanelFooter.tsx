@@ -23,7 +23,7 @@
  * *which* steps.
  */
 
-import { Copy, History, Play, RotateCw, Trash2 } from 'lucide-react';
+import { Copy, History, Play, Replace, RotateCw, Trash2 } from 'lucide-react';
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
@@ -50,6 +50,8 @@ export interface StepPanelFooterProps {
    *  outside the scope this run would touch. */
   onScopeHover?: (active: boolean) => void;
   onDuplicate?: () => void;
+  /** Swap the step for one of another kind, in place (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
   /** Draft history: this step's saved settings. Omitted on a viewed run. */
   onSettingsHistory?: () => void;
@@ -81,6 +83,7 @@ export function StepPanelFooter({
   runState,
   onScopeHover,
   onDuplicate,
+  onReplace,
   onDelete,
   onSettingsHistory,
   requiredNote,
@@ -106,7 +109,7 @@ export function StepPanelFooter({
         // S7: the count is also where the dim is asked for in the workbench,
         // which has no Run button to hover: the same statement, drawn.
         <span
-          className={cn('inline-flex items-center gap-1', onScopeHover && !onRunFrom && 'cursor-default')}
+          className={cn('inline-flex items-center gap-1 whitespace-nowrap', onScopeHover && !onRunFrom && 'cursor-default')}
           onMouseEnter={onRunFrom ? undefined : () => onScopeHover?.(true)}
           onMouseLeave={onRunFrom ? undefined : () => onScopeHover?.(false)}
         >
@@ -116,7 +119,7 @@ export function StepPanelFooter({
       )}
       {scope && upstreamName && <span aria-hidden>·</span>}
       {upstreamName && (
-        <span>
+        <span className="whitespace-nowrap">
           input from <span className="font-[650] text-ink-2">{upstreamName}</span>
         </span>
       )}
@@ -129,7 +132,7 @@ export function StepPanelFooter({
   // stays for what it says rather than for buttons: the scope, the input and
   // the required-field legend. The workbench is the caller that passes
   // `requiredNote` at all; anyone else with no actions gets no footer, as before.
-  const hasActions = Boolean(onRunFrom || onDuplicate || onDelete || onSettingsHistory);
+  const hasActions = Boolean(onRunFrom || onDuplicate || onReplace || onDelete || onSettingsHistory);
   if (!hasActions && (requiredNote === undefined || (!meta && !requiredNote))) return null;
 
   const legend = requiredNote && (
@@ -149,7 +152,9 @@ export function StepPanelFooter({
             the right. */}
         {requiredNote !== undefined && <DraftSaveLine />}
         {legend}
-        <div className={cn('min-w-0 flex-1', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
+        {/* `basis-64`: below 16rem the line drops to a row of its own instead of
+            being squeezed into a column one word wide beside the legend. */}
+        <div className={cn('min-w-0 flex-1 basis-64', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
         {onSettingsHistory && (
           <Button
             variant="icon"
@@ -169,6 +174,17 @@ export function StepPanelFooter({
             title="Duplicate step"
             className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
             icon={<Copy className="size-4" aria-hidden />}
+          />
+        )}
+        {onReplace && (
+          <Button
+            variant="icon"
+            onClick={onReplace}
+            disabled={readOnly}
+            aria-label="Replace step"
+            title="Replace step — swap it for another kind, keeping its connections"
+            className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
+            icon={<Replace className="size-4" aria-hidden />}
           />
         )}
         {onDelete && (
@@ -235,6 +251,17 @@ export function StepPanelFooter({
             title="Duplicate step"
             className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
             icon={<Copy className="size-[18px]" aria-hidden />}
+          />
+        )}
+        {onReplace && (
+          <Button
+            variant="secondary"
+            onClick={onReplace}
+            disabled={readOnly}
+            aria-label="Replace step"
+            title="Replace step — swap it for another kind, keeping its connections"
+            className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
+            icon={<Replace className="size-[18px]" aria-hidden />}
           />
         )}
         {onDelete && (

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { RunDetailsFold } from './RunDetailsFold';
-import type { StepOut, StudioRun } from '../../lib/flows';
+import type { RunEventOut, StepOut, StudioRun } from '../../lib/flows';
 import type { RunUsage } from './run-usage';
 
 const RUN: StudioRun = {
@@ -55,10 +55,17 @@ function mount(
   run: Partial<StudioRun> = {},
   steps: StepOut[] = [],
   usage: RunUsage = { tokens: 140, cost: 0.42, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0, reusedSteps: 0 },
+  events?: RunEventOut[],
 ) {
   return render(
     <MemoryRouter>
-      <RunDetailsFold run={{ ...RUN, ...run }} steps={steps} usage={usage} traceLinks={[]} />
+      <RunDetailsFold
+        run={{ ...RUN, ...run }}
+        steps={steps}
+        usage={usage}
+        traceLinks={[]}
+        events={events}
+      />
     </MemoryRouter>,
   );
 }
@@ -137,5 +144,73 @@ describe('RunDetailsFold — §4.8', () => {
     mount({ flow_version: 0 });
     expect(screen.getByText('Draft')).toBeInTheDocument();
     expect(screen.getByText(/the draft itself has probably moved on/)).toBeInTheDocument();
+  });
+
+  it('says tokens were used but not costed, not that an old crew run spent nothing', () => {
+    // Crew usage rows before 2026-11-06 carry no cost_source: no metered step.
+    const NONE = { cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0, reusedSteps: 0 };
+    mount({ status: 'succeeded' }, [], { ...NONE, tokens: 5321 });
+    expect(screen.getByText('This run used tokens, but what they cost was not recorded.')).toBeInTheDocument();
+    expect(screen.getByText('5.3k')).toBeInTheDocument();
+    expect(screen.queryByText(/spent nothing/)).not.toBeInTheDocument();
+  });
+});
+
+describe('RunDetailsFold — checks that couldn’t run (B2)', () => {
+  const NO_JUDGE =
+    'detector error (RuntimeError): no guardrail judge model configured (guardrail_model_profile)';
+  const check = (seq: number, detail: string | null): RunEventOut => ({
+    seq,
+    event: 'guardrail',
+    member: null,
+    iteration: null,
+    step_id: 'crew',
+    created_at: '2026-11-13T10:00:00Z',
+    payload: { event: 'guardrail', rule: 'llm_judge', action: 'allow', detail },
+  });
+  const USAGE: RunUsage = { tokens: 140, cost: 0.42, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0, reusedSteps: 0 };
+
+  it('reads as today with no events, or with no check that errored', () => {
+    mount({}, [], USAGE);
+    expect(screen.getByText('All passed')).toBeInTheDocument();
+    mount({}, [], USAGE, [check(1, null)]);
+    expect(screen.getAllByText('All passed')).toHaveLength(2);
+    expect(screen.queryByText(/couldn’t run/)).not.toBeInTheDocument();
+  });
+
+  it('says a clean run whose every check errored went out unchecked', () => {
+    mount({}, [], USAGE, [check(1, NO_JUDGE), check(2, NO_JUDGE)]);
+    expect(screen.getByText('Not checked')).toBeInTheDocument();
+    expect(screen.queryByText('All passed')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('2 checks couldn’t run, so this run went out unchecked.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says a clean run with some errored checks was partly checked', () => {
+    mount({}, [], USAGE, [check(1, 'detector error (Timeout): boom'), check(2, null), check(3, null)]);
+    expect(screen.getByText('Partly checked')).toBeInTheDocument();
+    expect(
+      screen.getByText('1 of 3 checks couldn’t run. Nothing was flagged by the rest.'),
+    ).toBeInTheDocument();
+    // Only the judge-model cause is named; any other detail is never shown.
+    expect(screen.queryByText('No judge model is set.', { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the verdict of a run that was not clean, and adds the count', () => {
+    mount({ trust_status: 'blocked' }, [], USAGE, [check(1, NO_JUDGE), check(2, null)]);
+    expect(screen.getByText('A guardrail blocked content on this run.')).toBeInTheDocument();
+    expect(screen.getByText('1 check couldn’t run.')).toBeInTheDocument();
+    expect(screen.queryByText('Partly checked')).not.toBeInTheDocument();
+  });
+
+  it('names a missing judge model and links to where one is set, never the raw detail', () => {
+    mount({}, [], USAGE, [check(1, NO_JUDGE)]);
+    expect(screen.getByText('1 check couldn’t run, so this run went out unchecked.')).toBeInTheDocument();
+    expect(screen.getByText('No judge model is set.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set a judge model' })).toHaveAttribute('href', '/trust');
+    expect(document.body.textContent).not.toContain('detector error');
+    expect(document.body.textContent).not.toContain('guardrail_model_profile');
   });
 });

@@ -95,6 +95,12 @@ export interface AwaitingHumanState {
    * `null` for a crew gate, which is answered through its conversation.
    */
   nodeId: string | null;
+  /**
+   * The answers a crew's `request_human_input` offered, for the chat to show
+   * as buttons. Absent when it offered none, or for an approval. The reply is
+   * still free text: a typed answer is as good as a picked one.
+   */
+  choices?: string[];
 }
 
 /**
@@ -109,12 +115,45 @@ interface ChatItemBase {
   seq: number;
 }
 
+/** One passage an answer cites, as the run's `citations` event carries it. */
+export interface AnswerCitation {
+  n: number;
+  chunk_id?: string;
+  kb_id?: string;
+  document_id?: string;
+  title?: string;
+  uri?: string;
+  page?: number;
+  image_ref?: string;
+  snippet?: string;
+}
+
+/**
+ * CE1: who a trace item belongs to. A crew member's own steps carry its name
+ * and the `delegationId` of the lead's `task` call they ran inside; the lead's
+ * own items carry neither, except its delegation's returned result, which is
+ * stamped with the member (CW5). `callId` pairs a delegation's act with that
+ * result, which is how the chat knows a delegation is still open.
+ */
+interface MemberStep {
+  member?: string | null;
+  delegationId?: string | null;
+  callId?: string | null;
+}
+
 export type ChatItem =
   | (ChatItemBase & { type: 'user'; content: string })
-  | (ChatItemBase & { type: 'assistant'; content: string; streaming?: boolean })
-  | (ChatItemBase & { type: 'think'; iteration: number; summary: string })
-  | (ChatItemBase & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
-  | (ChatItemBase & { type: 'observe'; iteration: number; summary: string; member?: string | null })
+  | (ChatItemBase & {
+      type: 'assistant';
+      content: string;
+      streaming?: boolean;
+      /** knowledge-plugins E2: the passages the answer cites as `[n]`. */
+      citations?: AnswerCitation[];
+    })
+  | (ChatItemBase & MemberStep & { type: 'think'; iteration: number; summary: string })
+  | (ChatItemBase &
+      MemberStep & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
+  | (ChatItemBase & MemberStep & { type: 'observe'; iteration: number; summary: string })
   | (ChatItemBase & {
       type: 'guardrail';
       rule: string;
@@ -123,6 +162,11 @@ export type ChatItem =
       iteration: number;
     })
   | (ChatItemBase & { type: 'banner'; status: 'succeeded' | 'failed' | 'cancelled'; message?: string })
+  // A question the crew asked (`request_human_input`), kept in the transcript
+  // so the person can see what each reply answered. While it is open the live
+  // banner under the list asks it; once answered, the list shows it, with the
+  // reply in `answer`.
+  | (ChatItemBase & { type: 'question'; prompt: string; choices?: string[]; answer?: string })
   // CW7: a placeholder left in place of an answer an async guardrail retracted.
   | (ChatItemBase & { type: 'retracted' })
   // §20.3: one edit the composer applied to its working copy — advisory chip
@@ -220,6 +264,23 @@ export interface RunProgress {
    * event. Absent on a progress built outside a stream.
    */
   connection?: 'live' | 'lost';
+  /**
+   * What this run's wire `seq` is shifted by before it becomes a sort key.
+   * §17.4's `seq` restarts at 1 on every run, and a chat turn is its own run,
+   * so a transcript carried into the next turn holds items from several runs.
+   * Unshifted, turn 2's events sorted in among turn 1's and every user message
+   * gathered at the top. Set by `continueRunProgress`; absent means 0.
+   */
+  seqBase?: number;
+  /**
+   * What the chat had spent before this run: the earlier turns' total. A
+   * `usage` event is cumulative for its **run** only, so without this the
+   * footer of a chat's second turn dropped back to that turn's own spend the
+   * moment its first call reported, and a reopened chat showed nothing. The
+   * footer reads `usageBase` + the run's own figure: the whole chat. Set by
+   * `continueRunProgress`; absent means nothing before.
+   */
+  usageBase?: UsageState | null;
 }
 
 /** §17.4's per-run monotonic ordering — every wire event carries it except
@@ -305,18 +366,27 @@ interface ThinkPayload extends WirePayloadBase {
   event: 'think';
   iteration: number;
   summary: string;
+  member?: string | null;
+  delegation_id?: string | null;
+  /** B1: text the lead said, stored for the trace. Chat already has it as tokens. */
+  said?: boolean | null;
 }
 interface ActPayload extends WirePayloadBase {
   event: 'act';
   iteration: number;
   act_type: 'tool' | 'delegate';
   target: string;
+  member?: string | null;
+  delegation_id?: string | null;
+  call_id?: string | null;
 }
 interface ObservePayload extends WirePayloadBase {
   event: 'observe';
   iteration: number;
   summary: string;
   member?: string | null; // CW5: the crew member this result is attributed to
+  delegation_id?: string | null;
+  call_id?: string | null;
 }
 interface AwaitingHumanPayload extends WirePayloadBase {
   event: 'awaiting_human';
@@ -327,7 +397,7 @@ interface AwaitingHumanPayload extends WirePayloadBase {
      (`activities/pipeline.py`). Typed as the union rather than as the crew's
      half, which is what silently discarded the pipeline's every field. */
   payload:
-    | { name?: string; args?: Record<string, unknown>; node_id?: string }
+    | { name?: string; args?: Record<string, unknown>; node_id?: string; choices?: unknown }
     | null;
 }
 interface HumanMessagePayload extends WirePayloadBase {
@@ -347,6 +417,10 @@ interface UsagePayload extends WirePayloadBase {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+}
+interface CitationsPayload extends WirePayloadBase {
+  event: 'citations';
+  citations: AnswerCitation[];
 }
 interface FlowEditPayload extends WirePayloadBase {
   event: 'flow_edit';
@@ -377,6 +451,7 @@ type KnownEvent =
   | HumanMessagePayload
   | GuardrailPayload
   | UsagePayload
+  | CitationsPayload
   | FlowEditPayload
   | ComposerDonePayload;
 
@@ -428,6 +503,20 @@ export function newRunProgress(
   };
 }
 
+/** The next turn of a chat whose transcript is already on screen: a fresh run
+ *  that keeps `previous`'s messages and usage, with its wire `seq` shifted past
+ *  everything already there so its items sort after them (see `seqBase`), and
+ *  its spend added to the chat's so far (see `usageBase`). */
+export function continueRunProgress(runId: string, previous: RunProgress): RunProgress {
+  return {
+    ...newRunProgress(runId),
+    messages: previous.messages,
+    usage: previous.usage,
+    usageBase: previous.usage,
+    seqBase: nextChatSeq(previous.messages) - 1,
+  };
+}
+
 /** Idle chat transcript before the first crew test message lands. */
 export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
   return {
@@ -459,6 +548,7 @@ export const KNOWN_EVENTS = new Set([
   'human_message',
   'guardrail',
   'usage',
+  'citations',
   'flow_edit',
   'composer_done',
 ]);
@@ -477,6 +567,16 @@ function pendingToolFromPayload(
 ): PendingTool | null {
   if (!payload?.name) return null;
   return { name: payload.name, args: payload.args ?? {} };
+}
+
+/** The offered answers, as the widget reads them: non-empty strings only, so
+ *  a malformed list reads as no choices rather than as blank buttons. */
+function choicesFromPayload(payload: AwaitingHumanPayload['payload']): string[] | undefined {
+  if (!Array.isArray(payload?.choices)) return undefined;
+  const choices = payload.choices.filter(
+    (choice): choice is string => typeof choice === 'string' && choice.trim() !== '',
+  );
+  return choices.length > 0 ? choices : undefined;
 }
 
 function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
@@ -499,12 +599,28 @@ function appendToken(messages: ChatItem[], delta: string): ChatItem[] {
   ];
 }
 
-function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
-  const last = messages[messages.length - 1];
-  if (last?.type === 'assistant' && last.streaming) {
-    return [...messages.slice(0, -1), { ...last, streaming: false }];
+/** E2: citations follow the answer they belong to — the latest one. */
+function attachCitations(messages: ChatItem[], citations: AnswerCitation[]): ChatItem[] {
+  if (!citations.length) return messages;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    if (item.type === 'assistant') {
+      const next = messages.slice();
+      next[i] = { ...item, citations };
+      return next;
+    }
   }
   return messages;
+}
+
+/** Close every still-streaming answer, not just a trailing one: a `guardrail`
+ *  badge lands after the answer and before `run_complete`, so the answer is no
+ *  longer last when the turn ends and its caret would otherwise blink forever. */
+function finalizeAssistantStream(messages: ChatItem[]): ChatItem[] {
+  if (!messages.some((item) => item.type === 'assistant' && item.streaming)) return messages;
+  return messages.map((item) =>
+    item.type === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+  );
 }
 
 /** CW7: replace the most recent assistant answer with a retracted placeholder
@@ -539,6 +655,45 @@ function parseHumanContent(content: string): string {
  *  the trailing optimistic item when this `human_message` matches what it
  *  held; otherwise (no optimistic item, or the content genuinely differs —
  *  e.g. a decision posted with no local echo) append as before. */
+/** Keep an `input` question in the transcript. A re-delivered event for the
+ *  question still open adds nothing. */
+function askQuestion(
+  messages: ChatItem[],
+  data: AwaitingHumanPayload,
+  choices: string[] | undefined,
+): ChatItem[] {
+  if (data.kind !== 'input') return messages;
+  const open = messages[openQuestionIndex(messages)];
+  if (open?.type === 'question' && open.prompt === data.prompt) return messages;
+  return [
+    ...messages,
+    {
+      id: chatId('question'),
+      seq: nextChatSeq(messages, data.seq),
+      type: 'question',
+      prompt: data.prompt,
+      ...(choices ? { choices } : {}),
+    },
+  ];
+}
+
+/** The reply answers the question still open, if there is one. */
+function answerQuestion(messages: ChatItem[], content: string): ChatItem[] {
+  const open = openQuestionIndex(messages);
+  if (open === -1) return messages;
+  return messages.map((item, index) =>
+    index === open && item.type === 'question' ? { ...item, answer: content } : item,
+  );
+}
+
+function openQuestionIndex(messages: ChatItem[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const item = messages[index];
+    if (item?.type === 'question' && item.answer === undefined) return index;
+  }
+  return -1;
+}
+
 function reconcileHumanMessage(messages: ChatItem[], content: string, wireSeq: number): ChatItem[] {
   const last = messages.at(-1);
   if (last?.type === 'user' && last.id.startsWith('optimistic-') && last.content === content) {
@@ -588,10 +743,18 @@ function blameNode(
  *  an SSE reconnect/retry/replay can hand this one event's payload to the
  *  reducer out of the order the worker actually produced it in. */
 export function applyRunEvent(progress: RunProgress, data: unknown): RunProgress {
-  const next = applyRunEventUnsorted(progress, data);
+  const next = applyRunEventUnsorted(progress, shiftWireSeq(data, progress.seqBase ?? 0));
   return next.messages === progress.messages
     ? next
     : { ...next, messages: sortChatItems(next.messages) };
+}
+
+/** A real wire `seq` moved past the turns before this run; a token's `0`
+ *  stays `0`, so `nextChatSeq` still appends it. */
+function shiftWireSeq(data: unknown, base: number): unknown {
+  if (base === 0 || typeof data !== 'object' || data === null) return data;
+  const seq = (data as { seq?: unknown }).seq;
+  return typeof seq === 'number' && seq > 0 ? { ...data, seq: seq + base } : data;
 }
 
 function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgress {
@@ -710,6 +873,9 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
         messages: appendToken(progress.messages, data.delta),
       };
     case 'think':
+      // B1: the lead's own text, stored so the trace can show it. It reached
+      // chat as `token` deltas already; appending it would say it twice.
+      if (data.said) return progress;
       return {
         ...progress,
         chatStatus: 'running',
@@ -722,6 +888,8 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             type: 'think',
             iteration: data.iteration,
             summary: data.summary,
+            member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
           },
         ],
       };
@@ -739,6 +907,9 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             iteration: data.iteration,
             actType: data.act_type,
             target: data.target,
+            member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
+            callId: data.call_id ?? null,
           },
         ],
       };
@@ -755,10 +926,13 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             iteration: data.iteration,
             summary: data.summary,
             member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
+            callId: data.call_id ?? null,
           },
         ],
       };
-    case 'awaiting_human':
+    case 'awaiting_human': {
+      const choices = data.kind === 'input' ? choicesFromPayload(data.payload) : undefined;
       return {
         ...progress,
         status: 'awaiting_human',
@@ -768,21 +942,25 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
           prompt: data.prompt,
           pendingTool: pendingToolFromPayload(data.payload),
           nodeId: typeof data.payload?.node_id === 'string' ? data.payload.node_id : null,
+          ...(choices ? { choices } : {}),
         },
-        messages: finalizeAssistantStream(progress.messages),
+        messages: askQuestion(finalizeAssistantStream(progress.messages), data, choices),
       };
-    case 'human_message':
+    }
+    case 'human_message': {
+      const content = parseHumanContent(data.content);
       return {
         ...progress,
         status: 'running',
         chatStatus: 'running',
         awaitingHuman: null,
         messages: reconcileHumanMessage(
-          progress.messages,
-          parseHumanContent(data.content),
+          answerQuestion(progress.messages, content),
+          content,
           nextChatSeq(progress.messages, data.seq),
         ),
       };
+    }
     case 'guardrail': {
       // CW7: a `retract_and_regenerate` decision pulls the flagged answer off
       // the surface, then leaves the guardrail badge explaining why.
@@ -805,15 +983,28 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
         ],
       };
     }
-    case 'usage':
+    case 'citations':
+      return {
+        ...progress,
+        messages: attachCitations(
+          progress.messages,
+          (Array.isArray(data.citations) ? data.citations : []).filter(
+            (c) => typeof c?.n === 'number',
+          ),
+        ),
+      };
+    case 'usage': {
+      // The event is this run's running total; the footer is the chat's.
+      const base = progress.usageBase;
       return {
         ...progress,
         usage: {
-          tokensIn: data.tokens_in,
-          tokensOut: data.tokens_out,
-          costUsd: data.cost_usd,
+          tokensIn: (base?.tokensIn ?? 0) + data.tokens_in,
+          tokensOut: (base?.tokensOut ?? 0) + data.tokens_out,
+          costUsd: (base?.costUsd ?? 0) + data.cost_usd,
         },
       };
+    }
     case 'flow_edit':
       // Chip strip only. The canvas is not touched until `composer_done`, so a
       // turn the user stops mid-way leaves their draft exactly as it was.

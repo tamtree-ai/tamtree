@@ -41,3 +41,18 @@ export function fileSlug(text: string): string {
       .replace(/^-+|-+$/g, '') || 'output'
   );
 }
+
+/** L5: save text the page built (a transcript) as `filename`. Same anchor
+ *  dance and the same silence without object URLs as `downloadJson`. */
+export function downloadText(filename: string, body: string, type = 'text/markdown'): void {
+  if (typeof URL?.createObjectURL !== 'function') return;
+  const url = URL.createObjectURL(new Blob([body], { type: `${type};charset=utf-8` }));
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

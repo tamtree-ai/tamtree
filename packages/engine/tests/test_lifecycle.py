@@ -89,6 +89,7 @@ class FakeRunStore(PollStoreStubs):
         status: RunLifecycleStatus,
         *,
         error: dict[str, str] | None = None,
+        output_ref: str | None = None,
     ) -> None:
         if validate_transition(self.status, status):
             self.status = status
@@ -108,6 +109,28 @@ class FakeRunStore(PollStoreStubs):
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
         return None  # lifecycle tests never route conversations
+
+    async def advance_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str, temporal: object
+    ) -> str | None:
+        # Nothing ever waits in this fake's queue: an advance clears the pointer.
+        await self.clear_conversation(workspace_id, conversation_id, workflow_id=workflow_id)
+        return None
+
+    async def claim_queued_reply(
+        self, workspace_id: str, conversation_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def take_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> None:
+        return None
+
+    async def deliver_message(
+        self, workspace_id: str, conversation_id: str, message_id: str, *, run_id: str
+    ) -> bool:
+        return True
 
     async def create_triggered_run(
         self,
@@ -518,6 +541,9 @@ class TestStepShapeOnTheWire:
         assert (running.status, running.items_in) == ("running", 0)
         assert (done.items_in, done.items_out) == (0, 3)
         assert done.ports == {"main": 3}
+        # W2: the first item's fields, for the row's "what came out" line.
+        assert running.output_preview is None
+        assert done.output_preview == {"n": 0}
 
         complete = events.events[-1]
         assert complete.event == "step_complete"

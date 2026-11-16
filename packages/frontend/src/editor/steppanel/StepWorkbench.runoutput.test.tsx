@@ -35,7 +35,11 @@ const step = (status: string, finishedAt: string | null = null) => ({
   ],
 });
 
-function renderBench(client: QueryClient, url = '/flows/f1', extra: { onResume?: () => void } = {}) {
+function renderBench(
+  client: QueryClient,
+  url = '/flows/f1',
+  extra: { onResume?: () => void; crewStep?: boolean } = {},
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -157,5 +161,36 @@ describe('StepWorkbench output of a failed run (resume-plan R8)', () => {
     renderBench(client, '/flows/f1', { onResume });
     fireEvent.click(await screen.findByTestId('output-resume'));
     expect(onResume).toHaveBeenCalledOnce();
+  });
+});
+
+/* B4: a crew's lead or member writes no output of its own; its work is the
+   conversation. "0 items" and "This step returned nothing" would both be
+   false, so the pane says where the work is instead. */
+describe('StepWorkbench for a crew step', () => {
+  beforeEach(() => {
+    clearAttempts();
+    sessionStorage.clear();
+    getFlowSuites.mockReset().mockResolvedValue({ own: null, gates: [] });
+    getNodeOutput.mockReset().mockResolvedValue({ ports: {}, sent: null });
+  });
+
+  it('points at the conversation, with no item count', async () => {
+    getRunSteps.mockReset().mockResolvedValue(step('running'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderBench(client, '/flows/f1', { crewStep: true });
+    expect(
+      await screen.findByText('A crew’s work is in the conversation, in the run panel below.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/0 items/)).toBeNull();
+    expect(screen.queryByText('This step returned nothing.')).toBeNull();
+  });
+
+  it('reads as any step without it', async () => {
+    getRunSteps.mockReset().mockResolvedValue(step('running'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderBench(client);
+    expect(await screen.findByText('This step returned nothing.')).toBeInTheDocument();
+    expect(screen.getByText(/0 items/)).toBeInTheDocument();
   });
 });

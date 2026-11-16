@@ -36,11 +36,15 @@ export function NextRunsCard({
   flowId,
   cron,
   timezone,
+  invalid = false,
 }: {
   title: string;
   flowId: string | undefined;
   cron: string;
   timezone: string | null;
+  /** The Schedule fields already say what is wrong (`scheduleTriggerProblems`):
+   *  point there rather than asking Temporal to say it again in its words. */
+  invalid?: boolean;
 }) {
   // Typing a cron is a sequence of half-crons; ask once it settles.
   /* A string, not an object: a fresh object each render would re-arm the
@@ -51,7 +55,7 @@ export function NextRunsCard({
   const preview = useQuery({
     queryKey: ['schedule-preview', flowId, settled.cron, settled.timezone],
     queryFn: () => previewSchedule(flowId!, settled.cron, settled.timezone),
-    enabled: Boolean(flowId && settled.cron),
+    enabled: Boolean(flowId && settled.cron) && !invalid,
     staleTime: 60_000,
     retry: false,
   });
@@ -66,6 +70,8 @@ export function NextRunsCard({
     >
       {!settled.cron ? (
         <CompactEmpty icon={CalendarClock}>Set a cron expression to see when it runs.</CompactEmpty>
+      ) : invalid ? (
+        <CompactEmpty icon={CalendarClock}>Fix the schedule above to see when it runs.</CompactEmpty>
       ) : preview.isLoading ? (
         <p className="text-xs text-ink-3">Working out the next runs…</p>
       ) : refused ? (

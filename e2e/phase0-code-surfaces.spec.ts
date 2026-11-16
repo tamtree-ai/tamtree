@@ -70,6 +70,9 @@ async function openFlow(page: Page) {
 
   await page.goto('/flows');
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // A name of its own: the dialog's default stops numbering itself at 50,
+  // and a dev workspace collects "New pipeline N" drafts from every run.
+  await page.fill('#new-workflow-name', `phase0 code surfaces ${Date.now()}`);
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];
@@ -218,7 +221,7 @@ test('phase 0 — six code-step surfaces', async ({ page }) => {
   await page.keyboard.press('Escape');
   const t0 = Date.now();
   await tile(page, 'gen').click();
-  await page.getByRole('button', { name: 'Output', exact: false }).first().click().catch(() => {});
+  await page.getByRole('tab', { name: 'Output', exact: false }).first().click().catch(() => {});
   await page.waitForTimeout(300);
   console.log('render time after selecting 500-item gen output, ms:', Date.now() - t0);
   await page.screenshot({ path: `${SHOT_DIR}/9-500rows-top.png` });

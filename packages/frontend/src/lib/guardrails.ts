@@ -335,6 +335,91 @@ export function eventHeadline(event: GuardrailEvent): string {
   return detectorCopy(event.detector).event;
 }
 
+/** The same headline for a run trace's `guardrail` event, whose `rule` is a
+ * detector slug or, for a written policy, the policy's own name. */
+export function ruleHeadline(rule: string): string {
+  return DETECTOR_COPY[rule]?.event ?? `Guardrail: ${rule}`;
+}
+
+/** What a check that couldn't run meant for the reply. Its detail is the
+ *  SDK's raw exception string, which never reaches the UI verbatim (U2). */
+export function detectorErrorSentence(action: string): string {
+  return action === 'block'
+    ? 'The reply was held back while this check is being fixed.'
+    : 'The reply went out unchecked while this check is being fixed.';
+}
+
+/** A run trace's `guardrail` event for a check that couldn't run. The event
+ *  carries no `detector_error` flag (the feed's rows do); both emitters write
+ *  this detail prefix instead (`tamtree_kernel.guardrails`, the engine's
+ *  guardrail step). */
+export function isTraceCheckError(payload: Record<string, unknown>): boolean {
+  return (
+    payload.detector_error === true ||
+    (typeof payload.detail === 'string' && payload.detail.startsWith('detector error ('))
+  );
+}
+
+/** A trace check's headline: what it found, or that it couldn't run — never
+ *  "found" over a check that never looked. */
+export function traceCheckHeadline(payload: Record<string, unknown>): string {
+  const rule = String(payload.rule ?? '');
+  return isTraceCheckError(payload) ? `${detectorCopy(rule).name} couldn’t run` : ruleHeadline(rule);
+}
+
+/** What one `pii` decision hid: its detail is `redacted N span(s): a, b`. */
+export interface Redaction {
+  count: number;
+  kinds: string[];
+}
+
+export function parseRedaction(detail: string | null | undefined): Redaction | null {
+  const match = /^redacted (\d+) span\(s\): (.+)$/.exec(detail ?? '');
+  if (!match) return null;
+  const kinds = match[2].split(',').map((kind) => kind.trim()).filter(Boolean);
+  return { count: Number(match[1]), kinds };
+}
+
+/** The `pii` detector's span kinds (`tamtree_guardrails.detectors`), singular
+ * and plural. */
+const REDACTION_KIND: Record<string, [string, string]> = {
+  email: ['email address', 'email addresses'],
+  phone: ['phone number', 'phone numbers'],
+  card: ['card number', 'card numbers'],
+  iban: ['bank account number', 'bank account numbers'],
+  ssn: ['social security number', 'social security numbers'],
+  secret: ['key or token', 'keys or tokens'],
+};
+
+/** "Hid 9 values (keys or tokens)". Several kinds read in the singular,
+ * because the detail does not say how many of each there were. */
+export function redactionSentence({ count, kinds }: Redaction): string {
+  const plural = count !== 1 && kinds.length === 1;
+  const names = kinds.map((kind) => REDACTION_KIND[kind]?.[plural ? 1 : 0] ?? kind);
+  return `Hid ${count} ${count === 1 ? 'value' : 'values'} (${names.join(', ')})`;
+}
+
+/** Several decisions' redactions as one: the counts summed, the kinds in
+ * first-seen order. `null` when any detail is not a redaction. */
+export function totalRedaction(details: readonly (string | null | undefined)[]): Redaction | null {
+  const total: Redaction = { count: 0, kinds: [] };
+  for (const detail of details) {
+    const one = parseRedaction(detail);
+    if (!one) return null;
+    total.count += one.count;
+    for (const kind of one.kinds) if (!total.kinds.includes(kind)) total.kinds.push(kind);
+  }
+  return total;
+}
+
+/** Which side of a model call a check read: `in` is what the model was sent
+ * (including tool results it read), `out` what it replied. */
+export function directionLabel(direction: unknown): string | null {
+  if (direction === 'in') return 'in what the agent was given';
+  if (direction === 'out') return 'in the agent’s reply';
+  return null;
+}
+
 // -- D1/D3: the cached AI summary --------------------------------------------
 
 /** A `guardrails` override row, reduced to the fields that change what the

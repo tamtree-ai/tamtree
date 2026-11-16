@@ -27,7 +27,7 @@ from tamtree_server.v1 import V1Deps
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
-from .test_api_v1 import _create_flow
+from .test_api_v1 import _create_flow, seed_lead_agent
 from .test_budgets_api import _insert_usage
 from .test_schedule import _activated_flow as _activated_schedule_flow
 from .test_studio import DRAFT_DEFINITION
@@ -52,7 +52,7 @@ class AgentRootNode:
             "kind": "ai_root",
             "inputs": [],
             "outputs": [{"name": "main"}],
-            "params": [],
+            "params": [{"name": "agent_id", "label": "Agent", "type": "string"}],
         }
     )
 
@@ -60,12 +60,20 @@ class AgentRootNode:
         raise NotImplementedError
 
 
-CREW_DEFINITION: dict[str, Any] = {
-    "flow_type": "crew",
-    "nodes": [{"id": "lead", "type": "tamtree.agent", "position": [0.0, 0.0], "params": {}}],
-    "connections": [],
-    "nodes_in_order": ["lead"],
-}
+def crew_definition(agent_id: str) -> dict[str, Any]:
+    return {
+        "flow_type": "crew",
+        "nodes": [
+            {
+                "id": "lead",
+                "type": "tamtree.agent",
+                "position": [0.0, 0.0],
+                "params": {"agent_id": agent_id},
+            }
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
 
 
 async def _seed_budget(
@@ -263,7 +271,8 @@ async def test_conversation_message_rejects_over_budget(
         httpx.AsyncClient(transport=transport, base_url="http://test") as api,
         create_worker(temporal_env.client, worker_ctx, TQ_CREW),
     ):
-        flow = await api.post("/v1/flows", json={"name": "crew", "definition": CREW_DEFINITION})
+        definition = crew_definition(await seed_lead_agent(admin_engine, workspace_id))
+        flow = await api.post("/v1/flows", json={"name": "crew", "definition": definition})
         assert flow.status_code == 201, flow.text
         conversation = await api.post("/v1/conversations", json={"flow_id": flow.json()["id"]})
         assert conversation.status_code == 201, conversation.text

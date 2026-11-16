@@ -34,12 +34,13 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     );
   });
 
-  it('says above the table, with the read-only band, that a past run’s values are locked', () => {
+  /* The band that says so is the panel's (ParamPanel, `useTestWith`), not the
+     table's: one notice for the whole panel, under its header. */
+  it('shows a past run’s values without a band of its own', () => {
     table({ items: [{ json: { topic: 'group chats' } }], origin: { kind: 'run', runId: 'run-0000b8e1fe' } });
-    const band = screen.getByTestId('read-only-band');
-    expect(band).toHaveTextContent('Read-only view');
-    expect(band).toHaveTextContent('Run #b8e1fe’s input, picked in Tests.');
-    expect(band.compareDocumentPosition(screen.getByText('group chats')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('group chats')).toBeInTheDocument();
+    expect(screen.queryByTestId('read-only-band')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'topic' })).not.toBeInTheDocument();
   });
 
   it('edits a case from this flow’s tests in place, and says where it saves', () => {

@@ -4,7 +4,12 @@
  * versions (P9.1) and draft history.
  */
 
-import type { FlowDiff } from './diff';
+import { AGENT_PIN_KEY, type FlowDiff } from './diff';
+
+/** Keys an author never typed, in words. */
+const PARAM_WORDS: Record<string, string> = {
+  [AGENT_PIN_KEY]: 'agent version',
+};
 
 export function DiffList({ diff }: { diff: FlowDiff }) {
   return (
@@ -23,7 +28,7 @@ export function DiffList({ diff }: { diff: FlowDiff }) {
         const parts: string[] = [];
         if (n.typeChanged) parts.push('type');
         if (n.nameChanged) parts.push('name');
-        parts.push(...n.changedParams);
+        parts.push(...n.changedParams.map((key) => PARAM_WORDS[key] ?? key));
         if (n.noteChanged) parts.push('note');
         return (
           <li key={`~n${n.id}`} className="text-ink-2">

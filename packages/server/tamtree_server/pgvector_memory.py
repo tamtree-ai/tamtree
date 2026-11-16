@@ -7,7 +7,7 @@ credential provider).
 Tenant isolation is unbypassable (§7.1): every method sets `app.workspace_id`,
 so FORCE RLS on `agent_memories` denies cross-workspace rows even if a caller
 passes a forged `scope_key`. `agent_memories.embedding` is a dimensionless
-pgvector `vector` (like `kb_chunks`), so one table holds memories embedded by
+pgvector `vector`, so one table holds memories embedded by
 different profiles; recall ranks by exact cosine (`<=>`) over the rows whose
 width matches the query embedding — the per-scope corpus (a person's durable
 facts) is small, so no ANN index is needed.

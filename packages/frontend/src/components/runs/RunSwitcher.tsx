@@ -25,13 +25,20 @@
  * the other. One window (`SWITCHER_WINDOW`), one rule, two presentations:
  * `size` is the honest difference between a page hero and a 38px strip of
  * chrome, and `onGo` is the other — the editor pins, it does not navigate.
+ *
+ * **A chat turn walks its conversation (chat run grouping A5).** Walking the
+ * flow from a chat turn skips back and forth between unrelated chats, so with
+ * a `conversationId` the pair walks *that conversation's* turns instead, over
+ * the same query the run lists expand a chat with — the newest `TURNS_LIMIT`
+ * turns, and the same disabled-not-hidden rule outside them.
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
-import { listRuns } from '../../lib/flows';
+import { listRuns, type StudioRun } from '../../lib/flows';
+import { TURNS_LIMIT, useConversationTurns } from '../../lib/run-grouping';
 import { cn } from '../../lib/utils';
 
 /** How far back the switcher can see. Fifty is one page of `/api/runs` and
@@ -60,11 +67,19 @@ export interface RunSwitcherProps {
    * it, so navigating would throw away the workflow the reader is looking at.
    */
   onGo?: (runId: string) => void;
+  /** A5: the run is a chat turn — walk its conversation, not the flow. */
+  conversationId?: string | null;
 }
 
-export function RunSwitcher({ flowId, runId, size = 'md', onGo }: RunSwitcherProps) {
-  const navigate = useNavigate();
-  const go = onGo ?? ((id: string) => void navigate(`/runs/${id}`));
+export function RunSwitcher(props: RunSwitcherProps) {
+  return props.conversationId ? (
+    <TurnSwitcher {...props} conversationId={props.conversationId} />
+  ) : (
+    <FlowRunSwitcher {...props} />
+  );
+}
+
+function FlowRunSwitcher({ flowId, runId, size = 'md', onGo }: RunSwitcherProps) {
   const runs = useQuery({
     queryKey: ['runs', 'switcher', flowId],
     queryFn: () => listRuns({ flowId, limit: SWITCHER_WINDOW }),
@@ -74,15 +89,69 @@ export function RunSwitcher({ flowId, runId, size = 'md', onGo }: RunSwitcherPro
     staleTime: 60_000,
   });
 
-  const items = runs.data?.items ?? [];
+  // Newest-first; the pair walks it oldest-first like a conversation's turns.
+  const items = [...(runs.data?.items ?? [])].reverse();
+  return (
+    <SwitcherPair
+      items={items}
+      runId={runId}
+      pending={runs.isPending}
+      outside={`This run is older than this workflow’s last ${SWITCHER_WINDOW} — open it from the run list to walk from there.`}
+      noun="run"
+      groupLabel="Other runs of this workflow"
+      size={size}
+      onGo={onGo}
+    />
+  );
+}
+
+function TurnSwitcher({
+  runId,
+  size = 'md',
+  onGo,
+  conversationId,
+}: RunSwitcherProps & { conversationId: string }) {
+  const { turns, loading } = useConversationTurns(conversationId);
+  return (
+    <SwitcherPair
+      items={turns}
+      runId={runId}
+      pending={loading}
+      outside={`This turn is older than the chat’s last ${TURNS_LIMIT} — open the conversation to read it in context.`}
+      noun="turn"
+      groupLabel="Other turns of this conversation"
+      size={size}
+      onGo={onGo}
+    />
+  );
+}
+
+/** The pair itself, over runs in **oldest-first** order. */
+function SwitcherPair({
+  items,
+  runId,
+  pending,
+  outside,
+  noun,
+  groupLabel,
+  size,
+  onGo,
+}: {
+  items: StudioRun[];
+  runId: string;
+  pending: boolean;
+  outside: string;
+  noun: 'run' | 'turn';
+  groupLabel: string;
+  size: 'sm' | 'md';
+  onGo?: (runId: string) => void;
+}) {
+  const navigate = useNavigate();
+  const go = onGo ?? ((id: string) => void navigate(`/runs/${id}`));
   const index = items.findIndex((run) => run.id === runId);
-  /* Newest-first, so the *newer* run is the one before this in the list. */
-  const newer = index > 0 ? items[index - 1] : null;
-  const older = index >= 0 && index < items.length - 1 ? items[index + 1] : null;
-  const outsideWindow = !runs.isPending && index === -1;
-  const why = outsideWindow
-    ? `This run is older than this workflow’s last ${SWITCHER_WINDOW} — open it from the run list to walk from there.`
-    : undefined;
+  const older = index > 0 ? items[index - 1] : null;
+  const newer = index >= 0 && index < items.length - 1 ? items[index + 1] : null;
+  const why = !pending && index === -1 ? outside : undefined;
 
   return (
     <span
@@ -101,33 +170,77 @@ export function RunSwitcher({ flowId, runId, size = 'md', onGo }: RunSwitcherPro
           : 'flex',
       )}
       role="group"
-      aria-label="Other runs of this workflow"
+      aria-label={groupLabel}
     >
-      <SwitchButton
-        to={newer?.id ?? null}
-        label="Newer"
-        title={why ?? (newer ? 'The next run after this one' : 'This is the most recent run')}
-        size={size}
-        onGo={go}
-      >
-        <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
-        Newer
-      </SwitchButton>
-      {/* The divider belongs to the tray; without one the two buttons are
-          already two buttons. */}
-      {size === 'md' && <span aria-hidden className="h-[18px] w-px bg-line-2" />}
-      <SwitchButton
-        to={older?.id ?? null}
-        label="Older"
-        title={why ?? (older ? 'The run before this one' : 'This is the earliest run in view')}
-        size={size}
-        onGo={go}
-      >
-        Older
-        <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
-      </SwitchButton>
+      {noun === 'turn' ? (
+        /* N3: a chat reads oldest to newest, so its pager does too —
+           `‹ Turn 2 of 5 ›`, back in time on the left — and says which turn
+           this is rather than two words a reader has to translate into one.
+           The run pager keeps `‹ Newer · Older ›`: a run list is newest-first. */
+        <>
+          <SwitchButton
+            to={older?.id ?? null}
+            label="Previous turn"
+            title={why ?? (older ? 'The turn before this one' : 'This is the earliest turn in view')}
+            size={size}
+            onGo={go}
+          >
+            <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+          <span
+            className={cn(
+              'px-1 font-semibold whitespace-nowrap text-ink-2 tabular-nums',
+              size === 'md' ? 'text-sm' : 'text-xs',
+            )}
+          >
+            {turnOfLabel(items[index]?.turn, items.at(-1)?.turn)}
+          </span>
+          <SwitchButton
+            to={newer?.id ?? null}
+            label="Next turn"
+            title={why ?? (newer ? 'The turn after this one' : 'This is the latest turn')}
+            size={size}
+            onGo={go}
+          >
+            <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+        </>
+      ) : (
+        <>
+          <SwitchButton
+            to={newer?.id ?? null}
+            label={`Newer ${noun}`}
+            title={why ?? (newer ? `The next ${noun} after this one` : `This is the most recent ${noun}`)}
+            size={size}
+            onGo={go}
+          >
+            <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+            Newer
+          </SwitchButton>
+          {/* The divider belongs to the tray; without one the two buttons are
+              already two buttons. */}
+          {size === 'md' && <span aria-hidden className="h-[18px] w-px bg-line-2" />}
+          <SwitchButton
+            to={older?.id ?? null}
+            label={`Older ${noun}`}
+            title={why ?? (older ? `The ${noun} before this one` : `This is the earliest ${noun} in view`)}
+            size={size}
+            onGo={go}
+          >
+            Older
+            <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
+          </SwitchButton>
+        </>
+      )}
     </span>
   );
+}
+
+/** `Turn 2 of 5`; just `Turn 2`, or `Turns`, while the window cannot say. The
+ *  total is the newest turn's own number, as `TurnOfConversation` reads it. */
+export function turnOfLabel(turn: number | null | undefined, total: number | null | undefined) {
+  if (!turn) return 'Turns';
+  return total ? `Turn ${turn} of ${total}` : `Turn ${turn}`;
 }
 
 function SwitchButton({
@@ -150,7 +263,7 @@ function SwitchButton({
       type="button"
       disabled={!to}
       title={title}
-      aria-label={`${label} run`}
+      aria-label={label}
       onClick={() => to && onGo(to)}
       className={cn(
         'flex items-center gap-1 font-semibold text-ink-2',

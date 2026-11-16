@@ -2,7 +2,7 @@
  * Resume plan (`changes/2026-10-28-resume-plan`), browser-verified on
  * StickStage's shape: Settings → Script → Render (fails) → Upload (sends).
  *
- * Run draft… opens the run panel (pressed, and closes it again); the panel
+ * Plan run opens the run panel (pressed, and closes it again); the panel
  * runs, shows progress and the result, offers Resume from here on the failed
  * row and Save as test case. Settings is then changed (quality final → draft)
  * and the run resumed from Render with Settings reused anyway: the panel's
@@ -95,8 +95,8 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   const flowId = (await created.json()).id as string;
   await page.goto(`/flows/${flowId}/edit`);
 
-  // R9: Run draft… is a toggle for the panel; the panel's button is the one that runs.
-  const toolbarRun = page.getByRole('button', { name: 'Run draft…' });
+  // R9: Plan run is a toggle for the panel; the panel's button is the one that runs.
+  const toolbarRun = page.getByTestId('toolbar-run');
   await toolbarRun.click();
   const panel = page.getByTestId('run-plan-panel');
   await expect(panel).toBeVisible();

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  crewLeadLimitLint,
+  crewLeadLimitProblems,
+  scheduleTriggerLint,
+  scheduleTriggerProblems,
   CODE_INPUT_LINT_COPY,
   codeInputLint,
   agentReferenceLint,
@@ -30,6 +34,7 @@ import {
   VARIABLE_LINT_COPY,
   type LintNode,
 } from './flow-lint';
+import { CREW_AGENT_LINT_COPY, crewAgentLint } from './flow-lint';
 import type { MemberRecord } from './members-projection';
 
 /* Ported from the pytest crew matrix (test_graph.py) — the two must agree, so
@@ -1255,5 +1260,103 @@ describe('requiredParamLint (a required param left blank)', () => {
       },
     ]);
     expect(issues.map((issue) => issue.message)).toEqual([REQUIRED_PARAM_LINT_COPY.empty('URL')]);
+  });
+});
+
+describe('crew lead limits', () => {
+  const lead = (params: Record<string, unknown>) => ({
+    id: 'lead',
+    type: 'tamtree.agent',
+    kind: 'ai_root' as const,
+    params,
+  });
+
+  it('accepts the defaults and empty boxes', () => {
+    expect(crewLeadLimitProblems({})).toEqual({});
+    expect(crewLeadLimitProblems({ max_iterations: 40, max_cost_usd: '', human_input_timeout_s: 60 })).toEqual({});
+  });
+
+  it('refuses what the engine refuses at load', () => {
+    expect(Object.keys(crewLeadLimitProblems({ max_iterations: -1 }))).toEqual(['max_iterations']);
+    expect(Object.keys(crewLeadLimitProblems({ max_iterations: 2.5 }))).toEqual(['max_iterations']);
+    expect(Object.keys(crewLeadLimitProblems({ max_cost_usd: 0 }))).toEqual(['max_cost_usd']);
+    expect(Object.keys(crewLeadLimitProblems({ human_input_timeout_s: 0 }))).toEqual([
+      'human_input_timeout_s',
+    ]);
+  });
+
+  it('raises a blocking issue per bad limit on the lead only', () => {
+    const issues = crewLeadLimitLint([
+      lead({ max_iterations: 0, max_cost_usd: -2 }),
+      { id: 'step', type: 'tamtree.set', kind: 'action', params: { max_iterations: 0 } },
+    ]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['lead', 'lead']);
+    expect(issues.every((issue) => issue.severity === undefined)).toBe(true);
+  });
+});
+
+describe('crewAgentLint (LA2)', () => {
+  const lead = (params: Record<string, unknown>) => ({
+    id: 'lead',
+    type: 'tamtree.agent',
+    kind: 'ai_root' as const,
+    params,
+  });
+
+  it('passes a crew whose lead and members all name an agent', () => {
+    expect(
+      crewAgentLint('crew', [lead({ agent_id: 'a-1', members: [{ name: 'R', agent_id: 'a-2' }] })]),
+    ).toEqual([]);
+  });
+
+  it('chips a lead with no agent as an error', () => {
+    expect(crewAgentLint('crew', [lead({ agent_id: ' ' })])).toEqual([
+      { nodeId: 'lead', message: CREW_AGENT_LINT_COPY.lead },
+    ]);
+  });
+
+  it("anchors each agent-less member to its own tile, in graph.py's words", () => {
+    const members = [
+      { name: 'Researcher', agent_id: 'a-2' },
+      { name: 'Writer', instructions: 'Write.' },
+      { instructions: 'No name.' },
+    ];
+    expect(crewAgentLint('crew', [lead({ agent_id: 'a-1', members })])).toEqual([
+      { nodeId: 'member:lead:1', message: 'Writer needs an agent — pick one or create one' },
+      { nodeId: 'member:lead:2', message: 'Member 3 needs an agent — pick one or create one' },
+    ]);
+  });
+
+  it('says nothing about a pipeline', () => {
+    expect(crewAgentLint('pipeline', [lead({})])).toEqual([]);
+  });
+});
+
+describe('scheduleTriggerProblems', () => {
+  it('accepts a blank cron, real crons, macros and a blank zone', () => {
+    expect(scheduleTriggerProblems({})).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '', timezone: '' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '0 9 * * 1-5', timezone: 'Europe/Berlin' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '*/15 0-23 1,15 JAN-DEC MON-FRI' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: 'CRON_TZ=Asia/Colombo 30 8 * * 0' })).toEqual({});
+    expect(scheduleTriggerProblems({ cron: '@every 1h' })).toEqual({});
+  });
+
+  it('names what Temporal would refuse', () => {
+    expect(scheduleTriggerProblems({ cron: 'ddddd' }).cron).toMatch(/five fields .* has 1/);
+    expect(scheduleTriggerProblems({ cron: '0 9 * * 1-5 extra stuff here' }).cron).toMatch(/has 8/);
+    expect(scheduleTriggerProblems({ cron: '0 9 * * $' }).cron).toMatch(/“\$” can’t go/);
+    expect(scheduleTriggerProblems({ cron: '61 * * * *' }).cron).toMatch(/minute field takes 0–59/);
+    expect(scheduleTriggerProblems({ cron: '0 9 0 * *' }).cron).toMatch(/day-of-month/);
+    expect(scheduleTriggerProblems({ timezone: 'Mars/Olympus' }).timezone).toMatch(/isn’t a time zone/);
+  });
+
+  it('raises a blocking issue on schedule triggers only', () => {
+    const issues = scheduleTriggerLint([
+      { id: 'sched', type: 'tamtree.schedule_trigger', kind: 'trigger', params: { cron: 'ddddd' } },
+      { id: 'step', type: 'tamtree.set', kind: 'action', params: { cron: 'ddddd' } },
+    ]);
+    expect(issues.map((issue) => issue.nodeId)).toEqual(['sched']);
+    expect(issues[0].severity).toBeUndefined();
   });
 });

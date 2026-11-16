@@ -68,7 +68,7 @@ def spans() -> Iterator[SpanRecorder]:
 @pytest.fixture(scope="session")
 def pg_container() -> Iterator[PostgresContainer]:
     # pgvector image (not plain postgres): migration 0013 creates the `vector`
-    # extension for kb_chunks embeddings (§17.5).
+    # extension for agent-memory embeddings (ADR D1: knowledge is never stored here).
     with PostgresContainer(
         "pgvector/pgvector:pg16", username="test", password="test", dbname="test"
     ) as container:

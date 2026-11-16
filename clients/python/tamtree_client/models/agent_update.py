@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
+    from ..models.builtin_tool_entry import BuiltinToolEntry
 
 
 T = TypeVar("T", bound="AgentUpdate")
@@ -19,6 +20,7 @@ class AgentUpdate:
     """
     Attributes:
         allow_general_subagents (Union[None, Unset, bool]):
+        builtin_tools (Union[None, Unset, list['BuiltinToolEntry']]):
         description (Union[None, Unset, str]):
         instructions (Union[None, Unset, str]):
         knowledge_base_ids (Union[None, Unset, list[str]]):
@@ -34,6 +36,7 @@ class AgentUpdate:
     """
 
     allow_general_subagents: Union[None, Unset, bool] = UNSET
+    builtin_tools: Union[None, Unset, list["BuiltinToolEntry"]] = UNSET
     description: Union[None, Unset, str] = UNSET
     instructions: Union[None, Unset, str] = UNSET
     knowledge_base_ids: Union[None, Unset, list[str]] = UNSET
@@ -56,6 +59,18 @@ class AgentUpdate:
             allow_general_subagents = UNSET
         else:
             allow_general_subagents = self.allow_general_subagents
+
+        builtin_tools: Union[None, Unset, list[dict[str, Any]]]
+        if isinstance(self.builtin_tools, Unset):
+            builtin_tools = UNSET
+        elif isinstance(self.builtin_tools, list):
+            builtin_tools = []
+            for builtin_tools_type_0_item_data in self.builtin_tools:
+                builtin_tools_type_0_item = builtin_tools_type_0_item_data.to_dict()
+                builtin_tools.append(builtin_tools_type_0_item)
+
+        else:
+            builtin_tools = self.builtin_tools
 
         description: Union[None, Unset, str]
         if isinstance(self.description, Unset):
@@ -150,6 +165,8 @@ class AgentUpdate:
         field_dict.update({})
         if allow_general_subagents is not UNSET:
             field_dict["allow_general_subagents"] = allow_general_subagents
+        if builtin_tools is not UNSET:
+            field_dict["builtin_tools"] = builtin_tools
         if description is not UNSET:
             field_dict["description"] = description
         if instructions is not UNSET:
@@ -180,6 +197,7 @@ class AgentUpdate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
+        from ..models.builtin_tool_entry import BuiltinToolEntry
 
         d = dict(src_dict)
 
@@ -191,6 +209,28 @@ class AgentUpdate:
             return cast(Union[None, Unset, bool], data)
 
         allow_general_subagents = _parse_allow_general_subagents(d.pop("allow_general_subagents", UNSET))
+
+        def _parse_builtin_tools(data: object) -> Union[None, Unset, list["BuiltinToolEntry"]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                builtin_tools_type_0 = []
+                _builtin_tools_type_0 = data
+                for builtin_tools_type_0_item_data in _builtin_tools_type_0:
+                    builtin_tools_type_0_item = BuiltinToolEntry.from_dict(builtin_tools_type_0_item_data)
+
+                    builtin_tools_type_0.append(builtin_tools_type_0_item)
+
+                return builtin_tools_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list["BuiltinToolEntry"]], data)
+
+        builtin_tools = _parse_builtin_tools(d.pop("builtin_tools", UNSET))
 
         def _parse_description(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -350,6 +390,7 @@ class AgentUpdate:
 
         agent_update = cls(
             allow_general_subagents=allow_general_subagents,
+            builtin_tools=builtin_tools,
             description=description,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,

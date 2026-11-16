@@ -23,18 +23,25 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.agent`
 
-**Agent** — Lead agent for a crew — pick a reusable agent; configure members and loop limits here.
+**Agent** — The agent that leads this crew. Members are the tiles beside it on the canvas.
 
 `kind: ai_root` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
-| `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. |
-| `max_iterations` | `number` | no | `40` |  |
+| `agent_id` | `agent_reference` | yes | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
+| `agent_version_id` | `string` | no | — | Set when the workflow is published: the version of the agent that the published workflow runs. A draft follows the agent's latest version. |
+| `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
+| `overrides` | `json` | no | — | What this crew changes about its lead agent, leaving the agent itself as it is: instructions, model_profile/model_tier, tool_ids (or tools: [] for none), builtin_tools, skills, persona_id, and policy_ids, which add to the agent's policies. A field left out follows the agent. |
+| `new_agent` | `json` | no | — | Written by the Workflow Composer when no agent in the workspace fits: the description, instructions, builtin_tools and model_profile of an agent to create. Applying the change creates it as "<crew> lead" and sets agent_id in its place. |
+| `max_iterations` | `number` | no | `40` | One turn is the lead thinking once and acting, including handing work to a member. |
+| `on_max_iterations` | `options` | no | `fail` | Fail, so a crew that loops never shows as succeeded — or succeed with what the lead last said. |
+| `max_cost_usd` | `number` | no | — | Counts every member and any pipeline the crew runs. A Crew step's own limit overrides this one. Leave empty for no limit. |
+| `output_schema` | `json` | no | — | Fields the crew answers with, instead of a paragraph. When this crew runs as a Crew step, these fields are the step's output. Leave empty for a text answer. |
 | `segment_max_turns` | `number` | no | `10` |  |
-| `human_input_timeout_s` | `number` | no | `86400.0` |  |
-| `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` |  |
+| `human_input_timeout_s` | `number` | no | `86400.0` | How long the crew pauses for a reply or an approval. It uses no compute while it waits. |
+| `on_human_timeout` | `options` | no | `continue` | For a question: carry on with the message below, or stop the run. An approval that times out is rejected either way. |
+| `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` | An approval that times out is never approved. It is rejected, with this message as the reason. |
 
 ### `tamtree.agent_step`
 
@@ -48,7 +55,9 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
 | `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
 | `max_tool_calls` | `number` | no | `8` | How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work. |
+| `output_schema` | `json` | no | — | Fields the agent answers with, instead of a paragraph; they become this step's output. It gets one try to fix an answer that does not fit, then the step fails. Leave empty for a text answer. |
 | `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
+| `agent_version_id` | `string` | no | — | Set when the workflow is published: the version of the agent that the published workflow runs. A draft follows the agent's latest version. |
 
 ### `tamtree.classify`
 
@@ -603,7 +612,9 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step — publish a crew to see it here. |
+| `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step. It reads its message from the items it receives: a `message`, `text` or `prompt` field. |
+| `max_cost_usd` | `number` | no | — | Stop the crew once this step has spent this much. Replaces the crew's own limit here; leave empty to keep it. |
+| `output_schema` | `json` | no | — | Fields the crew answers with; they become this step's output, so later steps can read them. Replaces the crew's own answer shape here; leave empty to keep it. |
 
 ### `tamtree.http_request`
 
@@ -730,6 +741,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `kb_id` | `options` | yes | — | Which knowledge base to search. |
+| `kb_ids` | `multi_options` | no | `[]` | More knowledge bases to search with this one. Their matches are merged into one ranked list, each marked with where it came from. |
 | `query` | `string` | yes | `{{ $json['query'] }}` | What to look up. Usually an expression over the input item. |
 | `mode` | `options` | no | `kb_default` |  |
 | `top_k` | `number` | no | `0` | How many matches to return. 0 uses the knowledge base's setting. |
@@ -737,7 +749,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `min_score` | `number` | no | — | Drop matches scoring below this. Leave empty to use the knowledge base's own floor. |
 | `neighbor_radius` | `options` | no | `kb_default` | Adds the pieces next to each match, so an answer split across a boundary still reads whole. |
 | `rerank` | `options` | no | `kb_default` | Reads each result against the question and reorders them. More accurate, and one extra model call per search. |
-| `graph_expand` | `options` | no | `kb_default` | Also returns pieces about things the matches mention, using the knowledge base's graph. Does nothing if it has not built one. |
+| `max_rounds` | `number` | no | `1` | 1 searches once. 2 to 5 is a deep search: after each round a model judges whether the matches answer the question and, if not, searches again for what is missing. Each extra round is another search and model call. |
 | `filters` | `json` | no | — | Only match chunks with this metadata. Merged over the knowledge base's own filters. |
 | `output` | `options` | no | `items` | Per-match items fan out to the next step; a single item keeps the matches together for one prompt. |
 
@@ -764,6 +776,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `kb_id` | `options` | yes | — | Which knowledge base to search. |
+| `kb_ids` | `multi_options` | no | `[]` | More knowledge bases to search with this one. Their passages are merged into one ranked list, each marked with where it came from. |
 | `query` | `string` | yes | — | What to search for. Expressions resolve per item, so {{ $json['question'] }} searches once for each item. |
 | `top_k` | `number` | no | `0` | How many passages to return. 0 uses the knowledge base's own setting. |
 | `mode` | `options` | no | — | How to match. Leave on the default unless you have a reason. |

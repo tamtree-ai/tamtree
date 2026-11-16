@@ -176,13 +176,14 @@ async def test_st_8_non_serializable_items_are_a_node_error() -> None:
         await CodeNode().execute(_ctx("items = [object()]"))
 
 
-# --- ST-11: hosted-profile refusal ----------------------------------------
+# --- ST-11: code execution is built in on every profile -------------------
 
 
-async def test_st_11_hosted_profile_refuses_to_execute(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_st_11_hosted_profile_runs_in_the_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reversed 2026-11-11: the hosted profile no longer refuses Code steps.
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
-    with pytest.raises(RuntimeError, match="Code steps are turned off on this deployment"):
-        await CodeNode().execute(_ctx("items = []"))
+    outputs = await CodeNode().execute(_ctx("items = [{'json': {'ok': True}}]"))
+    assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
 
 
 async def test_st_11_self_host_profile_is_unaffected(monkeypatch: pytest.MonkeyPatch) -> None:

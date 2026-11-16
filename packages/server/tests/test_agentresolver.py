@@ -323,9 +323,76 @@ async def test_switched_off_policies_never_reach_the_prompt(admin_engine: AsyncE
     assert parts["mandatory"] == []
 
 
+async def test_resolve_agent_reads_a_pinned_version(admin_engine: AsyncEngine) -> None:
+    """CE19: a published flow's pin reads that version, not the active one; a
+    pin that is not this agent's falls back to the active version."""
+    ws = await _seed_workspace(admin_engine)
+    agent_id = await _seed_agent(
+        admin_engine, ws, persona_id=None, policy_ids=[], skill_version_ids=[], tool_ids=[]
+    )
+    resolver = PostgresAgentResolver(admin_engine)
+    async with admin_engine.begin() as conn:
+        pinned = str(
+            (
+                await conn.execute(
+                    text("SELECT active_version_id FROM agents WHERE id = :id"), {"id": agent_id}
+                )
+            ).scalar_one()
+        )
+        newer = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions)"
+                " VALUES (:id, :ws, :aid, 2, 'Be brief.')"
+            ),
+            {"id": newer, "ws": ws, "aid": agent_id},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+            {"vid": newer, "id": agent_id},
+        )
+
+    active = await resolver.resolve_agent(ws, agent_id)
+    assert active is not None and active["instructions"] == "Be brief."
+    at_pin = await resolver.resolve_agent(ws, agent_id, version_id=pinned)
+    assert at_pin is not None and at_pin["instructions"] == "Be helpful."
+    other = await resolver.resolve_agent(ws, agent_id, version_id=str(uuid.uuid4()))
+    assert other is not None and other["instructions"] == "Be brief."
+    malformed = await resolver.resolve_agent(ws, agent_id, version_id="not-a-uuid")
+    assert malformed is not None and malformed["instructions"] == "Be brief."
+
+
 async def test_resolve_unknown_agent_is_none(admin_engine: AsyncEngine) -> None:
     ws = await _seed_workspace(admin_engine)
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, str(uuid.uuid4())) is None
+
+
+async def test_resolve_agent_carries_builtin_tools_and_drops_unknown_ids(
+    admin_engine: AsyncEngine,
+) -> None:
+    """CE4: the version's switched-on built-ins come back as entries (the
+    harness binds them); an id the registry no longer knows is dropped rather
+    than failing the graph build."""
+    ws = await _seed_workspace(admin_engine)
+    agent_id = await _seed_agent(
+        admin_engine, ws, persona_id=None, policy_ids=[], skill_version_ids=[], tool_ids=[]
+    )
+    stored = [
+        {"id": "web_fetch", "allow_autonomous": False},
+        {"id": "retired_tool", "allow_autonomous": False},
+        {"id": "http_request", "allow_autonomous": True},
+    ]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE agent_versions SET builtin_tools = CAST(:b AS jsonb) WHERE agent_id = :aid"
+            ),
+            {"b": json.dumps(stored), "aid": agent_id},
+        )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["builtin_tools"] == [stored[0], stored[2]]
 
 
 @pytest.mark.usefixtures("admin_engine")
@@ -636,14 +703,18 @@ async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngin
                 {"id": docs, "name": "Support docs", "description": "Refund policy."},
                 {"id": specs, "name": "Product specs", "description": ""},
             ],
+            "history_turns": 6,  # E1: recent turns, for condensing follow-ups
+            "cites": True,  # E2: number passages, resolve the answer's [n]
+            "pass_principal": True,  # G2: the run's end user, for restricted bases
         },
     }
-    # Contracts 1.33.0: and the advertisement, which it must. `kb_id`/`query`
-    # are what the runtime refuses the call without, and the enum restates the
-    # allowlist where the model can read it rather than guess a base.
+    # Contracts 1.33.0: and the advertisement, which it must. E1: `query` is
+    # all a call needs — leaving `kb_ids` out searches every attached base —
+    # and the enum restates the allowlist where the model can read it rather
+    # than guess a base.
     assert spec["description"]
-    assert spec["input_schema"]["required"] == ["kb_id", "query"]
-    assert spec["input_schema"]["properties"]["kb_id"]["enum"] == [docs, specs]
+    assert spec["input_schema"]["required"] == ["query"]
+    assert spec["input_schema"]["properties"]["kb_ids"]["items"]["enum"] == [docs, specs]
     # The addendum names what it may search; the author's own instructions stay
     # first, because this is a capability note rather than a directive.
     assert resolved["instructions"].startswith("Be helpful.")
@@ -681,5 +752,5 @@ async def test_a_deleted_knowledge_base_cannot_widen_the_allowlist(
     assert resolved["tools"][0]["config"]["kb_ids"] == [kept]
     # The advertised enum is the same list, or the model would be offered a base
     # the runtime is about to refuse.
-    assert resolved["tools"][0]["input_schema"]["properties"]["kb_id"]["enum"] == [kept]
+    assert resolved["tools"][0]["input_schema"]["properties"]["kb_ids"]["items"]["enum"] == [kept]
     assert "Doomed" not in resolved["instructions"]

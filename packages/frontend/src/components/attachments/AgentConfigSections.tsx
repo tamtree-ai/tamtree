@@ -28,6 +28,7 @@ import { NewModelProfileDrawer } from '../create/NewModelProfileDrawer';
 import { NewPersonaDrawer } from '../create/NewPersonaDrawer';
 import { AttachmentSection } from './AttachmentSection';
 import { AttachmentRow } from './AttachmentRow';
+import { BuiltinToolsSection } from './BuiltinToolsSection';
 import { PickerDialog, type PickerOption } from './PickerDialog';
 import { AGENT_SECTION_ANCHORS } from './agent-anchors';
 import {
@@ -47,6 +48,7 @@ import { NONE, type AgentFormState } from './agent-form';
 import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
+import { isUsable } from '../../lib/knowledge';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Disclosure, IconChip, Input, Label, Notice, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../ui';
 import {
@@ -195,7 +197,8 @@ export function AgentConfigSections({
           : 'Quarantined — cannot be attached',
   }));
 
-  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).map((kb) => ({
+  // H3: a draft cannot be attached until its setup is finished.
+  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).filter(isUsable).map((kb) => ({
     id: kb.id,
     name: kb.name,
     detail: kb.description || `${kb.document_count} documents`,
@@ -308,6 +311,21 @@ export function AgentConfigSections({
         </div>
       </Section>
 
+      <BuiltinToolsSection
+        enabled={form.builtin_tools}
+        allowAutonomous={form.builtin_allow_autonomous}
+        onToggle={toggle('builtin_tools')}
+        onAllowAutonomous={(id, allowed) => {
+          const next = { ...form.builtin_allow_autonomous };
+          if (allowed) next[id] = true;
+          else delete next[id];
+          set('builtin_allow_autonomous', next);
+        }}
+        codeRunApproval={form.code_run_approval}
+        onCodeRunApproval={(approval) => set('code_run_approval', approval)}
+        density={density}
+      />
+
       <AttachmentSection
         title="Tools"
         hint="What this agent is allowed to do. Add or remove any time."
@@ -384,7 +402,7 @@ export function AgentConfigSections({
         onRemove={toggle('knowledge_base_ids')}
         icon={knowledgeIcon}
         headingIcon={Database}
-        available={kbs.data?.items.length}
+        available={kbs.data?.items.filter(isUsable).length}
       />
 
       <Section
@@ -396,7 +414,7 @@ export function AgentConfigSections({
       >
         <div className={`flex flex-col gap-4 ${formPad}`}>
           <div id={AGENT_SECTION_ANCHORS.persona} className="flex scroll-mt-20 flex-col gap-1.5">
-            <Label htmlFor="persona">How it sounds</Label>
+            <Label htmlFor="persona">Persona — how it sounds</Label>
             <Select
               value={form.persona_id}
               onValueChange={(v) => {
@@ -407,7 +425,7 @@ export function AgentConfigSections({
                 set('persona_id', v);
               }}
             >
-              <SelectTrigger id="persona" aria-label="Persona">
+              <SelectTrigger id="persona">
                 <SelectValue placeholder="None" />
               </SelectTrigger>
               <SelectContent>
@@ -484,6 +502,13 @@ export function AgentConfigSections({
         description="You usually don't need to touch these."
       >
         <div className="flex flex-col gap-4">
+          {/* LA4: every crew member is a workspace agent now, so this panel is
+              on screen for agents the harness deliberately ignores these two
+              settings on (members are depth-1 and own no memory, CW10). */}
+          <p className="text-sm text-ink-3">
+            Neither applies when this agent is a crew member: members don’t keep memories or
+            create helpers.
+          </p>
           <div id={AGENT_SECTION_ANCHORS.memory} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="memory-mode">How much this agent remembers</Label>
             <Select

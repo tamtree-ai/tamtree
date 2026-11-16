@@ -32,6 +32,7 @@ from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 from temporalio.client import Client as TemporalClient
 
 from .test_templates import FakeSystemClient, _seed_closure
@@ -58,11 +59,9 @@ def ws_app(
     system_client: FakeSystemClient,
     store: InMemoryObjectStore,
 ) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,

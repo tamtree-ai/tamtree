@@ -77,7 +77,7 @@ def test_secc1_runtime_urls_from_existing_secret_keys() -> None:
 def test_worker_pools_render_expected_queues() -> None:
     out = _template()
     assert '"worker","--queues","tq-default,tq-io"' in out.stdout
-    assert '"worker","--queues","tq-crew,tq-heavy"' in out.stdout
+    assert '"worker","--queues","tq-crew,tq-heavy,tq-tool"' in out.stdout
     assert '"--namespace","tamtree-system"' in out.stdout
 
 

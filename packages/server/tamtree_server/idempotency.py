@@ -64,7 +64,20 @@ class PostgresIdempotencyStore:
             )
 
 
+def _without_nul(value: Any) -> Any:
+    """`value` with every NUL character removed from its strings and keys.
+    Postgres `jsonb` refuses `\\u0000`, and a tool result can carry one from
+    any page or API it read; the cached copy loses only that character."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_without_nul(key): _without_nul(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_nul(item) for item in value]
+    return value
+
+
 def _json_dumps(value: dict[str, Any]) -> str:
     import json
 
-    return json.dumps(value)
+    return json.dumps(_without_nul(value))

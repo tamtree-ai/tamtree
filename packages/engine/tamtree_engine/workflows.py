@@ -17,13 +17,14 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
+from temporalio.common import Priority, RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
     CancelledError,
     ChildWorkflowError,
     WorkflowAlreadyStartedError,
+    is_cancelled_exception,
 )
 
 # Aliased, never imported under its own name. `temporalio.exceptions.TimeoutError`
@@ -41,6 +42,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.boundary import findings_of, run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
+    from tamtree_engine.activities.conversations import ConversationQueueActivities
     from tamtree_engine.activities.crew import CrewActivities
     from tamtree_engine.activities.digest import DigestActivities
     from tamtree_engine.activities.evals import EvalActivities
@@ -52,7 +54,9 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.skillscan import SkillScanActivities
     from tamtree_engine.digest import release_due_at
     from tamtree_engine.models import (
+        CONVERSATION_BUSY,
         MAX_NESTING_DEPTH,
+        SEND_HUMAN_INPUT_UPDATE,
         AppBuildInput,
         AppBuildResult,
         AppBuildScan,
@@ -62,6 +66,8 @@ with workflow.unsafe.imports_passed_through():
         AppDeploymentReconcileResult,
         AppImageGcInput,
         AppImageGcResult,
+        AssetExpiryInput,
+        AssetExpiryResult,
         AssetTrashPurgeInput,
         AssetTrashPurgeResult,
         AsyncGuardrailInput,
@@ -76,8 +82,12 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnFail,
         ComposerTurnInput,
         ComposerTurnResult,
+        ConversationQueueSweepInput,
+        ConversationQueueSweepResult,
+        CrewMemberInput,
         CrewRunInput,
         CrewSegmentInput,
+        CrewSpec,
         DigestReleaseInput,
         DigestSignal,
         DigestSweepInput,
@@ -98,6 +108,7 @@ with workflow.unsafe.imports_passed_through():
         FinalizeRunInput,
         GuardrailDriftInput,
         GuardrailDriftTickResult,
+        HumanKind,
         HumanMessage,
         IngestPlan,
         IngestResult,
@@ -109,6 +120,7 @@ with workflow.unsafe.imports_passed_through():
         KbSyncSweepResult,
         LoopFailure,
         LoopPassRecord,
+        MemberStep,
         NodeStepInput,
         OnlineEvalTickInput,
         OnlineEvalTickResult,
@@ -136,12 +148,14 @@ with workflow.unsafe.imports_passed_through():
         PromotionInput,
         PromotionOutcome,
         RecordPollErrorInput,
+        RecordSegmentUsageInput,
         ResumeCrewFromHumanInput,
         ResumeFromApprovalInput,
         ResumeSignal,
         ResumeStepInput,
         ResumeTokenSweepInput,
         ResumeTokenSweepResult,
+        RunCodeToolInput,
         RunInput,
         RunOutput,
         RunStatus,
@@ -150,6 +164,7 @@ with workflow.unsafe.imports_passed_through():
         RuntimeSweepInput,
         RuntimeSweepResult,
         RuntimeSweepScan,
+        RunToolInput,
         ScheduleFireInput,
         SegmentResult,
         SkillScanFail,
@@ -163,6 +178,7 @@ with workflow.unsafe.imports_passed_through():
         StepTestOutcome,
         StepTestRun,
         SuspensionInfo,
+        TakeTurnInputInput,
         TraceRetentionInput,
         TraceRetentionResult,
         WaitingStepInput,
@@ -172,17 +188,20 @@ with workflow.unsafe.imports_passed_through():
     # P6.1: the sweep names the ingest queue directly. Every other child start
     # here is a *run*, whose queue is chosen per flow by an activity (§6.11);
     # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
-    # to decide and nothing to carry through history.
-    from tamtree_engine.runtime import TQ_HEAVY
+    # to decide and nothing to carry through history. CE15's `code_run`
+    # activity names TQ_DEFAULT the same way: where Code steps run.
+    from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY, TQ_TOOL
     from tamtree_engine.suspension import next_poll_interval
 
 __all__ = [
     "AppBuildSweepWorkflow",
     "AppImageGcWorkflow",
+    "AssetExpiryWorkflow",
     "AssetTrashPurgeWorkflow",
     "BinaryGcWorkflow",
     "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
+    "ConversationQueueSweepWorkflow",
     "CrewWorkflow",
     "DigestSweepWorkflow",
     "DigestWorkflow",
@@ -250,6 +269,17 @@ _SEGMENT_RETRY = RetryPolicy(
     maximum_attempts=3,
 )
 
+#: Crew step mode S3 (O14): a `side_effect` tool gets one attempt, because
+#: running it again could act twice. An `idempotent` one retries like any
+#: other network work (`_TRANSIENT_RETRY`).
+_TOOL_ONCE = RetryPolicy(maximum_attempts=1)
+#: `run_tool` beats every 10 s while its tool runs (a background task).
+_TOOL_HEARTBEAT = timedelta(seconds=30)
+#: Over the tool's own `ToolLimits.timeout_s`: staging, and the result write.
+_TOOL_GRACE = timedelta(seconds=30)
+#: R2's rule for a failure that is a result rather than the turn's end.
+_TOOL_FAILURE_IS_A_RESULT = frozenset({ErrorCategory.TRANSIENT, ErrorCategory.PLATFORM})
+
 #: A polling trigger's fetch reaches a tenant's own endpoint, so it backs off
 #: further before giving up and recording a fail-soft health error (I8).
 _POLL_RETRY = RetryPolicy(
@@ -261,6 +291,9 @@ _POLL_RETRY = RetryPolicy(
 
 #: D1b: a sample fetch is one request with no retries; the editor waits on it.
 _POLL_SAMPLE_TIMEOUT = timedelta(seconds=60)
+
+#: CE15: `code_run` calls one agent may make between human replies.
+CODE_RUN_MAX_CALLS = 20
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 # Housekeeping is exactly that shape — a short transaction against the run
@@ -298,6 +331,30 @@ _CALLBACKS_PATCH = "engine-api-callbacks"
 # sheet-records: a failed or cancelled run gives back the records it took. A new
 # activity in `_finalize`, so runs already in flight replay without it.
 _RELEASE_CLAIMS_PATCH = "records-release-claims"
+# Crew lead panel: a crew that runs out of turns follows `on_max_iterations`
+# (fail by default) instead of finishing "succeeded" with no answer, and never
+# rolls over into a run with no turns left. Runs already in flight replay the
+# old way.
+_CREW_TURN_LIMIT_PATCH = "crew-turn-limit"
+# Crew step mode (Phase H S4): a segment is one model call, with its own
+# timeouts, and the run may roll over when Temporal suggests it. Deprecated
+# 2026-11-09 (O16): step mode is the only path and no run that began in
+# process is still open, so every history either carries the marker or
+# starts without it on the step path.
+_CREW_STEP_MODE_PATCH = "crew-step-mode"
+#: A step is one model call: G2's 600 s call deadline (`CREW_CALL_DEADLINE_S`
+#: in `tamtree_ai.providers`, restated, as the engine does not import it) plus
+#: 60 s for the step's load, save and in-process tools.
+_STEP_TIMEOUT = timedelta(seconds=600 + 60)
+#: B1's per-chunk progress beats while the call streams.
+_STEP_HEARTBEAT = timedelta(seconds=60)
+# Chat midturn message B3: a chat turn's ending starts the conversation's next
+# queued turn (`advance_conversation`) instead of only clearing the pointer
+# (`finalize_conversation`). Runs already in flight replay the old activity.
+_CREW_ADVANCE_PATCH = "crew-advance-conversation"
+# O9 (design §4.1): how long a turn started by Update-with-Start waits for the
+# Update carrying its message before reading it from Postgres instead.
+_FIRST_INPUT_WAIT = timedelta(seconds=30)
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -1093,6 +1150,7 @@ class PipelineWorkflow:
                         node_id=node.id,
                         answer=child.answer or "",
                         binary=child.binary,
+                        structured=child.structured,
                     ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
@@ -1476,6 +1534,8 @@ class PipelineWorkflow:
                     # Synthetic thread: a stable, run-scoped conversation id so
                     # the nested crew's checkpoints never touch a real thread.
                     conversation_id=f"{inp.run_id}:{prefix}",
+                    max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
+                    output_schema=node.crew_output_schema,  # CE14: so does its shape
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,
@@ -1890,6 +1950,267 @@ class PipelineWorkflow:
         )
 
 
+async def _run_parked_tool(inp: CrewRunInput, tool: dict[str, Any]) -> dict[str, Any]:
+    """Crew step mode S3: run one parked tool call on `tq-tool` and return
+    what the call resumes with. Its retry class picks the policy (O14),
+    its own timeout bounds the attempt, and `fairness_key` keeps one busy
+    workspace from starving the others on the shared queue (O13).
+
+    A failure that is still a failure after its retries is the lead's to
+    handle, as on the in-process path (R2): an outage, a timeout or our own
+    bug comes back as the error the model reads. A `workflow`/`resource`
+    fault is the tenant's configuration and still fails the turn."""
+    spec = tool.get("spec") or {}
+    limits = tool.get("limits") or {}
+    timeout = timedelta(seconds=int(limits.get("timeout_s") or 60)) + _TOOL_GRACE
+    try:
+        result: dict[str, Any] = await workflow.execute_activity_method(
+            CrewActivities.run_tool,
+            RunToolInput(
+                run=inp,
+                call_id=str(tool.get("call_id", "")),
+                spec=spec,
+                input=tool.get("input") or {},
+                idempotency_key=str(tool.get("idempotency_key", "")),
+                limits=limits,
+            ),
+            task_queue=TQ_TOOL,
+            start_to_close_timeout=timeout,
+            heartbeat_timeout=_TOOL_HEARTBEAT,
+            retry_policy=(_TRANSIENT_RETRY if spec.get("retry") == "idempotent" else _TOOL_ONCE),
+            priority=Priority(fairness_key=inp.workspace_id),
+        )
+    except ActivityError as error:
+        failure = _run_error(error)
+        if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+            raise
+        who = f"The tool {spec['id']}" if spec.get("id") else "A tool"
+        sentence = failure.message.rstrip(".")
+        # `failed`: the call raised rather than answered, so the model reads
+        # an error result with the code and ref, as on the in-process path
+        # (`tamtree_ai.tool_failures`), not an ordinary `ok: false` answer.
+        return {
+            "ok": False,
+            "failed": True,
+            "error": f"{who} failed: {sentence}. No result came back.",
+            "code": failure.code,
+            "ref": failure.ref,
+        }
+    return result
+
+
+async def _run_code_call(
+    inp: CrewRunInput,
+    call: dict[str, Any],
+    ordinal: str,
+    member: MemberStep | None = None,
+) -> dict[str, Any]:
+    """CE15: one `code_run` call on engine-workers (`tq-default`), never in
+    the ai-worker that ran the step. The caller keeps the per-turn cap.
+    `member` (crew economy B1): a member's call uses its own scratch doc. An
+    argument of the same activity, so a replay schedules the same command."""
+    result: dict[str, Any] = await workflow.execute_activity_method(
+        CrewActivities.run_code_tool,
+        RunCodeToolInput(
+            run=inp,
+            ordinal=ordinal,
+            code=str(call.get("code", "")),
+            data=call.get("data"),
+            files=[str(name) for name in call.get("files") or []],
+            member_lead_turn=member.lead_turn if member is not None else None,
+            member_call_id=member.call_id if member is not None else None,
+        ),
+        task_queue=TQ_DEFAULT,
+        # 30 s of code plus staging; the sandbox kills the code at 30 s.
+        start_to_close_timeout=timedelta(seconds=90),
+        # A busy workspace (2 at once) retries; a run is never repeated
+        # for a failure of the code itself, which is an ordinary result.
+        retry_policy=_TRANSIENT_RETRY,
+    )
+    return result
+
+
+#: Crew step mode S4b: why a member's child stopped short of a reply, when the
+#: lead's run has to stop with it (`_tool_calls_resume`).
+_MEMBER_STOPS = ("budget_exceeded", "cost_capped")
+
+
+@workflow.defn
+class CrewMemberWorkflow:
+    """Crew step mode S4b: one delegation. The lead's `task` call parked as a
+    `delegate` request, and this child runs that member's step loop on its own
+    thread: one model call per step through `run_crew_segment`, its parked
+    tools as `run_tool` activities (S3), until it answers.
+
+    It returns what the lead's `task` resumes with (`tamtree_ai.delegate`):
+    `{"ok": true, "reply" | "reply_ref", "read_untrusted", "binary"}`, or
+    `{"ok": false, "error"}` for a member that ran out of turns. A step that
+    failed for good fails the child; the parent decides whether that is a
+    result for the lead (R2) or the end of the turn. `"stop"` marks a
+    run-wide stop (the workspace budget, the cost cap): the parent ends the
+    run, as it would for its own step.
+
+    S4b-3: a member that asks a person, or waits on an approval, ends this
+    child with `"awaiting"` (the question) and where it got to (`"turns"`,
+    `"member"`). The parent asks in the conversation, as for the lead, and
+    starts the member's next child with the reply; the member's thread holds
+    the rest. The child holds no wait of its own, so the conversation's one
+    inbox stays the parent's."""
+
+    def __init__(self) -> None:
+        self._code_runs = 0
+
+    @workflow.run
+    async def run(self, inp: CrewMemberInput) -> dict[str, Any]:
+        member = inp.member
+        resume: Any = inp.resume_value
+        turns = inp.start_turns
+        binary: dict[str, Any] = {}
+        # A step that makes no call (a resume reaching the breakpoint) still
+        # ends; this bounds the loop even if every step did that.
+        for _ in range(2 * inp.max_turns):
+            if turns >= inp.max_turns:
+                break
+            seg: SegmentResult = await workflow.execute_activity_method(
+                CrewActivities.run_crew_segment,
+                CrewSegmentInput(
+                    run=inp.run,
+                    thread_id=inp.thread_id,
+                    resume_value=resume,
+                    turn_budget=1,
+                    segment_seq=turns,
+                    max_cost_usd=inp.max_cost_usd,
+                    # C3: an argument only, so replay does not compare it.
+                    member=member.model_copy(update={"last_step": turns + 1 >= inp.max_turns}),
+                ),
+                start_to_close_timeout=_STEP_TIMEOUT,
+                heartbeat_timeout=_STEP_HEARTBEAT,
+                retry_policy=_SEGMENT_RETRY,
+                # O18: steps are spread across workspaces by the queue's
+                # fairness, not held to a per-worker cap (as `run_tool`, O13).
+                priority=Priority(fairness_key=inp.run.workspace_id),
+            )
+            turns += seg.turns_used
+            binary.update({name: ref.model_dump(mode="json") for name, ref in seg.binary.items()})
+            if seg.member_events is not None:
+                member = member.model_copy(
+                    update={
+                        "events_shown": seg.member_events.get("shown", 0),
+                        "events_hidden": seg.member_events.get("hidden", 0),
+                    }
+                )
+            resume = None
+            if seg.budget_exceeded:
+                return {"ok": False, "stop": "budget_exceeded", "binary": binary}
+            if seg.cost_capped:
+                return {"ok": False, "stop": "cost_capped", "binary": binary}
+            if seg.kind == "final_answer":
+                reply: dict[str, Any] = {
+                    "ok": True,
+                    "read_untrusted": seg.read_untrusted,
+                    "binary": binary,
+                }
+                if seg.answer_ref:
+                    reply["reply_ref"] = seg.answer_ref
+                else:
+                    reply["reply"] = seg.answer or ""
+                return reply
+            if seg.kind == "tool_calls":
+                resume = await self._calls(inp, seg, turns)
+            elif seg.kind == "code_run":
+                resume = await self._code_run(inp, seg.code_run or {}, turns)
+            elif seg.kind == "awaiting_human":
+                return {
+                    "ok": False,
+                    "awaiting": {
+                        "kind": seg.human_kind or "input",
+                        "prompt": seg.prompt or "",
+                        "pending_tool": seg.pending_tool,
+                    },
+                    "turns": turns,
+                    "member": member.model_dump(mode="json"),
+                    "binary": binary,
+                }
+            # "turn_budget": a step boundary; the next step goes on.
+        return {
+            "ok": False,
+            "error": (
+                f"{member.name} failed: it stopped at the {inp.max_turns}-turn limit"
+                " before it answered. No result came back."
+            ),
+            "binary": binary,
+        }
+
+    async def _calls(self, inp: CrewMemberInput, seg: SegmentResult, turns: int) -> dict[str, Any]:
+        """The member's parked calls of one step, each its own activity, and
+        `{interrupt id: result}` for the one resume (S1, S3). A member has no
+        `task` or `run_pipeline` (depth 1, §5.1), so only tools and code."""
+        tools = [call for call in seg.tool_calls if call.get("kind") == "tool"]
+        answers: dict[str, Any] = {}
+        if tools:
+            results = await asyncio.gather(
+                *(_run_parked_tool(inp.run, call.get("tool") or {}) for call in tools)
+            )
+            answers.update(zip((str(call["id"]) for call in tools), results, strict=True))
+        for call in seg.tool_calls:
+            if call.get("kind") == "code_run":
+                answers[str(call["id"])] = await self._code_run(
+                    inp, call.get("code_run") or {}, turns
+                )
+            elif call.get("kind") != "tool":
+                message = f"A crew member cannot make a {call.get('kind')} call."
+                raise ApplicationError(
+                    message, RunError.of("platform.unexpected", message), non_retryable=True
+                )
+        return answers
+
+    async def _code_run(
+        self, inp: CrewMemberInput, call: dict[str, Any], turns: int
+    ) -> dict[str, Any]:
+        """CE15 for a member: its own cap, and an ordinal under its delegation."""
+        self._code_runs += 1
+        if self._code_runs > CODE_RUN_MAX_CALLS:
+            return {
+                "ok": False,
+                "error": f"code_run is limited to {CODE_RUN_MAX_CALLS} calls per turn.",
+            }
+        member = inp.member
+        ordinal = f"m{member.lead_turn}.{member.call_id}.{turns}.{self._code_runs}"
+        return await _run_code_call(inp.run, call, ordinal, member)
+
+
+def _member_run(inp: CrewRunInput) -> CrewRunInput:
+    """S4b: the lead's run as a member's child sees it. Nothing to claim or
+    retry, no resume of the lead's, and the turn count is the member's own."""
+    return inp.model_copy(
+        update={
+            "input_message_id": None,
+            "retry_message_id": None,
+            "resume_value": None,
+            "start_turns": 0,
+            "carried_binary": {},
+        }
+    )
+
+
+def _may_roll_over(turns: int, crew: CrewSpec) -> bool:
+    """§6.4 Continue-As-New, but only while turns remain: a run rolled over
+    with its turns spent would leave the loop at once, without what this one
+    knew (`last_said`). Asked of the patch only where the answer differs.
+
+    Step mode (S4) also rolls over when Temporal suggests it: a run makes
+    many short activities, so its history can outgrow Temporal's limit
+    well before 40 turns. Every caller asks between steps, with no activity
+    or child workflow still running."""
+    if turns < crew.max_iterations and workflow.info().is_continue_as_new_suggested():
+        return True
+    if turns < _CONTINUE_AS_NEW_TURNS:
+        return False
+    if turns < crew.max_iterations:
+        return True
+    return not workflow.patched(_CREW_TURN_LIMIT_PATCH)
+
+
 @workflow.defn
 class CrewWorkflow:
     """§6.4 — the normative pseudocode, implemented exactly.
@@ -1901,14 +2222,58 @@ class CrewWorkflow:
     `max_iterations`.
     """
 
-    def __init__(self) -> None:
+    @workflow.init
+    def __init__(self, inp: CrewRunInput) -> None:
         self._inbox: list[HumanMessage] = []
+        # Chat midturn message B3: each inbox entry's `conversation_messages`
+        # id — the update id for `send_human_input`, None for a signal.
+        self._inbox_ids: list[str | None] = []
+        # True only while the crew is parked waiting on a person: one of the
+        # two states in which `send_human_input` takes a message.
+        self._parked = False
+        # O9 (design §4.1): the other — a turn started by Update-with-Start,
+        # before it has its first message. Read from the input here, because
+        # that Update is applied before `run` executes a line. A turn started
+        # the old way (`resume_value`, or a Continue-As-New) has its input.
+        self._first_input_open = (
+            inp.input_message_id is not None
+            and inp.resume_value is None
+            and inp.start_turns == 0
+            and not inp.nested
+        )
         # T2.1: see `PipelineWorkflow._finalized`.
         self._finalized = False
+        # CE15: `code_run` calls since the last human reply (capped), and in
+        # this execution (keys each call's step row).
+        self._code_runs = 0
+        self._code_run_seq = 0
+        # S4b: binary refs a member's tools wrote in its child, for the run's
+        # output item. Taken by the step loop after each `tool_calls` step.
+        self._member_binary: dict[str, BinaryRef] = {}
+        # S4b-3: members ask a person one at a time (one inbox).
+        self._human_gate = asyncio.Lock()
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
         self._inbox.append(msg)
+        self._inbox_ids.append(None)
+
+    @workflow.update(name=SEND_HUMAN_INPUT_UPDATE)
+    def send_human_input(self, msg: HumanMessage) -> None:
+        """Chat midturn message B3 (design §4): a message routing offers this
+        turn. Accepted only while parked, so it answers the question the crew
+        is waiting on; it adds no commands, so it needs no patch."""
+        info = workflow.current_update_info()
+        self._inbox.append(msg)
+        self._inbox_ids.append(info.id if info is not None else None)
+
+    @send_human_input.validator
+    def _accept_only_while_waiting(self, msg: HumanMessage) -> None:
+        """Mid-segment or closing, the crew has nowhere to put a message: say
+        so, and routing queues it as the next turn instead."""
+        waiting = self._parked or self._first_input_open
+        if not waiting or self._inbox:
+            raise ApplicationError("the crew is not waiting for a reply", type=CONVERSATION_BUSY)
 
     async def _finalize(self, fin: FinalizeRunInput, conversation_id: str) -> RunOutput:
         output = await workflow.execute_activity_method(
@@ -1918,16 +2283,28 @@ class CrewWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         self._finalized = True
+        pointer = FinalizeConversationInput(
+            workspace_id=fin.run.workspace_id,
+            conversation_id=conversation_id,
+            workflow_id=workflow.info().workflow_id,
+        )
+        if workflow.patched(_CREW_ADVANCE_PATCH):
+            # Chat midturn message B3: start the next queued turn, or clear
+            # the pointer when nothing waits. Every ending comes through here
+            # — a failed or stopped turn doesn't take the next one with it.
+            await workflow.execute_activity_method(
+                CrewActivities.advance_conversation,
+                pointer,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            return output
         # §6.9 finalize_conversation: clear the routing pointer so the next
         # message starts a fresh workflow instead of signaling a finished one
         # (the stale-pointer fallback covers the gap either way).
         await workflow.execute_activity_method(
             CrewActivities.finalize_conversation,
-            FinalizeConversationInput(
-                workspace_id=fin.run.workspace_id,
-                conversation_id=conversation_id,
-                workflow_id=workflow.info().workflow_id,
-            ),
+            pointer,
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
@@ -1942,6 +2319,7 @@ class CrewWorkflow:
         cancel_reason: str | None = None,
         answer: str | None = None,
         binary: dict[str, BinaryRef] | None = None,
+        structured: dict[str, Any] | None = None,
     ) -> RunOutput:
         """Terminal path (§6.4). A nested crew-as-node (P4.10b) shares the
         parent run row and has a synthetic thread, so it records no terminal
@@ -1959,9 +2337,19 @@ class CrewWorkflow:
                 error=cancel_reason,
                 answer=answer,
                 binary=binary or {},
+                structured=structured,
             )
         output = await self._finalize(
-            FinalizeRunInput(run=run, status=status, cancel_reason=cancel_reason),
+            # A7: the answer rides into finalize so it is kept as the run's
+            # output. Activity input only — the command sequence is unchanged,
+            # so a history recorded before this replays as it was.
+            FinalizeRunInput(
+                run=run,
+                status=status,
+                cancel_reason=cancel_reason,
+                answer=answer,
+                structured=structured,
+            ),
             inp.conversation_id,
         )
         # P6.4 per-end-user memory: on a successful chat run with a resolved
@@ -2025,27 +2413,36 @@ class CrewWorkflow:
         """
         try:
             return await self._execute(inp)
-        except (asyncio.CancelledError, CancelledError):
-            # See `PipelineWorkflow.run`'s matching catch: a user-initiated
-            # cancel must still finalize the run row, not just unwind the
-            # workflow. A nested crew shares the parent's run row and reports
-            # upward instead — same rule `_fail_terminally` already follows.
-            if not inp.nested and not self._finalized:
-                run = RunInput(
-                    run_id=inp.run_id,
-                    flow_id=inp.flow_id,
-                    flow_version=inp.flow_version,
-                    workspace_id=inp.workspace_id,
-                    step_prefix=inp.step_prefix,
-                )
-                await asyncio.shield(
-                    self._finalize(
-                        FinalizeRunInput(run=run, status="cancelled"), inp.conversation_id
-                    )
-                )
-            raise  # Temporal's own control flow, never a tenant fault
         except Exception as error:
-            return await self._fail_terminally(inp, error)
+            # A Stop that lands while an activity is in flight reaches here as
+            # that activity's `ActivityError(cause=CancelledError)`, not as a
+            # bare cancel — and was finalized `failed` as an internal error.
+            # A chat crew's park is a DB call since B3, so a Stop now often
+            # lands in one.
+            if not is_cancelled_exception(error):
+                return await self._fail_terminally(inp, error)
+            await self._finalize_cancelled(inp)
+            raise
+        except asyncio.CancelledError:
+            await self._finalize_cancelled(inp)
+            raise  # Temporal's own control flow, never a tenant fault
+
+    async def _finalize_cancelled(self, inp: CrewRunInput) -> None:
+        """See `PipelineWorkflow.run`'s matching catch: a user-initiated
+        cancel must still finalize the run row, not just unwind the workflow.
+        A nested crew shares the parent's run row and reports upward instead
+        — same rule `_fail_terminally` already follows."""
+        if not inp.nested and not self._finalized:
+            run = RunInput(
+                run_id=inp.run_id,
+                flow_id=inp.flow_id,
+                flow_version=inp.flow_version,
+                workspace_id=inp.workspace_id,
+                step_prefix=inp.step_prefix,
+            )
+            await asyncio.shield(
+                self._finalize(FinalizeRunInput(run=run, status="cancelled"), inp.conversation_id)
+            )
 
     async def _fail_terminally(self, inp: CrewRunInput, error: Exception) -> RunOutput:
         """Terminalize, then decide whether the workflow itself failed (D-E9).
@@ -2095,31 +2492,77 @@ class CrewWorkflow:
             retry_policy=_TRANSIENT_RETRY,  # a crew load is a DB read
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
+        if self._first_input_open:
+            # O9: the Update-with-Start that opened this turn carries its
+            # message. Postgres always has it too, so a lost Update costs
+            # `_FIRST_INPUT_WAIT`, never the turn.
+            with contextlib.suppress(TimeoutError):  # the builtin, as below
+                await workflow.wait_condition(lambda: bool(self._inbox), timeout=_FIRST_INPUT_WAIT)
+            self._first_input_open = False
+            if self._inbox:
+                self._inbox_ids.pop(0)
+                resume = self._inbox.pop(0).resume_payload()
+            else:
+                taken = await workflow.execute_activity_method(
+                    CrewActivities.take_turn_input,
+                    TakeTurnInputInput(run=inp),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+                if taken is None:
+                    return await self._finish(inp, run, "cancelled", cancel_reason="superseded")
+                resume = taken.resume_payload()
         answer: str | None = None
+        citations: list[dict[str, Any]] = []
+        structured: dict[str, Any] | None = None  # CE14
+        answered = False
+        # What the lead last said in a segment that ran out of turns — the
+        # answer when `on_max_iterations` is "return_last".
+        last_said: str | None = None
         # P14 T6/F1: refs accumulate across every segment (a tool may emit
         # binary in a segment that then parks or rolls the turn budget) and
         # across Continue-As-New (via `carried_binary`), so the crew node's
         # output item carries the full set — not just the last generation's.
         binary: dict[str, BinaryRef] = dict(inp.carried_binary)
+        workflow.deprecate_patch(_CREW_STEP_MODE_PATCH)
         while turns < crew.max_iterations:
+            segment_input = CrewSegmentInput(
+                run=inp,
+                thread_id=inp.conversation_id,
+                resume_value=resume,
+                turn_budget=min(
+                    crew.segment_max_turns,  # default 10
+                    crew.max_iterations - turns,
+                ),
+                segment_seq=turns,  # deterministic usage-step key (P4.9)
+                max_cost_usd=crew.max_cost_usd,
+            )
             try:
                 seg: SegmentResult = await workflow.execute_activity_method(
                     CrewActivities.run_crew_segment,
-                    CrewSegmentInput(
-                        run=inp,
-                        thread_id=inp.conversation_id,
-                        resume_value=resume,
-                        turn_budget=min(
-                            crew.segment_max_turns,  # default 10
-                            crew.max_iterations - turns,
-                        ),
-                        segment_seq=turns,  # deterministic usage-step key (P4.9)
-                    ),
-                    start_to_close_timeout=timedelta(minutes=30),
-                    heartbeat_timeout=timedelta(seconds=90),
+                    segment_input,
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                    heartbeat_timeout=_STEP_HEARTBEAT,
                     retry_policy=_SEGMENT_RETRY,
+                    # O18: a step's workspace fairness.
+                    priority=Priority(fairness_key=inp.workspace_id),
                 )
             except ActivityError as error:
+                if is_cancelled_exception(error):
+                    raise  # a Stop, not a failed segment: `run` finalizes it
+                cause = error.cause
+                if isinstance(cause, ActivityTimeoutError) and cause.last_heartbeat_details:
+                    # Crew segment resilience A3: the final attempt died with
+                    # its spend unrecorded; its last heartbeat carried it. No
+                    # patch marker: no earlier history has heartbeat details.
+                    await workflow.execute_activity_method(
+                        CrewActivities.record_segment_usage,
+                        RecordSegmentUsageInput(
+                            segment=segment_input, details=list(cause.last_heartbeat_details)
+                        ),
+                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                        retry_policy=_HOUSEKEEPING_RETRY,
+                    )
                 if not inp.nested:  # nested: let the parent finalize the shared run
                     await self._finalize(
                         FinalizeRunInput(run=run, status="failed", error=_run_error(error)),
@@ -2132,88 +2575,336 @@ class CrewWorkflow:
                         message=_error_message(error),
                     )
                 raise
+            if inp.input_message_id is not None:
+                # The first segment claimed the message (B3); later segments
+                # and a Continue-As-New have nothing left to claim.
+                inp = inp.model_copy(update={"input_message_id": None})
+            if seg.superseded:
+                return await self._finish(inp, run, "cancelled", cancel_reason="superseded")
             turns += seg.turns_used
             binary.update(seg.binary)  # F1: keep refs from non-final segments too
+            if seg.kind == "turn_budget" and seg.answer:
+                last_said = seg.answer
             resume = None
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
                 # start another segment once the workspace budget is spent.
                 return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
+            if seg.cost_capped:
+                # CE13: the author's own limit for one run, so a classified
+                # tenant error rather than a cancel — and never retried. The
+                # trace and usage rows the run wrote stay; a nested crew
+                # reports it upward as a failed step (`_fail_terminally`).
+                message = f"Stopped at the ${crew.max_cost_usd or 0:,.2f} cost limit for one run."
+                raise ApplicationError(
+                    message, RunError.of("workflow.cost_limit", message), non_retryable=True
+                )
             if seg.kind == "final_answer":
                 answer = seg.answer
+                citations = seg.citations
+                structured = seg.structured
+                answered = True
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
                 # pipeline (shared run, prefixed steps) and resume the parked
                 # segment with its result — or an error for the agent to react.
-                outcome = await self._pipeline_call_resume(inp, run, seg, turns)
+                outcome = await self._pipeline_call_resume(inp, run, seg.pipeline_call or {}, turns)
                 if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
                     return outcome
                 resume = outcome
-                if turns >= _CONTINUE_AS_NEW_TURNS:
+                if _may_roll_over(turns, crew):
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+                continue
+            if seg.kind == "tool_calls":
+                # Phase H S1: the lead paused on several calls in one turn.
+                # Run each, then resume the thread once with all the results.
+                outcome = await self._tool_calls_resume(inp, run, seg, turns, crew)
+                if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
+                    return outcome
+                resume = outcome
+                binary.update(self._member_binary)  # S4b: refs a member's tools wrote
+                self._member_binary = {}
+                if _may_roll_over(turns, crew):
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+                continue
+            if seg.kind == "code_run":
+                # CE15: the agent called `code_run`. It runs on engine-workers
+                # (`tq-default`), never in the ai-worker that ran the segment.
+                resume = await self._code_run_resume(inp, seg.code_run or {}, turns)
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
-                # P4.10b: a crew running as a pipeline node has no conversation
-                # to answer on, so the wait has to be made legible on the run
-                # itself — `awaiting_human` status and an event naming *this*
-                # execution. A no-op for a top-level (chat) crew.
-                await workflow.execute_activity_method(
-                    CrewActivities.park_crew_for_human,
-                    ParkCrewForHumanInput(
-                        run=inp,
-                        workflow_id=workflow.info().workflow_id,
-                        kind=seg.human_kind or "input",
-                        prompt=seg.prompt or "",
-                        pending_tool=seg.pending_tool,
-                    ),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
+                resume = await self._wait_for_human(
+                    inp, crew, seg.human_kind or "input", seg.prompt or "", seg.pending_tool
                 )
-                try:
-                    # Parked: zero compute until the signal or the timeout.
-                    await workflow.wait_condition(
-                        lambda: bool(self._inbox),
-                        timeout=timedelta(seconds=crew.human_input_timeout_s),
-                    )
-                    got = True
-                except TimeoutError:
-                    got = False
-                await workflow.execute_activity_method(
-                    CrewActivities.resume_crew_from_human,
-                    ResumeCrewFromHumanInput(run=inp, timed_out=not got),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
-                )
-                if got:
-                    resume = self._inbox.pop(0).resume_payload()
-                elif seg.human_kind == "approval":
-                    # §6.8 human_input_timeout policy: an approval gate is
-                    # never auto-approved — timing out rejects the tool call.
-                    resume = {"decision": "reject", "message": crew.timeout_default}
-                else:
-                    resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
-            if turns >= _CONTINUE_AS_NEW_TURNS:
+            if _may_roll_over(turns, crew):
                 workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+        if not answered and workflow.patched(_CREW_TURN_LIMIT_PATCH):
+            # Every turn used, no answer. Failing is the default: finishing
+            # "succeeded" with nothing to show is how a looping crew used to
+            # pass for a working one.
+            if crew.on_max_iterations == "fail":
+                message = (
+                    f"Stopped at the {crew.max_iterations}-turn limit for one run"
+                    " before the crew answered."
+                )
+                raise ApplicationError(
+                    message, RunError.of("workflow.turn_limit", message), non_retryable=True
+                )
+            answer = last_said or None
         if answer:
             # P7.1 async guardrail tier (WS4): judge the final answer off the
             # hot path — it already streamed to the user during the segment.
             # Best-effort; a no-op unless a gateway and async detectors are
             # wired. Inline-tier checks ran per model call in the harness
             # middleware.
-            await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
-        return await self._finish(inp, run, "succeeded", answer=answer, binary=binary)
+            await _run_async_guardrails(
+                AsyncGuardrailInput(run=run, text=answer, citations=citations)
+            )
+        return await self._finish(
+            inp, run, "succeeded", answer=answer, binary=binary, structured=structured
+        )
+
+    async def _wait_for_human(
+        self,
+        inp: CrewRunInput,
+        crew: CrewSpec,
+        kind: HumanKind,
+        prompt: str,
+        pending_tool: dict[str, Any] | None,
+    ) -> Any:
+        """§6.8: park the run on a question or an approval, the lead's or (S4b)
+        a member's, and return what the waiting agent resumes with: the
+        person's reply, or the timeout's answer (an approval is rejected,
+        never approved). The conversation has one inbox, so the caller asks
+        one question at a time."""
+        # P4.10b: a crew running as a pipeline node has no conversation
+        # to answer on, so the wait has to be made legible on the run
+        # itself — `awaiting_human` status and an event naming *this*
+        # execution. A no-op for a top-level (chat) crew.
+        claimed = await workflow.execute_activity_method(
+            CrewActivities.park_crew_for_human,
+            ParkCrewForHumanInput(
+                run=inp,
+                workflow_id=workflow.info().workflow_id,
+                kind=kind,
+                prompt=prompt,
+                pending_tool=pending_tool,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        if claimed is not None:
+            # B3: the person already answered — the message waiting in
+            # the queue is the reply, so the wait below returns at once.
+            self._inbox.append(claimed.message)
+            self._inbox_ids.append(claimed.message_id)
+        self._parked = True
+        try:
+            # Parked: zero compute until the signal or the timeout.
+            await workflow.wait_condition(
+                lambda: bool(self._inbox),
+                timeout=timedelta(seconds=crew.human_input_timeout_s),
+            )
+            got = True
+        except TimeoutError:
+            got = False
+        finally:
+            self._parked = False
+        await workflow.execute_activity_method(
+            CrewActivities.resume_crew_from_human,
+            ResumeCrewFromHumanInput(
+                run=inp,
+                timed_out=not got,
+                message_id=self._inbox_ids[0] if got else None,
+            ),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        self._code_runs = 0  # a human turn resets the code_run cap
+        if got:
+            self._inbox_ids.pop(0)
+            return self._inbox.pop(0).resume_payload()
+        if kind == "approval":
+            # §6.8 human_input_timeout policy: an approval gate is
+            # never auto-approved — timing out rejects the tool call.
+            return {"decision": "reject", "message": crew.timeout_default}
+        if crew.on_human_timeout == "fail":
+            message = "Nobody replied to the crew's question in time, so the run stopped."
+            raise ApplicationError(
+                message, RunError.of("workflow.human_timeout", message), non_retryable=True
+            )
+        return crew.timeout_default
+
+    async def _tool_calls_resume(
+        self,
+        inp: CrewRunInput,
+        run: RunInput,
+        seg: SegmentResult,
+        turns: int,
+        crew: CrewSpec,
+    ) -> "dict[str, Any] | RunOutput":
+        """Phase H S1: run every call a `tool_calls` segment parked on, in
+        order, and return `{interrupt id: result}` for the one resume. The
+        calls share a turn count, so each pipeline call takes the ordinal
+        `<turns>-<n>` to keep its child's step prefix and workflow id unique.
+        A nested budget cancel returns a `RunOutput` for the caller."""
+        answers: dict[str, Any] = {}
+        # S3: the step's parked tools run at once, each its own activity.
+        # S4b: so do its delegations, each its own child, at most
+        # `max_parallel_members` at a time.
+        tools = [call for call in seg.tool_calls if call.get("kind") == "tool"]
+        delegates = [call for call in seg.tool_calls if call.get("kind") == "delegate"]
+        gate = asyncio.Semaphore(crew.max_parallel_members)
+        if tools or delegates:
+            results = await asyncio.gather(
+                *(self._run_tool(inp, call.get("tool") or {}) for call in tools),
+                *(
+                    self._run_member(inp, call.get("delegate") or {}, turns, crew, gate)
+                    for call in delegates
+                ),
+            )
+            answers.update(
+                zip((str(call["id"]) for call in (*tools, *delegates)), results, strict=True)
+            )
+        for answer in answers.values():
+            stop = answer.get("stop") if isinstance(answer, dict) else None
+            if stop == "budget_exceeded":
+                return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
+            if stop == "cost_capped":
+                message = f"Stopped at the ${crew.max_cost_usd or 0:,.2f} cost limit for one run."
+                raise ApplicationError(
+                    message, RunError.of("workflow.cost_limit", message), non_retryable=True
+                )
+        for index, call in enumerate(seg.tool_calls):
+            if call.get("kind") in ("tool", "delegate"):
+                continue
+            if call.get("kind") == "pipeline_call":
+                outcome = await self._pipeline_call_resume(
+                    inp, run, call.get("pipeline_call") or {}, f"{turns}-{index}"
+                )
+                if isinstance(outcome, RunOutput):
+                    return outcome
+                answers[str(call["id"])] = outcome
+            else:
+                answers[str(call["id"])] = await self._code_run_resume(
+                    inp, call.get("code_run") or {}, turns
+                )
+        return answers
+
+    async def _run_tool(self, inp: CrewRunInput, tool: dict[str, Any]) -> dict[str, Any]:
+        """Crew step mode S3: one parked tool call (`_run_parked_tool`)."""
+        return await _run_parked_tool(inp, tool)
+
+    async def _run_member(
+        self,
+        inp: CrewRunInput,
+        delegate: dict[str, Any],
+        turns: int,
+        crew: CrewSpec,
+        gate: asyncio.Semaphore,
+    ) -> dict[str, Any]:
+        """Crew step mode S4b: one delegation as a `CrewMemberWorkflow` child,
+        once `gate` lets it start, and what the lead's `task` resumes with.
+
+        The id is the run's workflow id plus the delegation (the lead's turn
+        and call id), so a replay starts no second child. The member's thread
+        sits under the conversation's, where a privacy erase finds it. A Stop
+        cancels the run, and with it every child (`REQUEST_CANCEL`).
+
+        A child that failed for good is the lead's result to read when the
+        cause is an outage, a timeout or our own bug (R2), as on the
+        in-process path. A tenant's configuration fault still ends the turn."""
+        name = str(delegate.get("member", ""))
+        call_id = str(delegate.get("call_id", ""))
+        step = MemberStep(
+            name=name, call_id=call_id, brief=str(delegate.get("brief", "")), lead_turn=turns
+        )
+        child_id = f"{workflow.info().workflow_id}:m:{turns}:{call_id}"
+        start_turns, resume, generation = 0, None, 0
+        async with gate:
+            while True:
+                try:
+                    reply: dict[str, Any] = await workflow.execute_child_workflow(
+                        CrewMemberWorkflow.run,
+                        CrewMemberInput(
+                            run=_member_run(inp),
+                            member=step,
+                            thread_id=f"{inp.conversation_id}/m/{inp.run_id}/{turns}/{call_id}",
+                            # C3: the delegation's own limit; None in a
+                            # history from before it, so the crew's.
+                            max_turns=crew.member_max_turns or crew.max_iterations,
+                            max_cost_usd=crew.max_cost_usd,
+                            start_turns=start_turns,
+                            resume_value=resume,
+                        ),
+                        # S4b-3: each wait on a person starts a new generation.
+                        id=f"{child_id}:{generation}" if generation else child_id,
+                        parent_close_policy=workflow.ParentClosePolicy.REQUEST_CANCEL,
+                    )
+                except ChildWorkflowError as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    failure = _run_error(error)
+                    if failure.category not in _TOOL_FAILURE_IS_A_RESULT:
+                        raise
+                    sentence = failure.message.rstrip(".")
+                    # `failed`: the lead reads an error result with the code
+                    # and ref, as `ToolFailureMiddleware` gave one in process.
+                    return {
+                        "ok": False,
+                        "failed": True,
+                        "error": f"{name} failed: {sentence}. No result came back.",
+                        "code": failure.code,
+                        "ref": failure.ref,
+                    }
+                binary = reply.pop("binary", None) or {}
+                self._member_binary.update(
+                    {key: BinaryRef.model_validate(ref) for key, ref in binary.items()}
+                )
+                waiting = reply.pop("awaiting", None)
+                if waiting is None:
+                    return reply
+                # The member's question, asked in the conversation as the
+                # lead's would be. One at a time: the conversation has one
+                # inbox, and a reply answers the question it was asked.
+                async with self._human_gate:
+                    resume = await self._wait_for_human(
+                        inp,
+                        crew,
+                        waiting.get("kind") or "input",
+                        str(waiting.get("prompt") or ""),
+                        waiting.get("pending_tool"),
+                    )
+                step = MemberStep.model_validate(reply["member"])
+                start_turns = int(reply.get("turns") or 0)
+                generation += 1
+
+    async def _code_run_resume(
+        self, inp: CrewRunInput, call: dict[str, Any], turns: int
+    ) -> dict[str, Any]:
+        """CE15: run one `code_run` call and return what the parked segment
+        resumes with. Past the per-turn cap the agent is told so instead."""
+        self._code_run_seq += 1
+        self._code_runs += 1
+        if self._code_runs > CODE_RUN_MAX_CALLS:
+            return {
+                "ok": False,
+                "error": f"code_run is limited to {CODE_RUN_MAX_CALLS} calls per turn.",
+            }
+        return await _run_code_call(inp, call, f"{turns}.{self._code_run_seq}")
 
     async def _pipeline_call_resume(
-        self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int
+        self, inp: CrewRunInput, run: RunInput, call: dict[str, Any], ordinal: int | str
     ) -> "dict[str, Any] | RunOutput":
         """P4.10c: run one `run_pipeline` call and return the value the parked
         segment resumes with — `{"output": [...]}` on success, `{"error": …}`
         when the flow is unpublished, the call fails, or the depth cap is hit.
         A nested budget cancel returns a `RunOutput` for the caller to
         propagate up instead of a resume value."""
-        call = seg.pipeline_call or {}
         if inp.step_prefix.count(".") >= MAX_NESTING_DEPTH:
             return {"error": f"max nesting depth {MAX_NESTING_DEPTH} exceeded"}
         plan: PipelineCallPlan = await workflow.execute_activity_method(
@@ -2291,6 +2982,26 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class ConversationQueueSweepWorkflow:
+    """Chat midturn message B4 (tamtree-system, design §5): every 60 s, start
+    the queued chat turns whose own advance was missed, and expire the ones
+    that waited past `queue_ttl`. Overlap SKIP, like the other sweeps: the
+    next tick re-reads what is still waiting, so a skipped one loses nothing.
+    The advance's compare-and-swap makes a tick racing a turn's own ending
+    safe."""
+
+    @workflow.run
+    async def run(self, inp: ConversationQueueSweepInput) -> ConversationQueueSweepResult:
+        return await workflow.execute_activity_method(
+            ConversationQueueActivities.sweep_conversation_queues,
+            inp,
+            start_to_close_timeout=timedelta(minutes=2),
+            heartbeat_timeout=timedelta(seconds=30),
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
 
 
 @workflow.defn
@@ -2715,6 +3426,23 @@ class AssetTrashPurgeWorkflow:
     async def run(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
         return await workflow.execute_activity_method(
             PipelineActivities.purge_asset_trash,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class AssetExpiryWorkflow:
+    """H1 (tamtree-system): the hourly asset expiry sweep — live assets past
+    their `expires_at` (knowledge uploads, 24 hours) move to the trash. Hourly,
+    apart from the daily trash sweep, so a 24-hour clock means 24 hours rather
+    than up to 48. Idempotent: the cutoff is absolute."""
+
+    @workflow.run
+    async def run(self, inp: AssetExpiryInput) -> AssetExpiryResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sweep_expired_assets,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

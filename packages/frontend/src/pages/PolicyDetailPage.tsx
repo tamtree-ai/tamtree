@@ -33,7 +33,7 @@ import {
   type Policy,
   type PolicyVersion,
 } from '../lib/policies';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 function enforcementBadge(policy: Policy) {
   const mandatory = policy.enforcement === 'mandatory';
@@ -48,8 +48,7 @@ export function PolicyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: session } = useSession();
-  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const canGovern = useCan('enforce:policies'); // mandatory policies
 
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const policy = policies.data?.items.find((entry) => entry.id === id) ?? null;

@@ -12,9 +12,9 @@
 import { api } from './api';
 
 export interface AppRuntimeStatus {
-  /** `app_runtime` (a pod runs this workspace's code), `subprocess` (the
-   *  self-host sandbox does), or `unavailable` (hosted, and nothing may run
-   *  code here). Three values, not two — see the server module. */
+  /** Where this workspace's App steps run: `app_runtime` (its pod can take
+   *  them) or `unavailable`. Says nothing about Code steps, which always run
+   *  in the app's own sandbox. `subprocess` is what older servers sent. */
   tier: 'app_runtime' | 'subprocess' | 'unavailable' | string;
   entitled: boolean;
   available: boolean;

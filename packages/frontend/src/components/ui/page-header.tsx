@@ -81,8 +81,9 @@ export interface PageHeaderProps {
    *  `onClick` runs before navigation, which is where a dirty-form page puts
    *  its confirm. */
   back?: { to: string; label: string; onClick?: (e: React.MouseEvent) => void };
-  /** Small facts above the title — usually a `MetaBar`. Folds away once the
-   *  hero has been scrolled past. */
+  /** Small facts above the title — usually a `MetaBar`. Spans the whole hero,
+   *  above the action cluster too, so it is not squeezed into the title's
+   *  measure. Folds away once the hero has been scrolled past. */
   eyebrow?: ReactNode;
   title: ReactNode;
   /** **One** sentence in plain language, constrained to a readable measure.
@@ -341,16 +342,15 @@ export function PageHeader({
         // watermark behind the title — resolve against this box and not
         // against whatever stacking context happens to be above it.
         'relative isolate',
-        // `items-start` in **both** states, and it has to be: the cluster is
-        // the one part of the hero that must not move while the rest of it
-        // collapses. Alignment is not an animatable property, but the box it
-        // resolves against is — the left column's height runs 140px → 34px over
-        // `--base` — so switching to `items-center` on the same frame the fold
-        // starts recomputes the cluster's offset from a column that is still
-        // full height, drops it ~53px in one frame, and then glides it back up
-        // as the column shrinks. That is the jump. Held at the top edge it
-        // simply stays where it already is.
-        'flex flex-wrap items-start justify-between gap-x-6 gap-y-4',
+        // The header itself is a column of three rows: the eyebrow fold, the
+        // title row (title column + cluster, below), and the `below` fold. The
+        // row gaps live only on the middle one. They used to be on the header,
+        // with each fold cancelling its gap with a negative margin, and that
+        // cancels nothing once the fold shuts: a flex line is never shorter
+        // than 0, so a 0px fold with `-mb-4` still left the full 16px gap. The
+        // condensed bar measured 86px instead of 54 (a gap above the title and
+        // one below it).
+        'flex flex-col',
         // The strip itself is painted by the bleed layer below, not by this
         // box: a hero is laid out inside a centred, capped wrapper, and the
         // band has to run the full width of the scroll column.
@@ -380,8 +380,8 @@ export function PageHeader({
        * So the paint moves to a layer that is not bound by that wrapper.
        * `w-screen` centred on the hero is the one width nameable from in here —
        * the wrapper is always centred in the column, so the overhang is
-       * symmetric and always covers — and `AppShell`'s `<main>` clips the
-       * excess (see there). It sits at `-z-10` inside the hero's own stacking
+       * symmetric and always covers — and `AppShell` clips the excess
+       * just inside its `<main>` (see there). It sits at `-z-10` inside the hero's own stacking
        * context (`z-30` on a positioned box makes one), so it paints under the
        * title and the cluster but over the page scrolling beneath.
        *
@@ -446,136 +446,152 @@ export function PageHeader({
           )}
         />
       )}
-      <div className="min-w-0 flex-1">
-        {/* The folds keep their spacing as padding *inside* the clip — a margin
-            out here would survive the collapse and leave a gap under nothing.
-            `-mx-1.5 px-1.5` buys a focus ring room inside that clip and hands
-            the space straight back: the lede is click-to-edit on two pages, and
-            `overflow-hidden` would otherwise shave its outline.
+      {/* The eyebrow is a row of its own across the whole hero, above the title
+          row and the action cluster, as the run-detail design draws it
+          (`tamtreerundetail.html`: `.eyebrow` then `.title-row`). It used to
+          open the left column, which is the title's measure — whatever the
+          cluster leaves — and a run's five facts beside a four-button cluster
+          wrapped onto two lines at every common width.
 
-            The *vertical* padding goes one level deeper still, and that nesting
-            is load-bearing. `grid-rows-[0fr]` is `minmax(auto, 0fr)`, and the
-            auto minimum only drops to zero for the clip's **content**: its own
-            padding and borders keep floating the track off the floor. Padding
-            the clip directly left the shut fold 12px tall (`pt-3 pb-1.5
-            -mb-1.5`), which on a condensed hero is 12px of nothing under the
-            title and 10px of `py-2.5` above it — a bar that reads as sitting
-            too high in itself. A padded child inside a bare clip collapses to 0.
-
-            Folded content stays in the DOM and in the a11y tree. Tabbing to the
-            lede's edit control while it is folded scrolls it into view, which
-            scrolls the hero off its stuck edge, which opens the fold. */}
-        {eyebrow && (
-          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
-            <div className="-mx-1.5 overflow-hidden px-1.5">
-              <div className="pb-3">{eyebrow}</div>
-            </div>
+          The fold's own `pb-3` is the space under it at rest; shut, it is 0px
+          tall and the condensed bar is the title row and cluster alone. The
+          cluster now starts on the title row, so it rides the fold up with the
+          title rather than holding still above it; both glide on the same
+          curve. */}
+      {eyebrow && (
+        <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+          <div className="-mx-1.5 overflow-hidden px-1.5">
+            <div className="pb-3">{eyebrow}</div>
           </div>
-        )}
-        {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
-            link's `aria-label` would be folded into the heading's own
-            accessible name — "Back to Agents Refund assessor" — and the
-            heading has one job, which is to say which record this is. */}
-        {/* `min-h` is the action cluster's own height in each state — 40px
-            beside `lg` buttons, 34px beside `md` — and it is what `items-center`
-            on the header used to buy. Condensed, a listing's title row is the
-            bare 27.5px `<h1>` (no back control), and top-aligned against a
-            taller cluster in symmetric padding it reads as sitting high in its
-            own bar. Centring the title inside a row the cluster's height puts
-            it back on the cluster's centre line without either of them being
-            positioned against the other — which is what lets the header stay
-            `items-start` and the cluster stay still.
+        </div>
+      )}
+      {/* The title row: the title column and the cluster, wrapping the cluster
+          underneath on a narrow viewport.
 
-            It transitions on the same curve as everything else that moves in
-            the collapse: the floor drops 40px → 34px in the frame `condensed`
-            flips, and a title that jumps 3px while the hero glides is the
-            original complaint in miniature. */}
-        <div
-          className={cn(
-            'flex items-center gap-3 transition-[min-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-            condensed ? 'min-h-[34px]' : 'min-h-10',
-          )}
-        >
-          {back && (
-            <Link
-              to={back.to}
-              onClick={back.onClick}
-              aria-label={`Back to ${back.label}`}
-              className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
-            >
-              <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
-            </Link>
-          )}
-          <h1
+          `items-start` in **both** states, and it has to be: the cluster must
+          stay level with the title while the lede under the title collapses
+          (it rises with the eyebrow's fold, as the title does). Alignment is not an animatable property, but the box it
+          resolves against is — the left column's height runs 140px → 34px over
+          `--base` — so switching to `items-center` on the same frame the fold
+          starts recomputes the cluster's offset from a column that is still
+          full height, drops it ~53px in one frame, and then glides it back up
+          as the column shrinks. That is the jump. Held at the top edge it
+          simply stays where it already is. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0 flex-1">
+          {/* The folds keep their spacing as padding *inside* the clip — a margin
+              out here would survive the collapse and leave a gap under nothing.
+              `-mx-1.5 px-1.5` buys a focus ring room inside that clip and hands
+              the space straight back: the lede is click-to-edit on two pages, and
+              `overflow-hidden` would otherwise shave its outline.
+
+              The *vertical* padding goes one level deeper still, and that nesting
+              is load-bearing. `grid-rows-[0fr]` is `minmax(auto, 0fr)`, and the
+              auto minimum only drops to zero for the clip's **content**: its own
+              padding and borders keep floating the track off the floor. Padding
+              the clip directly left the shut fold 12px tall (`pt-3 pb-1.5
+              -mb-1.5`), which on a condensed hero is 12px of nothing under the
+              title and 10px of `py-2.5` above it — a bar that reads as sitting
+              too high in itself. A padded child inside a bare clip collapses to 0.
+
+              Folded content stays in the DOM and in the a11y tree. Tabbing to the
+              lede's edit control while it is folded scrolls it into view, which
+              scrolls the hero off its stuck edge, which opens the fold. */}
+          {/* The control is the `<h1>`'s sibling, not its child. Inside it, the
+              link's `aria-label` would be folded into the heading's own
+              accessible name — "Back to Agents Refund assessor" — and the
+              heading has one job, which is to say which record this is. */}
+          {/* `min-h` is the action cluster's own height in each state — 40px
+              beside `lg` buttons, 34px beside `md` — and it is what `items-center`
+              on the header used to buy. Condensed, a listing's title row is the
+              bare 27.5px `<h1>` (no back control), and top-aligned against a
+              taller cluster in symmetric padding it reads as sitting high in its
+              own bar. Centring the title inside a row the cluster's height puts
+              it back on the cluster's centre line without either of them being
+              positioned against the other — which is what lets the header stay
+              `items-start` and the cluster stay still.
+
+              It transitions on the same curve as everything else that moves in
+              the collapse: the floor drops 40px → 34px in the frame `condensed`
+              flips, and a title that jumps 3px while the hero glides is the
+              original complaint in miniature. */}
+          <div
             className={cn(
-              'min-w-0 font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-              // One step down the six-step scale, 28px → 20px. Two steps lands
-              // on --t-lead, which is the size a *card* title is set at, and a
-              // page title that reads as a card title has stopped being one.
-              condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+              'flex items-center gap-3 transition-[min-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+              condensed ? 'min-h-[34px]' : 'min-h-10',
             )}
           >
-            {withDropCap(title)}
-          </h1>
-        </div>
-        {lede && (
-          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
-            <div className="-mx-1.5 overflow-hidden px-1.5">
-              <div className="-mb-1.5 pt-3 pb-1.5">
-                <p className="max-w-[640px] text-lg text-ink-2">
-                  {lede}
-                  {/* `whitespace-nowrap` keeps the label and its glyph on one
-                      line: the link lands wherever the prose happens to end, and
-                      a wrap between "Learn" and "more" reads as two links. The
-                      `aria-label` gives it a purpose away from this paragraph
-                      (WCAG 2.4.4) — every page that passes `docs` passes a plain
-                      string title, so the fallback is for a caller that has not
-                      arrived yet. */}
-                  {docs && (
-                    <>
-                      {' '}
-                      <a
-                        href={docsUrl(docs)}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={
-                          typeof title === 'string' ? `Learn more about ${title}` : undefined
-                        }
-                        className="font-semibold whitespace-nowrap text-brand hover:underline"
-                      >
-                        Learn more
-                        <ExternalLink className="ml-1 inline h-4 w-4 align-[-2px]" aria-hidden />
-                      </a>
-                    </>
-                  )}
-                </p>
+            {back && (
+              <Link
+                to={back.to}
+                onClick={back.onClick}
+                aria-label={`Back to ${back.label}`}
+                className={buttonClass({ variant: 'icon' }, '-ml-1.5 shrink-0')}
+              >
+                <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
+              </Link>
+            )}
+            <h1
+              className={cn(
+                'min-w-0 font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+                // One step down the six-step scale, 28px → 20px. Two steps lands
+                // on --t-lead, which is the size a *card* title is set at, and a
+                // page title that reads as a card title has stopped being one.
+                condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+              )}
+            >
+              {withDropCap(title)}
+            </h1>
+          </div>
+          {lede && (
+            <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+              <div className="-mx-1.5 overflow-hidden px-1.5">
+                <div className="-mb-1.5 pt-3 pb-1.5">
+                  <p className="max-w-[640px] text-lg text-ink-2">
+                    {lede}
+                    {/* `whitespace-nowrap` keeps the label and its glyph on one
+                        line: the link lands wherever the prose happens to end, and
+                        a wrap between "Learn" and "more" reads as two links. The
+                        `aria-label` gives it a purpose away from this paragraph
+                        (WCAG 2.4.4) — every page that passes `docs` passes a plain
+                        string title, so the fallback is for a caller that has not
+                        arrived yet. */}
+                    {docs && (
+                      <>
+                        {' '}
+                        <a
+                          href={docsUrl(docs)}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={
+                            typeof title === 'string' ? `Learn more about ${title}` : undefined
+                          }
+                          className="font-semibold whitespace-nowrap text-brand hover:underline"
+                        >
+                          Learn more
+                          <ExternalLink className="ml-1 inline h-4 w-4 align-[-2px]" aria-hidden />
+                        </a>
+                      </>
+                    )}
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </div>
-      {/* `lg` at rest, `md` once condensed — the hero's own two states applied
-          to the cluster. The full hero is the top of a page with nothing above
-          it, and the primary there is the largest single affordance the page
-          has; the bar is chrome pinned over content the user is reading, and a
-          40px button in it takes back a fifth of what condensing just gave up.
-          The title steps down one notch at the same moment and for the same
-          reason, so the two stay in proportion to each other in both states. */}
-      {actions && <PageActions size={condensed ? 'md' : 'lg'}>{actions}</PageActions>}
-      {/* Last child and `basis-full`, so the hero's own `flex-wrap` puts it on a
-          line of its own under both columns — the full width the slot is for
-          (see `below`). `-mt-4` cancels the row gap the wrap introduces: the
-          fold owns its own `pt-3`, and the two together left a band of nothing
-          between the lede and the track. */}
-      {below && (
-        <div
-          className={cn(
-            'basis-full',
-            HERO_FOLD,
-            condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN,
-            '-mt-4',
           )}
-        >
+        </div>
+        {/* `lg` at rest, `md` once condensed — the hero's own two states applied
+            to the cluster. The full hero is the top of a page with nothing above
+            it, and the primary there is the largest single affordance the page
+            has; the bar is chrome pinned over content the user is reading, and a
+            40px button in it takes back a fifth of what condensing just gave up.
+            The title steps down one notch at the same moment and for the same
+            reason, so the two stay in proportion to each other in both states. */}
+        {actions && <PageActions size={condensed ? 'md' : 'lg'}>{actions}</PageActions>}
+      </div>
+      {/* The header's last row, under both columns — the full width the slot
+          is for (see `below`). No gap above it: the fold owns its own `pt-3`. */}
+      {below && (
+        <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
           <div className="-mx-1.5 overflow-hidden px-1.5">
             <div className="-mb-1.5 pt-3 pb-1.5">{below}</div>
           </div>

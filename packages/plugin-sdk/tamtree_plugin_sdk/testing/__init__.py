@@ -7,19 +7,25 @@ these suites. Requires the `testing` extra
 """
 
 from tamtree_plugin_sdk.testing.contracts import (
+    ChunkEnricherContract,
+    ChunkerContract,
     CredentialProviderContract,
     CredentialSetupProviderContract,
     CuratedBackendContract,
+    DocumentParserContract,
     EmbeddingProviderContract,
     EvalJudgeContract,
     FunctionProviderContract,
     FunctionScenario,
     GuardrailDetectorContract,
+    KnowledgeProviderContract,
     KnowledgeSourceContract,
     MemoryStoreContract,
     NodeContract,
+    QueryTransformContract,
     RecordSourceContract,
     RerankerContract,
+    SearchProviderContract,
     SkillSourceContract,
     TelemetryExporterContract,
     ToolRuntimeContract,
@@ -33,20 +39,25 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeRetriever,
     FakeSetupContext,
 )
+from tamtree_plugin_sdk.testing.knowledge import InMemoryKnowledgeProvider
 from tamtree_plugin_sdk.testing.node_test_kit import (
     Cassette,
     FakeContext,
     NodeTestKit,
     RecordingTransport,
 )
+from tamtree_plugin_sdk.testing.pipeline import FakePipelineContext
 from tamtree_plugin_sdk.testing.records import InMemoryRecordSource
 from tamtree_plugin_sdk.testing.registrar import RecordingRegistrar, Registration
 
 __all__ = [
     "Cassette",
+    "ChunkEnricherContract",
+    "ChunkerContract",
     "CredentialProviderContract",
     "CredentialSetupProviderContract",
     "CuratedBackendContract",
+    "DocumentParserContract",
     "EmbeddingProviderContract",
     "EvalJudgeContract",
     "FakeContext",
@@ -54,21 +65,26 @@ __all__ = [
     "FakeFunctionConnection",
     "FakeIndexer",
     "FakeIngestContext",
+    "FakePipelineContext",
     "FakeRetriever",
     "FakeSetupContext",
     "FunctionProviderContract",
     "FunctionScenario",
     "GuardrailDetectorContract",
+    "InMemoryKnowledgeProvider",
     "InMemoryRecordSource",
+    "KnowledgeProviderContract",
     "KnowledgeSourceContract",
     "MemoryStoreContract",
     "NodeContract",
     "NodeTestKit",
+    "QueryTransformContract",
     "RecordSourceContract",
     "RecordingRegistrar",
     "RecordingTransport",
     "Registration",
     "RerankerContract",
+    "SearchProviderContract",
     "SkillSourceContract",
     "TelemetryExporterContract",
     "ToolRuntimeContract",

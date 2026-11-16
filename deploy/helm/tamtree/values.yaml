@@ -77,10 +77,6 @@ config:
     prefix: ""
     endpointUrl: "" # derived from minio.* when minio.enabled and left empty
     region: us-east-1
-  # Optional external Qdrant vector store; empty ⇒ built-in pgvector.
-  # NB: the production image cannot reach Qdrant — the adapter is a dev-only
-  # plugin. To use it, declare it in your plugin set and rebuild the image.
-  qdrantUrl: ""
 
   # -- Settings that exist in code and used to reach no deploy artifact -------
   # Every default here is the one the application already applies, so surfacing
@@ -384,7 +380,7 @@ workers:
     affinity: {}
   # ai / crew workloads (memory-heavy); the only pool holding LLM keys (§4).
   crew:
-    queues: "tq-crew,tq-heavy"
+    queues: "tq-crew,tq-heavy,tq-tool"
     namespace: ""
     replicas: 1
     resources:
@@ -397,14 +393,14 @@ workers:
       minReplicas: 1
       maxReplicas: 8
       targetQueueSize: 3
-      scaleQueues: ["tq-crew", "tq-heavy"]
+      scaleQueues: ["tq-crew", "tq-heavy", "tq-tool"]
     nodeSelector: {}
     tolerations: []
     affinity: {}
   # tamtree-system batch (KB ingest, eval fan-out, scans, schedules); may idle
   # to zero. Its workflows dispatch to tq-* so it polls all runs queues too.
   system:
-    queues: "tq-default,tq-crew,tq-heavy,tq-io"
+    queues: "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"
     namespace: "tamtree-system"
     replicas: 1
     resources:
@@ -416,7 +412,7 @@ workers:
       minReplicas: 0
       maxReplicas: 4
       targetQueueSize: 5
-      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io"]
+      scaleQueues: ["tq-default", "tq-crew", "tq-heavy", "tq-io", "tq-tool"]
     nodeSelector: {}
     tolerations: []
     affinity: {}

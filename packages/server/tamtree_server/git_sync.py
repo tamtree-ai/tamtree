@@ -770,11 +770,13 @@ async def _upsert_skill(
 async def _create_kb(conn: AsyncConnection, workspace_id: str, kb: ResourceEnvelope) -> None:
     await conn.execute(
         text(
+            # ADR D1: unbound, like a template import — git carries the KB's
+            # settings, never where its knowledge lives.
             "INSERT INTO knowledge_bases (id, workspace_id, name, description, embed_profile,"
             " chunk_target_tokens, chunk_overlap_pct, retriever_mode, retriever_top_k,"
-            " retriever_min_score, retriever_filters, vector_store)"
+            " retriever_min_score, retriever_filters)"
             " VALUES (:id, :ws, :name, :description, '', :ctt, :cop, :mode, :topk, :minscore,"
-            " CAST(:filters AS jsonb), 'pgvector')"
+            " CAST(:filters AS jsonb))"
         ),
         {
             "id": str(uuid7()),

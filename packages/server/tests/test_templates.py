@@ -31,6 +31,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.templates_api import gallery_dir
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -57,13 +58,11 @@ def ws_app(
     app_engine: AsyncEngine,
     system_client: FakeSystemClient,
 ) -> FastAPI:
-    # Register the pgvector adapter (before discover) so the KB round-trip's
-    # vector_store validation accepts the default 'pgvector' (P6.3 pattern).
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
+    # The memory store, so a KB created here can name a connection (ADR D1).
+    # An imported KB arrives unbound and needs none.
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -126,7 +125,12 @@ async def _seed_closure(api: httpx.AsyncClient) -> dict[str, Any]:
     assert skill.json()["scan_status"] == "clean"
     kb = await api.post(
         "/api/knowledge-bases",
-        json={"name": "Product docs", "description": "docs", "retriever_top_k": 7},
+        json={
+            **await api_memory_backing(api),
+            "name": "Product docs",
+            "description": "docs",
+            "retriever_top_k": 7,
+        },
         headers=CSRF,
     )
     assert kb.status_code == 201, kb.text
@@ -974,13 +978,20 @@ async def test_support_escalation_crew_installs_with_members_and_crew_step(
     assert "support-policy" in created["policies"]
     assert "product-help-center" in created["knowledge_bases"]
 
-    # the crew's members travelled with their inline native tools
+    # LA8: the package predates "every member is an agent", so its inline
+    # members became agents on install. Their native tools have no catalog row
+    # an agent could hold, so they stay on the member as an override.
     crew = await importer.get(f"/api/flows/{created['flows']['escalation-crew']}")
     assert crew.status_code == 200, crew.text
     assert crew.json()["published_version"] == 0  # draft only (§17.9)
     lead = crew.json()["definition"]["nodes"][0]
     members = lead["params"]["members"]
     assert [m["name"] for m in members] == ["Billing analyst", "Tech investigator"]
+    assert all(m["agent_id"] for m in members)
+    assert "instructions" not in members[0]  # on the agent now
+    agents = (await importer.get("/api/agents")).json()["items"]
+    billing_agent = next(a for a in agents if a["id"] == members[0]["agent_id"])
+    assert billing_agent["name"] == "Escalation crew · Billing analyst"
     billing_tools = {t["entrypoint"] for t in members[0]["tools"]}
     assert billing_tools == {"memory.write", "memory.read"}
     write_tool = next(t for t in members[0]["tools"] if t["entrypoint"] == "memory.write")
@@ -1216,3 +1227,155 @@ async def test_the_knowledge_templates_trip_the_existing_code_step_warning(
         )
         assert inspected.status_code == 200, inspected.text
         assert inspected.json()["security"]["code_nodes"], gallery
+
+
+# -- LA8: every member is based on an agent ------------------------------------
+
+
+async def test_member_agents_travel_with_the_crew_and_re_point(
+    exporter: httpx.AsyncClient, importer: httpx.AsyncClient
+) -> None:
+    """A crew member's agent is in the export closure like the lead's, and the
+    installed member points at the installed agent. CE19 pins name versions in
+    the exporting workspace, so neither side carries one."""
+    seeded = await _seed_closure(exporter)
+    researcher = await exporter.post(
+        "/api/agents",
+        json={"name": "Researcher", "instructions": "Find sources."},
+        headers=CSRF,
+    )
+    assert researcher.status_code == 201, researcher.text
+    crew = await exporter.post(
+        "/api/flows",
+        json={
+            "name": "Research crew",
+            "definition": {
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [0.0, 0.0],
+                        "params": {
+                            "agent_id": seeded["agent"]["id"],
+                            "agent_version_id": str(uuid.uuid4()),
+                            "members": [
+                                {
+                                    "name": "Digger",
+                                    "description": "Digs",
+                                    "agent_id": researcher.json()["id"],
+                                    "agent_version_id": str(uuid.uuid4()),
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert crew.status_code == 201, crew.text
+
+    export = await exporter.get(f"/api/flows/{crew.json()['id']}/export")
+    assert export.status_code == 200, export.text
+    with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
+        flow_doc = yaml.safe_load(archive.read("flows/research-crew.yaml"))
+    exported_lead = flow_doc["spec"]["nodes"][0]["params"]
+    assert "agent_version_id" not in exported_lead
+    assert exported_lead["members"][0]["agent_id"] == "researcher"
+    assert "agent_version_id" not in exported_lead["members"][0]
+
+    their_profile = await importer.post(
+        "/api/models",
+        json={"name": "their chat", "provider": "openai", "model": "gpt-their"},
+        headers=CSRF,
+    )
+    inspect = await importer.post(
+        "/api/templates/inspect", json={"data_base64": _b64(export.content)}, headers=CSRF
+    )
+    slot = inspect.json()["models"][0]["slot"]
+    imported = await importer.post(
+        "/api/templates/import",
+        json={"data_base64": _b64(export.content), "models": {slot: their_profile.json()["id"]}},
+        headers=CSRF,
+    )
+    assert imported.status_code == 201, imported.text
+    created = imported.json()
+    assert {"support-agent", "researcher"} <= set(created["agents"])
+
+    installed = await importer.get(f"/api/flows/{created['flows']['research-crew']}")
+    params = installed.json()["definition"]["nodes"][0]["params"]
+    assert "agent_version_id" not in params
+    assert params["members"] == [
+        {"name": "Digger", "description": "Digs", "agent_id": created["agents"]["researcher"]}
+    ]
+
+
+async def test_a_legacy_package_s_blank_members_become_agents(
+    importer: httpx.AsyncClient,
+) -> None:
+    """A package exported before the rule still carries members written inline.
+    They become workspace agents on install, as the LA1 migration made them."""
+    agent = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Agent",
+            "metadata": {"name": "lead"},
+            "spec": {"instructions": "Lead the crew."},
+        }
+    )
+    flow = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Flow",
+            "metadata": {"name": "crew", "display_name": "Old crew"},
+            "spec": {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [0.0, 0.0],
+                        "params": {
+                            "agent_id": "lead",
+                            "members": [
+                                {
+                                    "name": "Researcher",
+                                    "description": "Finds things",
+                                    "instructions": "Dig deep.",
+                                    "builtin_tools": [{"id": "web_fetch"}],
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            },
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["agents/lead.yaml", "flows/crew.yaml"]),
+            "agents/lead.yaml": agent,
+            "flows/crew.yaml": flow,
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+    installed = await importer.get(f"/api/flows/{resp.json()['flows']['crew']}")
+    member = installed.json()["definition"]["nodes"][0]["params"]["members"][0]
+    assert set(member) == {"name", "description", "agent_id"}
+    created = await importer.get(f"/api/agents/{member['agent_id']}")
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["name"] == "Old crew · Researcher"
+    assert body["description"] == "Finds things"
+    assert body["instructions"] == "Dig deep."
+    assert [entry["id"] for entry in body["builtin_tools"]] == ["web_fetch"]

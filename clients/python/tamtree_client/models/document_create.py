@@ -19,6 +19,7 @@ class DocumentCreate:
     """
     Attributes:
         source_kind (str):
+        asset_id (Union[None, Unset, str]):
         config (Union[Unset, DocumentCreateConfig]):
         content_base64 (Union[None, Unset, str]):
         content_selector (Union[Unset, str]):  Default: ''.
@@ -39,6 +40,7 @@ class DocumentCreate:
     """
 
     source_kind: str
+    asset_id: Union[None, Unset, str] = UNSET
     config: Union[Unset, "DocumentCreateConfig"] = UNSET
     content_base64: Union[None, Unset, str] = UNSET
     content_selector: Union[Unset, str] = ""
@@ -62,6 +64,12 @@ class DocumentCreate:
         from ..models.field_map_in import FieldMapIn
 
         source_kind = self.source_kind
+
+        asset_id: Union[None, Unset, str]
+        if isinstance(self.asset_id, Unset):
+            asset_id = UNSET
+        else:
+            asset_id = self.asset_id
 
         config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.config, Unset):
@@ -134,6 +142,8 @@ class DocumentCreate:
                 "source_kind": source_kind,
             }
         )
+        if asset_id is not UNSET:
+            field_dict["asset_id"] = asset_id
         if config is not UNSET:
             field_dict["config"] = config
         if content_base64 is not UNSET:
@@ -178,6 +188,15 @@ class DocumentCreate:
 
         d = dict(src_dict)
         source_kind = d.pop("source_kind")
+
+        def _parse_asset_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        asset_id = _parse_asset_id(d.pop("asset_id", UNSET))
 
         _config = d.pop("config", UNSET)
         config: Union[Unset, DocumentCreateConfig]
@@ -263,6 +282,7 @@ class DocumentCreate:
 
         document_create = cls(
             source_kind=source_kind,
+            asset_id=asset_id,
             config=config,
             content_base64=content_base64,
             content_selector=content_selector,

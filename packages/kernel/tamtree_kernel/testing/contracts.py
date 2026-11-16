@@ -1,6 +1,7 @@
 """Contract-test bases for the application's own Protocols (§17 intro, D17).
 
 `WorkspaceResolver`, `AuthProvider`, `EntitlementGate`, `AuditSink`,
+`AuthorizationPolicy`,
 `IdempotencyStore` and `AssetStore` are implemented by the application, not by
 plugins (S7, C3), so their conformance suites are kernel. The plugin-family
 bases are in `tamtree_plugin_sdk.testing.contracts`; subclass either the same
@@ -13,8 +14,10 @@ from tamtree_kernel.extensions import IdempotencyStore
 from tamtree_kernel.hooks import (
     AuditEntry,
     AuditSink,
+    AuthorizationPolicy,
     AuthProvider,
     EntitlementGate,
+    Grants,
     WorkspaceContext,
     WorkspaceResolver,
 )
@@ -111,6 +114,22 @@ class AuditSinkContract:
         sink = self.make_sink()
         assert isinstance(sink, AuditSink)
         await sink.record(AuditEntry(action="flow.publish", workspace_id="ws_a"))
+
+
+class AuthorizationPolicyContract:
+    def make_policy(self) -> AuthorizationPolicy:
+        raise NotImplementedError("override make_policy()")
+
+    async def test_grants_returns_grants(self) -> None:
+        policy = self.make_policy()
+        assert isinstance(policy, AuthorizationPolicy)
+        assert isinstance(policy.resource_scoped, bool)
+        grants = await policy.grants("ws_a", "user_a", "viewer")
+        assert isinstance(grants, Grants)
+
+    async def test_a_missing_role_is_not_an_error(self) -> None:
+        grants = await self.make_policy().grants("ws_a", "user_a", None)
+        assert isinstance(grants, Grants)
 
 
 class AssetStoreContract:

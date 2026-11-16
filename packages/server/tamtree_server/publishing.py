@@ -26,13 +26,20 @@ from typing import Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine import TQ_DEFAULT, PromotionGateItem, PromotionInput, PromotionWorkflow
+from tamtree_engine import (
+    TQ_DEFAULT,
+    PromotionGateItem,
+    PromotionInput,
+    PromotionWorkflow,
+    check_crew_agents,
+)
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from temporalio.client import Client as TemporalClient
 
-from tamtree_server.triggers import register_flow_triggers
+from tamtree_server.agent_pins import pin_agent_versions
+from tamtree_server.triggers import rearm_published_triggers
 
 __all__ = ["StagedPublish", "dispatch_promotion", "gate_suites", "stage_publish"]
 
@@ -110,6 +117,7 @@ async def stage_publish(
     flow_id: str,
     published_by: str | None = None,
     note: str | None = None,
+    keep_agent_pins_from: FlowDefinition | None = None,
 ) -> StagedPublish:
     """Copy the flow's draft into an immutable candidate `flow_versions` row.
 
@@ -119,10 +127,15 @@ async def stage_publish(
     `eval_runs` row per suite — call `dispatch_promotion` after commit.
 
     `note` (version clarity C1) is the publisher's "What changed?", kept on the
-    version and as immutable as its definition; blank reads as none."""
+    version and as immutable as its definition; blank reads as none.
+
+    CE19: every agent the flow names is pinned to its active version in the
+    snapshot (`agent_pins`), so the version runs what it was published with.
+    `keep_agent_pins_from` is a rollback's target: its pins are kept."""
     # Call-time import: these helpers live in v1.py, which imports this module.
     from tamtree_server.v1 import (
         ApiError,
+        FlowValidationApiError,
         _check_skill_attachments,
         check_budget,
         check_compute_entitlements,
@@ -147,6 +160,9 @@ async def stage_publish(
     await validate_definition_for_workspace(
         definition, registry, engine=db, workspace_id=workspace_id
     )
+    # LA2: publish only — a draft may still be choosing its agents.
+    if issues := check_crew_agents(definition):
+        raise FlowValidationApiError(issues)
     # SEC-D3: refuse to publish a Code-node flow the workspace tier forbids
     # before it can be triggered on shared compute (OSS default allows all).
     await check_compute_entitlements(db, ctx, registry=registry, definition=definition)
@@ -162,6 +178,9 @@ async def stage_publish(
             # no longer there would be a statement about nothing.
             "settings": definition.settings.model_copy(update={"test_data_sources": {}}),
         }
+    )
+    definition = await pin_agent_versions(
+        conn, workspace_id, definition, keep_from=keep_agent_pins_from
     )
 
     gates = await gate_suites(conn, workspace_id, flow_id)
@@ -208,7 +227,7 @@ async def stage_publish(
             {"version_id": version_id, "id": flow_id},
         )
         if flow.is_active:
-            await register_flow_triggers(
+            await rearm_published_triggers(
                 conn,
                 workspace_id=workspace_id,
                 flow_id=flow_id,

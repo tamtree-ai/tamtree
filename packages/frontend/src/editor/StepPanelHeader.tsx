@@ -1,4 +1,4 @@
-import { Copy, CopyPlus, Ellipsis, Info, Redo2, Trash2, Undo2, X } from 'lucide-react';
+import { Copy, CopyPlus, Ellipsis, Info, Redo2, Replace, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -230,9 +230,15 @@ export interface StepPanelHeaderProps {
    *  manifest's own description isn't the one to show — Code's "Runs your
    *  Python in a sandbox". */
   description?: string;
+  /** The workbench title, when the manifest's isn't the one to show — a crew
+   *  lead reads "Lead · <its agent>", as a member reads "Member · <name>". */
+  heading?: string;
   /** UX1 H5: the workbench's ⋯ step menu. Each item is shown only when its
    *  callback is; read-only drops both, leaving Copy step id. */
   onDuplicate?: () => void;
+  /** Swap this step for one of another kind, keeping its place, its
+   *  connections and every reference to it (`replace-node.ts`). */
+  onReplace?: () => void;
   onDelete?: () => void;
 }
 
@@ -249,25 +255,38 @@ export function nodeDocsHref(type: string): string {
   return `${docsUrl('reference/node-types')}#${type.toLowerCase().replace(/[^\w\s-]/g, '')}`;
 }
 
-function StepMenu({
-  id,
+/**
+ * The panel's ⋯ menu: copy what names it, duplicate, and the destructive verb
+ * last. The step panel's, and (CE21) the crew member drawer's, so the two
+ * headers carry the same controls in the same places.
+ */
+export function PanelMenu({
+  noun,
+  copy,
   onDuplicate,
+  onReplace,
   onDelete,
+  deleteLabel,
   readOnly,
 }: {
-  id: string;
+  /** "step", "member" — in the trigger's accessible name. */
+  noun: string;
+  copy: { label: string; text: string };
   onDuplicate?: () => void;
+  onReplace?: () => void;
   onDelete?: () => void;
+  deleteLabel: string;
   readOnly?: boolean;
 }) {
   const duplicate = readOnly ? undefined : onDuplicate;
+  const replace = readOnly ? undefined : onReplace;
   const remove = readOnly ? undefined : onDelete;
   return (
     <Menu>
       <MenuTrigger asChild>
         <Button
           variant="icon"
-          aria-label="More actions for this step"
+          aria-label={`More actions for this ${noun}`}
           title="More actions"
           className="touch-target size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
           icon={<Ellipsis className="size-[18px]" aria-hidden />}
@@ -276,20 +295,25 @@ function StepMenu({
       <MenuContent align="end">
         <MenuItem
           icon={<Copy className="size-4" aria-hidden />}
-          onSelect={() => void navigator.clipboard?.writeText(id)}
+          onSelect={() => void navigator.clipboard?.writeText(copy.text)}
         >
-          Copy step id
+          {copy.label}
         </MenuItem>
         {duplicate && (
           <MenuItem icon={<CopyPlus className="size-4" aria-hidden />} onSelect={duplicate}>
-            Duplicate step
+            Duplicate {noun}
+          </MenuItem>
+        )}
+        {replace && (
+          <MenuItem icon={<Replace className="size-4" aria-hidden />} onSelect={replace}>
+            Replace {noun}…
           </MenuItem>
         )}
         {remove && (
           <>
             <MenuSeparator />
             <MenuItem danger icon={<Trash2 className="size-4" aria-hidden />} onSelect={remove}>
-              Delete step
+              {deleteLabel}
               <span className="ml-auto pl-4 text-xs text-ink-3">⌫</span>
             </MenuItem>
           </>
@@ -299,8 +323,79 @@ function StepMenu({
   );
 }
 
+function StepMenu({
+  id,
+  onDuplicate,
+  onReplace,
+  onDelete,
+  readOnly,
+}: {
+  id: string;
+  onDuplicate?: () => void;
+  onReplace?: () => void;
+  onDelete?: () => void;
+  readOnly?: boolean;
+}) {
+  return (
+    <PanelMenu
+      noun="step"
+      copy={{ label: 'Copy step id', text: id }}
+      onDuplicate={onDuplicate}
+      onReplace={onReplace}
+      onDelete={onDelete}
+      deleteLabel="Delete step"
+      readOnly={readOnly}
+    />
+  );
+}
+
+/** ⓘ: the docs for what this panel edits. */
+export function DocsLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={label}
+      title={label}
+      className="touch-target flex size-[30px] shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-surface/80 hover:text-ink pointer-coarse:size-11"
+    >
+      <Info className="size-[18px]" aria-hidden />
+    </a>
+  );
+}
+
 const HISTORY_BUTTON =
   'touch-target flex size-[30px] shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-surface/80 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:size-11';
+
+/** Undo / redo for the whole canvas — the step panel's and the member
+ *  drawer's (CE21): one history, so one pair of buttons, drawn the same. */
+export function HistoryControls({ history }: { history: StepHistoryControls }) {
+  return (
+    <span className="flex shrink-0 items-center" data-testid="step-panel-history">
+      <button
+        type="button"
+        aria-label="Undo change"
+        title="Undo (⌘Z)"
+        disabled={!history.canUndo}
+        onClick={history.onUndo}
+        className={HISTORY_BUTTON}
+      >
+        <Undo2 className="size-4" aria-hidden />
+      </button>
+      <button
+        type="button"
+        aria-label="Redo change"
+        title="Redo (⇧⌘Z)"
+        disabled={!history.canRedo}
+        onClick={history.onRedo}
+        className={HISTORY_BUTTON}
+      >
+        <Redo2 className="size-4" aria-hidden />
+      </button>
+    </span>
+  );
+}
 
 /**
  * The identity band: tile, name, type, run status — and, since C8, the
@@ -335,7 +430,9 @@ export function StepPanelHeader({
   readOnly,
   subtitle,
   description,
+  heading,
   onDuplicate,
+  onReplace,
   onDelete,
   hideIdleStatus = false,
   history,
@@ -346,30 +443,7 @@ export function StepPanelHeader({
     (runState?.status ?? 'idle') === 'idle' &&
     runFinished === undefined
   ) && <RunStatusChip state={runState} runFinished={runFinished} />;
-  const historyControls = history && (
-    <span className="flex shrink-0 items-center" data-testid="step-panel-history">
-      <button
-        type="button"
-        aria-label="Undo change"
-        title="Undo (⌘Z)"
-        disabled={!history.canUndo}
-        onClick={history.onUndo}
-        className={HISTORY_BUTTON}
-      >
-        <Undo2 className="size-4" aria-hidden />
-      </button>
-      <button
-        type="button"
-        aria-label="Redo change"
-        title="Redo (⇧⌘Z)"
-        disabled={!history.canRedo}
-        onClick={history.onRedo}
-        className={HISTORY_BUTTON}
-      >
-        <Redo2 className="size-4" aria-hidden />
-      </button>
-    </span>
-  );
+  const historyControls = history && <HistoryControls history={history} />;
   const flowPill = belongsToFlow && (
     <p
       className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
@@ -392,7 +466,7 @@ export function StepPanelHeader({
         icon={<NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />}
         title={
           <h2 className="text-lg font-semibold leading-snug text-ink" data-testid="step-action-title">
-            {actionTitle(manifest)}
+            {heading ?? actionTitle(manifest)}
           </h2>
         }
         subtitle={about && <p className="mt-0.5 text-sm leading-snug text-ink-3">{about}</p>}
@@ -414,19 +488,11 @@ export function StepPanelHeader({
           <>
             {statusChip}
             {historyControls}
-            <a
-              href={nodeDocsHref(manifest.name)}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Read about this step type"
-              title="Read about this step type"
-              className="touch-target flex size-[30px] shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-surface/80 hover:text-ink pointer-coarse:size-11"
-            >
-              <Info className="size-[18px]" aria-hidden />
-            </a>
+            <DocsLink href={nodeDocsHref(manifest.name)} label="Read about this step type" />
             <StepMenu
               id={instanceId}
               onDuplicate={onDuplicate}
+              onReplace={onReplace}
               onDelete={onDelete}
               readOnly={readOnly}
             />

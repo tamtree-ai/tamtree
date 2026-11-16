@@ -10,11 +10,13 @@ segment end — so a crash loses at most the C2 single-superstep window
 binaries; those ride `put_binary` refs.
 """
 
+import base64
 from typing import Any
 
 from deepagents.backends.protocol import (
     BackendProtocol,
     EditResult,
+    FileDownloadResponse,
     FileInfo,
     GlobResult,
     GrepResult,
@@ -33,12 +35,19 @@ from deepagents.backends.utils import (
     update_file_data,
 )
 
-__all__ = ["ObjectStoreBackend", "crew_fs_key"]
+__all__ = ["ObjectStoreBackend", "crew_fs_key", "crew_member_fs_key"]
 
 
 def crew_fs_key(workspace_id: str, run_id: str) -> str:
     """Deterministic per-run scratch-filesystem doc key."""
     return f"ws/{workspace_id}/runs/{run_id}/crew-fs.json"
+
+
+def crew_member_fs_key(workspace_id: str, run_id: str, lead_turn: int, call_id: str) -> str:
+    """Crew economy B1: one delegation's own scratch filesystem doc, so
+    members running at once never overwrite each other's (or the lead's)
+    files. Restated as `tamtree_engine.stores.crew_member_fs_key`."""
+    return f"ws/{workspace_id}/runs/{run_id}/crew-fs/{lead_turn}-{call_id}.json"
 
 
 class ObjectStoreBackend(BackendProtocol):
@@ -115,6 +124,22 @@ class ObjectStoreBackend(BackendProtocol):
         self.files[file_path] = update_file_data(data, new_content)
         self.dirty = True
         return EditResult(path=file_path, occurrences=int(occurrences))
+
+    def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
+        """Raw file bytes (crew economy B3). deepagents' summarisation reads
+        the thread's `/conversation_history/` file this way before appending a
+        section; without it every summary after the first could not append,
+        and the messages it dropped were kept nowhere."""
+        responses = []
+        for path in paths:
+            data = self.files.get(path)
+            if data is None:
+                responses.append(FileDownloadResponse(path=path, error="file_not_found"))
+                continue
+            text = file_data_to_string(data)
+            content = base64.b64decode(text) if data.get("encoding") == "base64" else text.encode()
+            responses.append(FileDownloadResponse(path=path, content=content))
+        return responses
 
     def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
         return grep_matches_from_files(self.files, pattern, path, glob)

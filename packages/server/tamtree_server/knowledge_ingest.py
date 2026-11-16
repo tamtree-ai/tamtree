@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -22,24 +22,33 @@ from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.knowledge_provider import Ingestable, IngestDocument
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
 )
+from tamtree_server.knowledge_indexing import (
+    STAGE_INDEXING,
+    ChunkWriter,
+    EmbeddingDriftError,
+    resolve_redactor,
+)
 
 # P9.1: the embed→store tail is shared with the workflow write path rather than
 # written twice. `EmbeddingDriftError` is re-exported here because this is where
 # it has always been imported from — moving the definition without the name
 # would have been a rename dressed up as a refactor.
-from tamtree_server.knowledge_graph import GraphWriter, gc_orphan_entities
-from tamtree_server.knowledge_indexing import (
-    ChunkWriter,
-    EmbeddingDriftError,
-    resolve_redactor,
+from tamtree_server.knowledge_pipeline import (
+    KbPipeline,
+    ServerPipelineContext,
+    parse_pipeline,
+    run_stage,
 )
-from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.knowledge_providers import resolve_provider
+from tamtree_server.knowledge_retrieval import KnowledgeBaseUnboundError
+from tamtree_server.vector_store_resolution import resolve_kb_adapter
 
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import Block, FieldMap
@@ -115,7 +124,11 @@ def _content_hash(
 
 
 def _config_fingerprint(
-    plan: IngestPlan, *, source_version: int = 1, prep: "PrepConfig | None" = None
+    plan: IngestPlan,
+    *,
+    source_version: int = 1,
+    prep: "PrepConfig | None" = None,
+    pipeline: "KbPipeline | None" = None,
 ) -> str:
     """sha256 over the settings that decide what the fetched bytes become.
 
@@ -154,6 +167,10 @@ def _config_fingerprint(
                 if prep is not None and not prep.is_noop
                 else {}
             ),
+            # C3 (ADR D2): a pipeline changes what a document becomes, so it
+            # re-ingests; only when one is set, for the reason `prep` is — the
+            # default pipeline must hash exactly as every document did before.
+            **({"pipeline": pipeline.fingerprint_payload()} if pipeline is not None else {}),
             "embed_profile": plan.embed_profile,
             "chunk_strategy": plan.chunk_strategy,
             "chunk_target_tokens": plan.chunk_target_tokens,
@@ -299,15 +316,30 @@ def _document_metadata(plan: IngestPlan, doc: SourceDocument, title: str) -> dic
         value = str(doc.metadata.get(key) or "")
         if value:
             metadata[key] = value
+    # G2: who may see this document, as its source reported it (a connector
+    # reads it from the source system's permissions). A restricted knowledge
+    # base shows a chunk only to a principal listed here.
+    principals = doc.metadata.get("allowed_principals")
+    if isinstance(principals, list) and principals:
+        metadata["allowed_principals"] = [str(p) for p in principals if p]
     return metadata
 
 
 class PostgresKbStore:
     """`KbStore` seam: owns the kb_documents status machine and reads the KB +
-    document config the ingest needs. RLS-scoped per call."""
+    document config the ingest needs. RLS-scoped per call.
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    knowledge-plugins A4 (ADR D1): it also deletes the document's original from
+    the object store once the document reaches a terminal state — `ready`, or
+    `error` after the workflow's last retry, which is the only time
+    `fail_ingest` is called. The original is held only while an ingest might
+    still need it. `object_store` is optional so a store built without one (a
+    test, a pipeline-only worker) still runs the status machine.
+    """
+
+    def __init__(self, engine: AsyncEngine, object_store: ObjectStore | None = None) -> None:
         self._engine = engine
+        self._object_store = object_store
 
     async def prepare_ingest(self, workspace_id: str, document_id: str) -> IngestPlan:
         async with self._engine.begin() as conn:
@@ -321,8 +353,7 @@ class PostgresKbStore:
                         " d.title, d.tags, d.uri,"
                         " d.content_hash, d.config_fingerprint, d.chunk_count,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
-                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep,"
-                        " k.graph_enabled, k.graph_profile"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep, k.pipeline"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -357,8 +388,7 @@ class PostgresKbStore:
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
             prep=_as_dict(row.prep),
-            graph_enabled=bool(row.graph_enabled),
-            graph_profile=str(row.graph_profile or ""),
+            pipeline=_as_dict(row.pipeline) or None,
         )
 
     async def complete_ingest(
@@ -367,11 +397,45 @@ class PostgresKbStore:
         await self._set_status(
             workspace_id, document_id, status="ready", chunk_count=chunk_count, error=""
         )
+        await self._delete_original(workspace_id, document_id)
 
     async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None:
         await self._set_status(
             workspace_id, document_id, status="error", error=error[:_MAX_ERROR_LEN]
         )
+        await self._delete_original(workspace_id, document_id)
+
+    async def _delete_original(self, workspace_id: str, document_id: str) -> None:
+        """Drop the bytes `source_config.content_ref` points at, if any.
+
+        An upload's file, or a fetched child's bytes. `content_ref` stays in the
+        config, so the row still says "this was fetched" rather than looking
+        like a child that was only discovered; re-ingesting it then needs the
+        file again, which the API reports as `needs_reupload`.
+
+        Best-effort: the document's status is already terminal, and a blob that
+        outlived it is swept by the object-store GC. Raising here would retry an
+        activity whose real work is done.
+        """
+        if self._object_store is None:
+            return
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            config = (
+                await conn.execute(
+                    text("SELECT source_config FROM kb_documents WHERE id = :doc"),
+                    {"doc": document_id},
+                )
+            ).scalar()
+        content_ref = _as_dict(config).get("content_ref")
+        if not content_ref:
+            return
+        try:
+            await self._object_store.delete(str(content_ref))
+        except Exception:
+            logger.warning("could not delete the original of %s", document_id, exc_info=True)
 
     async def _set_status(
         self,
@@ -679,10 +743,89 @@ class ServerIngestor:
         # a pipeline indexes and what an upload indexes go through the same
         # code, which is why a KB cannot end up holding two kinds of chunk.
         self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
-        # P10.1: the writer builds the graph on the path where chunks land; this
-        # is for the two paths where they do not — an empty parse, and a pruned
-        # child — which still have to stop the old graph from claiming they do.
-        self._graph = GraphWriter(engine=engine, models=models)
+
+    async def _ingesting_provider(self, workspace_id: str, kb_id: str) -> Ingestable | None:
+        """The KB's provider when it is provider-backed, or `None` for a
+        vector-store (or unbound) KB, which `_adapter` then handles."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT backing, provider, provider_config FROM knowledge_bases"
+                        " WHERE id = :kb AND workspace_id = :ws"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id},
+                )
+            ).one()
+        if row.backing != "provider":
+            return None
+        provider = await resolve_provider(
+            self._registry, workspace_id, str(row.provider or ""), _as_dict(row.provider_config)
+        )
+        if not isinstance(provider, Ingestable):
+            raise RuntimeError(
+                f"knowledge provider {row.provider!r} fills itself from its own sources and"
+                " takes no documents"
+            )
+        return provider
+
+    async def _ingest_into_provider(
+        self, plan: IngestPlan, provider: Ingestable, source: Any, ctx: "_IngestContext"
+    ) -> IngestResult:
+        """Fetch the document and hand its bytes to the provider (O5).
+
+        One file per document: a provider is asked to index *this* document,
+        and the ids it is later asked to delete are Tamtree's document ids. A
+        source that yields several files for one document (a folder) is refused
+        with a message rather than silently split into ids nothing could delete.
+        """
+        fetched: list[tuple[SourceDocument, bytes]] = []
+        try:
+            await ctx.report_stage(STAGE_FETCHING)
+            iterator = await source.fetch(plan.source_config, ctx)
+            async for doc in iterator:
+                if doc.content_ref is None:
+                    raise RuntimeError(f"source yielded {doc.uri!r} with no content_ref")
+                ctx.beat()
+                data = await self._object_store.get_bytes(doc.content_ref)
+                if data is None:
+                    raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
+                fetched.append((doc, data))
+            if len(fetched) != 1:
+                raise RuntimeError(
+                    f"a provider knowledge base takes one file per document; this source"
+                    f" yielded {len(fetched)}"
+                )
+            doc, data = fetched[0]
+            await ctx.report_stage(STAGE_INDEXING)
+            outcomes = await provider.ingest(
+                plan.workspace_id,
+                plan.kb_id,
+                [
+                    IngestDocument(
+                        document_id=plan.document_id,
+                        title=plan.title or str(doc.metadata.get("filename") or ""),
+                        uri=plan.uri or doc.uri,
+                        mime_type=doc.mime_type,
+                        content=data,
+                        metadata={"tags": list(plan.tags)} if plan.tags else {},
+                    )
+                ],
+            )
+        finally:
+            own = plan.source_config.get("content_ref")
+            await self._delete_objects(
+                [doc.content_ref for doc, _ in fetched if doc.content_ref != own]
+            )
+        errors = [outcome.error for outcome in outcomes if outcome.error]
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        return IngestResult(
+            chunk_count=sum(outcome.chunk_count or 0 for outcome in outcomes), embed_dim=0
+        )
 
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
         """Resolve the KB's configured vector store (§17.5, D-K12). Raises
@@ -700,17 +843,23 @@ class ServerIngestor:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT vector_store, vector_store_connection_id FROM knowledge_bases"
-                        " WHERE id = :kb AND workspace_id = :ws"
+                        "SELECT backing, vector_store, vector_store_connection_id"
+                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )
             ).one()
+            # ADR D1: an unbound KB has nowhere to write; a provider KB is
+            # written by its provider, not chunked and embedded here.
+            if row.backing is None:
+                raise KnowledgeBaseUnboundError(
+                    "choose where this knowledge lives before adding documents"
+                )
             return await resolve_kb_adapter(
                 conn,
                 self._registry,
                 workspace_id=workspace_id,
-                vector_store=str(row.vector_store),
+                vector_store=str(row.vector_store or ""),
                 connection_id=(
                     str(row.vector_store_connection_id)
                     if row.vector_store_connection_id is not None
@@ -745,23 +894,8 @@ class ServerIngestor:
     async def ingest(
         self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
     ) -> IngestResult:
-        from tamtree_nodes.chunking import (
-            Block,
-            ChunkPiece,
-            chunk_document,
-            chunk_records,
-            extract_title,
-            field_map_from_config,
-            is_html,
-            parse_blocks,
-            record_format,
-            scope_html,
-        )
-        from tamtree_nodes.prep import (
-            prep_config_from,
-            redact_blocks,
-            redact_metadata,
-        )
+        from tamtree_nodes.chunking import field_map_from_config
+        from tamtree_nodes.prep import prep_config_from
 
         # One resolution point, two tiers behind it (D-G5): registry first, then
         # this workspace's declarative rows, returning the same Protocol either
@@ -782,7 +916,9 @@ class ServerIngestor:
         # spec revision that failed it. Recording, not pinning — the next run
         # resolves afresh and may legitimately get a newer version.
         await self._record_source_version(plan, resolved.version)
-        adapter = await self._adapter(plan.workspace_id, plan.kb_id)
+        # O5 (ADR D1): a provider KB whose provider ingests takes the document as
+        # fetched, and the provider does its own parsing and chunking.
+        provider = await self._ingesting_provider(plan.workspace_id, plan.kb_id)
         # v2 (D-G8): the context carries credentials, HTTP, stage reporting and
         # child emission. `registry.host` is `None` on ephemeral registries, and
         # the context degrades honestly rather than pretending — `credential`
@@ -798,17 +934,10 @@ class ServerIngestor:
             block_private=self._block_private,
             heartbeat=heartbeat,
         )
+        if provider is not None:
+            return await self._ingest_into_provider(plan, provider, source, ctx)
+        adapter = await self._adapter(plan.workspace_id, plan.kb_id)
 
-        pieces: list[ChunkPiece] = []
-        # P3.3: the document-level facts every chunk carries. Built as the
-        # first fetched document is parsed, because that is where a title
-        # can be read from the content itself.
-        doc_metadata: dict[str, Any] = {}
-        # P7.3: what preparation itself has to say about the document — a
-        # summary held as an abstract, the per-kind redaction counts. Merged
-        # into the document metadata every chunk carries.
-        prepared_metadata: dict[str, Any] = {}
-        title = plan.title
         # P4.1: a field map turns this document from prose into records. Absent
         # (the default, and every document created before P4.1), everything below
         # takes the block path exactly as it did — which is what keeps the
@@ -848,6 +977,80 @@ class ServerIngestor:
         # goes through `emit_child` (I1), where each child is its own plan with
         # its own memory.
         fetched: list[tuple[SourceDocument, bytes]] = []
+        try:
+            return await self._ingest_fetched(
+                plan,
+                ctx=ctx,
+                source=source,
+                resolved_version=resolved.version,
+                adapter=adapter,
+                fetched=fetched,
+                field_map=field_map,
+                content_selector=content_selector,
+                exclude_selectors=exclude_selectors,
+                prep=prep,
+                warnings=warnings,
+            )
+        finally:
+            # ADR D1: a copy a source fetched for this attempt is transient. The
+            # next attempt fetches again, and the document's own original (an
+            # upload's `content_ref`) is the KB store's to delete at a terminal
+            # state, so it is the one ref this leaves alone.
+            own = plan.source_config.get("content_ref")
+            await self._delete_objects(
+                [doc.content_ref for doc, _ in fetched if doc.content_ref != own]
+            )
+
+    async def _delete_objects(self, refs: "Sequence[object]") -> None:
+        """Best-effort: a blob left behind is the object-store GC's to sweep,
+        and never a reason to fail an ingest whose real work is done."""
+        for ref in refs:
+            if not ref:
+                continue
+            try:
+                await self._object_store.delete(str(ref))
+            except Exception:
+                logger.warning("could not delete transient object %s", ref, exc_info=True)
+
+    async def _ingest_fetched(
+        self,
+        plan: IngestPlan,
+        *,
+        ctx: "_IngestContext",
+        source: Any,
+        resolved_version: int,
+        adapter: VectorStoreAdapter,
+        fetched: list[tuple[SourceDocument, bytes]],
+        field_map: "FieldMap | None",
+        content_selector: str,
+        exclude_selectors: list[str],
+        prep: "PrepConfig",
+        warnings: list[str],
+    ) -> IngestResult:
+        """Fetch → reconcile → skip-or-parse → write. Split out of `ingest` only
+        so the transient fetched copies are cleaned up on every way out of it;
+        `fetched` is the caller's list, filled here, for exactly that reason."""
+        from tamtree_nodes.chunking import (
+            Block,
+            ChunkPiece,
+            chunk_records,
+            extract_title,
+            is_html,
+            record_format,
+            scope_html,
+        )
+        from tamtree_nodes.prep import redact_blocks, redact_metadata
+
+        pieces: list[ChunkPiece] = []
+        # P3.3: the document-level facts every chunk carries. Built as the
+        # first fetched document is parsed, because that is where a title
+        # can be read from the content itself.
+        doc_metadata: dict[str, Any] = {}
+        # P7.3: what preparation itself has to say about the document — a
+        # summary held as an abstract, the per-kind redaction counts. Merged
+        # into the document metadata every chunk carries.
+        prepared_metadata: dict[str, Any] = {}
+        title = plan.title
         await ctx.report_stage(STAGE_FETCHING)
         iterator = await source.fetch(plan.source_config, ctx)
         async for doc in iterator:
@@ -885,7 +1088,12 @@ class ServerIngestor:
         await self._prune_children(plan, ctx.emitted_uris, adapter)
 
         content_hash = _content_hash(fetched, ctx.emitted_uris)
-        fingerprint = _config_fingerprint(plan, source_version=resolved.version, prep=prep)
+        # C3 (ADR D2): the KB's pipeline, or `None` for the built-in stages.
+        pipeline = parse_pipeline(plan.pipeline)
+        pctx = self._pipeline_context(plan, ctx, warnings)
+        fingerprint = _config_fingerprint(
+            plan, source_version=resolved_version, prep=prep, pipeline=pipeline
+        )
         # A stored hash of `''` means "nothing recorded" — a document last
         # ingested before P6.1 — and never matches, so its next sync takes the
         # full path once and records both. That is the whole backfill story.
@@ -976,7 +1184,7 @@ class ServerIngestor:
                 # At the call site rather than inside `parse_blocks` so
                 # `packages/nodes` stays sync-agnostic and the `knowledge_upsert`
                 # node path is unaffected.
-                blocks = await asyncio.to_thread(parse_blocks, data, doc.mime_type)
+                blocks = await self._parse(pipeline, pctx, data, doc, warnings)
                 # P7.3 (D-K16): redact the *blocks*, before prep and before
                 # chunking. Before prep so a raw secret never reaches a remote
                 # summarizer or a user's script; before chunking so a value
@@ -993,14 +1201,7 @@ class ServerIngestor:
                 # overlapping pieces is the second-heaviest sync step here, and
                 # it sits between the parse and the embed with no await of its
                 # own to yield on.
-                piece_batch = await asyncio.to_thread(
-                    chunk_document,
-                    blocks,
-                    strategy=plan.chunk_strategy,
-                    target_tokens=plan.chunk_target_tokens,
-                    overlap_pct=plan.chunk_overlap_pct,
-                    mime_type=doc.mime_type,
-                )
+                piece_batch = await self._chunk(pipeline, blocks, plan, doc, data, warnings)
             if not doc_metadata:
                 # An author-set title always wins: extraction is a fallback for
                 # a document nobody has named, never a correction of one.
@@ -1020,13 +1221,14 @@ class ServerIngestor:
             doc_metadata["redactions"] = dict(sorted(redactor.counts.items()))
             await self._record_redaction_event(plan, redactor)
 
+        # C3 (ADR D2): the KB's enrichers, in order, after chunking. `prep`
+        # already ran on the whole document above; these see the chunks.
+        if pipeline is not None and pipeline.enrichers and pieces:
+            pieces = await self._enrich(pipeline, pctx, plan, title, doc_metadata, pieces, warnings)
+
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
-            # P10.1: and drop whatever the previous version contributed to the
-            # graph. The write path clears unconditionally; this is the branch
-            # that never reaches it.
-            await self._graph.clear_document(plan.workspace_id, plan.kb_id, plan.document_id)
             # Recorded even though nothing was indexed: "these bytes under this
             # config produce no chunks" is a real result, and re-deriving it
             # every sync would re-parse the document forever.
@@ -1048,19 +1250,12 @@ class ServerIngestor:
             embed_profile=plan.embed_profile,
             embed_model=plan.embed_model,
             ledger_node_id=f"kb-ingest:{plan.document_id}",
-            graph_enabled=plan.graph_enabled,
-            graph_profile=plan.graph_profile,
             report_stage=_ingest_stage_reporter(ctx),
             # The raw callable as well as the reporter: the tail's stages are
             # the long ones, so the beat has to reach inside its loops, not only
             # the boundaries `report_stage` already covers.
             heartbeat=ctx.beat,
         )
-        # P10.1: an incomplete graph is advisory, not an error — the document is
-        # indexed and searchable either way — so it joins the same note the DOM
-        # selector and the file walk write to, rather than failing the ingest.
-        if stored.graph_warning:
-            warnings.append(stored.graph_warning)
         if title and title != plan.title:
             await self._record_title(plan, title)
         # Last, and only on the path where chunks actually landed: recording a
@@ -1069,6 +1264,190 @@ class ServerIngestor:
         await self._record_sync_state(plan, content_hash, fingerprint)
         await self._record_warning(plan, warnings)
         return IngestResult(chunk_count=stored.chunk_count, embed_dim=stored.embed_dim)
+
+    def _pipeline_context(
+        self, plan: IngestPlan, ctx: "_IngestContext", warnings: list[str]
+    ) -> ServerPipelineContext:
+        """What a pipeline stage reaches the platform through (ADR D2)."""
+
+        async def complete(prompt: str, profile: str, system: str) -> str:
+            from tamtree_ai.summarize import summarize_document
+
+            resolved = await self._models.resolve_profile(plan.workspace_id, profile or None)
+            if resolved is None:
+                raise RuntimeError(f"model profile {profile!r} not found")
+            result = await summarize_document(
+                resolved, prompt, prompt=system or "Follow the instructions exactly."
+            )
+            await self._ledger_prep(plan, resolved, result)
+            return result.text
+
+        return ServerPipelineContext(
+            workspace_id=plan.workspace_id,
+            kb_id=plan.kb_id,
+            host=self._registry.host,
+            report=ctx.report_stage,
+            warn=warnings.append,
+            complete=complete,
+        )
+
+    async def _parse(
+        self,
+        pipeline: KbPipeline | None,
+        pctx: ServerPipelineContext,
+        data: bytes,
+        doc: SourceDocument,
+        warnings: list[str],
+    ) -> "list[Block]":
+        """The KB's parser, or the built-in for the mime type (B6 fallback)."""
+        from tamtree_nodes.chunking import parse_blocks
+
+        async def builtin() -> "list[Block]":
+            # Off the event loop (W1/T1.3): pypdf on a long manual is minutes
+            # of CPU during which nothing else on this loop would run.
+            return await asyncio.to_thread(parse_blocks, data, doc.mime_type)
+
+        if pipeline is None or pipeline.parser is None:
+            return await builtin()
+        ref = pipeline.parser
+        parser = self._registry.document_parsers().get(ref.name)
+        if parser is None:
+            return await self._missing_stage("parser", ref.name, pipeline, builtin, warnings)
+        filename = str(doc.metadata.get("filename") or doc.uri)
+        return await run_stage(
+            kind="parser",
+            name=ref.name,
+            call=lambda: parser.parse(data, doc.mime_type, filename, pctx),
+            fallback=builtin,
+            on_error=pipeline.on_error,
+            warnings=warnings,
+        )
+
+    async def _chunk(
+        self,
+        pipeline: KbPipeline | None,
+        blocks: "list[Block]",
+        plan: IngestPlan,
+        doc: SourceDocument,
+        data: bytes,
+        warnings: list[str],
+    ) -> list[Any]:
+        """The KB's chunker, or `chunk_strategy` through the built-in."""
+        from tamtree_nodes.chunking import chunk_document
+        from tamtree_plugin_sdk.pipeline import ChunkerConfig
+
+        async def builtin() -> list[Any]:
+            # Also off the loop: splitting a manual into several thousand
+            # overlapping pieces is CPU with no await of its own to yield on.
+            return await asyncio.to_thread(
+                chunk_document,
+                blocks,
+                strategy=plan.chunk_strategy,
+                target_tokens=plan.chunk_target_tokens,
+                overlap_pct=plan.chunk_overlap_pct,
+                mime_type=doc.mime_type,
+            )
+
+        if pipeline is None or pipeline.chunker is None:
+            return await builtin()
+        ref = pipeline.chunker
+        chunker = self._registry.chunkers().get(ref.name)
+        if chunker is None:
+            return await self._missing_stage("chunker", ref.name, pipeline, builtin, warnings)
+        config = ChunkerConfig(
+            target_tokens=plan.chunk_target_tokens,
+            overlap_pct=plan.chunk_overlap_pct,
+            mime_type=doc.mime_type,
+            params=dict(ref.params),
+            source=data,
+        )
+
+        async def call() -> list[Any]:
+            return list(await chunker.chunk(blocks, config))
+
+        return await run_stage(
+            kind="chunker",
+            name=ref.name,
+            call=call,
+            fallback=builtin,
+            on_error=pipeline.on_error,
+            warnings=warnings,
+        )
+
+    async def _enrich(
+        self,
+        pipeline: KbPipeline,
+        pctx: ServerPipelineContext,
+        plan: IngestPlan,
+        title: str,
+        doc_metadata: dict[str, Any],
+        pieces: list[Any],
+        warnings: list[str],
+    ) -> list[Any]:
+        """Each enricher in order; under `fallback` a failing one is skipped."""
+        from tamtree_plugin_sdk.pipeline import ChunkDraft, DocumentInfo
+
+        drafts: list[Any] = [
+            piece
+            if isinstance(piece, ChunkDraft)
+            else ChunkDraft(text=piece.text, metadata=dict(piece.metadata))
+            for piece in pieces
+        ]
+        info = DocumentInfo(
+            document_id=plan.document_id,
+            title=title,
+            uri=plan.uri,
+            metadata=dict(doc_metadata),
+        )
+        enrichers = self._registry.chunk_enrichers()
+        for ref in pipeline.enrichers:
+            current = list(drafts)
+
+            async def unchanged(current: list[Any] = current) -> list[Any]:
+                return current
+
+            enricher = enrichers.get(ref.name)
+            if enricher is None:
+                drafts = await self._missing_stage(
+                    "enricher", ref.name, pipeline, unchanged, warnings, note="skipped it"
+                )
+                continue
+
+            async def call(
+                enricher: Any = enricher,
+                current: list[Any] = current,
+                params: dict[str, Any] = ref.params,
+            ) -> list[Any]:
+                return list(await enricher.enrich(info, list(current), pctx, dict(params)))
+
+            drafts = await run_stage(
+                kind="enricher",
+                name=ref.name,
+                call=call,
+                fallback=unchanged,
+                on_error=pipeline.on_error,
+                warnings=warnings,
+                fallback_note="skipped it",
+            )
+        return drafts
+
+    async def _missing_stage[T](
+        self,
+        kind: str,
+        name: str,
+        pipeline: KbPipeline,
+        fallback: Callable[[], Awaitable[T]],
+        warnings: list[str],
+        *,
+        note: str = "",
+    ) -> T:
+        """A stage the KB names that this instance does not have — uninstalled,
+        or quarantined at boot (B4). The same rule as a failing one (B6)."""
+        message = f"{kind} {name!r} is not installed on this instance"
+        if pipeline.on_error == "fail":
+            raise RuntimeError(message)
+        warnings.append(f"{message}; {note or f'used the built-in {kind}'}")
+        return await fallback()
 
     def _redactor(self, prep: "PrepConfig", workspace_id: str) -> "Redactor | None":
         """The redaction callable for this ingest, or `None` when it is off.
@@ -1351,7 +1730,7 @@ class ServerIngestor:
             stale = (
                 await conn.execute(
                     text(
-                        "SELECT id FROM kb_documents"
+                        "SELECT id, source_config FROM kb_documents"
                         " WHERE workspace_id = :ws AND kb_id = :kb"
                         "   AND parent_document_id = :parent"
                         "   AND uri <> ALL(:kept)"
@@ -1369,6 +1748,9 @@ class ServerIngestor:
         for row in stale:
             child_id = str(row.id)
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=child_id)
+            # A fetched child still waiting to be ingested holds its bytes; the
+            # row is going, so they go too (ADR D1: no originals left behind).
+            await self._delete_objects([_as_dict(row.source_config).get("content_ref")])
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -1378,11 +1760,6 @@ class ServerIngestor:
                 text("DELETE FROM kb_documents WHERE workspace_id = :ws AND id = ANY(:ids)"),
                 {"ws": plan.workspace_id, "ids": [str(row.id) for row in stale]},
             )
-            # P10.1: the row delete cascades their chunk↔entity links; an entity
-            # those pages were the only mention of is now unreachable, and
-            # collecting it here keeps the explorer (P10.3) from showing a node
-            # for a page that no longer exists.
-            await gc_orphan_entities(conn, plan.kb_id)
         logger.info(
             "kb ingest %s: pruned %d child document(s) no longer at the source",
             plan.document_id,

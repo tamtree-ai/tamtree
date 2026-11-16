@@ -128,12 +128,28 @@ class StepCompleteEvent(_Base):
     dry_run: bool | None = None
 
 
+# CE1 crew member events: a member's own think / act / observe stream with
+# `member` set and `delegation_id` naming the lead's `task` call they ran
+# inside, so two members working in parallel (CW4) nest under the right
+# delegation. `delegation_id` is what tells a member's *internal* event from
+# the lead's: the lead's events never carry one — not even the member's
+# returned result, which is the lead's `task` observe stamped with `member`
+# (CW5). `call_id` is the tool call an act or observe belongs to, the exact
+# pairing the positional `iteration` match could only guess at. All additive;
+# `None` from a pre-CE1 worker.
+
+
 class ThinkEvent(_Base):
     event: Literal["think"] = "think"
     iteration: int
     summary: str
     # CW5: attributed member (`None` = the lead). Additive.
     member: str | None = None
+    delegation_id: str | None = None
+    # B1: `True` when `summary` is text the lead said (its narration, and its
+    # reply), not reasoning. The trace draws it; chat skips it, because the same
+    # text already reached chat as `token` deltas. Additive; `None` otherwise.
+    said: bool | None = None
 
 
 class ActEvent(_Base):
@@ -141,6 +157,14 @@ class ActEvent(_Base):
     iteration: int
     act_type: Literal["tool", "delegate"]
     target: str
+    member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
+    # Additive (conversation debugging T6b): what the tool was asked, as JSON
+    # text cut at 4,000 characters. Set only when the workspace captures model
+    # calls — the same rule as prompts — so `None` with capture off, and from a
+    # worker that predates it.
+    arguments: str | None = None
 
 
 class ObserveEvent(_Base):
@@ -150,6 +174,12 @@ class ObserveEvent(_Base):
     # CW5: attributed member (`None` = the lead). A member's returned result
     # (the `task` tool result) carries the member's name. Additive.
     member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
+    # Additive (conversation debugging T6b): the object-store key of the whole
+    # result when `summary` had to be cut. Set only with capture on; served by
+    # the event's payload endpoint and reclaimed by the retention sweep.
+    result_ref: str | None = None
 
 
 class AwaitingHumanEvent(_Base):
@@ -162,6 +192,23 @@ class AwaitingHumanEvent(_Base):
 class HumanMessageEvent(_Base):
     event: Literal["human_message"] = "human_message"
     content: str
+    # Additive (chat midturn message B5): the `conversation_messages` row this
+    # is, so a client can match it to the message it sent. `None` from an
+    # older server, and for a reply that isn't a chat message.
+    message_id: str | None = None
+
+
+class MessageStatusEvent(_Base):
+    """Chat midturn message B5: what became of a message queued behind a
+    running turn, on the run routing returned for it — so the editor and the
+    widget move a **Queued** bubble along without polling. `delivered` names
+    the run that answered it, which is not always this one: a waiting message
+    can answer the question the turn in front of it parks on."""
+
+    event: Literal["message_status"] = "message_status"
+    message_id: str
+    status: Literal["delivered", "cancelled", "expired"]
+    answered_by: str | None = None
 
 
 class GuardrailEvent(_Base):
@@ -173,6 +220,14 @@ class GuardrailEvent(_Base):
     # step whose already-streamed content must be retracted on the chat
     # surface. Additive; `None` for every other guardrail decision.
     retracted_step_id: str | None = None
+    # Additive (2026-11-04, `changes/2026-11-04-tool-call-arguments/`): which
+    # crew member's call the decision was on, the CE1 pairing the other member
+    # events carry, and which side of the call it checked: `in` is what the
+    # model was sent, `out` what it replied. `None` from an older worker, for
+    # the lead, and outside a crew.
+    member: str | None = None
+    delegation_id: str | None = None
+    direction: Literal["in", "out"] | None = None
 
 
 class UsageEvent(_Base):
@@ -243,6 +298,9 @@ class LlmCallEvent(_Base):
     cost_usd: float
     duration_ms: int
     payload_ref: str | None = None
+    # Conversation debugging F-T6-2: the lead's `task` call a member's model
+    # call ran inside, as on its think/act/observe events.
+    delegation_id: str | None = None
 
 
 class FlowEditEvent(_Base):
@@ -291,6 +349,23 @@ class ComposerDoneEvent(_Base):
 FLOW_EDIT_DETAIL_MAX = 500
 
 
+class CitationsEvent(_Base):
+    """knowledge-plugins E2: the sources behind the answer just streamed.
+
+    Published once per final answer, after its tokens. `citations` are the
+    passages the answer's `[n]` markers point to, in the order first cited —
+    each `{n, chunk_id, kb_id, document_id, title, uri, page, bbox, image_ref,
+    provider_doc_id, snippet}`, empty fields omitted. Numbers come from the
+    platform, which numbered every passage the knowledge tool returned this
+    turn, so a marker can only point at something the agent was shown. A
+    client renders `[n]` as a link to `citations[n]`; one that predates this
+    event shows the answer with its markers as plain text.
+    """
+
+    event: Literal["citations"] = "citations"
+    citations: list[dict[str, Any]]
+
+
 RunEvent = Annotated[
     TokenEvent
     | StepStartEvent
@@ -312,7 +387,11 @@ RunEvent = Annotated[
     | FlowEditEvent
     | ComposerDoneEvent
     # Additive (cloud-functions F2): a suspended step's wait.
-    | StepWaitingEvent,
+    | StepWaitingEvent
+    # Additive (knowledge-plugins E2): the sources behind a final answer.
+    | CitationsEvent
+    # Additive (chat midturn message B5): a queued chat message's outcome.
+    | MessageStatusEvent,
     Field(discriminator="event"),
 ]
 

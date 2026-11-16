@@ -111,6 +111,25 @@ async def check_tool_ids(conn: AsyncConnection, ids: Sequence[str]) -> None:
 
 async def check_knowledge_base_ids(conn: AsyncConnection, ids: Sequence[str]) -> None:
     await _check_exist(conn, "knowledge_bases", ids, "knowledge base")
+    if not ids:
+        return
+    # H2: a draft is not finished, and nothing may use it until it is.
+    drafts = (
+        await conn.execute(
+            text(
+                "SELECT name FROM knowledge_bases"
+                " WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'draft'"
+            ),
+            {"ids": list(ids)},
+        )
+    ).all()
+    if drafts:
+        raise ApiError(
+            409,
+            "conflict",
+            f"knowledge base {drafts[0].name!r} is a draft and cannot be attached"
+            " until its setup is finished",
+        )
 
 
 async def check_policy_ids(conn: AsyncConnection, ids: Sequence[str]) -> None:

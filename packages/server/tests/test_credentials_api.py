@@ -555,3 +555,59 @@ async def test_without_a_bot_project_the_google_bot_is_not_offered(
     )
     assert response.status_code == 422
     assert "no Google bot" in response.text
+
+
+# -- a model profile's key, edited on the Credentials page ------------------------------
+
+
+async def test_a_model_profiles_bare_key_can_be_saved_from_the_credentials_page(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    """A model profile stores its key as the bare string; the Credentials page
+    lists that row and merge-saves into it. That save used to 500 on parsing the
+    stored key as JSON — and once saved, the profile must still get a bare key."""
+    from tamtree_server.crypto import credential_aad
+    from tamtree_server.modelresolver import _profile_credential
+
+    client, workspace_id = api
+    created = await _create(client, "Profile key")
+    credential_id = created["id"]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        blob = await crypto.encrypt(
+            conn, workspace_id, "sk-or-v1-bare", aad=credential_aad(workspace_id, credential_id)
+        )
+        await conn.execute(
+            text("UPDATE credentials SET data_enc = :blob WHERE id = :id"),
+            {"blob": blob, "id": credential_id},
+        )
+
+    fields = await client.get(f"/api/credentials/{credential_id}/fields")
+    assert fields.status_code == 200, fields.text
+    by_name = {f["name"]: f for f in fields.json()}
+    assert by_name["api_key"] == {"name": "api_key", "stored": True, "preview": None}
+
+    saved = await client.patch(
+        f"/api/credentials/{credential_id}/data",
+        json={"data": {"api_key": "sk-or-v1-new"}},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        stored = (
+            await conn.execute(
+                text("SELECT data_enc FROM credentials WHERE id = :id"), {"id": credential_id}
+            )
+        ).scalar_one()
+        plaintext = await crypto.decrypt(
+            conn, workspace_id, stored, aad=credential_aad(workspace_id, credential_id)
+        )
+    assert json.loads(plaintext) == {"api_key": "sk-or-v1-new"}
+    api_key, _, _ = _profile_credential("api_key", credential_id, plaintext, {})
+    assert api_key == "sk-or-v1-new"

@@ -238,7 +238,13 @@ function StepGroup({
               colour carries too, so the two read as one picture. */}
           <NodeIcon type="" manifest={step.manifest} size={16} />
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold text-ink">
+        {/* The name is what tells two groups apart — `find · main` and
+            `find · none` are one step's two ports — so it keeps its width and
+            the kind label gives way first. */}
+        <span
+          title={step.name}
+          className="max-w-full shrink-0 truncate font-mono text-sm font-semibold text-ink"
+        >
           {step.name}
         </span>
         {!step.direct && (
@@ -246,7 +252,9 @@ function StepGroup({
             needs a row
           </span>
         )}
-        <span className="shrink-0 text-xs text-ink-3">{step.kindLabel}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-xs text-ink-3" title={step.kindLabel}>
+          {step.kindLabel}
+        </span>
         <span className="shrink-0 text-xs tabular-nums text-ink-3">{fields.length}</span>
         <ChevronRight
           aria-hidden

@@ -79,6 +79,7 @@ class FixedRetriever:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,
@@ -86,8 +87,8 @@ class FixedRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append({"workspace_id": workspace_id, "kb_id": kb_id, "query": query, "k": k})
         chunks = list(PASSAGES)

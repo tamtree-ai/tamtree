@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { readDrawerHeight, resetEditorLayout, writeDrawerHeight } from '../editor-prefs';
-import { DRAWER_DEFAULT_PX } from './drawer-layout';
+import { DRAWER_DEFAULT_PX, defaultDrawerHeight } from './drawer-layout';
 import { useRunDrawer } from './useRunDrawer';
 
 beforeEach(() => {
@@ -14,6 +14,21 @@ describe('useRunDrawer', () => {
     writeDrawerHeight(420);
     const { result } = renderHook(() => useRunDrawer());
     expect(result.current.height).toBe(420);
+  });
+
+  it('opens taller for a conversation, unless it was dragged (F1)', () => {
+    const { result, rerender } = renderHook(({ conversation }) => useRunDrawer('docked', { conversation }), {
+      initialProps: { conversation: false },
+    });
+    expect(result.current.height).toBe(DRAWER_DEFAULT_PX);
+    // A crew's definition can arrive after the drawer mounted.
+    rerender({ conversation: true });
+    expect(result.current.height).toBe(defaultDrawerHeight(window.innerHeight, true));
+    expect(result.current.height).toBeGreaterThan(DRAWER_DEFAULT_PX);
+
+    writeDrawerHeight(420);
+    const dragged = renderHook(() => useRunDrawer('docked', { conversation: true }));
+    expect(dragged.result.current.height).toBe(420);
   });
 
   it('leaves expanded on Esc, and reports whether it had anything to leave', () => {

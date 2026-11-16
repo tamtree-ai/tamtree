@@ -38,6 +38,7 @@ from tamtree_server.v1 import (
     FlowOut,
     FlowValidationApiError,
     V1AuthDep,
+    V1AuthzDep,
     V1Deps,
     _audit_ctx,
     _check_skill_attachments,
@@ -475,7 +476,11 @@ class TestRunOut(BaseModel):
 
 @authoring_v1_router.post("/flows/{flow_id}/test-run", dependencies=[scope("run:flow")])
 async def test_run_flow(
-    flow_id: str, deps: DepsDep, context: V1AuthDep, body: TestRunIn | None = None
+    flow_id: str,
+    deps: DepsDep,
+    context: V1AuthDep,
+    authz: V1AuthzDep,
+    body: TestRunIn | None = None,
 ) -> TestRunOut:
     """Run the **draft** — not the published version — behind the same budget
     and concurrency gates as any run. Returns at once with the run id and the
@@ -494,7 +499,7 @@ async def test_run_flow(
         live=list(body.allow_side_effects),
     )
     ctx = _ctx(deps, context)
-    started = await test_run(flow_id=flow_id, ctx=ctx, deps=deps, body=studio_body)
+    started = await test_run(flow_id=flow_id, ctx=ctx, deps=deps, authz=authz, body=studio_body)
     async with _tx(deps) as conn:
         await record_audit(
             conn,

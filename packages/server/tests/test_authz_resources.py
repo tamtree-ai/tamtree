@@ -304,3 +304,106 @@ async def test_a_flows_own_suite_gates_that_flow_only(scoped: dict[str, Any]) ->
         f"/api/flows/{scoped['flow_b']}/gates/{suite_b}", json={"threshold": 0.5}, headers=CSRF
     )
     assert own.status_code == 200, own.text
+
+
+async def test_a_draft_may_not_reach_a_flow_the_member_cannot_run(
+    scoped: dict[str, Any],
+) -> None:
+    # R8: an error-flow setting pointing at B's flow is refused on save,
+    # naming where it came from; pointing at A's own flow is fine.
+    member: httpx.AsyncClient = scoped["member"]
+    for target, status in ((scoped["flow_b"], 422), (scoped["flow_a"], 200)):
+        definition = {**FLOW_DEFINITION, "settings": {"error_flow_id": target}}
+        saved = await member.put(
+            f"/api/flows/{scoped['flow_a']}", json={"definition": definition}, headers=CSRF
+        )
+        assert saved.status_code == status, (target, saved.text)
+        if status == 422:
+            assert saved.json()["error"]["detail"]["flow_id"] == scoped["flow_b"]
+
+
+async def test_the_check_route_answers_per_resource(scoped: dict[str, Any]) -> None:
+    member: httpx.AsyncClient = scoped["member"]
+    items = [
+        ("read:workspace", "flow", scoped["flow_a"], True),
+        ("write:flows", "flow", scoped["flow_a"], True),
+        ("read:workspace", "flow", scoped["flow_b"], False),
+        ("read:workspace", "flow", scoped["unfiled"], False),
+        ("read:workspace", "flow", str(uuid.uuid4()), False),
+        ("read:workspace", "flow", "not-a-uuid", False),
+        ("read:workspace", "folder", scoped["folder_a"], True),
+        ("read:workspace", "project", scoped["project_b"], False),
+        ("read:workspace", "agent", str(uuid.uuid4()), True),  # shared: held at all
+        ("write:agents", "agent", str(uuid.uuid4()), False),  # workspace-kind, not held
+        ("no:such", "flow", scoped["flow_a"], False),
+        ("read:workspace", "no_such_type", scoped["flow_a"], False),
+    ]
+    response = await member.post(
+        "/api/authz/check",
+        json={
+            "items": [
+                {"permission": p, "resource_type": t, "resource_id": i} for p, t, i, _ in items
+            ]
+        },
+        headers=CSRF,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["results"] == [expected for *_, expected in items]
+    # The owner holds everything workspace-wide; an unknown id is still false.
+    owner = await scoped["owner"].post(
+        "/api/authz/check",
+        json={
+            "items": [
+                {"permission": "write:flows", "resource_type": "flow", "resource_id": i}
+                for i in (scoped["flow_b"], str(uuid.uuid4()))
+            ]
+        },
+        headers=CSRF,
+    )
+    assert owner.json()["results"] == [True, False]
+
+
+def test_referenced_flows_walks_every_kind_of_reference() -> None:
+    from tamtree_kernel import FlowDefinition
+    from tamtree_server.flow_refs import ERROR_FLOW, referenced_agents, referenced_flows
+
+    definition = FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "start", "type": "tamtree.manual_trigger", "position": [0, 0]},
+                {
+                    "id": "sub",
+                    "type": "tamtree.subworkflow",
+                    "position": [1, 0],
+                    "params": {"flow_id": "f-sub"},
+                },
+                {
+                    "id": "loop",
+                    "type": "tamtree.loop",
+                    "position": [2, 0],
+                    "params": {"flow_id": "f-loop"},
+                },
+                {
+                    "id": "crew",
+                    "type": "tamtree.crew",
+                    "position": [3, 0],
+                    "params": {
+                        "crew_flow_id": "f-crew",
+                        "agent_id": "a-lead",
+                        "members": [{"agent_id": "a-member"}],
+                    },
+                },
+            ],
+            "connections": [],
+            "nodes_in_order": ["start", "sub", "loop", "crew"],
+            "settings": {"error_flow_id": "f-error"},
+        }
+    )
+    assert referenced_flows(definition) == {
+        "f-sub": "sub",
+        "f-loop": "loop",
+        "f-crew": "crew",
+        "f-error": ERROR_FLOW,
+    }
+    assert referenced_agents(definition) == {"a-lead": "crew", "a-member": "crew"}

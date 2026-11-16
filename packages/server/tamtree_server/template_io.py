@@ -70,6 +70,7 @@ from tamtree_server.declarative_extensions import (
     upsert_declarative_extension,
 )
 from tamtree_server.draft_history import record_draft_revision
+from tamtree_server.flow_refs import ERROR_FLOW, referenced_flows
 from tamtree_server.skill_provenance import upsert_source_ref
 
 if TYPE_CHECKING:  # `template_collisions` imports this module, so the
@@ -799,19 +800,14 @@ async def export_flow_package(
             )
         flow_rows[current] = exported
         definition = FlowDefinition.model_validate(exported.definition)
-        if definition.settings.error_flow_id:
-            queue.append(definition.settings.error_flow_id)
-        for node in definition.nodes:
-            if node.type == "tamtree.subworkflow" and node.params.get("flow_id"):
-                queue.append(str(node.params["flow_id"]))
-            # A loop's body is a flow dependency exactly as a sub-workflow's is
-            # — the loop just runs it repeatedly. Without this the export left
-            # the body behind and the package installed a parent pointing at
-            # nothing.
-            if node.type == "tamtree.loop" and node.params.get("flow_id"):
-                queue.append(str(node.params["flow_id"]))
-            if node.type == "tamtree.crew" and node.params.get("crew_flow_id"):
-                queue.append(str(node.params["crew_flow_id"]))
+        # Sub-workflow, loop body, crew and error flow: the one walk of a
+        # definition's flow references (`flow_refs`, shared with authz A6). A
+        # loop's body is a dependency exactly as a sub-workflow's is; without
+        # it the package installed a parent pointing at nothing. The error
+        # flow goes first, as it always has, so the export order is unchanged.
+        children = referenced_flows(definition)
+        queue.extend(f for f, where in children.items() if where == ERROR_FLOW)
+        queue.extend(f for f, where in children.items() if where != ERROR_FLOW)
 
     definitions = {
         fid: FlowDefinition.model_validate(row.definition) for fid, row in flow_rows.items()

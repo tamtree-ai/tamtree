@@ -2854,6 +2854,25 @@ export interface components {
             /** Items */
             items: components["schemas"]["ChangeProposalOut"][];
         };
+        /** CheckIn */
+        CheckIn: {
+            /** Items */
+            items: components["schemas"]["CheckItem"][];
+        };
+        /** CheckItem */
+        CheckItem: {
+            /** Permission */
+            permission: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+        };
+        /** CheckOut */
+        CheckOut: {
+            /** Results */
+            results: boolean[];
+        };
         /**
          * ChecklistItemOut
          * @description One line of the post-import checklist (W5.3): what is still left to do

@@ -4119,6 +4119,62 @@
         "title": "ChangeProposalPage",
         "type": "object"
       },
+      "CheckIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckItem"
+            },
+            "maxItems": 200,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CheckIn",
+        "type": "object"
+      },
+      "CheckItem": {
+        "properties": {
+          "permission": {
+            "title": "Permission",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "permission",
+          "resource_type",
+          "resource_id"
+        ],
+        "title": "CheckItem",
+        "type": "object"
+      },
+      "CheckOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "CheckOut",
+        "type": "object"
+      },
       "ChecklistItemOut": {
         "description": "One line of the post-import checklist (W5.3): what is still left to do\nbefore the imported workflow works here. `done` items are reassurance \u2014\nthe thing the user would otherwise go and check.",
         "properties": {

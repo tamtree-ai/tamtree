@@ -272,6 +272,8 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/folders/{folder_id}"): Rule("write:flows"),
     ("PATCH", "/api/folders/{folder_id}"): Rule("write:flows"),
     ("GET", "/api/projects"): Rule("read:workspace"),
+    # authz A6: answers about the caller's own grants only.
+    ("POST", "/api/authz/check"): _ANY,
     ("POST", "/api/projects"): Rule("organize:workspace"),
     ("DELETE", "/api/projects/{project_id}"): Rule("organize:workspace"),
     ("PATCH", "/api/projects/{project_id}"): Rule("organize:workspace"),
@@ -1364,6 +1366,9 @@ async def _authz_dependency(
 
 #: A studio handler's `Authz`, for rules finer than its route row.
 AuthzDep = Annotated[Authz, Depends(_authz_dependency)]
+#: The same, typed for a handler `/v1` also calls directly, passing `None`
+#: when key auth is off (injected mode).
+MaybeAuthzDep = Annotated[Authz | None, Depends(_authz_dependency)]
 
 
 def key_is_wildcard(auth: ApiKeyAuth) -> bool:

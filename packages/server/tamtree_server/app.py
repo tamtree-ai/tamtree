@@ -43,6 +43,7 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.authz import RoleTablePolicy, enforce_studio_authz
+from tamtree_server.authz_api import authz_router
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.callbacks import callbacks_v1_router
 from tamtree_server.change_proposals_api import change_proposals_router
@@ -571,6 +572,7 @@ def create_app(
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
         organization_router,  # projects/folders/tags CRUD (P9.3)
+        authz_router,  # POST /api/authz/check (authz A6)
         model_collections_router,  # ordered model-profile collections (WS3 §5)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         guardrail_events_router,  # guardrail decision log feed (P7.1)

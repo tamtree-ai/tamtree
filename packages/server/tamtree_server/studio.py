@@ -94,6 +94,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import (
     Authz,
     AuthzDep,
+    MaybeAuthzDep,
     flow_filter,
     folder_filter,
     require_on,
@@ -152,6 +153,7 @@ from tamtree_server.edit_lock import (
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
+from tamtree_server.flow_refs import check_flow_references
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
@@ -1485,6 +1487,7 @@ async def update_flow(
     body: StudioFlowUpdate,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     if body.definition is not None:
@@ -1520,6 +1523,7 @@ async def update_flow(
                 {"description": body.description, "id": flow_id},
             )
         if body.definition is not None:
+            await check_flow_references(conn, authz, body.definition)
             await _write_draft(conn, ctx, deps, flow_id, body.definition, source="editor")
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
@@ -1708,6 +1712,7 @@ async def publish_flow(
     flow_id: str,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     body: Annotated[FlowPublishIn | None, Body()] = None,
 ) -> StudioFlowOut:
     """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
@@ -1730,6 +1735,7 @@ async def publish_flow(
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
             note=body.note if body else None,
+            authz=authz,
         )
         # SEC-H1 minimum event set: publish is auditable.
         await record_audit(
@@ -2485,6 +2491,7 @@ async def rollback_flow_version(
     version: int,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Roll back = **republish an older version through the gate** (§WS7):
@@ -2549,6 +2556,7 @@ async def rollback_flow_version(
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
             keep_agent_pins_from=target_definition,
+            authz=authz,
         )
         # SEC-H1 minimum event set: rollback is auditable.
         await record_audit(
@@ -3323,7 +3331,11 @@ async def run_plan(
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
 async def test_run(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: MaybeAuthzDep,
+    body: StudioTestRunIn | None = None,
 ) -> StudioTestRunOut:
     """Run the draft as it stands (§6.2 editor test-run). Returns 202
     immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
@@ -3338,6 +3350,9 @@ async def test_run(
         raise ApiError(500, "internal", "temporal is unavailable")
 
     flow, definition = await _load_test_draft(deps, ctx, flow_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        # R8: the draft has not been through a publish's check yet.
+        await check_flow_references(conn, authz, definition)
     if body is not None and body.case_id is not None:
         definition = _case_owns_trigger(
             definition, {name: impl.manifest for name, impl in deps.registry.nodes().items()}

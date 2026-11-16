@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { api, ApiError } from './api';
+import { checkAccess, type ResourceTarget } from './authz-check';
 
 export interface SessionUser {
   id: string;
@@ -62,10 +63,23 @@ export function useSession() {
  * authz A7: whether the caller holds `permission` in this workspace, from the
  * list the server sent. False while the session is loading or signed out. The
  * studio decides its controls with this, never by comparing role names.
+ *
+ * authz A6: with a `resource`, whether it holds on that resource. Under the
+ * core's role table every grant is workspace-wide, so the list answers and no
+ * request is made. Under a `resource_scoped` policy the server is asked
+ * (`POST /api/authz/check`, batched and cached); false until it answers.
  */
-export function useCan(permission: string): boolean {
+export function useCan(permission: string, resource?: ResourceTarget): boolean {
   const { data: user } = useSession();
-  return user?.permissions?.includes(permission) ?? false;
+  const held = user?.permissions?.includes(permission) ?? false;
+  const scoped = !!user?.resource_scoped && !!resource && held;
+  const { data: allowed } = useQuery({
+    queryKey: ['authz-check', user?.workspace_id, permission, resource?.type, resource?.id],
+    enabled: scoped,
+    staleTime: 60_000,
+    queryFn: () => checkAccess(permission, resource as ResourceTarget),
+  });
+  return scoped ? (allowed ?? false) : held;
 }
 
 /** WM8: the workspaces this account can switch between (sidebar switcher). */

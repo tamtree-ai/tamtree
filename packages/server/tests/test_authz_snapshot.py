@@ -34,6 +34,13 @@ from .test_api_keys import _v1_api_routes
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json").read_text())
 
+#: Routes mounted after the A0 baseline, which is never regenerated: each with
+#: the roles that reach it, checked here instead of against the fixture.
+ADDED_AFTER_BASELINE: dict[str, list[str]] = {
+    "POST /api/authz/check": list(FIXED_ROLES),  # A6: any member, about their own grants
+}
+SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
+
 
 def _authz(role: str) -> Authz:
     ctx = WorkspaceContext(workspace_id="ws", principal="user:u", role=role, scopes=[])

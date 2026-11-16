@@ -1200,7 +1200,11 @@ async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
 
 @router.put("/flows/{flow_id}", dependencies=[scope("draft:flows")])
 async def update_flow(
-    flow_id: str, body: FlowUpdate, deps: DepsDep, context: V1AuthDep = None
+    flow_id: str,
+    body: FlowUpdate,
+    deps: DepsDep,
+    context: V1AuthDep = None,
+    authz: V1AuthzDep = None,
 ) -> FlowOut:
     """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
     a definition change no longer publishes — runs keep executing the active
@@ -1213,6 +1217,9 @@ async def update_flow(
     async with _tx(deps) as conn:
         await _fetch_flow(conn, flow_id)
         if body.definition is not None:
+            from tamtree_server.flow_refs import check_flow_references
+
+            await check_flow_references(conn, authz, body.definition)
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
             try:
@@ -1273,6 +1280,7 @@ async def publish_flow_v1(
     flow_id: str,
     deps: DepsDep,
     context: V1AuthDep,
+    authz: V1AuthzDep,
     body: Annotated[FlowPublishIn | None, Body()] = None,
 ) -> FlowPublishOut:
     """Publish the draft as an immutable new version through the promotion
@@ -1292,6 +1300,7 @@ async def publish_flow_v1(
             workspace_id=deps.workspace_id,
             flow_id=flow_id,
             note=body.note if body else None,
+            authz=authz,
         )
         # SEC-H1 flow.publish, same action name as the studio row (the
         # carried P9.1 note: /v1 publish was the one unaudited publish path).

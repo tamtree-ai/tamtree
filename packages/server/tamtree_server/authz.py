@@ -37,16 +37,21 @@ rule is per-target the route row carries the coarser permission.
 """
 
 import logging
+import re
+import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Annotated
+from dataclasses import dataclass, replace
+from typing import Annotated, Literal
 
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 
 from tamtree_server.auth import ApiKeyAuth, require_workspace
+from tamtree_server.deps import base_deps
 from tamtree_server.permissions import (
     ANY_MEMBER,
     CATALOGUE,
@@ -89,7 +94,16 @@ class Rule:
     #: The route returns or changes workspace-wide data: a principal holding
     #: the permission on some projects only is refused (phase 2, A6).
     wide: bool = False
+    #: For a route with no resource in its path, what a principal holding the
+    #: permission on some projects only gets (A6). `deny` (the default): refused.
+    #: `shared`: allowed, the route reads or uses shared resources only (AD2).
+    #: `handler`: allowed, the handler limits it to the caller's projects (a
+    #: listing filter or a body-target check). A route with a project-bearing
+    #: path parameter is checked on that target whatever this says.
+    partial: "Partial" = "deny"
 
+
+Partial = Literal["deny", "shared", "handler"]
 
 _ANY = Rule(ANY_MEMBER)
 
@@ -268,6 +282,8 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/folders/{folder_id}"): Rule("write:flows"),
     ("PATCH", "/api/folders/{folder_id}"): Rule("write:flows"),
     ("GET", "/api/projects"): Rule("read:workspace"),
+    # authz A6: answers about the caller's own grants only.
+    ("POST", "/api/authz/check"): _ANY,
     ("POST", "/api/projects"): Rule("organize:workspace"),
     ("DELETE", "/api/projects/{project_id}"): Rule("organize:workspace"),
     ("PATCH", "/api/projects/{project_id}"): Rule("organize:workspace"),
@@ -718,6 +734,110 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
 }
 
 
+# -- phase 2 classification (A6, `03-catalogue.md` section 7) --------------------
+#
+# What a principal holding a project-kind permission on some projects only may
+# do on a route with no resource in its path. Kept as sets beside the table so
+# the classification reads in one place; applied to the rows below.
+
+#: Aggregates across flows or runs that a project member does not plainly
+#: need.
+WIDE_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/guardrail-events"),
+        ("GET", "/api/feedback"),
+        ("GET", "/api/guardrails/stats"),
+        ("GET", "/api/guardrails/summary"),
+        ("GET", "/api/guardrails/drift-alerts"),
+        ("GET", "/api/agents/{agent_id}/usage"),
+        ("GET", "/api/mcp-servers/rollup"),
+        ("GET", "/api/mcp-servers/{server_id}/usage"),
+        ("GET", "/api/observability/status"),
+        ("GET", "/api/templates/installs"),
+        ("GET", "/api/templates/installs/{install_id}"),
+        ("GET", "/api/templates/origin/{kind}/{resource_id}"),
+        ("GET", "/api/assets/retention"),
+        ("GET", "/api/digests"),
+    }
+)
+
+#: Reads, or uses, of shared resources only (AD2: agents, credentials,
+#: knowledge, models and the catalogues stay shared; a project member may use
+#: them but not change them).
+SHARED_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/agents"),
+        ("GET", "/api/agents/builtin-tools"),
+        ("GET", "/api/app-runtime"),
+        ("GET", "/api/credentials"),
+        ("GET", "/api/credentials/types"),
+        ("GET", "/api/eval-suites/judge-profile"),
+        ("GET", "/api/eval-suites/online-config"),
+        ("GET", "/api/extensions"),
+        ("GET", "/api/extensions/scaffolds"),
+        ("GET", "/api/extensions/{family}/{name}/icon"),
+        ("GET", "/api/functions/aws/setup"),
+        ("POST", "/api/functions/describe"),
+        ("GET", "/api/functions/list"),
+        ("GET", "/api/guardrails"),
+        ("GET", "/api/guardrails/drift-config"),
+        ("GET", "/api/guardrails/judge-profile"),
+        ("GET", "/api/knowledge-bases"),
+        ("GET", "/api/mcp-servers"),
+        ("GET", "/api/model-collections"),
+        ("GET", "/api/models"),
+        ("GET", "/api/models/pricing"),
+        ("GET", "/api/models/pricing/unpriced"),
+        ("GET", "/api/node-types"),
+        ("GET", "/api/observability/config"),
+        ("GET", "/api/personas"),
+        ("GET", "/api/plugins"),
+        ("GET", "/api/policies"),
+        ("POST", "/api/records/inspect"),
+        ("GET", "/api/skills"),
+        ("GET", "/api/tags"),
+        ("GET", "/api/templates/catalog"),
+        ("GET", "/api/templates/gallery"),
+        ("GET", "/api/templates/registry"),
+        ("GET", "/api/templates/{source}/{name}"),
+        ("GET", "/api/vector-store-connections"),
+    }
+)
+
+#: The handler scopes these to the caller's projects: a listing filter
+#: (`project_filter`) or a check on the target named in the body.
+HANDLER_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/flows"),
+        ("POST", "/api/flows"),
+        ("GET", "/api/flows/rollup"),
+        ("GET", "/api/folders"),
+        ("POST", "/api/folders"),
+        ("GET", "/api/projects"),
+        ("GET", "/api/runs"),
+        ("GET", "/api/runs/grouped"),
+        ("GET", "/api/widgets"),
+        ("POST", "/api/widgets"),
+        ("GET", "/api/change-proposals"),
+        ("POST", "/api/change-proposals"),
+        ("GET", "/api/eval-suites"),
+        ("GET", "/api/triggers/attention"),
+        ("POST", "/api/conversations"),
+        ("GET", "/api/tools"),
+    }
+)
+# Not classified, so refused for a partial holder until a later task opens
+# them: the asset routes (many-to-many with runs, Q1) and `POST /api/assets`.
+
+for _key in WIDE_ROUTES:
+    ROUTE_TABLE[_key] = replace(ROUTE_TABLE[_key], wide=True)
+for _key in SHARED_ROUTES:
+    ROUTE_TABLE[_key] = replace(ROUTE_TABLE[_key], partial="shared")
+for _key in HANDLER_ROUTES:
+    ROUTE_TABLE[_key] = replace(ROUTE_TABLE[_key], partial="handler")
+del _key
+
+
 def register_routes(rows: Mapping[tuple[str, str], Rule]) -> None:
     """Add `/api` route rows for a trusted extension's routes (contract 3.7).
 
@@ -738,9 +858,68 @@ def register_routes(rows: Mapping[tuple[str, str], Rule]) -> None:
 
 
 #: Path parameter -> resource type (a `RESOURCE_TYPES` key) or `None` (not a
-#: resource). Filled in A5; empty in phase 1, where `enforce` returns before
-#: reading it.
-PATH_PARAMS: dict[str, str | None] = {}
+#: resource: a child looked up under its parent, or a name). Every parameter
+#: of every mounted `/api` and `/v1` route is a key (the bijection test in
+#: `test_authz_resources.py`); a parameter missing here is denied by the gate.
+#: Content: `03-catalogue.md` section 6 of the acl-framework subproject.
+PATH_PARAMS: dict[str, str | None] = {
+    # project-bearing and inheriting (their project comes from a flow)
+    "flow_id": "flow",
+    "folder_id": "folder",
+    "project_id": "project",
+    "run_id": "run",
+    "conversation_id": "conversation",
+    "proposal_id": "change_proposal",
+    "widget_id": "widget",
+    "trigger_id": "trigger",
+    "suite_id": "eval_suite",
+    "event_id": "guardrail_event",
+    "tool_id": "tool",
+    "asset_id": "asset",
+    # shared: no project
+    "agent_id": "agent",
+    "persona_id": "persona",
+    "skill_id": "skill",
+    "kb_id": "knowledge_base",
+    "credential_id": "credential",
+    "profile_id": "profile",
+    "collection_id": "model_collection",
+    "pricing_id": "model_pricing",
+    "connection_id": "connection",
+    "server_id": "mcp_server",
+    "policy_id": "policy",
+    "tag_id": "tag",
+    "template_id": "template",
+    "install_id": "template_install",
+    "app_id": "app",
+    "connector_id": "connector",
+    "key_id": "api_key",
+    "end_user_id": "end_user",
+    "memory_id": "memory",
+    # children of the root parameter, looked up under it by the handler
+    "revision_id": None,
+    "version": None,
+    "node_id": None,
+    "turn_id": None,
+    "seq": None,
+    "binary_id": None,
+    "case_id": None,
+    "eval_run_id": None,
+    "document_id": None,
+    "step_id": None,
+    "param": None,
+    # workspace-level, or a name
+    "user_id": None,
+    "invite_id": None,
+    "detector": None,
+    "family": None,
+    "name": None,
+    "source": None,
+    "kind": None,
+    "resource_id": None,
+    "plugin_name": None,
+    "node_type": None,
+}
 
 
 def _deny(request: Request, permission: str, message: str | None = None) -> ApiError:
@@ -763,10 +942,84 @@ async def enforce(request: Request, authz: "Authz", rule: Rule) -> None:
     if rule.wide:
         # Held on some projects only, and this route is workspace-wide.
         raise _deny(request, rule.permission)
-    # Phase 2 (A5/A6): resolve the root path parameter's project and
-    # `authz.require(rule.permission, ref)`. Until then a resource-scoped
-    # policy is refused here rather than allowed without the target check.
-    raise _deny(request, rule.permission, "Per-project access is not available yet")
+    # Held on some projects only: decide from the route's target (A5).
+    await _enforce_target(request, authz, rule)
+
+
+def _path_param_names(request: Request) -> list[str]:
+    route = request.scope.get("route")
+    path_format = getattr(route, "path_format", None)
+    if not isinstance(path_format, str):
+        return list(request.path_params)
+    return re.findall(r"\{(\w+)", path_format)
+
+
+async def _enforce_target(request: Request, authz: "Authz", rule: Rule) -> None:
+    """The target check for a principal holding `permission` on some
+    projects only. The root is the first path parameter whose type has a
+    project; only it is checked here (a second resource-typed parameter is the
+    handler's to check, `03-catalogue.md` section 9).
+
+    A route whose parameters are all shared resources is allowed: the
+    permission is held, and a shared resource has no project. A route with no
+    resource parameter (a listing, a create, a body-targeted write) follows
+    `rule.partial`."""
+    permission = rule.permission
+    types = authz._types()
+    shared = False
+    for name in _path_param_names(request):
+        if name not in PATH_PARAMS:
+            raise _deny(request, permission, f"Path parameter '{name}' is not classified")
+        type_name = PATH_PARAMS[name]
+        if type_name is None:
+            continue
+        rtype = types.get(type_name)
+        if rtype is None:
+            raise _deny(request, permission, f"Resource type '{type_name}' is not registered")
+        if not rtype.project_bearing:
+            shared = True
+            continue
+        await _require_on_target(request, authz, permission, rtype, request.path_params[name])
+        return
+    if shared or rule.partial != "deny":
+        return
+    raise _deny(request, permission, "This route needs the permission on the whole workspace")
+
+
+async def _require_on_target(
+    request: Request, authz: "Authz", permission: str, rtype: "ResourceType", resource_id: str
+) -> None:
+    """Find the target's project(s) and require `permission` on one of them.
+
+    A row with `linked` false is a resource of an inheriting type that hangs
+    off no flow (an eval suite of its own, a tool not backed by a flow): it is
+    shared, so holding the permission anywhere is enough. No row at all (a
+    missing id, or an asset no run links) leaves only workspace-wide holders,
+    who returned before this: 404, so existence does not leak."""
+    try:
+        uuid.UUID(str(resource_id))
+    except ValueError:
+        raise authz._deny(
+            404, "not_found", f"{rtype.name} {resource_id} not found", permission
+        ) from None
+    assert rtype.project_sql is not None
+    deps = base_deps(request)
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": authz.ctx.workspace_id},
+        )
+        rows = (await conn.execute(text(rtype.project_sql), {"id": str(resource_id)})).all()
+    if any(not row.linked for row in rows):
+        return
+    refs = [
+        ResourceRef(rtype.name, str(resource_id), str(row.project_id) if row.project_id else None)
+        for row in rows
+    ] or [ResourceRef(rtype.name, str(resource_id), None)]
+    if any(authz.can_on(permission, ref) for ref in refs):
+        return
+    readable = [ref for ref in refs if authz.can_on(rtype.read, ref)]
+    authz.require(permission, readable[0] if readable else refs[0])
 
 
 async def enforce_studio_authz(
@@ -876,9 +1129,64 @@ class ResourceType:
         return self.project_sql is not None
 
 
-#: Every resource type a route can address. Filled in A5 from `03-catalogue.md`;
-#: empty in phase 1, where `resource_scoped` is false and nothing reads it.
-RESOURCE_TYPES: dict[str, ResourceType] = {}
+def _via_flow(table: str) -> str:
+    """Project SQL for a type whose project is its flow's (an inheriting type).
+    `linked` is false when the row has no flow: then it is shared."""
+    return (
+        "SELECT d.project_id, x.flow_id IS NOT NULL AS linked"
+        f" FROM {table} x LEFT JOIN flows f ON f.id = x.flow_id"
+        " LEFT JOIN folders d ON d.id = f.folder_id WHERE x.id = :id"
+    )
+
+
+_PROJECT_SQL: dict[str, str] = {
+    # A flow's project is its folder's (R4 keeps a folder tree in one
+    # project); an unfiled flow has none.
+    "flow": (
+        "SELECT d.project_id, true AS linked FROM flows f"
+        " LEFT JOIN folders d ON d.id = f.folder_id WHERE f.id = :id"
+    ),
+    "folder": "SELECT project_id, true AS linked FROM folders WHERE id = :id",
+    "project": "SELECT id AS project_id, true AS linked FROM projects WHERE id = :id",
+    "run": _via_flow("runs"),
+    "conversation": _via_flow("conversations"),
+    "change_proposal": _via_flow("change_proposals"),
+    "widget": _via_flow("widgets"),
+    "trigger": _via_flow("triggers"),
+    "eval_suite": _via_flow("eval_suites"),
+    "guardrail_event": _via_flow("guardrail_events"),
+    "tool": _via_flow("tools"),
+    # Q1: assets are many-to-many with runs. Visible through any linked run's
+    # project; an asset no run links has no row, so workspace-wide only.
+    "asset": (
+        "SELECT d.project_id, true AS linked FROM run_assets ra"
+        " JOIN runs r ON r.id = ra.run_id JOIN flows f ON f.id = r.flow_id"
+        " LEFT JOIN folders d ON d.id = f.folder_id WHERE ra.asset_id = :id"
+    ),
+}
+
+_READ: dict[str, str] = {
+    "run": "read:runs",
+    "conversation": "read:runs",
+    "trigger": "read:runs",
+    "guardrail_event": "read:runs",
+    "asset": "read:assets",
+    "app": "read:apps",
+    "api_key": "manage:keys",
+    "connector": "write:settings",
+    "end_user": "read:end-users",
+    "memory": "read:end-users",
+}
+
+#: Every resource type a route can address (`03-catalogue.md` section 6). A
+#: type with `project_sql` is project-bearing or inheriting; the rest are
+#: shared. Read only when the policy is resource-scoped.
+RESOURCE_TYPES: dict[str, ResourceType] = {
+    name: ResourceType(
+        name=name, read=_READ.get(name, "read:workspace"), project_sql=_PROJECT_SQL.get(name)
+    )
+    for name in sorted({t for t in PATH_PARAMS.values() if t is not None})
+}
 
 
 @dataclass(frozen=True)
@@ -982,6 +1290,78 @@ class Authz:
         )
 
 
+# -- listing filters (A6) -------------------------------------------------------
+#
+# One SQL condition per shape of listing, for `Authz.list_scope`, to be ANDed
+# into the listing's WHERE. `TRUE` when the caller holds the permission
+# workspace-wide (always, under the core's role table), `FALSE` when they hold
+# it on no project, otherwise a semi-join on the projects they hold it on. An
+# unfiled flow (no folder, so no project) is visible only to workspace-wide
+# holders.
+
+_IN_PROJECTS = "SELECT id FROM folders WHERE project_id = ANY(CAST(:authz_project_ids AS uuid[]))"
+
+
+def _scoped(authz: "Authz | None", permission: str, clause: str) -> tuple[str, dict[str, object]]:
+    if authz is None:  # `/v1` injected mode: no key, no principal to limit
+        return "TRUE", {}
+    scope = authz.list_scope(permission)
+    if scope.all:
+        return "TRUE", {}
+    if not scope.project_ids:
+        return "FALSE", {}
+    return clause, {"authz_project_ids": list(scope.project_ids)}
+
+
+def folder_filter(
+    authz: "Authz | None", permission: str, folder_col: str
+) -> tuple[str, dict[str, object]]:
+    """For rows that carry a folder id (flows: `f.folder_id`)."""
+    return _scoped(authz, permission, f"{folder_col} IN ({_IN_PROJECTS})")
+
+
+def flow_filter(
+    authz: "Authz | None", permission: str, flow_col: str
+) -> tuple[str, dict[str, object]]:
+    """For rows that carry a flow id (runs, widgets, proposals, suites, ...)."""
+    return _scoped(
+        authz,
+        permission,
+        f"{flow_col} IN (SELECT authz_f.id FROM flows authz_f"
+        f" WHERE authz_f.folder_id IN ({_IN_PROJECTS}))",
+    )
+
+
+def project_filter(
+    authz: "Authz | None", permission: str, project_col: str
+) -> tuple[str, dict[str, object]]:
+    """For rows that carry a project id (projects: `id`; folders: `project_id`)."""
+    return _scoped(authz, permission, f"{project_col} = ANY(CAST(:authz_project_ids AS uuid[]))")
+
+
+def require_on(authz: "Authz | None", permission: str, ref: "ResourceRef") -> None:
+    """A handler's body-target check (R8). A no-op without a principal."""
+    if authz is not None:
+        authz.require(permission, ref)
+
+
+async def resolve_ref(conn: AsyncConnection, type_name: str, resource_id: str) -> "ResourceRef":
+    """The `ResourceRef` for a flow, folder, run or project named in a request
+    body, looked up on the handler's own connection. A missing id or an
+    unfiled flow resolves with no project, which `Authz.can_on` passes only
+    for workspace-wide holders."""
+    assert type_name in {"flow", "folder", "run", "project"}, type_name
+    rtype = RESOURCE_TYPES[type_name]
+    assert rtype.project_sql is not None
+    try:
+        uuid.UUID(str(resource_id))
+    except ValueError:
+        return ResourceRef(type_name, str(resource_id), None)
+    row = (await conn.execute(text(rtype.project_sql), {"id": str(resource_id)})).first()
+    project = str(row.project_id) if row is not None and row.project_id else None
+    return ResourceRef(type_name, str(resource_id), project)
+
+
 def current_authz(request: Request, ctx: WorkspaceContext) -> Authz:
     """The `Authz` that `require_workspace` (or the `/v1` key gate) parked on
     the request for `ctx`. Missing means the request skipped the gate that
@@ -1000,6 +1380,9 @@ async def _authz_dependency(
 
 #: A studio handler's `Authz`, for rules finer than its route row.
 AuthzDep = Annotated[Authz, Depends(_authz_dependency)]
+#: The same, typed for a handler `/v1` also calls directly, passing `None`
+#: when key auth is off (injected mode).
+MaybeAuthzDep = Annotated[Authz | None, Depends(_authz_dependency)]
 
 
 def key_is_wildcard(auth: ApiKeyAuth) -> bool:

@@ -22,7 +22,7 @@ level without a cycle.
 
 import json
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -40,6 +40,9 @@ from temporalio.client import Client as TemporalClient
 
 from tamtree_server.agent_pins import pin_agent_versions
 from tamtree_server.triggers import rearm_published_triggers
+
+if TYPE_CHECKING:
+    from tamtree_server.authz import Authz
 
 __all__ = ["StagedPublish", "dispatch_promotion", "gate_suites", "stage_publish"]
 
@@ -118,6 +121,7 @@ async def stage_publish(
     published_by: str | None = None,
     note: str | None = None,
     keep_agent_pins_from: FlowDefinition | None = None,
+    authz: "Authz | None" = None,
 ) -> StagedPublish:
     """Copy the flow's draft into an immutable candidate `flow_versions` row.
 
@@ -131,7 +135,11 @@ async def stage_publish(
 
     CE19: every agent the flow names is pinned to its active version in the
     snapshot (`agent_pins`), so the version runs what it was published with.
-    `keep_agent_pins_from` is a rollback's target: its pins are kept."""
+    `keep_agent_pins_from` is a rollback's target: its pins are kept.
+
+    `authz` (A6, R8): the publisher. Under a resource-scoped policy every flow
+    the definition reaches must be one they may run; a trigger or schedule
+    has no principal, so this publish-time check is their gate."""
     # Call-time import: these helpers live in v1.py, which imports this module.
     from tamtree_server.v1 import (
         ApiError,
@@ -160,6 +168,9 @@ async def stage_publish(
     await validate_definition_for_workspace(
         definition, registry, engine=db, workspace_id=workspace_id
     )
+    from tamtree_server.flow_refs import check_flow_references
+
+    await check_flow_references(conn, authz, definition)
     # LA2: publish only — a draft may still be choosing its agents.
     if issues := check_crew_agents(definition):
         raise FlowValidationApiError(issues)

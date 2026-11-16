@@ -39,6 +39,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import NodeManifest
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import Authz, AuthzDep, flow_filter, require_on, resolve_ref
 from tamtree_server.case_files import CaseFileError, export_suite, parse_suite_file, suite_slug
 from tamtree_server.case_issues import CaseIssue, case_issues, stale_issues
 from tamtree_server.case_seeding import (
@@ -492,9 +493,19 @@ def _longest_text(doc: Any) -> str:
 
 
 @evals_router.get("")
-async def list_suites(ctx: WorkspaceDep, deps: DepsDep) -> EvalSuitePage:
+async def list_suites(ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep) -> EvalSuitePage:
+    # A suite with no flow is shared; a flow's suite is in the flow's project.
+    scope, params = flow_filter(authz, "read:workspace", "s.flow_id")
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (await conn.execute(text(f"{_SUITE_SELECT} GROUP BY s.id ORDER BY s.name"))).all()
+        rows = (
+            await conn.execute(
+                text(
+                    f"{_SUITE_SELECT} WHERE (s.flow_id IS NULL OR {scope})"
+                    " GROUP BY s.id ORDER BY s.name"
+                ),
+                params,
+            )
+        ).all()
     return EvalSuitePage(items=[_suite_out(row) for row in rows])
 
 
@@ -796,9 +807,19 @@ async def delete_case(suite_id: str, case_id: str, ctx: WorkspaceDep, deps: Deps
     return Response(status_code=204)
 
 
+async def _require_readable_run(deps: V1Deps, workspace_id: str, authz: Authz, run_id: str) -> None:
+    async with _tx(deps, workspace_id) as conn:
+        require_on(authz, "read:runs", await resolve_ref(conn, "run", run_id))
+
+
 @evals_router.post("/{suite_id}/cases/from-run/{run_id}", status_code=201)
 async def seed_case_from_run(
-    suite_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
+    suite_id: str,
+    run_id: str,
+    body: SeedFromRun,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: AuthzDep,
 ) -> SeededEvalCaseOut:
     """Seed a case from a real run: its input payload becomes the case input,
     and its rendered answer seeds a default `judge` assertion (unless explicit
@@ -808,7 +829,13 @@ async def seed_case_from_run(
     own inputs.
 
     With a `scope` (Step Workbench 2.6) it builds a workflow case instead:
-    see `case_seeding`."""
+    see `case_seeding`.
+
+    The run is a second resource in the path; only the suite (or flow) was
+    checked at the gate, so the run is checked here (`03-catalogue.md`
+    section 9): a case may copy a run's input and output only from a run the
+    caller may read."""
+    await _require_readable_run(deps, ctx.workspace_id, authz, run_id)
     if body.scope is not None:
         return await _seed_workflow_case_from_run(suite_id, run_id, body, ctx, deps)
     case_id = str(uuid7())
@@ -1310,7 +1337,7 @@ async def eval_target_version(conn: AsyncConnection, flow_id: str, version: int)
 
 @evals_router.post("/{suite_id}/run", status_code=202)
 async def trigger_eval_run(
-    suite_id: str, body: EvalRunCreate, ctx: WorkspaceDep, deps: DepsDep
+    suite_id: str, body: EvalRunCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> EvalRunOut:
     """Run the suite against a flow's live version — or its draft (`draft`), or
     a chosen published version (`flow_version`, B6): every case fans out as a
@@ -1345,6 +1372,8 @@ async def trigger_eval_run(
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        # R8: the suite was checked at the gate; the flow it runs is in the body.
+        require_on(authz, "run:flow", await resolve_ref(conn, "flow", str(body.flow_id)))
         definition_ref: str | None = None
         if body.draft:
             if not flow.draft_definition or deps.object_store is None:
@@ -1631,7 +1660,12 @@ async def create_flow_case(
 
 @flow_tests_router.post("/{flow_id}/test-cases/from-run/{run_id}", status_code=201)
 async def create_flow_case_from_run(
-    flow_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    run_id: str,
+    body: SeedFromRun,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: AuthzDep,
 ) -> SeededEvalCaseOut:
     """5.2 Save as test case from a run open in the editor (or the run
     drawer), into the flow's own suite. A workflow case, a missing `scope`
@@ -1645,7 +1679,7 @@ async def create_flow_case_from_run(
         ).scalar()
     if body.scope is None and flow_type != "crew":
         body = body.model_copy(update={"scope": {"kind": "flow"}})
-    return await seed_case_from_run(suite_id, run_id, body, ctx, deps)
+    return await seed_case_from_run(suite_id, run_id, body, ctx, deps, authz)
 
 
 class PinsToDefault(BaseModel):

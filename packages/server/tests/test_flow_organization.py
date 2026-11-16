@@ -194,3 +194,75 @@ async def test_flow_assignment_and_filtering(api: httpx.AsyncClient) -> None:
     assert (await api.delete(f"/api/tags/{urgent['id']}", headers=CSRF)).status_code == 204
     survivor = (await api.get(f"/api/flows/{flow['id']}")).json()
     assert survivor["folder_id"] is None and survivor["tags"] == []
+
+
+async def test_a_folder_tree_lives_in_one_project(api: httpx.AsyncClient) -> None:
+    """authz-framework R4: only a root folder chooses its project; a folder
+    under a parent takes the parent's, and every write keeps the tree whole."""
+    a = await _post(api, "/api/projects", {"name": "A"})
+    b = await _post(api, "/api/projects", {"name": "B"})
+
+    async def projects() -> dict[str, str | None]:
+        items = (await api.get("/api/folders")).json()["items"]
+        return {f["name"]: f["project_id"] for f in items}
+
+    root = await _post(api, "/api/folders", {"name": "root", "project_id": a["id"]})
+    # Naming no project under a parent inherits it; naming the parent's is fine.
+    child = await _post(api, "/api/folders", {"name": "child", "parent_id": root["id"]})
+    assert child["project_id"] == a["id"]
+    grand = await _post(
+        api, "/api/folders", {"name": "grand", "parent_id": child["id"], "project_id": a["id"]}
+    )
+    assert grand["project_id"] == a["id"]
+    # Naming a different one is refused, on create and on update.
+    other = await api.post(
+        "/api/folders",
+        json={"name": "x", "parent_id": root["id"], "project_id": b["id"]},
+        headers=CSRF,
+    )
+    assert other.status_code == 422, other.text
+    moved_off = await api.patch(
+        f"/api/folders/{child['id']}",
+        json={"name": "child", "parent_id": root["id"], "project_id": b["id"]},
+        headers=CSRF,
+    )
+    assert moved_off.status_code == 422, moved_off.text
+
+    # Changing the root's project carries the whole tree.
+    rehomed = await api.patch(
+        f"/api/folders/{root['id']}", json={"name": "root", "project_id": b["id"]}, headers=CSRF
+    )
+    assert rehomed.status_code == 200, rehomed.text
+    assert await projects() == {"root": b["id"], "child": b["id"], "grand": b["id"]}
+
+    # Moving a subtree under another root takes that root's project, all of it.
+    other_root = await _post(api, "/api/folders", {"name": "other", "project_id": a["id"]})
+    moved = await api.patch(
+        f"/api/folders/{child['id']}",
+        json={"name": "child", "parent_id": other_root["id"]},
+        headers=CSRF,
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["project_id"] == a["id"]
+    assert await projects() == {
+        "root": b["id"],
+        "other": a["id"],
+        "child": a["id"],
+        "grand": a["id"],
+    }
+
+    # Lifting a folder to the top makes it a root: it chooses again.
+    lifted = await api.patch(
+        f"/api/folders/{child['id']}", json={"name": "child", "project_id": None}, headers=CSRF
+    )
+    assert lifted.status_code == 200, lifted.text
+    assert (await projects())["grand"] is None
+
+    # Deleting a project clears every folder in its tree together (SET NULL).
+    await api.patch(
+        f"/api/folders/{child['id']}", json={"name": "child", "project_id": a["id"]}, headers=CSRF
+    )
+    assert (await api.delete(f"/api/projects/{a['id']}", headers=CSRF)).status_code == 204
+    after = await projects()
+    assert after["other"] is None and after["child"] is None and after["grand"] is None
+    assert after["root"] == b["id"]

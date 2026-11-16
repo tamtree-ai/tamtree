@@ -341,7 +341,8 @@ export interface paths {
         /**
          * List Suites V1
          * @description Every eval suite in the workspace (id, name, case count) — the read the
-         *     CLI uses to resolve a suite name to its id before a headless run.
+         *     CLI uses to resolve a suite name to its id before a headless run. A key
+         *     limited to some projects sees the shared suites and its projects' flows'.
          */
         get: operations["list_suites_v1_v1_eval_suites_get"];
         put?: never;
@@ -2870,6 +2871,25 @@ export interface components {
         ChangeProposalPage: {
             /** Items */
             items: components["schemas"]["ChangeProposalOut"][];
+        };
+        /** CheckIn */
+        CheckIn: {
+            /** Items */
+            items: components["schemas"]["CheckItem"][];
+        };
+        /** CheckItem */
+        CheckItem: {
+            /** Permission */
+            permission: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+        };
+        /** CheckOut */
+        CheckOut: {
+            /** Results */
+            results: boolean[];
         };
         /**
          * ChecklistItemOut
@@ -6804,7 +6824,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
             /** User Id */
             user_id: string;
         };
@@ -6814,7 +6834,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
         };
         /** MemoryOut */
         MemoryOut: {
@@ -9901,6 +9921,8 @@ export interface components {
              * @enum {string}
              */
             flow_type: "pipeline" | "crew";
+            /** Folder Id */
+            folder_id?: string | null;
             /** Name */
             name: string;
         };

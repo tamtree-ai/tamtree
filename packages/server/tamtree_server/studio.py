@@ -91,7 +91,15 @@ from tamtree_server.agent_pins import agent_pins, strip_agent_pins
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.authz import AuthzDep
+from tamtree_server.authz import (
+    Authz,
+    AuthzDep,
+    MaybeAuthzDep,
+    flow_filter,
+    folder_filter,
+    require_on,
+    resolve_ref,
+)
 from tamtree_server.bench_agent import (
     ExplainIn,
     ExplainOut,
@@ -145,6 +153,7 @@ from tamtree_server.edit_lock import (
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
+from tamtree_server.flow_refs import check_flow_references
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
@@ -257,6 +266,10 @@ class StudioFlowCreate(BaseModel):
     flow_type: Literal["pipeline", "crew"] = "pipeline"
     definition: FlowDefinition
     description: str | None = None
+    #: authz A6 (Q3): file the new flow in a folder. Required of a principal
+    #: holding `draft:flows` on some projects only, since an unfiled flow is
+    #: visible only to workspace-wide holders.
+    folder_id: str | None = None
 
 
 class StudioFlowUpdate(BaseModel):
@@ -1163,24 +1176,48 @@ async def _fetch_run(conn: AsyncConnection, workspace_id: str, run_id: str) -> A
 # -- flows (draft persistence) ------------------------------------------------
 
 
+async def _require_folder_target(
+    conn: AsyncConnection, authz: Authz, permission: str, folder_id: str
+) -> None:
+    """A folder named in a body (R8): 422 when it does not exist, then the
+    permission on its project."""
+    try:
+        uuid.UUID(folder_id)
+    except ValueError:
+        raise ApiError(422, "validation_error", f"folder {folder_id} not found") from None
+    exists = (
+        await conn.execute(text("SELECT 1 FROM folders WHERE id = :id"), {"id": folder_id})
+    ).first()
+    if exists is None:
+        raise ApiError(422, "validation_error", f"folder {folder_id} not found")
+    require_on(authz, permission, await resolve_ref(conn, "folder", folder_id))
+
+
 @studio_flows_router.post("/flows", status_code=201)
-async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+async def create_flow(
+    body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> StudioFlowOut:
+    if body.folder_id is None and not authz.wide("draft:flows"):
+        raise ApiError(422, "validation_error", "Choose a folder for the new workflow")
     await validate_definition_for_workspace(
         body.definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
     )
     flow_type, task_queue = _flow_routing(body.definition)
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
+        if body.folder_id is not None:
+            await _require_folder_target(conn, authz, "draft:flows", body.folder_id)
         await _check_skill_attachments(conn, body.definition, deps.registry)
         try:
             await conn.execute(
                 text(
                     "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                    " draft_definition, description)"
+                    " draft_definition, description, folder_id)"
                     " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                    " CAST(:definition AS jsonb), :description)"
+                    " CAST(:definition AS jsonb), :description, :folder_id)"
                 ),
                 {
+                    "folder_id": body.folder_id,
                     "id": flow_id,
                     "ws": ctx.workspace_id,
                     "name": body.name,
@@ -1209,14 +1246,16 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
 async def list_flows(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     folder_id: str | None = None,
     project_id: str | None = None,
     tag_id: str | None = None,
 ) -> StudioFlowPage:
     """Optionally filtered by organization (P9.3): a folder, a project (any
     folder in it), or a tag."""
-    where = " WHERE f.workspace_id = :ws"
-    params: dict[str, Any] = {"ws": ctx.workspace_id}
+    scope, params = folder_filter(authz, "read:workspace", "f.folder_id")
+    where = f" WHERE f.workspace_id = :ws AND {scope}"
+    params["ws"] = ctx.workspace_id
     if folder_id is not None:
         where += " AND f.folder_id = :folder_id"
         params["folder_id"] = folder_id
@@ -1245,7 +1284,7 @@ async def list_flows(
 _ROLLUP_FLOWS_TOTALS = (
     "SELECT count(*) AS flows_total,"
     " count(*) filter (where created_at >= date_trunc('month', now())) AS added_this_month"
-    " FROM flows WHERE workspace_id = :ws"
+    " FROM flows f WHERE f.workspace_id = :ws AND {flow_scope}"
 )
 
 # `:days2` (`2 * days`, bound by the caller) both drives `runs_prev` and
@@ -1269,6 +1308,7 @@ _ROLLUP_FLOW_RUN_WINDOW_TOTALS = (
     "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
     " FROM runs"
     " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    " AND {run_scope}"
 )
 
 _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
@@ -1279,6 +1319,7 @@ _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
     "   and created_at < now() - make_interval(days => :days)), 0) AS spend_prev"
     " FROM usage_ledger"
     " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    " AND {spend_scope}"
 )
 
 # One row per flow (LEFT JOIN from the full `flows` set) — a flow with no
@@ -1301,7 +1342,7 @@ _ROLLUP_FLOW_RUN_TOTALS = (
     " FROM flows f"
     " LEFT JOIN run_totals rt ON rt.flow_id = f.id"
     " LEFT JOIN spend_totals st ON st.flow_id = f.id"
-    " WHERE f.workspace_id = :ws"
+    " WHERE f.workspace_id = :ws AND {flow_scope}"
     " ORDER BY f.id"
 )
 
@@ -1324,7 +1365,7 @@ _ROLLUP_FLOW_RUNS_BY_DAY = (
     " FROM flows f"
     " CROSS JOIN day_series d"
     " LEFT JOIN run_days rd ON rd.flow_id = f.id AND rd.day = d.day"
-    " WHERE f.workspace_id = :ws"
+    " WHERE f.workspace_id = :ws AND {flow_scope}"
     " ORDER BY f.id, d.day"
 )
 
@@ -1334,15 +1375,31 @@ _ROLLUP_FLOW_RUNS_BY_DAY = (
 # flow_id="rollup" (same trap `agents_api.py` documents).
 @studio_flows_router.get("/flows/rollup")
 async def get_flows_rollup(
-    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+    ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep, days: int = Query(7, ge=1, le=90)
 ) -> FlowRollup:
-    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2}
+    """A9: sums over the flows the caller can see. For a workspace-wide holder
+    that is the whole workspace, spend not attributed to a run included; for a
+    project member it is their projects' flows, their runs and those runs'
+    spend only."""
+    flow_scope, scope_params = flow_filter(authz, "read:workspace", "f.id")
+    run_scope, _ = flow_filter(authz, "read:workspace", "flow_id")
+    if run_scope == "TRUE":
+        spend_scope = "TRUE"
+    else:
+        inner, _ = flow_filter(authz, "read:workspace", "authz_r.flow_id")
+        spend_scope = f"run_id IN (SELECT authz_r.id FROM runs authz_r WHERE {inner})"
+    scopes = {"flow_scope": flow_scope, "run_scope": run_scope, "spend_scope": spend_scope}
+
+    def sql(template: str) -> Any:
+        return text(template.format(**scopes))
+
+    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2, **scope_params}
     async with _tx(deps, ctx.workspace_id) as conn:
-        flows_totals = (await conn.execute(text(_ROLLUP_FLOWS_TOTALS), params)).one()
-        run_window = (await conn.execute(text(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
-        spend_window = (await conn.execute(text(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
-        run_totals = (await conn.execute(text(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
-        day_rows = (await conn.execute(text(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
+        flows_totals = (await conn.execute(sql(_ROLLUP_FLOWS_TOTALS), params)).one()
+        run_window = (await conn.execute(sql(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
+        spend_window = (await conn.execute(sql(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
+        run_totals = (await conn.execute(sql(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
+        day_rows = (await conn.execute(sql(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
 
     runs_by_day: dict[str, list[int]] = {}
     for row in day_rows:
@@ -1399,18 +1456,20 @@ class FlowOrganizationPut(BaseModel):
 
 @studio_flows_router.put("/flows/{flow_id}/organization")
 async def set_flow_organization(
-    flow_id: str, body: FlowOrganizationPut, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str, body: FlowOrganizationPut, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> StudioFlowOut:
+    """The route gate covers the source (the flow's current project); this
+    covers the destination (R8). Unfiling needs `write:flows` workspace-wide:
+    an unfiled flow has no project, so a project member would lose it."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         if body.folder_id is not None:
-            folder = (
-                await conn.execute(
-                    text("SELECT 1 FROM folders WHERE id = :id"), {"id": body.folder_id}
-                )
-            ).first()
-            if folder is None:  # RLS: a foreign workspace's folder reads as absent
-                raise ApiError(422, "validation_error", f"folder {body.folder_id} not found")
+            # RLS: a foreign workspace's folder reads as absent (422).
+            await _require_folder_target(conn, authz, "write:flows", body.folder_id)
+        elif not authz.wide("write:flows"):
+            raise ApiError(
+                403, "forbidden", "Moving a workflow out of every project needs workspace access"
+            )
         tag_ids = list(dict.fromkeys(body.tag_ids))  # de-dupe, keep order
         if tag_ids:
             known = {
@@ -1446,6 +1505,7 @@ async def update_flow(
     body: StudioFlowUpdate,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     if body.definition is not None:
@@ -1481,6 +1541,7 @@ async def update_flow(
                 {"description": body.description, "id": flow_id},
             )
         if body.definition is not None:
+            await check_flow_references(conn, authz, body.definition)
             await _write_draft(conn, ctx, deps, flow_id, body.definition, source="editor")
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
@@ -1669,6 +1730,7 @@ async def publish_flow(
     flow_id: str,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     body: Annotated[FlowPublishIn | None, Body()] = None,
 ) -> StudioFlowOut:
     """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
@@ -1691,6 +1753,7 @@ async def publish_flow(
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
             note=body.note if body else None,
+            authz=authz,
         )
         # SEC-H1 minimum event set: publish is auditable.
         await record_audit(
@@ -1893,7 +1956,9 @@ async def list_trigger_health(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) ->
 
 
 @studio_flows_router.get("/triggers/attention")
-async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAttentionPage:
+async def list_trigger_attention(
+    ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> TriggerAttentionPage:
     """Workspace-wide "needs attention": every *enabled* trigger whose last fire
     errored, across all flows (RLS-scoped, I1) — powers the Runs page banner so
     an owner discovers a workflow has stopped triggering without opening each
@@ -1902,6 +1967,7 @@ async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAtt
     workspace. `last_error` is already scrubbed of URLs/secrets (LL6) and is
     shown verbatim. Newest failure first; no Temporal round-trip (unlike the
     per-flow health) — a banner never needs `next_fire_at`."""
+    scope, params = folder_filter(authz, "read:runs", "f.folder_id")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
@@ -1910,9 +1976,10 @@ async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAtt
                     " ts.last_fire_at, ts.last_status, ts.last_error"
                     " FROM triggers t JOIN flows f ON f.id = t.flow_id"
                     " JOIN trigger_state ts ON ts.trigger_id = t.id"
-                    " WHERE t.enabled AND ts.last_status = 'error'"
+                    f" WHERE t.enabled AND ts.last_status = 'error' AND {scope}"
                     " ORDER BY ts.last_fire_at DESC NULLS LAST"
-                )
+                ),
+                params,
             )
         ).all()
     items = []
@@ -2127,11 +2194,15 @@ async def upsert_gate(
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         suite = (
             await conn.execute(
-                text("SELECT name FROM eval_suites WHERE id = :id"), {"id": suite_id}
+                text("SELECT name, flow_id FROM eval_suites WHERE id = :id"), {"id": suite_id}
             )
         ).first()
         if suite is None:
             raise ApiError(404, "not_found", f"eval suite {suite_id} not found")
+        # `03-catalogue.md` section 9: a suite that belongs to a flow gates that
+        # flow only. A shared suite (no flow) may gate any flow.
+        if suite.flow_id is not None and str(suite.flow_id) != flow_id:
+            raise ApiError(422, "validation_error", "This test suite belongs to another workflow")
         await conn.execute(
             text(
                 "INSERT INTO promotion_gates (workspace_id, flow_id, suite_id, threshold)"
@@ -2438,6 +2509,7 @@ async def rollback_flow_version(
     version: int,
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Roll back = **republish an older version through the gate** (§WS7):
@@ -2502,6 +2574,7 @@ async def rollback_flow_version(
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
             keep_agent_pins_from=target_definition,
+            authz=authz,
         )
         # SEC-H1 minimum event set: rollback is auditable.
         await record_audit(
@@ -3276,7 +3349,11 @@ async def run_plan(
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
 async def test_run(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: MaybeAuthzDep,
+    body: StudioTestRunIn | None = None,
 ) -> StudioTestRunOut:
     """Run the draft as it stands (§6.2 editor test-run). Returns 202
     immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
@@ -3291,6 +3368,9 @@ async def test_run(
         raise ApiError(500, "internal", "temporal is unavailable")
 
     flow, definition = await _load_test_draft(deps, ctx, flow_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        # R8: the draft has not been through a publish's check yet.
+        await check_flow_references(conn, authz, definition)
     if body is not None and body.case_id is not None:
         definition = _case_owns_trigger(
             definition, {name: impl.manifest for name, impl in deps.registry.nodes().items()}
@@ -3738,7 +3818,7 @@ async def _check_code_run_rate(
 
 
 async def _run_node_outputs(
-    deps: V1Deps, workspace_id: str, run_id: str | None
+    deps: V1Deps, workspace_id: str, flow_id: str, run_id: str | None
 ) -> dict[str, dict[str, Any]]:
     """One run's stored step outputs, `node_id -> {port: [raw item, …]}`.
 
@@ -3747,8 +3827,10 @@ async def _run_node_outputs(
     of a step output does it: the ref out of `run_steps` inside the transaction,
     the document out of the object store outside it.
 
-    Workspace-scoped in the query itself, so a `run_id` belonging to another
-    workspace selects nothing and resolves like a run that does not exist. No
+    Workspace- and flow-scoped in the query itself, so a `run_id` belonging to
+    another workspace, or to another flow (authz A6: the route gate checked
+    only the flow), selects nothing and resolves like a run that does not
+    exist. No
     new reachability either way: these are the outputs the editor's own run
     viewer already renders for this run.
     """
@@ -3760,9 +3842,10 @@ async def _run_node_outputs(
                 text(
                     "SELECT node_id, output_ref FROM run_steps"
                     " WHERE workspace_id = :ws AND run_id = :run"
+                    " AND run_id IN (SELECT id FROM runs WHERE id = :run AND flow_id = :flow)"
                     " AND output_ref IS NOT NULL"
                 ),
-                {"ws": workspace_id, "run": run_id},
+                {"ws": workspace_id, "run": run_id, "flow": flow_id},
             )
         ).fetchall()
     docs: dict[str, dict[str, Any]] = {}
@@ -3835,7 +3918,7 @@ async def _code_run_scope(
     manifests = await resolve_node_manifests(
         deps.registry, workspace_id=workspace_id, engine=deps.db
     )
-    run_docs = await _run_node_outputs(deps, workspace_id, run_id)
+    run_docs = await _run_node_outputs(deps, workspace_id, flow_id, run_id)
     for node in definition.nodes if definition else []:
         # The step under test has no output of its own yet, in a run or here.
         if node.id == node_id:
@@ -3992,10 +4075,11 @@ async def _last_step_output(
                 text(
                     "SELECT run_id, output_ref FROM run_steps"
                     " WHERE workspace_id = :ws AND run_id = :run AND node_id = :node"
+                    " AND run_id IN (SELECT id FROM runs WHERE id = :run AND flow_id = :flow)"
                     " AND output_ref IS NOT NULL"
                     " ORDER BY created_at DESC LIMIT 1"
                 ),
-                {"ws": workspace_id, "run": run_id, "node": node_id},
+                {"ws": workspace_id, "run": run_id, "node": node_id, "flow": flow_id},
             )
         ).first()
     else:
@@ -4840,6 +4924,7 @@ def _studio_run_filters(
 async def list_runs(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     flow_id: str | None = None,
     status: str | None = None,
     trust_status: str | None = None,
@@ -4873,8 +4958,9 @@ async def list_runs(
     shared, params = _studio_run_filters(
         "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
     )
-    where = ["r.workspace_id = :ws", *shared]
-    params |= {"ws": ctx.workspace_id, "limit": limit}
+    scope, scope_params = flow_filter(authz, "read:runs", "r.flow_id")
+    where = ["r.workspace_id = :ws", scope, *shared]
+    params |= {"ws": ctx.workspace_id, "limit": limit, **scope_params}
     if conversation_id is not None:
         where.append("r.conversation_id = :conversation_id")
         params["conversation_id"] = _uuid_param(conversation_id, "conversation_id")
@@ -5035,6 +5121,7 @@ async def _conversation_rollups(
 async def list_runs_grouped(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     flow_id: str | None = None,
     status: str | None = None,
     trust_status: str | None = None,
@@ -5082,10 +5169,13 @@ async def list_runs_grouped(
     filters, params = _studio_run_filters(
         "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
     )
-    params |= {"ws": ctx.workspace_id, "limit": limit}
-    run_where = ["r.workspace_id = :ws", "r.conversation_id IS NULL", *filters]
+    run_scope, scope_params = flow_filter(authz, "read:runs", "r.flow_id")
+    conversation_scope, _ = flow_filter(authz, "read:runs", "c.flow_id")
+    params |= {"ws": ctx.workspace_id, "limit": limit, **scope_params}
+    run_where = ["r.workspace_id = :ws", "r.conversation_id IS NULL", run_scope, *filters]
     conversation_where = [
         "c.workspace_id = :ws",
+        conversation_scope,
         "EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = c.workspace_id"
         f" AND r.conversation_id = c.id{''.join(f' AND {p}' for p in filters)})",
     ]
@@ -5643,9 +5733,9 @@ def _studio_deps(deps: V1Deps, workspace_id: str) -> V1Deps:
 
 @studio_flows_router.post("/conversations", status_code=201)
 async def studio_create_conversation(
-    body: ConversationCreate, ctx: WorkspaceDep, deps: DepsDep
+    body: ConversationCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> ConversationOut:
-    return await create_conversation(body, _studio_deps(deps, ctx.workspace_id))
+    return await create_conversation(body, _studio_deps(deps, ctx.workspace_id), authz)
 
 
 @studio_flows_router.post("/runs/{run_id}/human", status_code=202)

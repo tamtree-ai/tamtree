@@ -66,6 +66,11 @@ _INSTANCE_DELETE_AUDIT = text(
 )
 
 Role = Literal["viewer", "editor", "admin", "owner"]
+#: A stored membership may also be `none` (authz A5, AD8): no permissions of
+#: its own, for a member who reaches the workspace through project grants
+#: only. Invites and adds keep `Role`; only the member update accepts it, and
+#: only under a resource-scoped policy.
+MemberRole = Literal["none", "viewer", "editor", "admin", "owner"]
 _PRIVILEGED = frozenset({"admin", "owner"})
 
 DEFAULT_AUDIT_LIMIT = 50
@@ -177,7 +182,7 @@ class MemberOut(BaseModel):
     user_id: str
     email: str
     name: str
-    role: Role
+    role: MemberRole
     created_at: datetime
     job_title: str | None = None
     avatar: AvatarOut = AvatarOut()
@@ -193,7 +198,7 @@ class MemberAdd(BaseModel):
 
 
 class MemberPatch(BaseModel):
-    role: Role
+    role: MemberRole
 
 
 class InviteCreate(BaseModel):
@@ -678,6 +683,12 @@ async def change_member_role(
         ).one_or_none()
         if current is None:
             raise ApiError(404, "not_found", "This account is not a member of the workspace")
+        if body.role == "none" and not authz.resource_scoped:
+            raise ApiError(
+                422,
+                "validation_error",
+                "The 'none' role needs per-project access, which this workspace does not have",
+            )
         _require_owner_for(authz, str(current.role), body.role)
         if str(current.role) == "owner" and body.role != "owner":
             await _guard_last_owner(conn, ctx.workspace_id, user_id)

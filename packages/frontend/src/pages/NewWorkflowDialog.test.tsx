@@ -65,7 +65,7 @@ describe('NewWorkflowDialog', () => {
       const { props } = setup({ kind: 'crew' });
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
       fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
-      expect(props.onCreate).toHaveBeenCalledWith('Support triage', false);
+      expect(props.onCreate).toHaveBeenCalledWith('Support triage', false, null);
     });
 
     it('selects the name on focus, so typing replaces it in one gesture', () => {
@@ -79,7 +79,7 @@ describe('NewWorkflowDialog', () => {
     it('submits on Enter without a separate click', () => {
       const { props, container } = setup();
       fireEvent.submit(container.querySelector('form')!);
-      expect(props.onCreate).toHaveBeenCalledWith('New pipeline', true);
+      expect(props.onCreate).toHaveBeenCalledWith('New pipeline', true, null);
     });
 
     it('does not create with a blank name', () => {
@@ -119,5 +119,31 @@ describe('NewWorkflowDialog', () => {
       );
       expect(screen.getByLabelText('Name')).toHaveValue('Support triage');
     });
+  });
+});
+
+describe('NewWorkflowDialog folder (authz A9, Q3)', () => {
+  const folders = [
+    { id: 'ops', name: 'Operations', parent_id: null, project_id: 'p1', created_at: '', updated_at: '' },
+  ];
+  const projects = [{ id: 'p1', name: 'Support', description: null, created_at: '', updated_at: '' }];
+
+  it('offers no folder picker in a workspace without folders', () => {
+    setup();
+    expect(screen.queryByRole('combobox', { name: 'Folder' })).toBeNull();
+  });
+
+  it('creates unfiled by default', () => {
+    const { props } = setup({ folders, projects });
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    expect(props.onCreate).toHaveBeenCalledWith('New pipeline', true, null);
+  });
+
+  it('files the workflow in the chosen folder, naming its project', async () => {
+    const { props } = setup({ folders, projects });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Folder' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Operations · Support' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    expect(props.onCreate).toHaveBeenCalledWith('New pipeline', true, 'ops');
   });
 });

@@ -45,7 +45,8 @@ def sync_detailed(
     """List Suites V1
 
      Every eval suite in the workspace (id, name, case count) — the read the
-    CLI uses to resolve a suite name to its id before a headless run.
+    CLI uses to resolve a suite name to its id before a headless run. A key
+    limited to some projects sees the shared suites and its projects' flows'.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -71,7 +72,8 @@ def sync(
     """List Suites V1
 
      Every eval suite in the workspace (id, name, case count) — the read the
-    CLI uses to resolve a suite name to its id before a headless run.
+    CLI uses to resolve a suite name to its id before a headless run. A key
+    limited to some projects sees the shared suites and its projects' flows'.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,7 +95,8 @@ async def asyncio_detailed(
     """List Suites V1
 
      Every eval suite in the workspace (id, name, case count) — the read the
-    CLI uses to resolve a suite name to its id before a headless run.
+    CLI uses to resolve a suite name to its id before a headless run. A key
+    limited to some projects sees the shared suites and its projects' flows'.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,7 +120,8 @@ async def asyncio(
     """List Suites V1
 
      Every eval suite in the workspace (id, name, case count) — the read the
-    CLI uses to resolve a suite name to its id before a headless run.
+    CLI uses to resolve a suite name to its id before a headless run. A key
+    limited to some projects sees the shared suites and its projects' flows'.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

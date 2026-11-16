@@ -8,6 +8,10 @@ import type { Avatar } from './account';
 import { api } from './api';
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner';
+/** A stored membership may also be `none` (authz A5): no workspace role,
+ *  access through project grants only. Set by a resource-scoped policy's
+ *  screens; the core's member screen shows it but never offers it. */
+export type MemberRole = Role | 'none';
 
 export interface Workspace {
   id: string;
@@ -22,7 +26,7 @@ export interface Member {
   user_id: string;
   email: string;
   name: string;
-  role: Role;
+  role: MemberRole;
   created_at: string;
   job_title?: string | null;
   avatar?: Avatar;

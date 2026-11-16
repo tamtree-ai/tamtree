@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -307,6 +307,9 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
 
 V1AuthDep = Annotated[WorkspaceContext | None, Depends(_v1_auth)]
 
+if TYPE_CHECKING:
+    from tamtree_server.authz import Authz
+
 
 def rate_limit_headers(request: Request) -> dict[str, str]:
     """Engine API A6: the `X-RateLimit-*` headers for the window `_v1_auth`
@@ -323,13 +326,17 @@ def rate_limit_headers(request: Request) -> dict[str, str]:
     }
 
 
-def scope(required: str, *, wide: bool = False) -> Any:
+def scope(
+    required: str, *, wide: bool = False, partial: Literal["deny", "shared", "handler"] = "deny"
+) -> Any:
     """Per-route SEC-A5 scope declaration, e.g.
     `@router.post("/flows", dependencies=[scope("write:flows")])`. The
     collection test in `test_api_keys.py` fails any `/v1` route that does not
     carry exactly one declaration (default-deny, not default-allow). The check
     is the same `authz.enforce` the studio routes use; `wide` marks a route
-    that returns or changes workspace-wide data (phase 2)."""
+    that returns or changes workspace-wide data (phase 2); `partial` is the
+    route's answer for a key holding the scope on some projects only, when no
+    resource is in the path (`authz.Rule.partial`)."""
     assert required in V1_SCOPES, f"undeclared scope {required!r}"
 
     async def check(request: Request, context: V1AuthDep) -> None:
@@ -337,10 +344,26 @@ def scope(required: str, *, wide: bool = False) -> Any:
             return
         from tamtree_server.authz import Rule, current_authz, enforce
 
-        await enforce(request, current_authz(request, context), Rule(required, wide=wide))
+        await enforce(
+            request, current_authz(request, context), Rule(required, wide=wide, partial=partial)
+        )
 
     check.required_scope = required  # type: ignore[attr-defined]  # collection-test marker
     return Depends(check)
+
+
+async def _v1_authz(request: Request, context: V1AuthDep) -> "Authz | None":
+    """The key's `Authz`, for a handler's listing filter or body-target check;
+    `None` in injected mode (no key auth), where nothing is limited."""
+    if context is None:
+        return None
+    from tamtree_server.authz import current_authz
+
+    return current_authz(request, context)
+
+
+#: A `/v1` handler's `Authz` (or `None` without key auth).
+V1AuthzDep = Annotated["Authz | None", Depends(_v1_authz)]
 
 
 def _deps(request: Request, context: V1AuthDep) -> V1Deps:
@@ -1092,17 +1115,23 @@ async def create_flow(
     return _flow_out(row)
 
 
-@router.get("/flows", dependencies=[scope("read:workspace")])
+@router.get("/flows", dependencies=[scope("read:workspace", partial="handler")])
 async def list_flows(
-    deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
+    deps: DepsDep,
+    authz: V1AuthzDep,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
 ) -> FlowPage:
+    from tamtree_server.authz import folder_filter
+
     limit, cursor = _page_query(limit, cursor)
-    where = " WHERE f.id > :cursor" if cursor else ""
+    scope_sql, params = folder_filter(authz, "read:workspace", "f.folder_id")
+    where = f" WHERE {scope_sql}" + (" AND f.id > :cursor" if cursor else "")
     async with _tx(deps) as conn:
         rows = (
             await conn.execute(
                 text(f"{_FLOW_SELECT}{where} ORDER BY f.id LIMIT :limit"),
-                {"limit": limit} | ({"cursor": cursor} if cursor else {}),
+                params | {"limit": limit} | ({"cursor": cursor} if cursor else {}),
             )
         ).all()
     return FlowPage(
@@ -1111,7 +1140,7 @@ async def list_flows(
     )
 
 
-@router.get("/node-types", dependencies=[scope("read:workspace")])
+@router.get("/node-types", dependencies=[scope("read:workspace", partial="shared")])
 async def list_node_types(deps: DepsDep, q: str | None = None) -> NodeTypesOut:
     """The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
@@ -1171,7 +1200,11 @@ async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
 
 @router.put("/flows/{flow_id}", dependencies=[scope("draft:flows")])
 async def update_flow(
-    flow_id: str, body: FlowUpdate, deps: DepsDep, context: V1AuthDep = None
+    flow_id: str,
+    body: FlowUpdate,
+    deps: DepsDep,
+    context: V1AuthDep = None,
+    authz: V1AuthzDep = None,
 ) -> FlowOut:
     """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
     a definition change no longer publishes — runs keep executing the active
@@ -1184,6 +1217,9 @@ async def update_flow(
     async with _tx(deps) as conn:
         await _fetch_flow(conn, flow_id)
         if body.definition is not None:
+            from tamtree_server.flow_refs import check_flow_references
+
+            await check_flow_references(conn, authz, body.definition)
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
             try:
@@ -1244,6 +1280,7 @@ async def publish_flow_v1(
     flow_id: str,
     deps: DepsDep,
     context: V1AuthDep,
+    authz: V1AuthzDep,
     body: Annotated[FlowPublishIn | None, Body()] = None,
 ) -> FlowPublishOut:
     """Publish the draft as an immutable new version through the promotion
@@ -1263,6 +1300,7 @@ async def publish_flow_v1(
             workspace_id=deps.workspace_id,
             flow_id=flow_id,
             note=body.note if body else None,
+            authz=authz,
         )
         # SEC-H1 flow.publish, same action name as the studio row (the
         # carried P9.1 note: /v1 publish was the one unaudited publish path).
@@ -1562,6 +1600,15 @@ RUN_STATUSES = frozenset(
 _METADATA_FILTER_PREFIX = "metadata."
 
 
+def _scope_runs(authz: "Authz | None", where: list[str], params: dict[str, Any]) -> None:
+    """authz A6: narrow a `/v1` run listing to the key's projects."""
+    from tamtree_server.authz import flow_filter
+
+    clause, scope_params = flow_filter(authz, "read:runs", "runs.flow_id")
+    where.append(clause)
+    params.update(scope_params)
+
+
 def run_list_predicates(
     alias: str, *, flow_id: str | None, statuses: list[str]
 ) -> tuple[list[str], dict[str, Any]]:
@@ -1662,10 +1709,11 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-@router.get("/runs", dependencies=[scope("read:runs")])
+@router.get("/runs", dependencies=[scope("read:runs", partial="handler")])
 async def list_runs(
     request: Request,
     deps: DepsDep,
+    authz: V1AuthzDep,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
     flow_id: str | None = None,
@@ -1691,6 +1739,7 @@ async def list_runs(
         statuses=[part for value in status or [] for part in value.split(",")],
     )
     params["limit"] = limit
+    _scope_runs(authz, where, params)
     if since is not None:
         where.append("runs.created_at >= :since")
         params["since"] = _as_utc(since)
@@ -2148,10 +2197,14 @@ def _conversation_out(row: Any) -> ConversationOut:
     )
 
 
-@router.post("/conversations", status_code=201, dependencies=[scope("run:flow")])
-async def create_conversation(body: ConversationCreate, deps: DepsDep) -> ConversationOut:
+@router.post("/conversations", status_code=201, dependencies=[scope("run:flow", partial="handler")])
+async def create_conversation(
+    body: ConversationCreate, deps: DepsDep, authz: V1AuthzDep
+) -> ConversationOut:
     """One durable chat thread on a crew flow (§6.12: the conversation
     outlives every workflow it routes to)."""
+    from tamtree_server.authz import require_on, resolve_ref
+
     async with _tx(deps) as conn:
         flow = (
             await conn.execute(
@@ -2160,6 +2213,8 @@ async def create_conversation(body: ConversationCreate, deps: DepsDep) -> Conver
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        # R8: the flow is named in the body.
+        require_on(authz, "run:flow", await resolve_ref(conn, "flow", body.flow_id))
         if flow.flow_type != "crew":
             raise ApiError(409, "conflict", "conversations require a crew flow")
         conversation_id = str(uuid7())
@@ -2881,10 +2936,11 @@ class ApprovalPage(BaseModel):
     next_cursor: str | None
 
 
-@router.get("/approvals", dependencies=[scope("read:runs")])
+@router.get("/approvals", dependencies=[scope("read:runs", partial="handler")])
 async def list_approvals(
     request: Request,
     deps: DepsDep,
+    authz: V1AuthzDep,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
     flow_id: str | None = None,
@@ -2902,6 +2958,7 @@ async def list_approvals(
     limit, cursor = _page_query(limit, cursor)
     where, params = run_list_predicates("runs", flow_id=flow_id, statuses=["awaiting_human"])
     params["limit"] = limit
+    _scope_runs(authz, where, params)
     if cursor:
         where.append("runs.id > :cursor")
         params["cursor"] = cursor

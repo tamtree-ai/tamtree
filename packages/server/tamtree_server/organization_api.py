@@ -4,7 +4,14 @@ migration 0002 with zero API.
 
 OSS semantics (§8): purely organizational — no project-level ACLs (ee/).
 Folders nest (`parent_id`, cycle-guarded) and optionally belong to a
-project; tags are unique per workspace by name. Flow assignment lives on
+project; tags are unique per workspace by name.
+
+Folder invariant (authz-framework R4): a folder tree lives in one project.
+Only a root folder chooses its project; a folder under a parent takes the
+parent's, and a body naming a different one is refused (422). Changing a
+root's project, or moving a folder, rewrites every descendant in the same
+transaction. The authorization layer finds a flow's project through its
+folder, so this keeps "which project is this flow in" a single answer. Flow assignment lives on
 the studio flows surface (`PUT /api/flows/{id}/organization`). Deletion
 side effects follow the 0002 FKs: deleting a folder cascades child folders
 and nulls `flows.folder_id`; deleting a project nulls `folders.project_id`;
@@ -24,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import Authz, AuthzDep, ResourceRef, project_filter
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["organization_router"]
@@ -111,14 +119,16 @@ def _project_out(row: Any) -> ProjectOut:
 
 
 @organization_router.get("/projects")
-async def list_projects(deps: DepsDep, ctx: WorkspaceDep) -> ProjectList:
+async def list_projects(deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep) -> ProjectList:
+    scope, params = project_filter(authz, "read:workspace", "id")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
                 text(
                     "SELECT id, name, description, created_at, updated_at"
-                    " FROM projects ORDER BY name"
-                )
+                    f" FROM projects WHERE {scope} ORDER BY name"
+                ),
+                params,
             )
         ).all()
     return ProjectList(items=[_project_out(row) for row in rows])
@@ -192,9 +202,15 @@ def _folder_out(row: Any) -> FolderOut:
     )
 
 
-async def _check_folder_refs(conn: AsyncConnection, folder_id: str | None, body: FolderIn) -> None:
-    """422 on a dangling parent/project reference (RLS makes a foreign
-    workspace's id look nonexistent); 409 on a parent cycle."""
+async def _check_folder_refs(
+    conn: AsyncConnection, folder_id: str | None, body: FolderIn
+) -> str | None:
+    """Validate the body's references and return the folder's project.
+
+    422 on a dangling parent/project reference (RLS makes a foreign
+    workspace's id look nonexistent); 409 on a parent cycle. Under a parent
+    the project is the parent's (R4): a body naming a different one is 422,
+    and naming none inherits it."""
     if body.project_id is not None:
         exists = (
             await conn.execute(
@@ -204,9 +220,24 @@ async def _check_folder_refs(conn: AsyncConnection, folder_id: str | None, body:
         if exists is None:
             raise ApiError(422, "validation_error", f"project {body.project_id} not found")
     if body.parent_id is None:
-        return
+        return body.project_id
     if body.parent_id == folder_id:
         raise ApiError(409, "conflict", "A folder cannot be its own parent")
+    parent = (
+        await conn.execute(
+            text("SELECT project_id FROM folders WHERE id = :id"), {"id": body.parent_id}
+        )
+    ).first()
+    if parent is None:
+        raise ApiError(422, "validation_error", f"folder {body.parent_id} not found")
+    project_id = str(parent.project_id) if parent.project_id is not None else None
+    if body.project_id is not None and body.project_id != project_id:
+        raise ApiError(
+            422,
+            "validation_error",
+            "A folder inside another folder belongs to its parent's project;"
+            " set the project on the top-level folder",
+        )
     ancestor: str | None = body.parent_id
     for _ in range(_MAX_FOLDER_DEPTH):
         row = (
@@ -215,35 +246,73 @@ async def _check_folder_refs(conn: AsyncConnection, folder_id: str | None, body:
             )
         ).first()
         if row is None:
-            if ancestor == body.parent_id:
-                raise ApiError(422, "validation_error", f"folder {body.parent_id} not found")
-            return  # walked off the top of the tree — no cycle
+            return project_id  # walked off the top of the tree — no cycle
         if folder_id is not None and str(row.parent_id) == folder_id:
             raise ApiError(409, "conflict", "Moving this folder would create a cycle")
         ancestor = str(row.parent_id) if row.parent_id is not None else None
         if ancestor is None:
-            return
+            return project_id
     raise ApiError(409, "conflict", f"Folder nesting exceeds {_MAX_FOLDER_DEPTH} levels")
 
 
+async def _set_descendant_projects(
+    conn: AsyncConnection, folder_id: str, project_id: str | None
+) -> int:
+    """Give every folder below `folder_id` its project (R4). Bounded like the
+    cycle guard; returns the number of rows changed."""
+    result = await conn.execute(
+        text(
+            "WITH RECURSIVE tree(id, depth) AS ("
+            "  SELECT id, 1 FROM folders WHERE parent_id = :id"
+            "  UNION ALL"
+            "  SELECT f.id, t.depth + 1 FROM folders f JOIN tree t ON f.parent_id = t.id"
+            "  WHERE t.depth < :max_depth"
+            ")"
+            " UPDATE folders SET project_id = :project_id, updated_at = now()"
+            " WHERE id IN (SELECT id FROM tree)"
+            " AND project_id IS DISTINCT FROM CAST(:project_id AS uuid)"
+        ),
+        {"id": folder_id, "project_id": project_id, "max_depth": _MAX_FOLDER_DEPTH},
+    )
+    return result.rowcount or 0
+
+
+def _require_destination(authz: Authz, project_id: str | None) -> None:
+    """R8: `write:flows` on the project a folder ends up in. The route gate
+    covered the source (the folder's current project) for an update. A folder
+    in no project is for workspace-wide holders only."""
+    if project_id is None:
+        if not authz.wide("write:flows"):
+            raise ApiError(
+                403, "forbidden", "A folder outside every project needs workspace access"
+            )
+        return
+    authz.require("write:flows", ResourceRef("project", project_id, project_id))
+
+
 @organization_router.get("/folders")
-async def list_folders(deps: DepsDep, ctx: WorkspaceDep) -> FolderList:
+async def list_folders(deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep) -> FolderList:
+    scope, params = project_filter(authz, "read:workspace", "project_id")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
                 text(
                     "SELECT id, name, parent_id, project_id, created_at, updated_at"
-                    " FROM folders ORDER BY name"
-                )
+                    f" FROM folders WHERE {scope} ORDER BY name"
+                ),
+                params,
             )
         ).all()
     return FolderList(items=[_folder_out(row) for row in rows])
 
 
 @organization_router.post("/folders", status_code=201)
-async def create_folder(body: FolderIn, deps: DepsDep, ctx: WorkspaceDep) -> FolderOut:
+async def create_folder(
+    body: FolderIn, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> FolderOut:
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _check_folder_refs(conn, None, body)
+        project_id = await _check_folder_refs(conn, None, body)
+        _require_destination(authz, project_id)
         row = (
             await conn.execute(
                 text(
@@ -256,7 +325,7 @@ async def create_folder(body: FolderIn, deps: DepsDep, ctx: WorkspaceDep) -> Fol
                     "ws": ctx.workspace_id,
                     "name": body.name,
                     "parent_id": body.parent_id,
-                    "project_id": body.project_id,
+                    "project_id": project_id,
                 },
             )
         ).one()
@@ -265,10 +334,11 @@ async def create_folder(body: FolderIn, deps: DepsDep, ctx: WorkspaceDep) -> Fol
 
 @organization_router.patch("/folders/{folder_id}")
 async def update_folder(
-    folder_id: str, body: FolderIn, deps: DepsDep, ctx: WorkspaceDep
+    folder_id: str, body: FolderIn, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
 ) -> FolderOut:
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _check_folder_refs(conn, folder_id, body)
+        project_id = await _check_folder_refs(conn, folder_id, body)
+        _require_destination(authz, project_id)
         row = (
             await conn.execute(
                 text(
@@ -280,10 +350,12 @@ async def update_folder(
                     "id": folder_id,
                     "name": body.name,
                     "parent_id": body.parent_id,
-                    "project_id": body.project_id,
+                    "project_id": project_id,
                 },
             )
         ).first()
+        if row is not None:
+            await _set_descendant_projects(conn, folder_id, project_id)
     if row is None:
         raise ApiError(404, "not_found", f"folder {folder_id} not found")
     return _folder_out(row)

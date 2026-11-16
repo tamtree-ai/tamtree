@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { MemoryRouter } from 'react-router';
 import { HeaderHarness } from '../test/header-harness';
+import { withPermissions } from '../test/permissions';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
@@ -151,6 +152,13 @@ afterEach(() => {
 
 function openMenu(trigger: HTMLElement) {
   fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
+
+/** Tag, Type and Status wait behind `+ Filter` (two pinned chips: Project,
+ *  Folder), so a test adds the dimension before opening its chip. */
+async function addFilter(label: string) {
+  openMenu(screen.getByRole('button', { name: /^\+ Filter/ }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: label }));
 }
 
 function stubOrganizeApi(extraFlows: Record<string, unknown>[] = []) {
@@ -761,11 +769,18 @@ function stubListingApi({
   rollup7,
   rollup30,
   tags,
+  folders,
+  projects,
+  role,
 }: {
   flows: Record<string, unknown>[];
   rollup7?: { totals: Record<string, unknown>; items: Record<string, unknown>[] };
   rollup30?: { items: Record<string, unknown>[] };
   tags?: Record<string, unknown>[];
+  folders?: Record<string, unknown>[];
+  projects?: Record<string, unknown>[];
+  /** Stubs `/api/auth/me` with that role's permissions. */
+  role?: string;
 }) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -784,10 +799,24 @@ function stubListingApi({
     },
     items: [],
   };
-  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://test');
+    const method = init?.method ?? 'GET';
+    if (url.pathname.endsWith('/api/auth/me') && role) {
+      return Promise.resolve(
+        json(withPermissions({ id: 'me', email: 'me@acme.com', name: 'Me', workspace_id: 'ws-1', role })),
+      );
+    }
+    if (method === 'POST' && url.pathname.endsWith('/api/projects')) {
+      const body = JSON.parse(String(init?.body)) as { name: string };
+      return Promise.resolve(json({ id: 'p-new', name: body.name, description: null }, 201));
+    }
+    if (method === 'PATCH' || method === 'DELETE') {
+      return Promise.resolve(method === 'DELETE' ? new Response(null, { status: 204 }) : json({}));
+    }
     if (url.pathname.endsWith('/api/node-types')) return Promise.resolve(json({ items: [] }));
-    if (url.pathname.endsWith('/api/folders')) return Promise.resolve(json({ items: [] }));
+    if (url.pathname.endsWith('/api/folders')) return Promise.resolve(json({ items: folders ?? [] }));
+    if (url.pathname.endsWith('/api/projects')) return Promise.resolve(json({ items: projects ?? [] }));
     if (url.pathname.endsWith('/api/tags')) return Promise.resolve(json({ items: tags ?? [] }));
     if (url.pathname.endsWith('/api/flows/rollup')) {
       const days = url.searchParams.get('days');
@@ -1194,6 +1223,7 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Untagged flow');
+    await addFilter('Tag');
     openMenu(screen.getByRole('button', { name: /^Tag/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'production' }));
 
@@ -1211,6 +1241,7 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Nightly pipeline');
+    await addFilter('Type');
     openMenu(screen.getByRole('button', { name: /^Type/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
 
@@ -1229,6 +1260,7 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Draft flow');
+    await addFilter('Status');
     openMenu(screen.getByRole('button', { name: /^Status/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Blocked' }));
 
@@ -1247,8 +1279,10 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Nightly pipeline');
+    await addFilter('Type');
     openMenu(screen.getByRole('button', { name: /^Type/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
+    await addFilter('Status');
     openMenu(screen.getByRole('button', { name: /^Status/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Draft' }));
 
@@ -1414,5 +1448,144 @@ describe('FlowsPage sub-workflow nesting (workflow-v3 T2.4/T2.5)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Show the 1 sub-workflow/ }));
     expect(await screen.findByText('Enrich leads')).toBeTruthy();
+  });
+});
+
+function folderRow(id: string, name: string, project_id: string | null, parent_id: string | null = null) {
+  return { id, name, parent_id, project_id, created_at: '2026-11-16T00:00:00Z', updated_at: '2026-11-16T00:00:00Z' };
+}
+
+function projectRow(id: string, name: string) {
+  return { id, name, description: null, created_at: '2026-11-16T00:00:00Z', updated_at: '2026-11-16T00:00:00Z' };
+}
+
+const writes = (fetchMock: ReturnType<typeof vi.fn>, method: string) =>
+  fetchMock.mock.calls
+    .filter(([, init]) => (init as RequestInit | undefined)?.method === method)
+    .map(([url, init]) => ({
+      url: String(url),
+      body: (init as RequestInit).body ? (JSON.parse(String((init as RequestInit).body)) as unknown) : undefined,
+    }));
+
+describe('FlowsPage projects (authz A9)', () => {
+  const projectWorld = () => ({
+    flows: [
+      flow({ id: 'f1', name: 'Refund triage', folder_id: 'ops' }),
+      flow({ id: 'f2', name: 'EU escalations', folder_id: 'ops-eu' }),
+      flow({ id: 'f3', name: 'Lead scoring', folder_id: 'sales' }),
+      flow({ id: 'f4', name: 'Scratch', folder_id: null }),
+    ],
+    folders: [
+      folderRow('ops', 'Operations', 'p1'),
+      folderRow('ops-eu', 'Operations EU', 'p1', 'ops'),
+      folderRow('sales', 'Sales', null),
+    ],
+    projects: [projectRow('p1', 'Support')],
+  });
+
+  it('filters by project through the folder, subfolders included', async () => {
+    stubListingApi(projectWorld());
+    await mountFlowsPage();
+    await screen.findByText('Scratch');
+
+    openMenu(screen.getByRole('button', { name: /^Project/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Support' }));
+    expect(screen.getByText('Refund triage')).toBeTruthy();
+    expect(screen.getByText('EU escalations')).toBeTruthy();
+    expect(screen.queryByText('Lead scoring')).toBeNull();
+    expect(screen.queryByText('Scratch')).toBeNull();
+
+    // The Folder chip now offers that project's folders only.
+    openMenu(screen.getByRole('button', { name: /^Folder/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Operations' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Sales' })).toBeNull();
+  });
+
+  it('filters to workflows in no project', async () => {
+    stubListingApi(projectWorld());
+    await mountFlowsPage();
+    await screen.findByText('Scratch');
+
+    openMenu(screen.getByRole('button', { name: /^Project/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'No project' }));
+    expect(screen.getByText('Lead scoring')).toBeTruthy();
+    expect(screen.getByText('Scratch')).toBeTruthy();
+    expect(screen.queryByText('Refund triage')).toBeNull();
+  });
+
+  it('offers no Project chip while the workspace has no projects', async () => {
+    stubListingApi({ ...projectWorld(), projects: [] });
+    await mountFlowsPage();
+    await screen.findByText('Scratch');
+    expect(screen.queryByRole('button', { name: /^Project/ })).toBeNull();
+  });
+
+  it('shows the Projects action only to someone who may organize the workspace', async () => {
+    stubListingApi({ ...projectWorld(), role: 'viewer' });
+    await mountFlowsPage();
+    await screen.findByText('Scratch');
+    expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull();
+  });
+
+  it('creates a project and lists root folders only, each with a project picker', async () => {
+    const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
+    await mountFlowsPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('1 folder · 2 workflows')).toBeTruthy();
+    expect(within(dialog).getByRole('combobox', { name: 'Project for Operations' })).toBeTruthy();
+    expect(within(dialog).getByRole('combobox', { name: 'Project for Sales' })).toBeTruthy();
+    expect(within(dialog).queryByRole('combobox', { name: 'Project for Operations EU' })).toBeNull();
+
+    fireEvent.change(within(dialog).getByLabelText('New project'), { target: { value: '  Growth ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add project' }));
+    await waitFor(() =>
+      expect(writes(fetchMock, 'POST')).toEqual([{ url: '/api/projects', body: { name: 'Growth' } }]),
+    );
+  });
+
+  it('puts a root folder in a project', async () => {
+    const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
+    await mountFlowsPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('combobox', { name: 'Project for Sales' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Support' }));
+    await waitFor(() =>
+      expect(writes(fetchMock, 'PATCH')).toEqual([
+        { url: '/api/folders/sales', body: { name: 'Sales', parent_id: null, project_id: 'p1' } },
+      ]),
+    );
+  });
+
+  it('renames a project', async () => {
+    const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
+    await mountFlowsPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename Support' }));
+    fireEvent.change(screen.getByLabelText('New name for Support'), { target: { value: 'Customer care' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name for Support' }));
+    await waitFor(() =>
+      expect(writes(fetchMock, 'PATCH')).toEqual([
+        { url: '/api/projects/p1', body: { name: 'Customer care', description: null } },
+      ]),
+    );
+  });
+
+  it('deletes a project only after confirming', async () => {
+    const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
+    await mountFlowsPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Support' }));
+    expect(await screen.findByText('Delete “Support”?')).toBeTruthy();
+    expect(writes(fetchMock, 'DELETE')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }));
+    await waitFor(() =>
+      expect(writes(fetchMock, 'DELETE')).toEqual([{ url: '/api/projects/p1', body: undefined }]),
+    );
   });
 });

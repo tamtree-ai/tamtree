@@ -13,9 +13,22 @@ from pathlib import Path
 import pytest
 from tamtree_kernel.hooks import Grants, WorkspaceContext
 from tamtree_server.app import create_app
-from tamtree_server.authz import ROUTE_TABLE, Authz, RoleTablePolicy
+from tamtree_server.authz import (
+    HANDLER_ROUTES,
+    ROUTE_TABLE,
+    SHARED_ROUTES,
+    WIDE_ROUTES,
+    Authz,
+    RoleTablePolicy,
+)
 from tamtree_server.key_scopes import key_grants
-from tamtree_server.permissions import ANY_MEMBER, FIXED_ROLES, IMPLIED, ROLE_PERMISSIONS
+from tamtree_server.permissions import (
+    ANY_MEMBER,
+    CATALOGUE,
+    FIXED_ROLES,
+    IMPLIED,
+    ROLE_PERMISSIONS,
+)
 
 from .test_api_keys import _v1_api_routes
 
@@ -24,6 +37,7 @@ SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json
 #: Routes mounted after the A0 baseline, which is never regenerated: each with
 #: the roles that reach it, checked here instead of against the fixture.
 ADDED_AFTER_BASELINE: dict[str, list[str]] = {
+    "POST /api/authz/check": list(FIXED_ROLES),  # A6: any member, about their own grants
     # user-profile: the workspace mail server holds an SMTP password.
     "GET /api/settings/email": ["admin", "owner"],
     "PUT /api/settings/email": ["admin", "owner"],
@@ -57,7 +71,20 @@ def test_any_member_is_only_where_every_role_was_allowed() -> None:
     for (method, path), rule in ROUTE_TABLE.items():
         if rule.permission == ANY_MEMBER:
             assert SNAPSHOT["api"][f"{method} {path}"] == list(FIXED_ROLES)
-        assert not rule.wide, "phase 1 marks no route wide (A6 does)"
+
+
+def test_phase_2_markings_are_where_the_classification_puts_them() -> None:
+    """A6: `wide` and `partial` change nothing under the role table (every
+    grant is workspace-wide); they are set only from the three sets in
+    `authz.py`, and only on rows whose permission can be held per project."""
+    for key, rule in ROUTE_TABLE.items():
+        assert rule.wide == (key in WIDE_ROUTES), key
+        expected = (
+            "shared" if key in SHARED_ROUTES else "handler" if key in HANDLER_ROUTES else "deny"
+        )
+        assert rule.partial == expected, key
+        if rule.wide or rule.partial != "deny":
+            assert CATALOGUE[rule.permission].kind == "project", key
 
 
 def test_v1_routes_declare_the_scopes_they_did() -> None:

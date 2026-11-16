@@ -63,7 +63,9 @@ class FlowsListIn(BaseModel):
 async def flows_list(inv: Invocation, args: FlowsListIn) -> FlowPage:
     """The workspace's flows: id, name, type and live version (0 = never
     published). Page with `cursor`."""
-    return await list_flows(deps=inv.deps, limit=args.limit, cursor=args.cursor)
+    return await list_flows(
+        deps=inv.deps, authz=inv.request.state.authz, limit=args.limit, cursor=args.cursor
+    )
 
 
 class FlowIdIn(BaseModel):
@@ -183,7 +185,13 @@ async def flows_update_draft(inv: Invocation, args: UpdateDraftIn) -> FlowOut:
         ),
         base_revision_id=args.base_revision_id,
     )
-    return await update_flow(flow_id=args.flow_id, body=body, deps=inv.deps, context=inv.context)
+    return await update_flow(
+        flow_id=args.flow_id,
+        body=body,
+        deps=inv.deps,
+        context=inv.context,
+        authz=inv.request.state.authz,
+    )
 
 
 class UpdateNodeIn(NodePatchIn):
@@ -275,7 +283,13 @@ async def flows_test_run(inv: Invocation, args: TestRunToolIn) -> TestRunOut:
     `source_run_id` reuses an earlier run's outputs for steps that do not run.
     Returns the run id at once — follow it with `runs_get` / `runs_steps`."""
     body = TestRunIn(**args.model_dump(exclude={"flow_id"}))
-    return await test_run_flow(flow_id=args.flow_id, deps=inv.deps, context=inv.context, body=body)
+    return await test_run_flow(
+        flow_id=args.flow_id,
+        deps=inv.deps,
+        context=inv.context,
+        authz=inv.request.state.authz,
+        body=body,
+    )
 
 
 class RunIn(BaseModel):
@@ -338,5 +352,6 @@ async def flows_publish(inv: Invocation, args: PublishIn) -> FlowPublishOut:
         flow_id=args.flow_id,
         deps=inv.deps,
         context=inv.context,
+        authz=inv.request.state.authz,
         body=FlowPublishIn(note=args.note),
     )

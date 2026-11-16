@@ -18,6 +18,7 @@ from sqlalchemy import text
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep, flow_filter, require_on, resolve_ref
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -123,17 +124,22 @@ async def _load(deps: V1Deps, workspace_id: str, widget_id: str) -> WidgetOut:
 
 
 @widgets_router.get("")
-async def list_widgets(ctx: WorkspaceDep, deps: DepsDep) -> list[WidgetOut]:
+async def list_widgets(ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep) -> list[WidgetOut]:
+    scope, params = flow_filter(authz, "read:workspace", "flow_id")
     async with deps.db.begin() as conn:
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
         )
-        rows = (await conn.execute(text(f"{_SELECT} ORDER BY created_at DESC"))).all()
+        rows = (
+            await conn.execute(text(f"{_SELECT} WHERE {scope} ORDER BY created_at DESC"), params)
+        ).all()
     return [_widget_out(row) for row in rows]
 
 
 @widgets_router.post("", status_code=201)
-async def create_widget(body: WidgetCreate, ctx: WorkspaceDep, deps: DepsDep) -> WidgetOut:
+async def create_widget(
+    body: WidgetCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> WidgetOut:
     import json
 
     origins = _normalize_origins(body.allowed_origins)
@@ -149,6 +155,7 @@ async def create_widget(body: WidgetCreate, ctx: WorkspaceDep, deps: DepsDep) ->
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        require_on(authz, "write:flows", await resolve_ref(conn, "flow", body.flow_id))
         if flow.flow_type != "crew":
             raise ApiError(409, "conflict", "a chat widget requires a crew flow")
         await conn.execute(

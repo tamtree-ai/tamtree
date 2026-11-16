@@ -22,7 +22,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
+import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -39,6 +39,7 @@ import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
 import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
+import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
 import {
   createFlow,
   deleteFlow,
@@ -55,15 +56,18 @@ import {
   createFolder,
   createTag,
   listFolders,
+  listProjects,
   listTags,
   setFlowOrganization,
   type Folder,
   type Tag,
 } from '../lib/organization';
 import { usePinned } from '../lib/pinned';
+import { useCan } from '../lib/session';
 import type { TemplateSource } from '../lib/templates';
 import { cn } from '../lib/utils';
 import { NewWorkflowDialog } from './NewWorkflowDialog';
+import { ProjectsDialog } from './ProjectsDialog';
 
 const nf = new Intl.NumberFormat('en-US');
 const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
@@ -251,11 +255,15 @@ export async function createStarterFlow({
   name,
   isDefault,
   manifests,
+  folderId = null,
 }: {
   kind: WorkflowKind;
   name: string;
   isDefault: boolean;
   manifests: Map<string, NodeManifest>;
+  /** Q3 (authz A6): a project member must name a folder in one of their
+   *  projects; anyone else may leave the workflow unfiled. */
+  folderId?: string | null;
 }): Promise<StudioFlow> {
   const definition = starterDefinitionFor(kind, manifests);
   /* The next free number is read from the workspace's own names rather than
@@ -267,7 +275,7 @@ export async function createStarterFlow({
   let candidate = name;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await createFlow(candidate, definition, kind);
+      return await createFlow(candidate, definition, kind, folderId);
     } catch (error) {
       const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
       if (!isDefault || !taken || attempt >= 4) throw error;
@@ -1059,6 +1067,8 @@ export function FlowsPage() {
   const [kind, setKind] = useState<WorkflowKind>('pipeline');
   const [organizing, setOrganizing] = useState<StudioFlow | null>(null);
   const [renaming, setRenaming] = useState<StudioFlow | null>(null);
+  const [managingProjects, setManagingProjects] = useState(false);
+  const canOrganize = useCan('organize:workspace');
 
   // Filtering moved client-side (listing conformance): one unfiltered
   // workspace fetch, filtered/sorted/searched in the browser. `list_flows`
@@ -1070,6 +1080,7 @@ export function FlowsPage() {
   // to a 30-day window independent of the page's 7-day headline figures.
   const rollup30 = useQuery({ queryKey: ['flows-rollup', 30], queryFn: () => getFlowsRollup(30) });
   const folders = useQuery({ queryKey: ['folders'], queryFn: listFolders });
+  const projects = useQuery({ queryKey: ['projects'], queryFn: listProjects });
   const tags = useQuery({ queryKey: ['tags'], queryFn: listTags });
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
@@ -1078,6 +1089,7 @@ export function FlowsPage() {
   });
 
   const [search, setSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState('');
   const [folderFilter, setFolderFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
@@ -1095,15 +1107,17 @@ export function FlowsPage() {
       kind: workflowKind,
       name,
       isDefault,
+      folderId,
     }: {
       kind: WorkflowKind;
       name: string;
       isDefault: boolean;
+      folderId: string | null;
     }) => {
       const manifests = new Map(
         (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
       );
-      return createStarterFlow({ kind: workflowKind, name, isDefault, manifests });
+      return createStarterFlow({ kind: workflowKind, name, isDefault, manifests, folderId });
     },
     onSuccess: (flow) => {
       setDialogOpen(false);
@@ -1210,6 +1224,7 @@ export function FlowsPage() {
    *  be a surprising no-op from the user's perspective. */
   function clearFilters() {
     setSearch('');
+    setProjectFilter('');
     setFolderFilter('');
     setTagFilter('');
     setTypeFilter('');
@@ -1219,6 +1234,16 @@ export function FlowsPage() {
   }
 
   const needle = search.trim().toLowerCase();
+
+  const allFolders = useMemo(() => folders.data?.items ?? [], [folders.data]);
+  const allProjects = useMemo(() => projects.data?.items ?? [], [projects.data]);
+  const projectByFolder = useMemo(() => folderProjects(allFolders), [allFolders]);
+  /* Under a Project filter the Folder chip offers that project's folders only,
+     so the two can never combine into an empty list. */
+  const folderOptions = useMemo(
+    () => foldersInProject(allFolders, projectFilter),
+    [allFolders, projectFilter],
+  );
 
   /* A search flattens the tree. A child hidden under a collapsed parent is
      still a flow somebody is looking for, and making them guess which parent
@@ -1252,12 +1277,23 @@ export function FlowsPage() {
     match: useCallback(
       (flow: StudioFlow) =>
         matchesSearch(flow, needle) &&
+        matchesProject(flow, projectFilter, projectByFolder) &&
         (folderFilter === '' || flow.folder_id === folderFilter) &&
         (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
         (typeFilter === '' || flow.flow_type === typeFilter) &&
         (statusFilter === '' || flowStatusKey(flow) === statusFilter) &&
         matchesTab(flow, tab),
-      [needle, folderFilter, tagFilter, typeFilter, statusFilter, tab, matchesTab],
+      [
+        needle,
+        projectFilter,
+        projectByFolder,
+        folderFilter,
+        tagFilter,
+        typeFilter,
+        statusFilter,
+        tab,
+        matchesTab,
+      ],
     ),
     compare: compareFlows,
     pinned,
@@ -1287,6 +1323,7 @@ export function FlowsPage() {
   );
 
   const activeFilters =
+    (projectFilter !== '' ? 1 : 0) +
     (folderFilter !== '' ? 1 : 0) +
     (tagFilter !== '' ? 1 : 0) +
     (typeFilter !== '' ? 1 : 0) +
@@ -1303,6 +1340,15 @@ export function FlowsPage() {
         docs="user-guide/workflows"
         actions={
           <>
+            {canOrganize && (
+              <Button
+                variant="secondary"
+                onClick={() => setManagingProjects(true)}
+                icon={<Layers className="h-4 w-4" aria-hidden />}
+              >
+                Projects
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => setImportPicking(true)}
@@ -1393,12 +1439,97 @@ export function FlowsPage() {
               </>
             }
           >
-            <FilterBar onClear={activeFilters > 0 ? clearFilters : undefined}>
+            <FilterBar
+              onClear={activeFilters > 0 ? clearFilters : undefined}
+              more={[
+                {
+                  id: 'tag',
+                  label: 'Tag',
+                  active: tagFilter !== '',
+                  onRemove: () => {
+                    setTagFilter('');
+                    setPage(1);
+                  },
+                  chip: (
+                    <FilterChip
+                      label="Tag"
+                      options={[
+                        { value: '', label: 'Any tag' },
+                        ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
+                      ]}
+                      selected={tagFilter || undefined}
+                      onSelect={(value) => {
+                        setTagFilter(value);
+                        setPage(1);
+                      }}
+                    />
+                  ),
+                },
+                {
+                  id: 'type',
+                  label: 'Type',
+                  active: typeFilter !== '',
+                  onRemove: () => {
+                    setTypeFilter('');
+                    setPage(1);
+                  },
+                  chip: (
+                    <FilterChip
+                      label="Type"
+                      options={TYPE_OPTIONS}
+                      selected={typeFilter || undefined}
+                      onSelect={(value) => {
+                        setTypeFilter(value as TypeFilter);
+                        setPage(1);
+                      }}
+                    />
+                  ),
+                },
+                {
+                  id: 'status',
+                  label: 'Status',
+                  active: statusFilter !== '',
+                  onRemove: () => {
+                    setStatusFilter('');
+                    setPage(1);
+                  },
+                  chip: (
+                    <FilterChip
+                      label="Status"
+                      options={STATUS_OPTIONS}
+                      selected={statusFilter || undefined}
+                      onSelect={(value) => {
+                        setStatusFilter(value as StatusFilter);
+                        setPage(1);
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            >
+              {(allProjects.length > 0 || projectFilter !== '') && (
+                <FilterChip
+                  label="Project"
+                  options={[
+                    { value: '', label: 'Any project' },
+                    ...allProjects.map((project) => ({ value: project.id, label: project.name })),
+                    { value: NO_PROJECT, label: 'No project' },
+                  ]}
+                  selected={projectFilter || undefined}
+                  onSelect={(value) => {
+                    setProjectFilter(value);
+                    if (folderFilter && !foldersInProject(allFolders, value).some((f) => f.id === folderFilter)) {
+                      setFolderFilter('');
+                    }
+                    setPage(1);
+                  }}
+                />
+              )}
               <FilterChip
                 label="Folder"
                 options={[
                   { value: '', label: 'Any folder' },
-                  ...(folders.data?.items ?? []).map((folder) => ({
+                  ...folderOptions.map((folder) => ({
                     value: folder.id,
                     label: folder.name,
                   })),
@@ -1406,36 +1537,6 @@ export function FlowsPage() {
                 selected={folderFilter || undefined}
                 onSelect={(value) => {
                   setFolderFilter(value);
-                  setPage(1);
-                }}
-              />
-              <FilterChip
-                label="Tag"
-                options={[
-                  { value: '', label: 'Any tag' },
-                  ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
-                ]}
-                selected={tagFilter || undefined}
-                onSelect={(value) => {
-                  setTagFilter(value);
-                  setPage(1);
-                }}
-              />
-              <FilterChip
-                label="Type"
-                options={TYPE_OPTIONS}
-                selected={typeFilter || undefined}
-                onSelect={(value) => {
-                  setTypeFilter(value as TypeFilter);
-                  setPage(1);
-                }}
-              />
-              <FilterChip
-                label="Status"
-                options={STATUS_OPTIONS}
-                selected={statusFilter || undefined}
-                onSelect={(value) => {
-                  setStatusFilter(value as StatusFilter);
                   setPage(1);
                 }}
               />
@@ -1535,6 +1636,15 @@ export function FlowsPage() {
 
       {renaming && <RenameFlowDialog flow={renaming} onClose={() => setRenaming(null)} />}
 
+      {managingProjects && (
+        <ProjectsDialog
+          projects={allProjects}
+          folders={allFolders}
+          flows={allFlows}
+          onClose={() => setManagingProjects(false)}
+        />
+      )}
+
       {exportTarget && (
         <ExportWorkflowDialog
           flowId={exportTarget.id}
@@ -1573,7 +1683,11 @@ export function FlowsPage() {
         <NewWorkflowDialog
           kind={kind}
           onKindChange={setKind}
-          onCreate={(name, isDefault) => create.mutate({ kind, name, isDefault })}
+          folders={allFolders}
+          projects={allProjects}
+          onCreate={(name, isDefault, folderId) =>
+            create.mutate({ kind, name, isDefault, folderId })
+          }
           onClose={() => setDialogOpen(false)}
           creating={create.isPending}
           error={

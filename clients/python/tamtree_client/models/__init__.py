@@ -95,6 +95,9 @@ from .catalog_stats_out import CatalogStatsOut
 from .change_proposal_create import ChangeProposalCreate
 from .change_proposal_out import ChangeProposalOut
 from .change_proposal_page import ChangeProposalPage
+from .check_in import CheckIn
+from .check_item import CheckItem
+from .check_out import CheckOut
 from .checklist_item_out import ChecklistItemOut
 from .code_gen_in import CodeGenIn
 from .code_gen_out import CodeGenOut
@@ -965,7 +968,10 @@ __all__ = (
     "ChangeProposalCreate",
     "ChangeProposalOut",
     "ChangeProposalPage",
+    "CheckIn",
+    "CheckItem",
     "ChecklistItemOut",
+    "CheckOut",
     "CodeGenIn",
     "CodeGenOut",
     "CodeGenOutUsage",

@@ -32,6 +32,7 @@ from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep, flow_filter, require_on, resolve_ref
 from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.edit_lock import SESSION_HEADER, check_edit_lock
 from tamtree_server.v1 import (
@@ -197,7 +198,7 @@ def _declared_string_param(node: NodeInstance, param: str, deps: V1Deps) -> bool
 
 @change_proposals_router.post("", status_code=201)
 async def create_proposal(
-    body: ChangeProposalCreate, ctx: WorkspaceDep, deps: DepsDep
+    body: ChangeProposalCreate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> ChangeProposalOut:
     """Raise a proposal from a run: resolve the run to its flow, snapshot the
     target's current draft value, and record it `open`."""
@@ -209,6 +210,8 @@ async def create_proposal(
         if run is None:
             raise ApiError(404, "not_found", f"run {body.run_id} not found")
         flow_id = str(run.flow_id)
+        # R8: proposing a change drafts the run's flow.
+        require_on(authz, "draft:flows", await resolve_ref(conn, "flow", flow_id))
         definition = await _load_draft(conn, flow_id)
         node = _resolve_node(definition, body.node_id, deps)
 
@@ -286,11 +289,13 @@ async def create_proposal(
 async def list_proposals(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     flow_id: str | None = None,
     status: str | None = None,
 ) -> ChangeProposalPage:
-    clauses = ["workspace_id = :ws"]
-    params: dict[str, Any] = {"ws": ctx.workspace_id}
+    scope, params = flow_filter(authz, "read:workspace", "flow_id")
+    clauses = ["workspace_id = :ws", scope]
+    params["ws"] = ctx.workspace_id
     if flow_id is not None:
         clauses.append("flow_id = :flow_id")
         params["flow_id"] = flow_id

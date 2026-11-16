@@ -20,6 +20,7 @@ from tamtree_server.profile import (
     parse_preferences,
     valid_timezone,
 )
+from tamtree_server.v1 import V1Deps
 
 JWT_SECRET = "x" * 32
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -36,11 +37,15 @@ def registry() -> PluginRegistry:
 
 @pytest.fixture
 def account_app(app_engine: AsyncEngine, registry: PluginRegistry) -> FastAPI:
-    app = create_app(
-        auth=AuthDeps(db=app_engine, jwt_secret=JWT_SECRET, object_store=InMemoryObjectStore())
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret=JWT_SECRET, object_store=InMemoryObjectStore()),
     )
-    app.state.registry = registry
-    return app
 
 
 def _client(app: FastAPI) -> httpx.AsyncClient:

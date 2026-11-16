@@ -21,7 +21,7 @@ from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
+from tamtree_server.authz import ROUTE_TABLE, Rule
 from tamtree_server.v1 import V1Deps
 from temporalio.client import Client as TemporalClient
 
@@ -310,9 +310,9 @@ async def test_every_studio_draft_writer_takes_the_guard(owner: httpx.AsyncClien
 
 
 async def test_the_lock_routes_need_a_session_and_an_editor() -> None:
-    assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/edit-lock")] == "editor"
-    assert STUDIO_AUTHZ_MATRIX[("DELETE", "/api/flows/{flow_id}/edit-lock")] == "editor"
-    assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/edit-lock/take-over")] == "editor"
+    assert ROUTE_TABLE[("POST", "/api/flows/{flow_id}/edit-lock")] == Rule("draft:flows")
+    assert ROUTE_TABLE[("DELETE", "/api/flows/{flow_id}/edit-lock")] == Rule("draft:flows")
+    assert ROUTE_TABLE[("POST", "/api/flows/{flow_id}/edit-lock/take-over")] == Rule("draft:flows")
 
 
 async def test_acquire_without_a_session_header_is_refused(owner: httpx.AsyncClient) -> None:

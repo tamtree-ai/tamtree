@@ -39,7 +39,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
@@ -143,20 +143,32 @@ class ApiKeyAuth:
     mcp_flow_tools: bool = True
     #: The user who minted the key, for audit attribution (`None` before M1).
     created_by: str | None = None
+    #: What the key holds now: its creator's grants narrowed to its scopes
+    #: (`key_scopes.key_grants`). Every `/v1` and MCP decision reads this.
+    grants: Grants = field(default_factory=lambda: Grants(workspace=frozenset()))
+    #: Whether the key *declares* `admin` (refused on `/v1/mcp`).
+    declared_admin: bool = False
+    #: The policy's `resource_scoped` when the key was resolved.
+    resource_scoped: bool = False
 
 
-async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
+async def api_key_context(
+    engine: AsyncEngine, token: str, policy: AuthorizationPolicy | None = None
+) -> ApiKeyAuth | None:
     """SEC-A5 verification for `/v1`: resolve the workspace from the token,
     look up live keys by `prefix` under that workspace's RLS scope, and match
     on a timing-safe digest comparison. Returns `None` for any malformed,
     unknown, revoked or expired key.
 
     Tamtree MCP M1.2: a key with a recorded creator is narrowed to what that
-    person's *current* membership role allows (`key_scopes.effective_scopes`),
-    looked up on every request — never cached — so a demotion or removal takes
-    effect on the next call. A creator with no membership here resolves the
-    key to `None`."""
-    from tamtree_server.key_scopes import effective_scopes
+    person holds *now* (`key_scopes.key_grants`, through `policy`, the role
+    table when `None`), looked up on every request — never cached — so a
+    demotion or removal takes effect on the next call. A creator with no
+    membership here resolves the key to `None`."""
+    from tamtree_server.authz import policy_of
+    from tamtree_server.key_scopes import key_grants
+
+    policy = policy if policy is not None else policy_of(None)
 
     parsed = _split_api_key(token)
     if parsed is None:
@@ -188,12 +200,16 @@ async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
             await _touch_api_key(engine, workspace_id, expected)
             prefix = secret[:API_KEY_PREFIX_LEN]
             creator_role = str(row.creator_role) if row.creator_role is not None else None
+            created_by = str(row.created_by) if row.created_by is not None else None
+            declared = [str(scope) for scope in row.scopes]
+            grants = await key_grants(policy, workspace_id, created_by, creator_role, declared)
             return ApiKeyAuth(
                 context=WorkspaceContext(
                     workspace_id=workspace_id,
                     principal=f"api_key:{prefix}",
                     role=None,
-                    scopes=effective_scopes(list(row.scopes), creator_role),
+                    # Kept for anything that reads it; decisions read `grants`.
+                    scopes=sorted(grants.workspace),
                 ),
                 limits=KeyLimits(
                     key_ref=f"{workspace_id}:{prefix}",
@@ -202,7 +218,10 @@ async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
                     max_concurrency=row.max_concurrency,
                 ),
                 mcp_flow_tools=bool(row.mcp_flow_tools),
-                created_by=str(row.created_by) if row.created_by is not None else None,
+                created_by=created_by,
+                grants=grants,
+                declared_admin="admin" in declared,
+                resource_scoped=policy.resource_scoped,
             )
     return None
 
@@ -636,11 +655,21 @@ async def session_context(request: Request) -> WorkspaceContext | None:
 
 async def require_workspace(request: Request) -> WorkspaceContext:
     """The workspace gate on every `/api` handler: resolves the session or
-    raises the §11.1 401, and parks the context on `request.state`."""
+    raises the §11.1 401, and parks the context and its `Authz` on
+    `request.state`."""
     context = await session_context(request)
     if context is None:
         raise ApiError(401, "unauthorized", "Sign in required")
     request.state.workspace = context
+    # authz-framework A3: the member's grants, resolved once per request and
+    # parked beside the context for the route gate and handlers (`AuthzDep`).
+    from tamtree_server.authz import Authz, policy_of, resolve_grants
+
+    policy = policy_of(getattr(request.app.state, "registry", None))
+    grants = await resolve_grants(
+        policy, context.workspace_id, context.principal.removeprefix("user:"), context.role
+    )
+    request.state.authz = Authz(context, grants, policy.resource_scoped, request=request)
     return context
 
 

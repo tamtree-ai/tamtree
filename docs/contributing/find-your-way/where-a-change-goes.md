@@ -59,7 +59,7 @@ These are not families. Each is a specific file with a specific check behind it.
 
 | Surface | Where | What else it needs |
 |---|---|---|
-| **API route** | `v1.py` (public `/v1`) or `auth.py`'s `studio_router` (`/api`) | An entry in `authz.py`'s `STUDIO_AUTHZ_MATRIX` or `STUDIO_AUTHZ_EXEMPT`. `test_authz_matrix.py` requires every mounted route to appear in exactly one, so an unlisted route fails by name. Then `make clients` for the typed SDKs. |
+| **API route** | `v1.py` (public `/v1`) or `auth.py`'s `studio_router` (`/api`) | An entry in `authz.py`'s `ROUTE_TABLE` (a permission from `permissions.py`) or `STUDIO_AUTHZ_EXEMPT`. `test_authz_matrix.py` requires every mounted route to appear in exactly one, so an unlisted route fails by name. Then `make clients` for the typed SDKs. |
 | **Database table or column** | `make migration m="slug"`, into `packages/server/tamtree_server/migrations` | An owner in the [Data model](../deep-dives/data-model.md) table map, row-level security for a table that holds workspace data, and the append-only rule: once a migration has landed, its revision and filename never change (§10.1). |
 | **Resource kind** (§17.10) | `packages/kernel/tamtree_kernel/resources.py` | `make schemas`. The JSON Schema for the whole `apiVersion`/`kind`/`metadata`/`spec` envelope is committed. |
 | **Setting or environment variable** | `packages/server/tamtree_server/settings.py` | `make docs-reference`. The field's comment becomes its published description, so write it for an operator. |

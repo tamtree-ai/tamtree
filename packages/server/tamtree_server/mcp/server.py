@@ -48,6 +48,7 @@ from tamtree_server.concurrency import CONCURRENCY_LIMIT_MESSAGE, concurrency_ex
 from tamtree_server.mcp.registry import Invocation, McpTool, all_tools
 
 if TYPE_CHECKING:
+    from tamtree_server.authz import Authz
     from tamtree_server.v1 import V1Deps
 
 __all__ = ["MCP_TOOL_SCOPE", "mcp_http_endpoint", "mcp_lifespan"]
@@ -61,6 +62,7 @@ class _Session:
     context: WorkspaceContext
     flow_tools: bool
     scope: dict[str, Any]
+    authz: Authz  # the key's grants, decided through `authz.Authz`
 
 
 _session_var: contextvars.ContextVar[_Session | None] = contextvars.ContextVar(
@@ -74,8 +76,8 @@ _server = Server("tamtree")
 MCP_TOOL_SCOPE = "run:flow"
 
 
-def _has(context: WorkspaceContext, scope: str) -> bool:
-    return scope in context.scopes or "admin" in context.scopes
+def _has(session: _Session, scope: str) -> bool:
+    return session.authz.can(scope)
 
 
 def _tool_definition(tool: McpTool) -> Tool:
@@ -107,9 +109,9 @@ async def _list_tools() -> list[Tool]:
     tools = [
         _tool_definition(tool)
         for tool in sorted(all_tools().values(), key=lambda t: t.name)
-        if _has(context, tool.scope)
+        if _has(session, tool.scope)
     ]
-    if session.flow_tools and _has(context, MCP_TOOL_SCOPE):
+    if session.flow_tools and _has(session, MCP_TOOL_SCOPE):
         flows = await _published_flows(session.deps, context.workspace_id)
         tools.extend(
             Tool(
@@ -167,13 +169,16 @@ def _invocation_request(session: _Session) -> Request:
         "root_path": "",
         "client": session.scope.get("client"),
     }
-    return Request(scope)
+    request = Request(scope)
+    # A handler deciding in-line (`require_scope`) reads the key's grants here.
+    request.state.authz = session.authz
+    return request
 
 
 async def _call_registered(session: _Session, tool: McpTool, arguments: dict[str, Any]) -> Any:
     from tamtree_server.v1 import ApiError
 
-    if not _has(session.context, tool.scope):
+    if not _has(session, tool.scope):
         return _error_result("forbidden", f"API key lacks the '{tool.scope}' scope")
     try:
         args = tool.input_model.model_validate(arguments)
@@ -221,7 +226,7 @@ async def _call_flow_tool(
     session: _Session, name: str, arguments: dict[str, Any] | None
 ) -> list[TextContent]:
     context = session.context
-    if not _has(context, MCP_TOOL_SCOPE):
+    if not _has(session, MCP_TOOL_SCOPE):
         # An MCP error payload, not a 401: the session stays usable, exactly as
         # a REST call without the scope gets a 403 and the key keeps working.
         message = f"API key lacks the '{MCP_TOOL_SCOPE}' scope"
@@ -315,15 +320,17 @@ async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:
     # mirroring the `/v1` header contract — before delegating to the MCP
     # session manager, and scope every handler to the key's workspace.
     from tamtree_server.auth import api_key_context
+    from tamtree_server.authz import Authz, key_is_wildcard, policy_of
 
     token = _bearer_token(request)
-    auth = await api_key_context(deps.db, token) if token is not None else None
+    policy = policy_of(deps.registry)
+    auth = await api_key_context(deps.db, token, policy) if token is not None else None
     if auth is None:
         await _send_json_error(
             send, status=401, code="unauthorized", message="a valid API key is required"
         )
         return
-    if "admin" in auth.context.scopes:
+    if key_is_wildcard(auth):
         await _send_json_error(
             send,
             status=403,
@@ -358,6 +365,7 @@ async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:
         context=auth.context,
         flow_tools=auth.mcp_flow_tools,
         scope=dict(scope),
+        authz=Authz(auth.context, auth.grants, auth.resource_scoped),
     )
     session_token = _session_var.set(session)
     extras_token = KEY_AUDIT_EXTRAS.set({"surface": "mcp", "created_by": auth.created_by})

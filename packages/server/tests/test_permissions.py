@@ -5,7 +5,6 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from tamtree_server.key_scopes import IMPLIED_SCOPES
 from tamtree_server.permissions import (
     ANY_MEMBER,
     CATALOGUE,
@@ -73,7 +72,6 @@ def test_each_scope_is_held_from_its_old_minimum_role() -> None:
 
 def test_implications_moved_unchanged() -> None:
     assert {k: list(v) for k, v in IMPLIED.items()} == SNAPSHOT["implied"]
-    assert IMPLIED_SCOPES is IMPLIED
     assert expand(["write:flows"]) == ["write:flows", "draft:flows", "read:workspace"]
     assert expand(["read:runs", "read:runs"]) == ["read:runs"]
 

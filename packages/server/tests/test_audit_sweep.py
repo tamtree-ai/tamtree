@@ -27,7 +27,7 @@ from tamtree_server.audit_sweep import (
     sweep_coverage,
 )
 from tamtree_server.auth import AuthDeps
-from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
+from tamtree_server.authz import ROUTE_TABLE
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -45,7 +45,7 @@ def test_every_mutating_matrix_route_derives_an_action() -> None:
 
 
 def test_handler_owned_and_overrides_track_the_matrix() -> None:
-    matrix = set(STUDIO_AUTHZ_MATRIX)
+    matrix = set(ROUTE_TABLE)
     assert matrix >= HANDLER_OWNED, sorted(HANDLER_OWNED - matrix)
     assert set(ACTION_OVERRIDES) <= matrix, sorted(set(ACTION_OVERRIDES) - matrix)
 

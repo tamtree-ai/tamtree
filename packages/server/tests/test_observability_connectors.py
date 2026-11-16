@@ -7,7 +7,7 @@ at the metadata service ⇒ 422; another workspace's connectors ⇒ invisible; a
 no response, ever, carries the credential or the full URL.
 
 Per-role authorization (admin-only) is covered generically by the authz-matrix
-suite via this router's `STUDIO_AUTHZ_MATRIX` entries.
+suite via this router's `ROUTE_TABLE` entries.
 """
 
 import uuid

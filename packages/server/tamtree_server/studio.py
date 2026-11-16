@@ -4156,7 +4156,7 @@ async def arm_webhook_capture(
     (`webhook_capture.py` carries the reasoning and the two product calls).
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
-    `STUDIO_AUTHZ_MATRIX` entry, like every other write here."""
+    `ROUTE_TABLE` entry, like every other write here."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         row = await arm_capture(
@@ -4212,7 +4212,7 @@ async def test_code(
     never in the App Runtime.
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
-    `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
+    `ROUTE_TABLE` entry (viewers get a 403 before the handler runs)."""
     if body.language not in ("python", "javascript"):
         raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
 
@@ -4389,7 +4389,7 @@ async def generate_code(
 ) -> CodeGenOut:
     """CN7 codegen (D-CN6): one server-side model call that returns code for the
     author to preview. Gate order copies `test-code` — authz (centrally, via
-    `STUDIO_AUTHZ_MATRIX`) → budget → rate limit → the call.
+    `ROUTE_TABLE`) → budget → rate limit → the call.
 
     This endpoint **never executes anything**. It returns text; T4.2/T4.3 show it
     as a diff the user applies by hand, and applying it is an ordinary param
@@ -4667,7 +4667,7 @@ async def infer_output_schema(
     with side effects, one written before its upstream exists.
 
     Gate order is `generate_code`'s, for the same reason — it is the same kind of
-    call: authz (centrally, via `STUDIO_AUTHZ_MATRIX`) → budget → rate limit →
+    call: authz (centrally, via `ROUTE_TABLE`) → budget → rate limit →
     resolve profile → the call. It shares the codegen rate bucket deliberately:
     the cap exists because each call spends provider money, and a second endpoint
     with its own allowance would just widen the hole.

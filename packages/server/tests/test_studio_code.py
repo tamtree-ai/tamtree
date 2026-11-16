@@ -2,7 +2,7 @@
 `POST /api/flows/{flow_id}/nodes/{node_id}/test-code`.
 
 Per-role authorization (viewer 403, editor+ allowed) is covered generically by
-the authz-matrix suite via this route's `STUDIO_AUTHZ_MATRIX` entry. Here we
+the authz-matrix suite via this route's `ROUTE_TABLE` entry. Here we
 cover: the happy path (output + captured logs through the *shared* runtime),
 sanitized errors, the timeout kill, the hosted profile running code too (ST-12,
 reversed 2026-11-11), and the per-workspace rate limit (429). No live worker:

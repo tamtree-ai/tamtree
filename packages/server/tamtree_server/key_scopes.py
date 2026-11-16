@@ -1,73 +1,53 @@
-"""Tamtree MCP M1.2/M1.3: what an API key may actually do.
+"""Tamtree MCP M1.2/M1.3 and authz-framework R5: what an API key may do.
 
-A key's authority is its declared scopes, widened by the implications below
-(so a key minted before a scope existed keeps working), then narrowed to what
-the person who minted it may do *today*. Demote that person and their keys
-shrink on the next request; remove them and their keys stop verifying. This is
-the GitHub fine-grained-PAT model: a token is never more than its owner.
+A key's authority is its declared scopes, widened by the implications in
+`permissions.IMPLIED` (so a key minted before a scope existed keeps working),
+then narrowed to what the person who minted it holds *today*. Demote that
+person and their keys shrink on the next request; remove them and their keys
+stop verifying. This is the GitHub fine-grained-PAT model: a token is never
+more than its owner.
 
-`effective_scopes` is pure, so the table is tested without a database; the
-membership lookup lives in `auth.api_key_context`.
+`admin` is the one wildcard, and only on a key: a key declaring it is its
+creator, for as long as the creator holds `admin` themselves.
+
+`key_grants` asks the policy through `resolve_grants`, like every other
+caller; the membership lookup lives in `auth.api_key_context`.
 """
 
 from collections.abc import Iterable
 
-from tamtree_server.authz import ROLE_ORDER
-from tamtree_server.permissions import IMPLIED, expand
+from tamtree_kernel.hooks import AuthorizationPolicy, Grants
 
-__all__ = [
-    "IMPLIED_SCOPES",
-    "SCOPE_MIN_ROLE",
-    "effective_scopes",
-    "scopes_above_role",
-]
+from tamtree_server.authz import resolve_grants
+from tamtree_server.permissions import CATALOGUE, expand
 
-#: The lowest membership role whose keys may hold each scope. Mirrors the
-#: studio matrix (`authz.py`): reads are viewer, building and running are
-#: editor, workspace configuration and key management are admin.
-SCOPE_MIN_ROLE: dict[str, str] = {
-    "read:workspace": "viewer",
-    "read:runs": "viewer",
-    "read:usage": "viewer",
-    "read:assets": "viewer",
-    "read:apps": "viewer",
-    "draft:flows": "editor",
-    "run:flow": "editor",
-    "write:flows": "editor",
-    "write:skills": "editor",
-    "write:credentials": "editor",
-    "publish:app": "editor",
-    "write:settings": "admin",
-    "manage:keys": "admin",
-    "admin": "admin",
-}
+__all__ = ["ALL_V1", "key_grants"]
 
-#: Scopes that carry others. Moved to `permissions.IMPLIED` (authz-framework
-#: A1); re-exported here until A3 retires this module's role table.
-IMPLIED_SCOPES = IMPLIED
+#: Every API-key scope.
+ALL_V1: frozenset[str] = frozenset(name for name, perm in CATALOGUE.items() if perm.v1_scope)
 
 
-def _expand(scopes: Iterable[str]) -> list[str]:
-    return expand(scopes)
-
-
-def _allowed(scope: str, role: str) -> bool:
-    minimum = SCOPE_MIN_ROLE.get(scope)
-    if minimum is None:  # unknown to the table: only the top role keeps it
-        minimum = "admin"
-    return ROLE_ORDER.get(role, -1) >= ROLE_ORDER[minimum]
-
-
-def effective_scopes(scopes: Iterable[str], role: str | None) -> list[str]:
-    """The key's declared scopes plus what they imply, minus anything the
-    creator's current `role` could not hold. `role=None` means the key has no
-    recorded creator (minted before M1) and is not narrowed."""
-    expanded = _expand(scopes)
-    if role is None:
-        return expanded
-    return [scope for scope in expanded if _allowed(scope, role)]
-
-
-def scopes_above_role(scopes: Iterable[str], role: str) -> list[str]:
-    """The requested scopes `role` may not put on a key (mint-time check)."""
-    return [scope for scope in scopes if not _allowed(scope, role)]
+async def key_grants(
+    policy: AuthorizationPolicy,
+    workspace_id: str,
+    created_by: str | None,
+    creator_role: str | None,
+    declared: Iterable[str],
+) -> Grants:
+    """The key's grants: its creator's, narrowed to the declared scopes and
+    what they imply. A key with no recorded creator (minted before M1) is not
+    narrowed."""
+    expanded = frozenset(expand(declared))
+    if created_by is None:
+        return Grants(workspace=ALL_V1 if "admin" in expanded else expanded & ALL_V1)
+    creator = await resolve_grants(policy, workspace_id, created_by, creator_role)
+    if "admin" in expanded and "admin" in creator.workspace:
+        return creator  # the wildcard: the key is its creator
+    return Grants(
+        workspace=creator.workspace & expanded,
+        by_project={
+            project: names & expanded
+            for project, names in creator.by_project.items()
+            if names & expanded
+        },
+    )

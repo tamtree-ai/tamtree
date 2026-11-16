@@ -3,7 +3,7 @@
 Two halves, per the roadmap accept line ("generated matrix test covers every
 `/api` route x every role"):
 
-1. **Totality** — the mounted `/api` surface and `STUDIO_AUTHZ_MATRIX` U
+1. **Totality** — the mounted `/api` surface and `ROUTE_TABLE` U
    `STUDIO_AUTHZ_EXEMPT` stay in exact bijection. Adding a route without
    classifying it (or leaving a stale matrix entry behind) fails here with
    the offending keys named.
@@ -30,10 +30,11 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.authz import (
     ROLE_ORDER,
+    ROUTE_TABLE,
     STUDIO_AUTHZ_EXEMPT,
-    STUDIO_AUTHZ_MATRIX,
     role_at_least,
 )
+from tamtree_server.permissions import ANY_MEMBER, ROLE_PERMISSIONS
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -76,12 +77,12 @@ def _fill_path(path_format: str) -> str:
 
 def test_matrix_and_mounted_routes_are_in_bijection() -> None:
     mounted = _mounted_api_routes(create_app())
-    classified = set(STUDIO_AUTHZ_MATRIX) | set(STUDIO_AUTHZ_EXEMPT)
+    classified = set(ROUTE_TABLE) | set(STUDIO_AUTHZ_EXEMPT)
     unclassified = mounted - classified
     stale = classified - mounted
     assert not unclassified, f"routes missing from the authz matrix: {sorted(unclassified)}"
     assert not stale, f"stale authz matrix entries (no such route): {sorted(stale)}"
-    assert not (set(STUDIO_AUTHZ_MATRIX) & STUDIO_AUTHZ_EXEMPT)
+    assert not (set(ROUTE_TABLE) & STUDIO_AUTHZ_EXEMPT)
 
 
 def test_role_ladder() -> None:
@@ -188,14 +189,15 @@ async def test_matrix_enforced_for_every_route_and_role(
     role_clients: dict[str | None, httpx.AsyncClient],
 ) -> None:
     failures: list[str] = []
-    for (method, path_format), minimum in sorted(STUDIO_AUTHZ_MATRIX.items()):
+    for (method, path_format), rule in sorted(ROUTE_TABLE.items()):
+        minimum = rule.permission
         path = _fill_path(path_format)
         if (method, path_format) not in _SESSION_REVOKING:
             for role in ROLES:
                 client = role_clients[role]
                 body: dict[str, object] | None = {} if method in {"POST", "PUT", "PATCH"} else None
                 response = await client.request(method, path, json=body, headers=CSRF)
-                if role_at_least(role, minimum):
+                if minimum == ANY_MEMBER or minimum in ROLE_PERMISSIONS[role]:
                     if response.status_code in (401, 403):
                         failures.append(
                             f"{method} {path_format}: {role} (>= {minimum}) got"

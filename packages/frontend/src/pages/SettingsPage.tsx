@@ -57,7 +57,9 @@ import {
 } from 'lucide-react';
 import { usePageHeader } from '../layouts/AppShell';
 import { EmailSection } from './settings/EmailSection';
+import { RoleGuideDialog } from './RoleGuideDialog';
 import {
+  ROLE_LABELS,
   addMember,
   changeMemberRole,
   createInvite,
@@ -245,13 +247,6 @@ const HUB_CARDS: HubCard[] = [
   },
 ];
 
-const ROLE_LABELS: Record<MemberRole, string> = {
-  none: 'Project access only',
-  viewer: 'Viewer',
-  editor: 'Editor',
-  admin: 'Admin',
-  owner: 'Owner',
-};
 
 /** Roles this session may assign: an admin stops at editor; only an owner
  *  may grant admin/owner. Mirrors the server's owner rule. */
@@ -790,12 +785,19 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
 
 function MembersPanel({ isOwner }: { isOwner: boolean }) {
   const members = useQuery({ queryKey: ['members'], queryFn: listMembers });
+  const [comparingRoles, setComparingRoles] = useState(false);
 
   return (
     <div className="space-y-6">
+      <RoleGuideDialog isOpen={comparingRoles} onClose={() => setComparingRoles(false)} />
       <Section
         title="Members"
         description="Who can see and change things in this workspace, and what they’re allowed to do."
+        actions={
+          <Button variant="secondary" size="sm" onClick={() => setComparingRoles(true)}>
+            Compare roles
+          </Button>
+        }
       >
         <div className="p-5">
           {members.isLoading && <p className="mt-4 text-sm text-ink-3">Loading…</p>}

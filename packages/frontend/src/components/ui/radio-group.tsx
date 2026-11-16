@@ -38,8 +38,9 @@ export interface RadioGroupProps<T extends string = string> {
   value: T;
   onChange: (value: T) => void;
   options: RadioOption<T>[];
-  /** Side by side, for two short options that are a pair. */
-  columns?: 1 | 2;
+  /** Side by side, for two or three short options that are a set. Three
+   *  stack on a narrow screen. */
+  columns?: 1 | 2 | 3;
   /** The legend stays the group's accessible name but is not drawn — for a
    *  group whose options already say everything (it sits under its field). */
   hideLegend?: boolean;
@@ -93,7 +94,13 @@ export function RadioGroup<T extends string = string>({
         ref={list}
         role="radiogroup"
         aria-label={typeof legend === 'string' ? legend : undefined}
-        className={columns === 2 ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-2'}
+        className={
+          columns === 3
+            ? 'grid grid-cols-1 gap-3 sm:grid-cols-3'
+            : columns === 2
+              ? 'grid grid-cols-2 gap-3'
+              : 'flex flex-col gap-2'
+        }
         onKeyDown={onKeyDown}
       >
         {options.map((option) => (

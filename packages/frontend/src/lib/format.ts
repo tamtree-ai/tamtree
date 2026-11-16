@@ -47,6 +47,18 @@ export function setDisplayPreferences(preferences: {
   activeClock = preferences.timeFormat ?? 'auto';
 }
 
+/** Whether this device's own locale reads the time on a 12 or 24-hour clock:
+ *  what an account that has never chosen one is shown. */
+export function deviceClock(): '12h' | '24h' {
+  try {
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12
+      ? '12h'
+      : '24h';
+  } catch {
+    return '24h';
+  }
+}
+
 /** The timezone times are shown in right now. */
 export function displayTimeZone(): string {
   return activeZone ?? deviceTimeZone();

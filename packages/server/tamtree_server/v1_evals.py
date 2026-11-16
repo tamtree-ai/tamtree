@@ -22,6 +22,7 @@ from fastapi import APIRouter
 from sqlalchemy import text
 from tamtree_kernel.ids import uuid7
 
+from tamtree_server.authz import flow_filter, require_on, resolve_ref
 from tamtree_server.evals_api import _EVAL_RUN_COLUMNS as EVAL_RUN_COLUMNS
 from tamtree_server.evals_api import _SUITE_SELECT as SUITE_SELECT
 from tamtree_server.evals_api import (
@@ -37,26 +38,38 @@ from tamtree_server.evals_api import (
     require_one_target,
 )
 from tamtree_server.evals_api import _tx as _eval_tx
-from tamtree_server.v1 import ApiError, DepsDep, check_budget, scope
+from tamtree_server.v1 import ApiError, DepsDep, V1AuthzDep, check_budget, scope
 
 __all__ = ["evals_v1_router"]
 
 evals_v1_router = APIRouter(prefix="/v1")
 
 
-@evals_v1_router.get("/eval-suites", dependencies=[scope("read:runs")])
-async def list_suites_v1(deps: DepsDep) -> EvalSuitePage:
+@evals_v1_router.get("/eval-suites", dependencies=[scope("read:runs", partial="handler")])
+async def list_suites_v1(deps: DepsDep, authz: V1AuthzDep) -> EvalSuitePage:
     """Every eval suite in the workspace (id, name, case count) — the read the
-    CLI uses to resolve a suite name to its id before a headless run."""
+    CLI uses to resolve a suite name to its id before a headless run. A key
+    limited to some projects sees the shared suites and its projects' flows'."""
+    scope_sql, params = flow_filter(authz, "read:runs", "s.flow_id")
     async with _eval_tx(deps, deps.workspace_id) as conn:
-        rows = (await conn.execute(text(f"{SUITE_SELECT} GROUP BY s.id ORDER BY s.name"))).all()
+        rows = (
+            await conn.execute(
+                text(
+                    f"{SUITE_SELECT} WHERE (s.flow_id IS NULL OR {scope_sql})"
+                    " GROUP BY s.id ORDER BY s.name"
+                ),
+                params,
+            )
+        ).all()
     return EvalSuitePage(items=[_suite_out(row) for row in rows])
 
 
 @evals_v1_router.post(
     "/eval-suites/{suite_id}/run", status_code=202, dependencies=[scope("run:flow")]
 )
-async def trigger_eval_run_v1(suite_id: str, body: EvalRunCreate, deps: DepsDep) -> EvalRunOut:
+async def trigger_eval_run_v1(
+    suite_id: str, body: EvalRunCreate, deps: DepsDep, authz: V1AuthzDep
+) -> EvalRunOut:
     """Run the suite against a flow's published version headlessly (202): every
     case fans out as a child run through the tamtree-system ``EvalRunWorkflow``,
     exactly as the studio trigger does. Poll ``GET …/runs/{eval_run_id}`` for the
@@ -87,6 +100,8 @@ async def trigger_eval_run_v1(suite_id: str, body: EvalRunCreate, deps: DepsDep)
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
+        # R8: the flow is named in the body.
+        require_on(authz, "run:flow", await resolve_ref(conn, "flow", str(body.flow_id)))
         if body.flow_version is not None:
             # B6: a chosen published version (additive; the live one otherwise).
             version = await eval_target_version(conn, body.flow_id, body.flow_version)

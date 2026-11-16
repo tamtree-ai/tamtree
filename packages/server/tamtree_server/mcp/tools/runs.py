@@ -49,6 +49,7 @@ async def runs_list(inv: Invocation, args: RunsListIn) -> RunPage:
     return await list_runs(
         request=inv.request,
         deps=inv.deps,
+        authz=inv.request.state.authz,
         limit=args.limit,
         cursor=args.cursor,
         flow_id=args.flow_id,
@@ -126,6 +127,7 @@ async def approvals_list(inv: Invocation, args: ApprovalsListIn) -> ApprovalPage
     return await list_approvals(
         request=inv.request,
         deps=inv.deps,
+        authz=inv.request.state.authz,
         limit=args.limit,
         cursor=args.cursor,
         flow_id=args.flow_id,

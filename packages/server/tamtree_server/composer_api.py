@@ -30,6 +30,7 @@ from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep
 from tamtree_server.crew_member_agents import materialize_new_agents
 from tamtree_server.events import run_sse_frames
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
@@ -323,14 +324,19 @@ async def post_composer_message(
 
 @composer_router.post("/{flow_id}/composer/agents", dependencies=[Depends(_check_body_size)])
 async def create_composer_agents(
-    flow_id: str, body: ComposerAgentsIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str, body: ComposerAgentsIn, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> ComposerAgentsOut:
     """Create the agents a composer turn asked for, as its change is applied
     (LA7, D11). The worker can't write rows, so the turn leaves a `new_agent`
     record where an `agent_id` belongs; the editor sends the proposal here on
     Apply and puts the returned definition on the canvas. A discarded proposal
     never gets here, so it leaves no agent behind. The draft itself isn't
-    written: the editor saves it the usual way."""
+    written: the editor saves it the usual way.
+
+    Agents are shared (AD2), so creating them needs `write:agents` on the
+    workspace, beyond the route's `draft:flows` on the flow (authz A6). Every
+    fixed role that drafts flows holds it."""
+    authz.require("write:agents")
     definition = body.definition.model_dump(mode="json", by_alias=True)
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = (

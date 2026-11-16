@@ -125,7 +125,7 @@ async def _post(client: httpx.AsyncClient, path: str, body: dict[str, Any]) -> d
     return out
 
 
-async def _filed_flow(owner: httpx.AsyncClient, project_id: str, name: str) -> str:
+async def _filed_flow(owner: httpx.AsyncClient, project_id: str, name: str) -> tuple[str, str]:
     folder = await _post(owner, "/api/folders", {"name": name, "project_id": project_id})
     flow = await _post(owner, "/api/flows", {"name": name, "definition": FLOW_DEFINITION})
     filed = await owner.put(
@@ -134,7 +134,7 @@ async def _filed_flow(owner: httpx.AsyncClient, project_id: str, name: str) -> s
         headers=CSRF,
     )
     assert filed.status_code == 200, filed.text
-    return str(flow["id"])
+    return str(flow["id"]), str(folder["id"])
 
 
 @pytest.fixture
@@ -147,8 +147,8 @@ async def scoped(scoped_app: FastAPI, policy: OneProjectPolicy) -> AsyncIterator
         )
         project_a = await _post(owner, "/api/projects", {"name": "A"})
         project_b = await _post(owner, "/api/projects", {"name": "B"})
-        flow_a = await _filed_flow(owner, project_a["id"], "a")
-        flow_b = await _filed_flow(owner, project_b["id"], "b")
+        flow_a, folder_a = await _filed_flow(owner, project_a["id"], "a")
+        flow_b, folder_b = await _filed_flow(owner, project_b["id"], "b")
         unfiled = await _post(owner, "/api/flows", {"name": "u", "definition": FLOW_DEFINITION})
 
         email = _email("member")
@@ -171,6 +171,10 @@ async def scoped(scoped_app: FastAPI, policy: OneProjectPolicy) -> AsyncIterator
             "member_id": me["id"],
             "flow_a": flow_a,
             "flow_b": flow_b,
+            "folder_a": folder_a,
+            "folder_b": folder_b,
+            "project_a": project_a["id"],
+            "project_b": project_b["id"],
             "unfiled": unfiled["id"],
         }
 
@@ -194,13 +198,73 @@ async def test_a_project_member_cannot_act_beyond_their_grants(scoped: dict[str,
     assert still.status_code == 200
 
 
-async def test_listings_are_refused_until_the_project_filter_lands(
-    scoped: dict[str, Any],
-) -> None:
-    # A6 adds the listing filter; until then a partial holder is refused
-    # rather than shown every project's flows.
-    listed = await scoped["member"].get("/api/flows")
-    assert listed.status_code == 403, listed.text
+async def test_listings_show_the_members_projects_only(scoped: dict[str, Any]) -> None:
+    member: httpx.AsyncClient = scoped["member"]
+
+    async def ids(path: str) -> set[str]:
+        response = await member.get(path)
+        assert response.status_code == 200, (path, response.text)
+        return {item["id"] for item in response.json()["items"]}
+
+    assert await ids("/api/flows") == {scoped["flow_a"]}  # not B's, not unfiled
+    assert await ids("/api/folders") == {scoped["folder_a"]}
+    assert await ids("/api/projects") == {scoped["project_a"]}
+    # Narrowing to B's project returns nothing rather than B's flow.
+    assert await ids(f"/api/flows?project_id={scoped['project_b']}") == set()
+
+
+async def test_shared_reads_pass_and_wide_routes_refuse(scoped: dict[str, Any]) -> None:
+    member: httpx.AsyncClient = scoped["member"]
+    for shared in ("/api/agents", "/api/tags", "/api/node-types", "/api/models"):
+        response = await member.get(shared)
+        assert response.status_code == 200, (shared, response.text)
+    for wide in ("/api/digests", "/api/flows/rollup", "/api/guardrail-events"):
+        response = await member.get(wide)
+        assert response.status_code == 403, (wide, response.text)
+    # Not classified for partial holders yet (assets, Q1): refused.
+    assert (await member.get("/api/assets")).status_code == 403
+
+
+async def test_body_targets_are_checked(scoped: dict[str, Any]) -> None:
+    member: httpx.AsyncClient = scoped["member"]
+    # Q3: a project member files a new flow, into a folder they hold.
+    unfiled = await member.post(
+        "/api/flows", json={"name": "loose", "definition": FLOW_DEFINITION}, headers=CSRF
+    )
+    assert unfiled.status_code == 422, unfiled.text
+    elsewhere = await member.post(
+        "/api/flows",
+        json={"name": "theirs", "definition": FLOW_DEFINITION, "folder_id": scoped["folder_b"]},
+        headers=CSRF,
+    )
+    assert elsewhere.status_code == 404, elsewhere.text
+    made = await member.post(
+        "/api/flows",
+        json={"name": "mine", "definition": FLOW_DEFINITION, "folder_id": scoped["folder_a"]},
+        headers=CSRF,
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["folder_id"] == scoped["folder_a"]
+
+    # Moving A's flow into B's folder, or out of every project, is refused.
+    for folder_id, status in ((scoped["folder_b"], 404), (None, 403)):
+        moved = await member.put(
+            f"/api/flows/{scoped['flow_a']}/organization",
+            json={"folder_id": folder_id, "tag_ids": []},
+            headers=CSRF,
+        )
+        assert moved.status_code == status, (folder_id, moved.text)
+    # A folder under B's tree, or at the top with no project, likewise.
+    for body, status in (
+        ({"name": "x", "parent_id": scoped["folder_b"]}, 404),
+        ({"name": "x"}, 403),
+    ):
+        response = await member.post("/api/folders", json=body, headers=CSRF)
+        assert response.status_code == status, (body, response.text)
+    inside = await member.post(
+        "/api/folders", json={"name": "sub", "parent_id": scoped["folder_a"]}, headers=CSRF
+    )
+    assert inside.status_code == 201, inside.text
 
 
 async def test_the_owner_is_unaffected(scoped: dict[str, Any]) -> None:
@@ -218,3 +282,25 @@ async def test_none_is_accepted_under_a_resource_scoped_policy(scoped: dict[str,
     assert changed.status_code == 200, changed.text
     members = (await owner.get("/api/workspaces/members")).json()["items"]
     assert {m["role"] for m in members if m["user_id"] == scoped["member_id"]} == {"none"}
+
+
+async def test_a_flows_own_suite_gates_that_flow_only(scoped: dict[str, Any]) -> None:
+    # `03-catalogue.md` section 9: flow A could be gated on flow B's suite.
+    owner: httpx.AsyncClient = scoped["owner"]
+    case = await _post(
+        owner,
+        f"/api/flows/{scoped['flow_b']}/test-cases",
+        {
+            "name": "b case",
+            "fixture": {"v": 1, "scope": {"kind": "flow"}, "trigger": {"items": [{"json": {}}]}},
+        },
+    )
+    suite_b = case["suite_id"]
+    crossed = await owner.put(
+        f"/api/flows/{scoped['flow_a']}/gates/{suite_b}", json={"threshold": 0.5}, headers=CSRF
+    )
+    assert crossed.status_code == 422, crossed.text
+    own = await owner.put(
+        f"/api/flows/{scoped['flow_b']}/gates/{suite_b}", json={"threshold": 0.5}, headers=CSRF
+    )
+    assert own.status_code == 200, own.text

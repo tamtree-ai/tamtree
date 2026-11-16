@@ -75,7 +75,9 @@ class NodeTypeDetailOut(BaseModel):
     kind: str
 
 
-@authoring_v1_router.get("/node-types/{node_type}", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get(
+    "/node-types/{node_type}", dependencies=[scope("read:workspace", partial="shared")]
+)
 async def get_node_type(node_type: str, deps: DepsDep) -> NodeTypeDetailOut:
     from tamtree_server.declarative_extensions import resolve_node_manifests
     from tamtree_server.plugins_api import disabled_plugins
@@ -95,7 +97,9 @@ class CredentialTypesOut(BaseModel):
     items: list[dict[str, Any]]
 
 
-@authoring_v1_router.get("/credential-types", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get(
+    "/credential-types", dependencies=[scope("read:workspace", partial="shared")]
+)
 async def list_credential_types_v1(deps: DepsDep) -> CredentialTypesOut:
     """Every credential type this instance knows, with its fields (names and
     which are secret — never values) and its setup steps."""
@@ -119,7 +123,7 @@ class TemplatePageOut(BaseModel):
     items: list[TemplateEntryOut]
 
 
-@authoring_v1_router.get("/templates", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get("/templates", dependencies=[scope("read:workspace", partial="shared")])
 async def list_templates_v1(
     request: Request, deps: DepsDep, context: V1AuthDep, q: str | None = None
 ) -> TemplatePageOut:
@@ -230,7 +234,7 @@ def _issue_out(problem: Mapping[str, Any], message: str) -> ValidationIssueOut:
     )
 
 
-@authoring_v1_router.post("/flows/validate", dependencies=[scope("draft:flows")])
+@authoring_v1_router.post("/flows/validate", dependencies=[scope("draft:flows", partial="shared")])
 async def validate_flow_v1(body: FlowValidateIn, deps: DepsDep) -> FlowValidateOut:
     """Check a definition exactly as a save would — schema, graph, params,
     workspace references — without writing anything. A 200 either way; the
@@ -740,7 +744,7 @@ def _skill(studio_skill: Any) -> SkillOut:
     return SkillOut.model_validate(studio_skill.model_dump(mode="json"))
 
 
-@authoring_v1_router.get("/skills", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get("/skills", dependencies=[scope("read:workspace", partial="shared")])
 async def list_skills_v1(deps: DepsDep, context: V1AuthDep) -> SkillPage:
     from tamtree_server.skills_api import list_skills
 
@@ -869,7 +873,7 @@ class CredentialMetaPage(BaseModel):
     items: list[CredentialMetaOut]
 
 
-@authoring_v1_router.get("/credentials", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get("/credentials", dependencies=[scope("read:workspace", partial="shared")])
 async def list_credentials_v1(deps: DepsDep, context: V1AuthDep) -> CredentialMetaPage:
     """Every credential's metadata: name, type, whether a secret is stored and
     whether its setup is finished. No field value of any kind is returned."""
@@ -996,7 +1000,7 @@ class SettingsOut(BaseModel):
     plugins: list[PluginStateOut]
 
 
-@authoring_v1_router.get("/settings", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get("/settings", dependencies=[scope("read:workspace", partial="shared")])
 async def get_settings_v1(deps: DepsDep, context: V1AuthDep) -> SettingsOut:
     from tamtree_server.budgets_api import get_budget
     from tamtree_server.models_api import list_profiles
@@ -1064,7 +1068,7 @@ class ModelPageOut(BaseModel):
     items: list[dict[str, Any]]
 
 
-@authoring_v1_router.get("/models", dependencies=[scope("read:workspace")])
+@authoring_v1_router.get("/models", dependencies=[scope("read:workspace", partial="shared")])
 async def list_models_v1(
     deps: DepsDep, context: V1AuthDep, modality: str | None = None
 ) -> ModelPageOut:

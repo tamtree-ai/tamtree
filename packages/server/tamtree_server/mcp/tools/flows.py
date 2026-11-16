@@ -63,7 +63,9 @@ class FlowsListIn(BaseModel):
 async def flows_list(inv: Invocation, args: FlowsListIn) -> FlowPage:
     """The workspace's flows: id, name, type and live version (0 = never
     published). Page with `cursor`."""
-    return await list_flows(deps=inv.deps, limit=args.limit, cursor=args.cursor)
+    return await list_flows(
+        deps=inv.deps, authz=inv.request.state.authz, limit=args.limit, cursor=args.cursor
+    )
 
 
 class FlowIdIn(BaseModel):

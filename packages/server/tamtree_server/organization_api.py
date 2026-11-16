@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import Authz, AuthzDep, ResourceRef, project_filter
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["organization_router"]
@@ -118,14 +119,16 @@ def _project_out(row: Any) -> ProjectOut:
 
 
 @organization_router.get("/projects")
-async def list_projects(deps: DepsDep, ctx: WorkspaceDep) -> ProjectList:
+async def list_projects(deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep) -> ProjectList:
+    scope, params = project_filter(authz, "read:workspace", "id")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
                 text(
                     "SELECT id, name, description, created_at, updated_at"
-                    " FROM projects ORDER BY name"
-                )
+                    f" FROM projects WHERE {scope} ORDER BY name"
+                ),
+                params,
             )
         ).all()
     return ProjectList(items=[_project_out(row) for row in rows])
@@ -274,24 +277,42 @@ async def _set_descendant_projects(
     return result.rowcount or 0
 
 
+def _require_destination(authz: Authz, project_id: str | None) -> None:
+    """R8: `write:flows` on the project a folder ends up in. The route gate
+    covered the source (the folder's current project) for an update. A folder
+    in no project is for workspace-wide holders only."""
+    if project_id is None:
+        if not authz.wide("write:flows"):
+            raise ApiError(
+                403, "forbidden", "A folder outside every project needs workspace access"
+            )
+        return
+    authz.require("write:flows", ResourceRef("project", project_id, project_id))
+
+
 @organization_router.get("/folders")
-async def list_folders(deps: DepsDep, ctx: WorkspaceDep) -> FolderList:
+async def list_folders(deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep) -> FolderList:
+    scope, params = project_filter(authz, "read:workspace", "project_id")
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
                 text(
                     "SELECT id, name, parent_id, project_id, created_at, updated_at"
-                    " FROM folders ORDER BY name"
-                )
+                    f" FROM folders WHERE {scope} ORDER BY name"
+                ),
+                params,
             )
         ).all()
     return FolderList(items=[_folder_out(row) for row in rows])
 
 
 @organization_router.post("/folders", status_code=201)
-async def create_folder(body: FolderIn, deps: DepsDep, ctx: WorkspaceDep) -> FolderOut:
+async def create_folder(
+    body: FolderIn, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
+) -> FolderOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         project_id = await _check_folder_refs(conn, None, body)
+        _require_destination(authz, project_id)
         row = (
             await conn.execute(
                 text(
@@ -313,10 +334,11 @@ async def create_folder(body: FolderIn, deps: DepsDep, ctx: WorkspaceDep) -> Fol
 
 @organization_router.patch("/folders/{folder_id}")
 async def update_folder(
-    folder_id: str, body: FolderIn, deps: DepsDep, ctx: WorkspaceDep
+    folder_id: str, body: FolderIn, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
 ) -> FolderOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         project_id = await _check_folder_refs(conn, folder_id, body)
+        _require_destination(authz, project_id)
         row = (
             await conn.execute(
                 text(

@@ -21053,6 +21053,17 @@
             "title": "Flow Type",
             "type": "string"
           },
+          "folder_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -26556,7 +26567,7 @@
     },
     "/v1/eval-suites": {
       "get": {
-        "description": "Every eval suite in the workspace (id, name, case count) \u2014 the read the\nCLI uses to resolve a suite name to its id before a headless run.",
+        "description": "Every eval suite in the workspace (id, name, case count) \u2014 the read the\nCLI uses to resolve a suite name to its id before a headless run. A key\nlimited to some projects sees the shared suites and its projects' flows'.",
         "operationId": "list_suites_v1_v1_eval_suites_get",
         "responses": {
           "200": {

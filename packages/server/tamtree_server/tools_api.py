@@ -21,6 +21,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep, flow_filter
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.credentials_api import _provider, _validate_payload
@@ -295,6 +296,7 @@ def _split_ids(ids: list[str] | None) -> list[str]:
 async def list_tools(
     ctx: WorkspaceDep,
     deps: DepsDep,
+    authz: AuthzDep,
     status: str = "approved",
     q: str | None = None,
     mcp_server_id: str | None = None,
@@ -321,8 +323,11 @@ async def list_tools(
     if offset < 0:
         raise ApiError(422, "validation_error", "offset must be >= 0")
 
-    where = " WHERE t.workspace_id = :workspace_id"
-    params: dict[str, Any] = {"workspace_id": ctx.workspace_id}
+    # authz A6: a flow exposed as a tool is in its flow's project; every other
+    # tool is shared.
+    scope, params = flow_filter(authz, "read:workspace", "t.flow_id")
+    where = f" WHERE t.workspace_id = :workspace_id AND (t.flow_id IS NULL OR {scope})"
+    params["workspace_id"] = ctx.workspace_id
     if status != "all":
         where += " AND t.review_status = CAST(:status AS tool_review_status)"
         params["status"] = status

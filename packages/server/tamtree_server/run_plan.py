@@ -534,8 +534,11 @@ async def resolve_run_options(
     )
     recorded: dict[str, dict[str, int]] = {}
     snapshot: dict[str, Any] = {}
-    if source_run_id is not None and options.resolved_scope != "flow":
+    if source_run_id is not None:
+        # Any scope: the run is a second resource the route gate never saw,
+        # and a whole-flow replay reads its definition and facts (authz A6).
         await _source_run(conn, flow_id, source_run_id)
+    if source_run_id is not None and options.resolved_scope != "flow":
         # The start too: the planner never lets it stand in for itself, but
         # the gate plans every other start from these, and for those it can.
         recorded = await recorded_steps(

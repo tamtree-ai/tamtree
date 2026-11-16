@@ -77,7 +77,11 @@ MCP_TOOL_SCOPE = "run:flow"
 
 
 def _has(session: _Session, scope: str) -> bool:
-    return session.authz.can(scope)
+    """Held on the whole workspace. A tool calls a `/v1` handler directly, past
+    the route gate and its per-project target check, so a key holding the scope
+    on some projects only is refused here (authz A6). Under the core's role
+    table every grant is workspace-wide, so this is the same as `can`."""
+    return session.authz.wide(scope)
 
 
 def _tool_definition(tool: McpTool) -> Tool:

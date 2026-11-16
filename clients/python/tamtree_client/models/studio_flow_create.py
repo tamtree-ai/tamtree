@@ -22,12 +22,14 @@ class StudioFlowCreate:
         name (str):
         description (Union[None, Unset, str]):
         flow_type (Union[Unset, StudioFlowCreateFlowType]):  Default: StudioFlowCreateFlowType.PIPELINE.
+        folder_id (Union[None, Unset, str]):
     """
 
     definition: "FlowDefinition"
     name: str
     description: Union[None, Unset, str] = UNSET
     flow_type: Union[Unset, StudioFlowCreateFlowType] = StudioFlowCreateFlowType.PIPELINE
+    folder_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +47,12 @@ class StudioFlowCreate:
         if not isinstance(self.flow_type, Unset):
             flow_type = self.flow_type.value
 
+        folder_id: Union[None, Unset, str]
+        if isinstance(self.folder_id, Unset):
+            folder_id = UNSET
+        else:
+            folder_id = self.folder_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -57,6 +65,8 @@ class StudioFlowCreate:
             field_dict["description"] = description
         if flow_type is not UNSET:
             field_dict["flow_type"] = flow_type
+        if folder_id is not UNSET:
+            field_dict["folder_id"] = folder_id
 
         return field_dict
 
@@ -85,11 +95,21 @@ class StudioFlowCreate:
         else:
             flow_type = StudioFlowCreateFlowType(_flow_type)
 
+        def _parse_folder_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        folder_id = _parse_folder_id(d.pop("folder_id", UNSET))
+
         studio_flow_create = cls(
             definition=definition,
             name=name,
             description=description,
             flow_type=flow_type,
+            folder_id=folder_id,
         )
 
         studio_flow_create.additional_properties = d

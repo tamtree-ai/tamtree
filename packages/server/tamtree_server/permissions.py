@@ -23,7 +23,8 @@ It raises once `freeze()` has run, which `create_app` does. Any in-process
 code can import this module, so the freeze, not the import path, is the guard.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal
@@ -362,6 +363,15 @@ class Catalogue:
             raise ValueError(f"unknown fixed role {min_role!r}")
         self._add((perm, min_role) for perm in perms)
 
+    def _withdraw(self, names: Iterable[str]) -> None:
+        """Remove names (tests swapping the installed extension only)."""
+        for name in names:
+            self._perms.pop(name, None)
+            for held in self._roles.values():
+                held.discard(name)
+        for role, names_held in self._roles.items():
+            self._role_views[role] = frozenset(names_held)
+
     def _add(self, rows: Iterable[tuple[Permission, str | None]]) -> None:
         rows = list(rows)
         names = [perm.name for perm, _ in rows]
@@ -404,3 +414,19 @@ def freeze() -> None:
 def is_frozen() -> bool:
     """Whether `freeze()` has run: extension registration is closed."""
     return _DEFAULT.frozen
+
+
+def _withdraw_permissions(names: Iterable[str]) -> None:
+    """Tests only: remove an extension's names (`authz._swap_extension_authorization`)."""
+    _DEFAULT._withdraw(names)
+
+
+@contextmanager
+def _unfrozen() -> Iterator[None]:
+    """Tests only: reopen the process catalogue for the length of a block."""
+    was = _DEFAULT._frozen
+    _DEFAULT._frozen = False
+    try:
+        yield
+    finally:
+        _DEFAULT._frozen = was

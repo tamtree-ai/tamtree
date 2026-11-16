@@ -56,8 +56,8 @@ def _mounted_api_routes(app: FastAPI) -> set[tuple[str, str]]:
         (method, route.path_format)
         for route in routes
         if route.path_format.startswith("/api")
-        # An application extension's routes are outside the matrix by design:
-        # `enforce_extension_authz` gates them (test_application_extension.py).
+        # An application extension's routes get their rows from its
+        # `authorization()`, not from this table (test_extension_authorization.py).
         and not route.path_format.startswith("/api/x/")
         for method in (route.methods or set()) - {"HEAD", "OPTIONS"}
     }

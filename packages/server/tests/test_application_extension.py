@@ -173,7 +173,8 @@ async def test_extension_routes_mount_under_its_name_and_are_denied_by_default(
     assert (await _get(app, "/api/x/other/things/1", signed_in=True)).status_code == 404
     assert (await _get(app, "/api/x/fake/things/1", signed_in=False)).status_code == 401
     response = await _get(app, "/api/x/fake/things/1", signed_in=True)
-    # Even the workspace owner: no policy grants the route, so nobody has it.
+    # Even the workspace owner: the fake's `authorization()` lists no row for
+    # the route, so the gate refuses it, as it does an unlisted core route.
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "forbidden"
 

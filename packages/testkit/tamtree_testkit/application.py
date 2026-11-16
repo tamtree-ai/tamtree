@@ -15,7 +15,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from tamtree_kernel.application import ApplicationExtensionBase, ExtensionMigrations
+from tamtree_kernel.application import (
+    ApplicationExtensionBase,
+    ExtensionAuthorization,
+    ExtensionMigrations,
+)
 
 __all__ = [
     "FAKE_VERSION_TABLE",
@@ -39,7 +43,10 @@ def fake_extension_migrations(requires_core: str) -> ExtensionMigrations:
 
 class FakeApplicationExtension(ApplicationExtensionBase):
     """An extension made of constructor arguments. `calls` lists what the
-    application invoked, in order, as `(method, detail)` pairs."""
+    application invoked, in order, as `(method, detail)` pairs. `authorization`
+    is what it adds to the core's catalogue and route table; a `policy` is
+    registered as the `authorization_policy` hook at API boot, the way a real
+    extension grants what its members hold."""
 
     def __init__(
         self,
@@ -53,6 +60,8 @@ class FakeApplicationExtension(ApplicationExtensionBase):
         activities: list[Callable[..., Any]] | None = None,
         migrations: ExtensionMigrations | None = None,
         on_boot: Callable[[str, Any], None] | None = None,
+        authorization: ExtensionAuthorization | None = None,
+        policy: object | None = None,
     ) -> None:
         self.name = name
         self.edition = edition
@@ -63,6 +72,8 @@ class FakeApplicationExtension(ApplicationExtensionBase):
         self._activities = list(activities or [])
         self._migrations = migrations
         self._on_boot = on_boot
+        self._authorization = authorization or ExtensionAuthorization()
+        self._policy = policy
         self.calls: list[tuple[str, Any]] = []
 
     def features(self) -> list[str]:
@@ -71,8 +82,13 @@ class FakeApplicationExtension(ApplicationExtensionBase):
     def routers(self) -> list[Any]:
         return list(self._routers)
 
+    def authorization(self) -> ExtensionAuthorization:
+        return self._authorization
+
     async def on_api_boot(self, registry: Any, engine: Any, settings: object) -> None:
         self.calls.append(("on_api_boot", registry))
+        if self._policy is not None:
+            registry.register_hook("authorization_policy", self._policy)
         if self._on_boot is not None:
             self._on_boot("api", registry)
 

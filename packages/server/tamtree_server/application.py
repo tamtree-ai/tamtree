@@ -74,12 +74,43 @@ def override_application_extension(extension: object | None) -> Callable[[], Non
         if extension is None
         else validate_application_extension(extension, host_version=EXT_VERSION)
     )
+    try:
+        _swap_authorization(_cached)
+    except Exception:
+        _cached = previous
+        _swap_authorization(None if previous is _UNSET else previous)
+        raise
 
     def restore() -> None:
         global _cached
         _cached = previous
+        _swap_authorization(None if previous is _UNSET else previous)
 
     return restore
+
+
+def _swap_authorization(extension: ApplicationExtension | None) -> None:
+    # The catalogue is closed by the first `create_app` in a test process, so
+    # an extension installed afterwards swaps its rows in past the freeze.
+    from tamtree_server.authz import _swap_extension_authorization
+
+    if extension is None:
+        _swap_extension_authorization(None, None)
+    else:
+        _swap_extension_authorization(extension.name, extension.authorization())
+
+
+def install_extension_authorization() -> None:
+    """Add the installed extension's permissions, route rows and path
+    parameters to the core's authorization. `create_app` calls it before the
+    catalogue closes; once they are in, a second call is a no-op."""
+    from tamtree_server.authz import install_extension_authorization as install
+    from tamtree_server.authz import installed_extension_name
+
+    extension = application_extension()
+    if extension is None or installed_extension_name() == extension.name:
+        return
+    install(extension.name, extension.authorization())
 
 
 # -- the edition ------------------------------------------------------------------

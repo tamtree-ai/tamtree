@@ -8,13 +8,15 @@ import type { Avatar } from './account';
 import { api } from './api';
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner';
-/** A stored membership may also be `none` (authz A5): no workspace role,
- *  access through project grants only. Set by a resource-scoped policy's
- *  screens; the core's member screen shows it but never offers it. */
+/** A stored membership may also be `none` (authz A5, ext-seams K7): no
+ *  workspace role, access only through what an application extension's
+ *  policy grants (project grants, or the extension's own permissions). Set by
+ *  the extension's screens; the core's member screen shows it but never
+ *  offers it. */
 export type MemberRole = Role | 'none';
 
 export const ROLE_LABELS: Record<MemberRole, string> = {
-  none: 'Project access only',
+  none: 'No workspace role',
   viewer: 'Viewer',
   editor: 'Editor',
   admin: 'Admin',

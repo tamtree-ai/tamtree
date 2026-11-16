@@ -24,9 +24,9 @@ import importlib.metadata
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from tamtree_kernel.semver import satisfies
 
@@ -42,7 +42,10 @@ __all__ = [
     "ApplicationExtension",
     "ApplicationExtensionBase",
     "ApplicationExtensionError",
+    "ExtensionAuthorization",
     "ExtensionMigrations",
+    "ExtensionPermission",
+    "ExtensionRoute",
     "load_application_extension",
     "validate_application_extension",
 ]
@@ -71,6 +74,52 @@ class ExtensionMigrations:
     script_location: Path
     version_table: str
     requires_core: str
+
+
+@dataclass(frozen=True)
+class ExtensionPermission:
+    """A permission the extension adds to the core's catalogue (ADR 0027).
+
+    `kind` is `workspace` or `project`, as for the core's own: a grant on a
+    project confers only `project`-kind permissions. With `min_role`, that
+    fixed role and every role above it hold the permission; without it, only
+    the extension's own policy can grant it."""
+
+    name: str
+    kind: Literal["workspace", "project"]
+    area: str
+    description: str
+    min_role: str | None = None
+
+
+@dataclass(frozen=True)
+class ExtensionRoute:
+    """The rule for one route the extension mounts. `path` is relative to the
+    mount point (`/things/{thing_id}`); the server prefixes `/api/x/{name}`.
+    `permission` is a catalogue name (the core's or the extension's own) or
+    `"*member"` for any member. `wide` and `partial` mean what they mean on a
+    core route row."""
+
+    method: str
+    path: str
+    permission: str
+    wide: bool = False
+    partial: Literal["deny", "shared", "handler"] = "deny"
+
+
+@dataclass(frozen=True)
+class ExtensionAuthorization:
+    """Everything the core's authorization needs to know about the extension,
+    read once at app creation, before the catalogue closes.
+
+    Every route the extension mounts needs a row: one without is refused, as
+    an unlisted core route is. `path_params` classifies each path parameter of
+    those routes as one of the core's resource types (`"flow"`, `"run"`, ...)
+    or `None` (not a resource the core knows)."""
+
+    permissions: tuple[ExtensionPermission, ...] = ()
+    routes: tuple[ExtensionRoute, ...] = ()
+    path_params: Mapping[str, str | None] = field(default_factory=dict)
 
 
 @runtime_checkable
@@ -121,6 +170,13 @@ class ApplicationExtension(Protocol):
         namespace. Called at API boot with that namespace's client."""
         ...
 
+    def authorization(self) -> ExtensionAuthorization:
+        """The permissions it adds, the rule for each route it mounts and how
+        their path parameters are classified. Read once in `create_app`, before
+        the permission catalogue closes; a policy that grants the permissions
+        is registered as the `authorization_policy` hook in `on_api_boot`."""
+        ...
+
     def migrations(self) -> ExtensionMigrations | None:
         """Its own migrations, or `None` when it owns no tables."""
         ...
@@ -163,6 +219,9 @@ class ApplicationExtensionBase:
 
     async def ensure_schedules(self, client: object) -> None:
         return None
+
+    def authorization(self) -> ExtensionAuthorization:
+        return ExtensionAuthorization()
 
     def migrations(self) -> ExtensionMigrations | None:
         return None

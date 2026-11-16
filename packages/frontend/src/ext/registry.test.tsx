@@ -32,12 +32,12 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** Signed in, with the edition endpoint answering; everything else is empty. */
-function stubApi() {
+function stubApi(user: typeof USER = USER) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/api/auth/me')) return json(USER);
+      if (url.includes('/api/auth/me')) return json(user);
       if (url.includes('/api/edition')) return json(EDITION);
       return json({ items: [] });
     }),
@@ -195,5 +195,52 @@ describe('the app with no extension', () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/edition'))).toBe(
       false,
     );
+  });
+});
+
+describe('a session the Studio has nothing for (K7)', () => {
+  // Stored as `none`, holding only what an extension's policy grants: here,
+  // nothing the core knows.
+  const NONE = withPermissions({ ...USER, role: 'none' });
+  const NO_ACCESS = 'You have no access to this workspace';
+
+  it('sees the no-access page, not the Studio, when no extension takes it', async () => {
+    stubApi(NONE);
+    renderAt('/flows');
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+  });
+
+  it('is sent from a Studio route to the extension’s landing shell', async () => {
+    stubApi(NONE);
+    registerFake();
+    registerEditorExtension({
+      name: 'fake-second',
+      landing: (session) => (session.permissions.length === 0 ? '/fake-shell/inbox' : null),
+    });
+    renderAt('/flows');
+    expect(await screen.findByRole('heading', { name: 'Fake shell inbox' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+  });
+
+  it('is not sent to a landing inside the Studio shell, which would loop', async () => {
+    stubApi(NONE);
+    registerFake();
+    registerEditorExtension({
+      name: 'fake-second',
+      landing: (session) => (session.permissions.length === 0 ? '/fake-things' : null),
+    });
+    renderAt('/');
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+  });
+
+  it('lets a `none` member with project access into the Studio', async () => {
+    // A project-only member holds `read:workspace` on a project: the gate
+    // reads the permission list, not the role name.
+    stubApi({ ...NONE, permissions: ['read:workspace'], resource_scoped: true });
+    renderAt('/flows');
+    expect(await screen.findByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByText(NO_ACCESS)).toBeNull();
   });
 });

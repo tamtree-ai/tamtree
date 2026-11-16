@@ -4,6 +4,7 @@ from enum import Enum
 class InviteOutRole(str, Enum):
     ADMIN = "admin"
     EDITOR = "editor"
+    NONE = "none"
     OWNER = "owner"
     VIEWER = "viewer"
 

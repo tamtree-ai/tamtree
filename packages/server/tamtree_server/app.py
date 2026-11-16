@@ -36,6 +36,7 @@ from tamtree_server.application import (
     boot_api_extension,
     ensure_extension_schedules,
     extension_routers,
+    install_extension_authorization,
 )
 from tamtree_server.apps_api import apps_router, apps_v1_router
 from tamtree_server.assets_api import assets_router, assets_v1_router
@@ -49,7 +50,7 @@ from tamtree_server.auth import (
     resolve_jwt_secret,
     studio_router,
 )
-from tamtree_server.authz import RoleTablePolicy, enforce_extension_authz, enforce_studio_authz
+from tamtree_server.authz import RoleTablePolicy, enforce_studio_authz
 from tamtree_server.authz_api import authz_router
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.callbacks import callbacks_v1_router
@@ -515,8 +516,9 @@ def create_app(
     cors_origin: str | None = None,
 ) -> FastAPI:
     # authz-framework A1: the permission catalogue closes before any plugin
-    # loads (plugins load in `lifespan`, after this). An extension registers
-    # its permissions at its own boot entry point, ahead of the app.
+    # loads (plugins load in `lifespan`, after this). The application
+    # extension's permissions, route rows and path parameters go in first.
+    install_extension_authorization()
     freeze_permissions()
     app = FastAPI(title="Tamtree", lifespan=lifespan)
     app.state.v1 = deps
@@ -627,9 +629,9 @@ def create_app(
     # the role matrix beside `/api/auth/me`.
     app.include_router(edition_router)
     # Routes an application extension contributes mount under `/api/x/{name}`,
-    # behind their own gate: the role matrix cannot rank a route it has never
-    # heard of. None when no extension is installed.
-    for router, prefix, dependencies in extension_routers(enforce_extension_authz):
+    # behind the same gate: each needs a row in the extension's
+    # `authorization()`, or it is refused. None when no extension is installed.
+    for router, prefix, dependencies in extension_routers(enforce_studio_authz):
         app.include_router(router, prefix=prefix, dependencies=dependencies)
 
     # P9.5 audit sweep: one audit_log row per mutating /api request (WS7 +

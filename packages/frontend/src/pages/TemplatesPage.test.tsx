@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CatalogEntry } from '../lib/templates';
+import { withPermissions } from '../test/permissions';
 import { TemplatesPage } from './TemplatesPage';
 
 function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
@@ -580,7 +581,7 @@ function stubWorkspaceTier({
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(withPermissions(me)));
     if (path.endsWith('/api/templates/catalog')) return Promise.resolve(json({ items }));
     if (/\/api\/templates\/workspace\/[^/]+$/.test(path) && init?.method === 'DELETE')
       return Promise.resolve(unpublish ? unpublish() : json({ ...WORKSPACE_ENTRY, id: 'tpl-1' }));
@@ -761,7 +762,7 @@ function stubFederated({
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(withPermissions(me)));
     if (path.endsWith('/api/templates/catalog'))
       return Promise.resolve(json({ items, federation }));
     if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')

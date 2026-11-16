@@ -6,7 +6,7 @@ with no runtime must be told that nothing may run code here, not shown a blank
 panel they will read as "fine".
 
 Per-role authorization is covered generically by the authz-matrix suite via the
-routes' `STUDIO_AUTHZ_MATRIX` entries.
+routes' `ROUTE_TABLE` entries.
 """
 
 import json

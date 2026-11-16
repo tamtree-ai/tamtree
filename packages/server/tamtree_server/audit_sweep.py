@@ -35,7 +35,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 
-from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
+from tamtree_server.authz import ROUTE_TABLE
 
 __all__ = [
     "ACTION_OVERRIDES",
@@ -266,6 +266,10 @@ async def _record(request: Request, response: Response) -> None:
     target_id = str(params[-1]) if params else None
     principal = ctx.principal
     actor_user_id = principal.removeprefix("user:") if principal.startswith("user:") else None
+    metadata: dict[str, str] = {"method": request.method, "path": route.path_format}
+    permission = getattr(request.state, "authz_permission", None)
+    if denied and permission:
+        metadata["permission"] = permission  # beside the role, in its own column
     async with deps.db.begin() as conn:
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -285,11 +289,11 @@ async def _record(request: Request, response: Response) -> None:
                 "ttype": target_type,
                 "tid": target_id,
                 "outcome": outcome,
-                "metadata": json.dumps({"method": request.method, "path": route.path_format}),
+                "metadata": json.dumps(metadata),
             },
         )
 
 
 def sweep_coverage() -> dict[tuple[str, str], str]:
     """Every mutating matrix route → the action it audits as (test surface)."""
-    return {key: derive_audit_action(*key)[0] for key in STUDIO_AUTHZ_MATRIX if key[0] in _MUTATING}
+    return {key: derive_audit_action(*key)[0] for key in ROUTE_TABLE if key[0] in _MUTATING}

@@ -8,6 +8,7 @@ import type { Plugin } from '../lib/plugins';
 import type { ComponentState, PluginSet, PluginSetRevision, Rollout } from '../lib/pluginSet';
 import type { ScaffoldFamilyPage, ScaffoldTier } from '../lib/scaffolds';
 import { ExtensionsPage } from './ExtensionsPage';
+import { withPermissions } from '../test/permissions';
 
 // Radix Tabs switches on mousedown, not click — a bare fireEvent.click never
 // dispatches mousedown (precedent: `components/ui/tabs.test.tsx`).
@@ -356,14 +357,14 @@ function stubDeclared(stub: DeclaredStub = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'owner@example.com',
         name: 'Owner',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role: stub.role ?? 'owner',
-      });
+      }));
     }
     if (url.includes('/api/plugins')) return json({ items: [] });
     if (url.includes('/api/extensions')) return json({ items: [] });

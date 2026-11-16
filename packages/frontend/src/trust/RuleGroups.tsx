@@ -42,7 +42,7 @@ import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
 import { deletePolicy, listPolicies, updatePolicy, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { cn } from '../lib/utils';
 
 const WINDOW_DAYS = 14;
@@ -187,8 +187,8 @@ export function RuleGroups({
    * standalone use (e.g. tests). */
   days?: number;
 }) {
-  const { data: session } = useSession();
-  const canGovern = session?.role === 'owner' || session?.role === 'admin';
+  const canGovern = useCan('write:guardrails');
+  const canEnforce = useCan('enforce:policies'); // mandatory policies
   const [activeTab, setActiveTab] = useState<'voice' | 'safety' | 'quality'>('voice');
 
   const policiesQuery = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
@@ -303,7 +303,7 @@ export function RuleGroups({
               <>
                 <RuleTableHead itemLabel="Rule" />
                 {policies.map((policy) => (
-                  <PolicyRow key={policy.id} policy={policy} canGovern={canGovern} />
+                  <PolicyRow key={policy.id} policy={policy} canGovern={canEnforce} />
                 ))}
               </>
             )}

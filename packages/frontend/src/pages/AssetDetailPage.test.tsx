@@ -13,6 +13,7 @@ import { ToastProvider } from '../components/ui';
 import type { Asset } from '../lib/assets';
 import { HeaderHarness } from '../test/header-harness';
 import { AssetDetailPage } from './AssetDetailPage';
+import { withPermissions } from '../test/permissions';
 
 const asset = (overrides: Partial<Asset> = {}): Asset => ({
   id: 'a1',
@@ -41,14 +42,14 @@ function stubApi(record: Asset | null = asset(), role = 'editor') {
         }),
       );
     if (url.endsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'e@x.io',
         name: 'Ed',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
     if (url.includes('/api/assets/bulk-delete')) return json({ trashed: [(record ?? asset()).id] });

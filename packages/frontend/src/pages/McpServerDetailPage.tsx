@@ -22,7 +22,7 @@ import { oauthAuthorizeUrl } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
 import { getMcpServersRollup } from '../lib/mcp-rollup';
 import { authTypeLabel, serverStatusLabel } from '../lib/mcp-server-card';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { cn } from '../lib/utils';
 import {
   getMcpServer,
@@ -143,8 +143,7 @@ export function McpServerDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const session = useSession();
-  const canGovern = session.data?.role === 'owner' || session.data?.role === 'admin';
+  const canGovern = useCan('write:tools');
 
   const serverQuery = useQuery({ queryKey: ['mcp-server', id], queryFn: () => getMcpServer(id), enabled: Boolean(id) });
   const toolsQuery = useQuery({

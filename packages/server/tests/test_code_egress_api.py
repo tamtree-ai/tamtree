@@ -1,7 +1,7 @@
 """D-CN8 workspace egress-policy admin surface (`/api/code-egress-policy`).
 
 Per-role authorization (admin-only, viewers/editors 403) is covered generically
-by the authz-matrix suite via the routes' `STUDIO_AUTHZ_MATRIX` entries. Here:
+by the authz-matrix suite via the routes' `ROUTE_TABLE` entries. Here:
 the read/set/clear round-trip, host normalisation and validation, and — the
 point of building this at all — that a policy set through the API is the same
 bound `test-code` enforces, so an admin can now actually turn it on.

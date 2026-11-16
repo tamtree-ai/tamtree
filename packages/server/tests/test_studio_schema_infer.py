@@ -1,7 +1,7 @@
 """T3.10 AI half, at the endpoint: `POST …/nodes/{node_id}/infer-output-schema`.
 
 Per-role authorization is covered generically by the authz-matrix suite via the
-route's `STUDIO_AUTHZ_MATRIX` entry. The pure prompt/parse rules are covered in
+route's `ROUTE_TABLE` entry. The pure prompt/parse rules are covered in
 `test_schema_gen.py`. What is left, and what is here: the gates in order, what
 the endpoint puts on the wire to a provider, and the two answers that are easy
 to get wrong — an unusable reply is a 200 with nothing in it, and a `required`

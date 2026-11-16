@@ -42,14 +42,13 @@ import { contentsSummary, fileBadge, outputTitle, primaryAsset } from '../lib/as
 import { assetContentUrl, assetKindLabel, formatBytes, listAssets } from '../lib/assets';
 import { getRun } from '../lib/flows';
 import { formatTimestamp, relativeTime } from '../lib/format';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 
 export function AssetOutputPage() {
   const { runId = '' } = useParams();
   const navigate = useNavigate();
   usePageHeader({ title: 'Output', icon: Images, back: '/assets' });
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const canWrite = useCan('write:assets');
   const [deleting, setDeleting] = useState(false);
 
   const files = useQuery({

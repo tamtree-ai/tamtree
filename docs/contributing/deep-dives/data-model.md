@@ -104,11 +104,11 @@ Two separate checks guard a workspace:
 
 A bug in roles lets someone do too much inside their own workspace. A bug in row-level security could leak data between workspaces, which is why the API and workers refuse to start with a login that bypasses it ([above](#every-workspace-table-has-row-level-security)).
 
-Every `/api` route has an entry in `STUDIO_AUTHZ_MATRIX` (`packages/server/tamtree_server/authz.py`) giving the lowest role that may call it. One dependency, `enforce_studio_authz`, applies it to every route:
+Every `/api` route has an entry in `ROUTE_TABLE` (`packages/server/tamtree_server/authz.py`) naming the permission it needs, from the catalogue in `permissions.py`. Each role is a set of those permissions, and an API key's scopes are permissions too. One dependency, `enforce_studio_authz`, applies the table to every route:
 
 - **Deny by default.** A route with no entry is refused.
 - **Matrix and routes must match exactly.** `test_matrix_and_mounted_routes_are_in_bijection` in `test_authz_matrix.py` fails CI when a route is added without an entry, or an entry has no route.
-- **Handlers can only be stricter.** For example, changing a mandatory policy needs owner or admin and is audited, although the route's minimum is lower. Only an owner can grant or remove `admin` and `owner`, including through an invite. The last owner cannot be demoted or removed.
+- **Handlers can only be stricter.** For example, changing a mandatory policy needs `enforce:policies` (owner or admin) and is audited, although the route needs only `write:policies`. Only an owner can grant or remove `admin` and `owner`, including through an invite. The last owner cannot be demoted or removed.
 
 A member's session token carries their role. Changing or removing a member's role increases their `users.token_version`, which ends every live session of that user, so the change takes effect at once. Invites are single-use tokens that expire (`tti_…`), redeemed when the person registers or logs in. The invite link is shown once only.
 

@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { Asset, AssetFacets, AssetGroup } from '../lib/assets';
 import { AssetsPage } from './AssetsPage';
+import { withPermissions } from '../test/permissions';
 
 const asset = (overrides: Partial<Asset>): Asset => ({
   id: '01980000-0000-7000-8000-000000000001',
@@ -86,14 +87,14 @@ function stubApi(
     if (url.includes('/api/assets/folders')) return json({ items: folders });
     if (url.endsWith('/content')) return Promise.resolve(new Response(SUBTITLES));
     if (url.endsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'e@x.io',
         name: 'Ed',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (url.includes('/api/assets/bulk-delete')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { ids: string[] };

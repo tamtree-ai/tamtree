@@ -13,7 +13,7 @@ until the day they matter:
    and Pipeline B would rebuild the same image forever.
 
 Per-role authorization is covered generically by the authz-matrix suite via the
-routes' `STUDIO_AUTHZ_MATRIX` entries.
+routes' `ROUTE_TABLE` entries.
 """
 
 import base64

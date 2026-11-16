@@ -915,13 +915,12 @@ async def test_viewer_cannot_compose(
 async def test_composer_routes_are_in_the_authz_matrix() -> None:
     """The CI bijection covers this globally; asserting it here too keeps the
     two entries from being deleted as "unused" alongside the routes."""
-    from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
+    from tamtree_server.authz import ROUTE_TABLE, Rule
 
-    assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/composer/message")] == "editor"
-    assert STUDIO_AUTHZ_MATRIX[("POST", "/api/flows/{flow_id}/composer/agents")] == "editor"
-    assert (
-        STUDIO_AUTHZ_MATRIX[("GET", "/api/flows/{flow_id}/composer/turns/{turn_id}/stream")]
-        == "editor"
+    assert ROUTE_TABLE[("POST", "/api/flows/{flow_id}/composer/message")] == Rule("draft:flows")
+    assert ROUTE_TABLE[("POST", "/api/flows/{flow_id}/composer/agents")] == Rule("draft:flows")
+    assert ROUTE_TABLE[("GET", "/api/flows/{flow_id}/composer/turns/{turn_id}/stream")] == Rule(
+        "draft:flows"
     )
 
 

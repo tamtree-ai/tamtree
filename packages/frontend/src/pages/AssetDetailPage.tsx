@@ -63,7 +63,7 @@ import {
   updateAsset,
   type Asset,
 } from '../lib/assets';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { AssetRail } from './AssetRail';
 
 const tagsOf = (asset: Asset) => assetTags(asset).join(', ');
@@ -73,8 +73,7 @@ export function AssetDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const canWrite = useCan('write:assets');
 
   /* Its own request, not a find() over the listing: `/api/assets/{id}` exists,
      and the listing is paged and filtered — a deep link to page four's asset

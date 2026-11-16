@@ -33,7 +33,7 @@ import {
   type ApiKeyCreated,
   type KeyScope,
 } from '../lib/keys';
-import { useSession, useSessionActions } from '../lib/session';
+import { useSession, useSessionActions, useCan } from '../lib/session';
 import { getRegistryConfig, putRegistryConfig } from '../lib/templates';
 import {
   Activity,
@@ -286,10 +286,13 @@ function SecretReveal({
 }
 
 function RoleBadge({ role }: { role: Role }) {
+  // A member's role, coloured for display: not an access decision.
   const tone =
+    // eslint-disable-next-line no-restricted-syntax -- describes a member's role
     role === 'owner'
       ? 'bg-brand-soft text-brand-ink'
-      : role === 'admin'
+      : // eslint-disable-next-line no-restricted-syntax -- describes a member's role
+        role === 'admin'
         ? 'bg-running-soft text-running-ink'
         : 'bg-neutral-soft text-ink-2';
   return (
@@ -303,7 +306,7 @@ function RoleBadge({ role }: { role: Role }) {
 
 function WorkspacePanel() {
   const queryClient = useQueryClient();
-  const { data: me } = useSession();
+  const canDeleteWorkspace = useCan('delete:workspace');
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: getWorkspace });
   const [name, setName] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -360,7 +363,7 @@ function WorkspacePanel() {
             </Button>
           </div>
         </form>
-        {me?.role === 'owner' && <DeleteWorkspaceZone name={workspace.data.name} />}
+        {canDeleteWorkspace && <DeleteWorkspaceZone name={workspace.data.name} />}
       </div>
     </Section>
   );
@@ -493,6 +496,8 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
         </thead>
         <tbody>
           {members.map((member) => {
+            // The *target* member's role (data), against the caller's `grant:admin`.
+            // eslint-disable-next-line no-restricted-syntax -- reads another member's role
             const privileged = member.role === 'admin' || member.role === 'owner';
             const canManage = isOwner || !privileged;
             return (
@@ -1547,7 +1552,9 @@ function SettingsSection({
 }
 
 export function SettingsPage() {
-  const { data: user, isLoading } = useSession();
+  const { isLoading } = useSession();
+  const isAdmin = useCan('write:settings');
+  const isOwner = useCan('grant:admin'); // assigning admin and owner
   const { pathname } = useLocation();
 
   /* Each branch below owns its own heading — `usePageHeader` lives in
@@ -1557,10 +1564,6 @@ export function SettingsPage() {
   const section = slug ? SECTIONS[slug] : undefined;
 
   if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
-
-  const role = user?.role;
-  const isAdmin = role === 'admin' || role === 'owner';
-  const isOwner = role === 'owner';
 
   /* An unknown slug is the hub, not a 404: `/settings/anything` is a URL people
      type and edit, and the hub is the honest answer to "not that". */

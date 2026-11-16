@@ -40,7 +40,7 @@ import { ImportWizard } from '../components/templates/ImportWizard';
 import { TemplateCard } from '../components/templates/TemplateCard';
 import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
 import { relativeTime } from '../lib/format';
-import { useSession } from '../lib/session';
+import { useSession, useCan } from '../lib/session';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
 import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
 import {
@@ -399,7 +399,7 @@ export function TemplatesPage() {
      rule `delete_workspace_template` enforces, mirrored here so the button
      is absent rather than present-and-refused. An admin is who you escalate
      to when the publisher has left. */
-  const isAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const isAdmin = useCan('manage:templates');
   const canManage = (entry: CatalogEntry) =>
     entry.trust === 'workspace' &&
     entry.template_id != null &&

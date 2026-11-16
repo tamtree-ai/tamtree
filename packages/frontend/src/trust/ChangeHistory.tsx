@@ -30,7 +30,7 @@ import { Link } from 'react-router';
 import { Badge, Card, Pager, Skeleton, type BadgeTone } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { detectorCopy } from '../lib/guardrails';
-import { useSession } from '../lib/session';
+import { useSession, useCan } from '../lib/session';
 import { useCursorPager } from '../lib/use-cursor-pager';
 import { cn } from '../lib/utils';
 import { listAudit, type AuditEntry } from '../lib/workspace';
@@ -76,7 +76,7 @@ function targetName(entry: AuditEntry): string {
 
 export function ChangeHistory() {
   const session = useSession();
-  const canGovern = session.data?.role === 'owner' || session.data?.role === 'admin';
+  const canGovern = useCan('read:audit');
   const [open, setOpen] = useState(false);
   const pager = useCursorPager();
   const [pageCount, setPageCount] = useState(1);

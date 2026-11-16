@@ -147,7 +147,7 @@ async def flows_create_draft(inv: Invocation, args: CreateDraftIn) -> FlowOut:
         definition=FlowDefinition.model_validate(args.definition),
         publish=False,
     )
-    return await create_flow(body=body, deps=inv.deps, context=inv.context)
+    return await create_flow(body=body, request=inv.request, deps=inv.deps, context=inv.context)
 
 
 class UpdateDraftIn(BaseModel):

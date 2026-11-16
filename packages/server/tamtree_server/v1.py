@@ -86,6 +86,7 @@ from tamtree_server.conversation_queue import (
 )
 from tamtree_server.deps import V1Deps, base_deps
 from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
+from tamtree_server.permissions import CATALOGUE
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
 from tamtree_server.run_plan import RunPlanError, resolve_run_options
 from tamtree_server.run_views import (
@@ -209,7 +210,13 @@ class FlowValidationApiError(ApiError):
 # `manage:keys` (list and revoke, never mint) are each opt-in. Additive only:
 # `write:flows` implies `draft:flows` + `read:workspace` (`key_scopes.py`), so
 # every key minted before the split keeps every route it had.
-V1_SCOPES = (
+#
+# authz-framework A1: the scopes are permissions in `permissions.CATALOGUE`
+# (marked `v1_scope`), and this tuple is a view of them. The literal below is
+# the order the OpenAPI document and the key-minting screen have always shown;
+# the assert keeps the view from reordering or growing silently.
+V1_SCOPES: tuple[str, ...] = tuple(p.name for p in CATALOGUE.values() if p.v1_scope)
+assert V1_SCOPES == (
     "run:flow",
     "read:runs",
     "write:flows",
@@ -224,7 +231,7 @@ V1_SCOPES = (
     "write:settings",
     "manage:keys",
     "admin",
-)
+), V1_SCOPES
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
@@ -263,13 +270,17 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     # Call-time import: `auth.py` imports `ApiError` from this module
     # (`attach_checks` precedent for breaking the cycle).
     from tamtree_server.auth import api_key_context
+    from tamtree_server.authz import Authz, policy_of
 
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise ApiError(401, "unauthorized", "missing Authorization: Bearer API key")
-    auth = await api_key_context(base_deps(request).db, token.strip())
+    deps = base_deps(request)
+    auth = await api_key_context(deps.db, token.strip(), policy_of(deps.registry))
     if auth is None:
         raise ApiError(401, "unauthorized", "unknown or revoked API key")
+    # authz-framework A3: the key's grants, for `scope()` and handlers.
+    request.state.authz = Authz(auth.context, auth.grants, auth.resource_scoped, request=request)
     limiter: KeyRateLimiter | None = getattr(request.app.state, "rate_limiter", None)
     holds_permit = False
     if limiter is not None and auth.limits.enforced():
@@ -312,19 +323,21 @@ def rate_limit_headers(request: Request) -> dict[str, str]:
     }
 
 
-def scope(required: str) -> Any:
+def scope(required: str, *, wide: bool = False) -> Any:
     """Per-route SEC-A5 scope declaration, e.g.
     `@router.post("/flows", dependencies=[scope("write:flows")])`. The
     collection test in `test_api_keys.py` fails any `/v1` route that does not
-    carry exactly one declaration (default-deny, not default-allow)."""
+    carry exactly one declaration (default-deny, not default-allow). The check
+    is the same `authz.enforce` the studio routes use; `wide` marks a route
+    that returns or changes workspace-wide data (phase 2)."""
     assert required in V1_SCOPES, f"undeclared scope {required!r}"
 
-    async def check(context: V1AuthDep) -> None:
+    async def check(request: Request, context: V1AuthDep) -> None:
         if context is None:  # injected mode — no key auth configured
             return
-        if required in context.scopes or "admin" in context.scopes:
-            return
-        raise ApiError(403, "forbidden", f"API key lacks the '{required}' scope")
+        from tamtree_server.authz import Rule, current_authz, enforce
+
+        await enforce(request, current_authz(request, context), Rule(required, wide=wide))
 
     check.required_scope = required  # type: ignore[attr-defined]  # collection-test marker
     return Depends(check)
@@ -985,16 +998,20 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
 # -- flows ------------------------------------------------------------------
 
 
-def require_scope(context: WorkspaceContext | None, required: str) -> None:
+def require_scope(request: Request, context: WorkspaceContext | None, required: str) -> None:
     """An in-handler scope check, for a route whose declared scope covers its
     common case and one option needs more (`POST /flows` with `publish`)."""
-    if context is None or required in context.scopes or "admin" in context.scopes:
+    if context is None:  # injected mode — no key auth configured
         return
-    raise ApiError(403, "forbidden", f"API key lacks the '{required}' scope")
+    from tamtree_server.authz import current_authz
+
+    current_authz(request, context).require(required)
 
 
 @router.post("/flows", status_code=201, dependencies=[scope("draft:flows")])
-async def create_flow(body: FlowCreate, deps: DepsDep, context: V1AuthDep) -> FlowOut:
+async def create_flow(
+    body: FlowCreate, request: Request, deps: DepsDep, context: V1AuthDep
+) -> FlowOut:
     """Create a flow and publish version 1 through the promotion gate (P9.1
     §WS1 semantics via the shared `publishing.py` core). Ungated workspaces
     keep the historic behavior — create returns a runnable published flow;
@@ -1008,7 +1025,7 @@ async def create_flow(body: FlowCreate, deps: DepsDep, context: V1AuthDep) -> Fl
     from tamtree_server.publishing import dispatch_promotion, stage_publish
 
     if body.publish:
-        require_scope(context, "write:flows")
+        require_scope(request, context, "write:flows")
     await validate_definition_for_workspace(
         body.definition, deps.registry, engine=deps.db, workspace_id=deps.workspace_id
     )

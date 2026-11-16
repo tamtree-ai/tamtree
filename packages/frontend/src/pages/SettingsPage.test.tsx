@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsPage } from './SettingsPage';
+import { withPermissions } from '../test/permissions';
 
 const WORKSPACE = { id: 'ws-1', name: 'Acme Support', slug: 'acme', created_at: '2026-01-01T00:00:00Z' };
 
@@ -36,14 +37,14 @@ function stubApi(role: string) {
           headers: { 'Content-Type': 'application/json' },
         });
       if (path === '/api/auth/me')
-        return json({
+        return json(withPermissions({
           id: 'me',
           email: 'me@acme.com',
           name: 'Me',
           workspace_id: 'ws-1',
           workspace_name: 'Acme Support',
           role,
-        });
+        }));
       if (path === '/api/workspaces') return json(WORKSPACE);
       if (path === '/api/workspaces/members') return json(MEMBERS);
       if (path === '/api/workspaces/invites' && init?.method === 'POST') {

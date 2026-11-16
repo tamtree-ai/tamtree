@@ -10,6 +10,7 @@ import type { McpServerRollup, McpServerRollupItem } from '../lib/mcp-rollup';
 import type { McpServer, McpServerUsageAgent, Tool } from '../lib/tools';
 import { McpServerDetailPage } from './McpServerDetailPage';
 import { HeaderHarness } from '../test/header-harness';
+import { withPermissions } from '../test/permissions';
 
 const SERVER_ID = '01980000-0000-7000-8000-000000000009';
 
@@ -109,7 +110,7 @@ function stubApi({
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith('/api/auth/me')) {
-      return json({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role });
+      return json(withPermissions({ id: 'u1', email: 'a@b.c', name: 'A', workspace_id: 'w', workspace_name: 'W', role }));
     }
     if (url.match(/\/api\/mcp-servers\/[^/]+\/usage$/)) {
       return json({ items: usage });

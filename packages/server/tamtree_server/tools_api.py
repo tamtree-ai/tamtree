@@ -17,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.mcp_client import assert_https_mcp_url
 from tamtree_ai.mcp_sync import sync_mcp_server
-from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
@@ -32,16 +31,9 @@ __all__ = ["tools_router"]
 
 tools_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
 
-# §7.1 membership roles that may act on tools. Registering/marking read-only is
-# an admin action (SEC-F4); the studio Inspector is a trusted-channel test-run
-# (SEC-F3) any editor may drive.
-_ADMIN_ROLES = {"owner", "admin"}
-_EDITOR_ROLES = {"owner", "admin", "editor"}
-
-
-def _require_role(ctx: WorkspaceContext, allowed: set[str]) -> None:
-    if ctx.role not in allowed:
-        raise ApiError(403, "forbidden", "You don't have permission to do that")
+# Who may act on tools is decided by the route rules alone (`authz.py`):
+# registering MCP servers and changing safety flags is `write:tools` (admin,
+# SEC-F4); the studio Inspector test-run (SEC-F3) is `run:flow` (editor).
 
 
 async def _tool_runtime(request: Request, deps: V1Deps) -> ToolRuntime:
@@ -393,7 +385,6 @@ async def update_tool(tool_id: str, body: ToolPatch, ctx: WorkspaceDep, deps: De
     """SEC-F4: an admin marks a tool read-only (`side_effecting=false`) or
     needs-approval (`true`). Admins/owners only — it relaxes a safety gate."""
     _check_uuid(tool_id, "tool_id")
-    _require_role(ctx, _ADMIN_ROLES)
     async with _tx(deps, ctx.workspace_id) as conn:
         result = await conn.execute(
             text(
@@ -442,7 +433,6 @@ async def test_tool(
     input through the same runtime the worker uses. Side-effecting tools require
     an explicit confirmation and execute under a fresh idempotency key."""
     _check_uuid(tool_id, "tool_id")
-    _require_role(ctx, _EDITOR_ROLES)
     async with _tx(deps, ctx.workspace_id) as conn:
         row = (
             (
@@ -733,11 +723,11 @@ async def get_mcp_server_usage(
 async def create_mcp_server(
     body: McpServerCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> McpServerOut:
-    """Register an MCP server (SEC-F4: editor+). For a private server we first
-    store the secret as a credential, then sync with its auth headers. OAuth2
+    """Register an MCP server (SEC-F4: `write:tools`, admin by default). For a
+    private server we first store the secret as a credential, then sync with
+    its auth headers. OAuth2
     servers defer the sync until the browser completes the returned authorize
     URL (there is no access token yet)."""
-    _require_role(ctx, _EDITOR_ROLES)
     try:
         url = assert_https_mcp_url(body.url)
     except ValueError as error:
@@ -944,7 +934,6 @@ async def update_mcp_server(
     Both fields are keyed on `model_fields_set` so an omitted key leaves its
     column alone; see `McpServerPatch`."""
     _check_uuid(server_id, "server_id")
-    _require_role(ctx, _ADMIN_ROLES)
     fields = body.model_fields_set
     assignments = ["updated_at = now()"]
     params: dict[str, Any] = {"id": server_id, "workspace_id": ctx.workspace_id}

@@ -43,7 +43,7 @@ from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 
 from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.authz import role_at_least
+from tamtree_server.authz import AuthzDep
 from tamtree_server.seed import default_examples_dir
 from tamtree_server.settings import Settings
 from tamtree_server.skills_api import _dispatch_skill_scan
@@ -2029,13 +2029,8 @@ async def put_registry_config(
     body: RegistryConfigIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
 ) -> RegistryConfigOut:
     """Turn the community catalog on or off, and optionally point this workspace
-    at its own mirror. Owner/admin only, audited either way."""
-    if not role_at_least(ctx.role, "admin"):
-        raise ApiError(
-            403,
-            "forbidden",
-            "only an owner or admin can change the community catalog setting",
-        )
+    at its own mirror. The route rule (`manage:templates`) gates it; audited
+    either way."""
     override = (body.url or "").strip() or None
     if override is not None and not override.startswith("https://"):
         # Refused here as well as at fetch time. `SafeHttpClient` is what
@@ -2482,7 +2477,7 @@ def _validated_catalog_edits(edits: dict[str, Any] | None) -> dict[str, Any]:
 
 @templates_router.post("/templates/publish")
 async def publish_template(
-    body: PublishRequest, ctx: WorkspaceDep, deps: DepsDep, response: Response
+    body: PublishRequest, ctx: WorkspaceDep, deps: DepsDep, response: Response, authz: AuthzDep
 ) -> WorkspaceTemplateOut:
     """B1: export → secret-scan → store → row. The five-case contract lives in
     `workspace_templates.publish_workspace_template`; this handler is the
@@ -2521,7 +2516,7 @@ async def publish_template(
                 shape=_shape_payload(shape),
                 package=package_to_zip(package),
                 actor_user_id=_actor_user_id(ctx.principal),
-                actor_is_admin=role_at_least(ctx.role, "admin"),
+                actor_is_admin=authz.can("manage:templates"),
             )
         except TemplateError as error:
             raise _api_error(error) from error
@@ -2541,7 +2536,7 @@ async def publish_template(
 
 @templates_router.delete("/templates/workspace/{template_id}")
 async def unpublish_template(
-    template_id: str, ctx: WorkspaceDep, deps: DepsDep
+    template_id: str, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> WorkspaceTemplateOut:
     """B1: unpublish. Removes the catalog row and the stored package; already
     installed copies are untouched, because an install is a copy."""
@@ -2553,7 +2548,7 @@ async def unpublish_template(
                 store,
                 template_id=template_id,
                 actor_user_id=_actor_user_id(ctx.principal),
-                actor_is_admin=role_at_least(ctx.role, "admin"),
+                actor_is_admin=authz.can("manage:templates"),
             )
         except TemplateError as error:
             raise _api_error(error) from error

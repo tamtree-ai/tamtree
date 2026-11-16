@@ -253,11 +253,16 @@ async def test_demoted_creator_shrinks_the_key_and_removal_kills_it(
 
 
 async def test_mint_above_own_role_is_refused() -> None:
-    from tamtree_server.key_scopes import scopes_above_role
+    from tamtree_kernel.hooks import Grants, WorkspaceContext
+    from tamtree_server.authz import Authz
+    from tamtree_server.permissions import ROLE_PERMISSIONS
 
-    # `/api/keys` is admin-only in the authz matrix, so an editor never reaches
-    # the handler; the handler's check is the defence in depth behind it.
-    assert scopes_above_role(["write:settings", "draft:flows"], "editor") == ["write:settings"]
+    # `/api/keys` is admin-only in the route table, so an editor never reaches
+    # the handler; the handler's per-scope `authz.can` is the defence in depth.
+    ctx = WorkspaceContext(workspace_id="ws", principal="user:u", role="editor", scopes=[])
+    authz = Authz(ctx, Grants(workspace=ROLE_PERMISSIONS["editor"]), resource_scoped=False)
+    requested = ["write:settings", "draft:flows"]
+    assert [scope for scope in requested if not authz.can(scope)] == ["write:settings"]
 
 
 async def test_mcp_refuses_admin_keys_and_foreign_origins(app: FastAPI, owner: Owner) -> None:

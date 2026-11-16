@@ -76,19 +76,32 @@ from tamtree_plugin_sdk.search import SearchProvider
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
-from tamtree_kernel.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
+from tamtree_kernel.hooks import (
+    AuditSink,
+    AuthorizationPolicy,
+    AuthProvider,
+    EntitlementGate,
+    WorkspaceResolver,
+)
 from tamtree_kernel.semver import satisfies
 from tamtree_kernel.svg_icon import IconAsset, IconRejected, validate_icon
 
 logger = logging.getLogger(__name__)
 
-HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
+HookName = Literal[
+    "auth_provider",
+    "workspace_resolver",
+    "entitlement_gate",
+    "audit_sink",
+    "authorization_policy",
+]
 
 _HOOK_PROTOCOLS: dict[str, type] = {
     "auth_provider": AuthProvider,
     "workspace_resolver": WorkspaceResolver,
     "entitlement_gate": EntitlementGate,
     "audit_sink": AuditSink,
+    "authorization_policy": AuthorizationPolicy,
 }
 
 _FAMILY_PROTOCOLS: dict[str, type] = {
@@ -829,6 +842,12 @@ class PluginRegistry:
 
     def audit_sink(self) -> AuditSink:
         return cast(AuditSink, self._hooks["audit_sink"])
+
+    def authorization_policy(self) -> AuthorizationPolicy | None:
+        """The registered policy, or `None`: the server then uses its own
+        fixed-role table. Unlike the other hooks the kernel has no default,
+        because the role table is the server's (authz-framework 3.1)."""
+        return cast(AuthorizationPolicy | None, self._hooks.get("authorization_policy"))
 
 
 class _Registrar:

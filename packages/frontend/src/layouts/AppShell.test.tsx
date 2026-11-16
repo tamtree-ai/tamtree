@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { useWorkspaceGuard, type SessionUser, type WorkspaceMembership } from '../lib/session';
+import { permissionsFor } from '../test/permissions';
 import { AppShell, WorkspaceSwitcher } from './AppShell';
 
 // Radix Popover positions against real layout jsdom lacks — standard shims.
@@ -25,6 +26,8 @@ const userIn = (
   workspace_id: workspaceId,
   workspace_name: name,
   role,
+  permissions: permissionsFor(role),
+  resource_scoped: false,
   capabilities: { can_create_workspace: canCreate },
 });
 

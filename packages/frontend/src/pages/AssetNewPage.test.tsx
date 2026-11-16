@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import { HeaderHarness } from '../test/header-harness';
 import { AssetNewPage } from './AssetNewPage';
+import { withPermissions } from '../test/permissions';
 
 function stubApi(role = 'editor', uploadStatus = 201) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -24,14 +25,14 @@ function stubApi(role = 'editor', uploadStatus = 201) {
         }),
       );
     if (url.endsWith('/api/auth/me')) {
-      return json({
+      return json(withPermissions({
         id: 'u1',
         email: 'e@x.io',
         name: 'Ed',
         workspace_id: 'w1',
         workspace_name: 'Acme',
         role,
-      });
+      }));
     }
     if (url.endsWith('/api/assets') && init?.method === 'POST') {
       return json(

@@ -91,7 +91,7 @@ from tamtree_server.agent_pins import agent_pins, strip_agent_pins
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.authz import role_at_least
+from tamtree_server.authz import AuthzDep
 from tamtree_server.bench_agent import (
     ExplainIn,
     ExplainOut,
@@ -2704,10 +2704,15 @@ async def release_flow_edit_lock(
 
 @studio_flows_router.post("/flows/{flow_id}/edit-lock/take-over")
 async def take_over_flow_edit_lock(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    authz: AuthzDep,
+    edit_session: EditSessionDep = None,
 ) -> EditLockOut:
-    """Take the lock from someone who stopped renewing it (stale), or — as an
-    admin — at any time. 409 while it is live for anyone else. Audited."""
+    """Take the lock from someone who stopped renewing it (stale), or — holding
+    `override:edit-lock` (admin by default) — at any time. 409 while it is live
+    for anyone else. Audited."""
     session = _require_edit_session(edit_session)
     user_id = _require_user(ctx)
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -2718,7 +2723,8 @@ async def take_over_flow_edit_lock(
             flow_id=flow_id,
             user_id=user_id,
             session_id=session,
-            is_admin=role_at_least(ctx.role, "admin"),
+            # Phase 2 (A6) narrows this to `can_on` with the flow's project.
+            is_admin=authz.can("override:edit-lock"),
         )
         await record_audit(
             conn,
@@ -4156,7 +4162,7 @@ async def arm_webhook_capture(
     (`webhook_capture.py` carries the reasoning and the two product calls).
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
-    `STUDIO_AUTHZ_MATRIX` entry, like every other write here."""
+    `ROUTE_TABLE` entry, like every other write here."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         row = await arm_capture(
@@ -4212,7 +4218,7 @@ async def test_code(
     never in the App Runtime.
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
-    `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
+    `ROUTE_TABLE` entry (viewers get a 403 before the handler runs)."""
     if body.language not in ("python", "javascript"):
         raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
 
@@ -4389,7 +4395,7 @@ async def generate_code(
 ) -> CodeGenOut:
     """CN7 codegen (D-CN6): one server-side model call that returns code for the
     author to preview. Gate order copies `test-code` — authz (centrally, via
-    `STUDIO_AUTHZ_MATRIX`) → budget → rate limit → the call.
+    `ROUTE_TABLE`) → budget → rate limit → the call.
 
     This endpoint **never executes anything**. It returns text; T4.2/T4.3 show it
     as a diff the user applies by hand, and applying it is an ordinary param
@@ -4667,7 +4673,7 @@ async def infer_output_schema(
     with side effects, one written before its upstream exists.
 
     Gate order is `generate_code`'s, for the same reason — it is the same kind of
-    call: authz (centrally, via `STUDIO_AUTHZ_MATRIX`) → budget → rate limit →
+    call: authz (centrally, via `ROUTE_TABLE`) → budget → rate limit →
     resolve profile → the call. It shares the codegen rate bucket deliberately:
     the cap exists because each call spends provider money, and a second endpoint
     with its own allowance would just widen the hole.

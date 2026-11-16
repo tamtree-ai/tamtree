@@ -41,7 +41,7 @@ import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-group
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
-import { useSession } from '../lib/session';
+import { useCan } from '../lib/session';
 import { cn } from '../lib/utils';
 import {
   assetKindLabel,
@@ -180,8 +180,7 @@ function toQuery(filters: FilterState, offset: number, order: AssetOrder = 'newe
 
 export function AssetsPage() {
   const navigate = useNavigate();
-  const session = useSession();
-  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const canWrite = useCan('write:assets');
 
   /* H1: the folder lives in the URL — the knowledge wizard links straight to
      `/assets?folder=knowledge` — so opening one is a place you can link to. */

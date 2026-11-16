@@ -67,13 +67,7 @@ import {
   type ProfilePatch,
   type TimeFormat,
 } from '../lib/account';
-import {
-  deviceClock,
-  deviceTimeZone,
-  formatInZone,
-  formatWith,
-  isValidTimeZone,
-} from '../lib/format';
+import { deviceClock, deviceTimeZone, isValidTimeZone } from '../lib/format';
 import { identityClasses, monogram } from '../lib/identity';
 import { useCan, useSession, type SessionUser } from '../lib/session';
 import { START_PAGES } from '../lib/start-pages';
@@ -142,20 +136,10 @@ const THEME_OPTIONS: { value: ThemeChoice; name: string; description: string }[]
   { value: 'system', name: 'Match system', description: 'Follows this device’s setting.' },
 ];
 
-/** The two clocks, each showing the time it is now in `zone`, so the choice is
- *  between two readings of the same moment and not two made-up examples. */
-function clockOptions(
-  now: Date,
-  zone: string,
-): { value: TimeFormat; name: string; description: string }[] {
-  const timeZone = zone && isValidTimeZone(zone) ? zone : deviceTimeZone();
-  const read = (clock: '12h' | '24h') =>
-    formatWith(now, { hour: 'numeric', minute: '2-digit' }, { timeZone, clock });
-  return [
-    { value: '12h', name: '12-hour', description: read('12h') },
-    { value: '24h', name: '24-hour', description: read('24h') },
-  ];
-}
+const TIME_FORMAT_OPTIONS: { value: TimeFormat; name: string }[] = [
+  { value: '12h', name: '12-hour' },
+  { value: '24h', name: '24-hour' },
+];
 
 function zoneOptions(): { value: string; label: string }[] {
   let zones: string[] = [];
@@ -536,12 +520,6 @@ export function AccountPage() {
 
   const zones = useMemo(zoneOptions, []);
   const device = useMemo(deviceTimeZone, []);
-  // The clock examples show the real time, so keep them moving.
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   if (session.isError) {
     return (
@@ -560,9 +538,8 @@ export function AccountPage() {
     form.phone.trim() !== '' && !PHONE.test(form.phone.trim())
       ? 'Digits, spaces and + ( ) . - only.'
       : null;
-  const preview = formatInZone(now, form.timezone || undefined, form.timeFormat);
   const zoneError =
-    form.timezone !== '' && preview === '' ? 'That is not a timezone name.' : null;
+    form.timezone !== '' && !isValidTimeZone(form.timezone) ? 'That is not a timezone name.' : null;
   const invalid = nameError !== null || phoneError !== null || zoneError !== null;
   const canChangeEmail = user.capabilities?.can_change_email === true;
 
@@ -672,7 +649,7 @@ export function AccountPage() {
                 columns={2}
                 value={form.timeFormat}
                 onChange={(value) => set('timeFormat', value)}
-                options={clockOptions(now, form.timezone)}
+                options={TIME_FORMAT_OPTIONS}
               />
             </div>
           </Section>

@@ -4,6 +4,7 @@
  * the server's Pydantic models (`workspace_api.py`) — the JSON is the contract.
  */
 
+import type { Avatar } from './account';
 import { api } from './api';
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner';
@@ -23,6 +24,8 @@ export interface Member {
   name: string;
   role: Role;
   created_at: string;
+  job_title?: string | null;
+  avatar?: Avatar;
 }
 
 export interface Invite {

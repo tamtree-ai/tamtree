@@ -212,3 +212,27 @@ export function runDurationMs(
   const end = run.completed_at ? new Date(run.completed_at).getTime() : now;
   return Math.max(0, end - new Date(run.started_at).getTime());
 }
+
+/** A moment as a given account setting would show it: in `timeZone` (an IANA
+ *  name; undefined follows the device) with the chosen clock. Used by the
+ *  account page's live preview. */
+export function formatInZone(
+  when: Date,
+  timeZone: string | undefined,
+  timeFormat: 'auto' | '12h' | '24h' = 'auto',
+): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+      ...(timeZone ? { timeZone } : {}),
+      ...(timeFormat === 'auto' ? {} : { hour12: timeFormat === '12h' }),
+    }).format(when);
+  } catch {
+    return ''; // an unknown zone name: the caller shows its own error
+  }
+}

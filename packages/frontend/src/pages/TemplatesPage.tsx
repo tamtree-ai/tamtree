@@ -202,9 +202,13 @@ function StaleStamp({ federation }: { federation: CatalogFederation }) {
 function TemplatesStatStrip({
   items,
   installedCount,
+  installedPackages,
 }: {
   items: CatalogEntry[] | undefined;
+  /** Import events (`/templates/installs` rows). */
   installedCount: number | undefined;
+  /** Distinct packages among them. */
+  installedPackages: number | undefined;
 }) {
   if (!items) {
     return (
@@ -236,8 +240,12 @@ function TemplatesStatStrip({
       />
       <StatTile
         label="Installed here"
-        value={installedCount === undefined ? '—' : nf.format(installedCount)}
-        detail={installedCount === undefined ? 'Not measured' : 'Packages imported into this workspace'}
+        value={installedPackages === undefined ? '—' : nf.format(installedPackages)}
+        detail={
+          installedCount === undefined
+            ? 'Not measured'
+            : `Different packages, from ${nf.format(installedCount)} imports`
+        }
       />
     </>
   );
@@ -346,9 +354,7 @@ function InstallRow({
   );
 }
 
-/** What each import created — above the catalog, since what you already have
- *  reads before what you could add. Renders nothing on a workspace with no
- *  installs, so a fresh workspace sees the catalog unchanged. */
+/** What each import created: the Installed tab. One row per import event. */
 function InstalledPackages({ highlightInstallId }: { highlightInstallId: string | null }) {
   const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
   const [expandedId, setExpandedId] = useState<string | null>(highlightInstallId);
@@ -357,20 +363,26 @@ function InstalledPackages({ highlightInstallId }: { highlightInstallId: string 
   }, [highlightInstallId]);
 
   if (installs.isError) {
-    return (
-      <div className="mb-8">
-        <h2 className="text-base font-semibold text-ink">Installed packages</h2>
-        <p className="mt-3 text-sm text-danger-ink">Couldn’t load your installed packages.</p>
-      </div>
-    );
+    return <p className="mt-4 text-sm text-danger-ink">Couldn’t load your installed packages.</p>;
   }
 
   const items = installs.data?.items ?? [];
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        className="mt-6"
+        title="Nothing installed yet."
+        detail="Install a template from the catalog and its history shows up here."
+      />
+    );
+  }
 
   return (
-    <div className="mb-8">
-      <h2 className="text-base font-semibold text-ink">Installed packages</h2>
+    <div>
+      <p className="mt-3 text-sm text-ink-3">
+        Every import into this workspace, newest first. Installing the same template twice is two
+        entries.
+      </p>
       <div className="mt-3 overflow-hidden rounded border border-line bg-surface">
         <ul>
           {items.map((install) => (
@@ -418,6 +430,10 @@ export function TemplatesPage() {
      over. Landing on `official` made the other three feel like somewhere else
      to go rather than part of one catalog. */
   const [tier, setTier] = useState<Tier>('all');
+  /* What you have imported is a view of this page, not a block above it: the
+     catalog is the point of the page, and a long install history in front of
+     it buried the templates. */
+  const [view, setView] = useState<'catalog' | 'installed'>('catalog');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
 
@@ -559,12 +575,10 @@ export function TemplatesPage() {
         actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
       />
 
-      <InstalledPackages highlightInstallId={highlightInstallId} />
-
       {catalog.isLoading && (
         <>
           <StatStrip className="mt-6">
-            <TemplatesStatStrip items={undefined} installedCount={undefined} />
+            <TemplatesStatStrip items={undefined} installedCount={undefined} installedPackages={undefined} />
           </StatStrip>
           <CardGrid className="mt-6">
             {Array.from({ length: LOADING_CARD_COUNT }, (_, i) => (
@@ -594,9 +608,16 @@ export function TemplatesPage() {
       {catalog.data && allEntries.length > 0 && (
         <>
           <StatStrip className="mt-6">
-            <TemplatesStatStrip items={allEntries} installedCount={installs.data?.items.length} />
+            <TemplatesStatStrip
+              items={allEntries}
+              installedCount={installs.data?.items.length}
+              installedPackages={
+                installs.data ? new Set(installs.data.items.map((i) => i.package_name)).size : undefined
+              }
+            />
           </StatStrip>
 
+          {view === 'catalog' && (
           <ListToolbar
             className="mt-6"
             search={{
@@ -674,11 +695,17 @@ export function TemplatesPage() {
               />
             </FilterBar>
           </ListToolbar>
+          )}
 
           <Tabs
             className="mt-3"
-            value={tier}
+            value={view === 'installed' ? 'installed' : tier}
             onValueChange={(value) => {
+              if (value === 'installed') {
+                setView('installed');
+                return;
+              }
+              setView('catalog');
               setTier(value as Tier);
               setPage(1);
             }}
@@ -707,10 +734,21 @@ export function TemplatesPage() {
                   </TabsTrigger>
                 );
               })}
+              <TabsTrigger value="installed" className="ml-auto">
+                Installed{' '}
+                <TabCount
+                  count={installs.data?.items.length ?? 0}
+                  active={view === 'installed'}
+                />
+              </TabsTrigger>
               <StaleStamp federation={federation} />
             </TabsList>
           </Tabs>
 
+          {view === 'installed' ? (
+            <InstalledPackages highlightInstallId={highlightInstallId} />
+          ) : (
+            <>
           {/* The disabled tabs' reasons. They live under the strip rather than
               in a tooltip because a disabled tab cannot be focused, and a
               reason nobody using a keyboard can reach is not a reason.
@@ -810,6 +848,8 @@ export function TemplatesPage() {
               </div>
             </>
           )}
+            </>
+          )}
         </>
       )}
 
@@ -836,6 +876,7 @@ export function TemplatesPage() {
           onClose={() => setSource(null)}
           onViewPackage={(installId) => {
             setHighlightInstallId(installId);
+            setView('installed');
             setSource(null);
             void queryClient.invalidateQueries({ queryKey: ['template-catalog'] });
           }}

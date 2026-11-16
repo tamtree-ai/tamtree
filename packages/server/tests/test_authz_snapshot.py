@@ -26,6 +26,8 @@ SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "authz_snapshot.json
 # who may call it is still a deliberate, visible decision.
 ADDED_SINCE_SNAPSHOT: dict[str, list[str]] = {
     "GET /api/search": ["viewer", "editor", "admin", "owner"],  # search-box S2
+    "GET /api/search/recent": ["viewer", "editor", "admin", "owner"],  # search-box S2
+    "POST /api/search/recent": ["viewer", "editor", "admin", "owner"],  # search-box S2
 }
 EXPECTED_API: dict[str, list[str]] = {**SNAPSHOT["api"], **ADDED_SINCE_SNAPSHOT}
 

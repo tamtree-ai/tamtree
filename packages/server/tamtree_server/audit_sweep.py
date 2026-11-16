@@ -118,6 +118,10 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # and starts nothing, and the editor asks it on every hover. Denied
         # attempts are still recorded.
         ("POST", "/api/flows/{flow_id}/run-plan"),
+        # search-box S2: the palette records every open of a workflow, agent
+        # or run; it changes no configuration, and a row per open would bury
+        # the log. Denied attempts are still recorded.
+        ("POST", "/api/search/recent"),
         # 3.1: a read the editor makes as the author types.
         ("POST", "/api/flows/{flow_id}/nodes/{node_id}/preview"),
         # Phase 9: the handlers record `step.ai_propose` / `step.ai_explain`.

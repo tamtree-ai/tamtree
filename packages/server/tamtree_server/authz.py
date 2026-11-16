@@ -612,6 +612,10 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     # the handler narrows workflows and runs by project (`list_scope`) and
     # only looks runs up for a principal holding `read:runs`.
     ("GET", "/api/search"): Rule("read:workspace"),
+    # Recents are the member's own opens, read through the same narrowing; the
+    # POST records an open, a read-level act (it 404s on what they can't see).
+    ("GET", "/api/search/recent"): Rule("read:workspace"),
+    ("POST", "/api/search/recent"): Rule("read:workspace"),
     # -- skills (P4.8) ----------------------------------------------------------
     ("GET", "/api/skills"): Rule("read:workspace"),
     ("POST", "/api/skills"): Rule("write:skills"),

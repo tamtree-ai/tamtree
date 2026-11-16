@@ -22,9 +22,9 @@ from tamtree_kernel.hooks import Grants, WorkspaceContext
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.authz import Authz
-from tamtree_server.search_api import RUN_KIND, SearchGroup, run_search
+from tamtree_server.search_api import RUN_KIND, SearchGroup, list_recent, record_open, run_search
 from tamtree_server.search_index import SEARCH_KINDS
-from tamtree_server.v1 import V1Deps
+from tamtree_server.v1 import ApiError, V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -327,3 +327,142 @@ async def test_project_member_sees_only_their_projects_flows_and_runs(
     # No grants: nothing.
     nobody = _authz(workspace_id, workspace=set(), by_project={})
     assert await _as(admin_engine, nobody, "invoice") == []
+
+
+# -- recents (O4: server-side) ------------------------------------------------
+
+
+async def _me(client: httpx.AsyncClient) -> str:
+    me = await client.get("/api/auth/me")
+    assert me.status_code == 200, me.text
+    return str(me.json()["id"])
+
+
+async def _open(client: httpx.AsyncClient, kind: str, entity_id: str) -> int:
+    response = await client.post(
+        "/api/search/recent", json={"kind": kind, "id": entity_id}, headers=CSRF
+    )
+    return response.status_code
+
+
+async def _recent(client: httpx.AsyncClient, **params: Any) -> list[dict[str, Any]]:
+    response = await client.get("/api/search/recent", params=params)
+    assert response.status_code == 200, response.text
+    return list(response.json()["items"])
+
+
+async def test_recents_newest_first_live_titles_and_deletions_drop_out(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    first = await _flow(client, "Invoice triage")
+    second = await _flow(client, "Weekly report")
+    run_id = await _run(admin_engine, workspace_id, first)
+    assert await _recent(client) == []
+
+    for kind, entity_id in [("flow", first), ("flow", second), (RUN_KIND, run_id), ("flow", first)]:
+        assert await _open(client, kind, entity_id) == 204
+    items = await _recent(client)
+    assert [(i["kind"], i["id"]) for i in items] == [
+        ("flow", first),
+        (RUN_KIND, run_id),
+        ("flow", second),
+    ]
+    assert items[0]["url"] == f"/flows/{first}/edit"
+    assert items[1]["title"] == f"Invoice triage · run {run_id[:8]}"
+    assert [i["id"] for i in await _recent(client, limit=1)] == [first]
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET name = 'Invoice desk' WHERE id = :id"), {"id": first}
+        )
+    assert (await _recent(client))[0]["title"] == "Invoice desk"
+
+    deleted = await client.delete(f"/api/flows/{second}", headers=CSRF)
+    assert deleted.status_code in (200, 204), deleted.text
+    assert second not in {i["id"] for i in await _recent(client)}
+
+    # An open changes no configuration: no audit row for it.
+    async with admin_engine.connect() as conn:
+        rows = await conn.scalar(
+            text(
+                "SELECT count(*) FROM audit_log WHERE workspace_id = :ws AND action LIKE 'search%'"
+            ),
+            {"ws": workspace_id},
+        )
+    assert rows == 0
+
+
+async def test_recording_refuses_unknown_kinds_and_unseen_things(ws_app: FastAPI) -> None:
+    mine, _ = await _register(ws_app)
+    theirs, _ = await _register(ws_app)
+    try:
+        their_flow = await _flow(theirs, "Invoice triage")
+        assert await _open(mine, "credential", their_flow) == 422
+        assert await _open(mine, "flow", their_flow) == 404  # another workspace's
+        assert await _open(mine, "flow", str(uuid.uuid4())) == 404
+        assert await _open(mine, RUN_KIND, "not-a-uuid") == 404
+        assert await _recent(mine) == []
+    finally:
+        await mine.aclose()
+        await theirs.aclose()
+
+
+async def test_recents_keep_the_newest_thirty(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    user_id = await _me(client)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO recent_items (workspace_id, user_id, kind, entity_id, opened_at)"
+                " SELECT :ws, :user, 'flow', 'gone-' || n, now() - make_interval(mins => n)"
+                " FROM generate_series(1, 35) n"
+            ),
+            {"ws": workspace_id, "user": user_id},
+        )
+    flow_id = await _flow(client, "Invoice triage")
+    assert await _open(client, "flow", flow_id) == 204
+    async with admin_engine.connect() as conn:
+        kept = (
+            await conn.execute(
+                text(
+                    "SELECT entity_id FROM recent_items WHERE workspace_id = :ws"
+                    " ORDER BY opened_at DESC"
+                ),
+                {"ws": workspace_id},
+            )
+        ).all()
+    assert len(kept) == 30
+    assert kept[0].entity_id == flow_id
+    assert kept[-1].entity_id == "gone-29"
+    # Rows whose thing is gone are never shown.
+    assert [i["id"] for i in await _recent(client)] == [flow_id]
+
+
+async def test_recents_follow_project_grants(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    user_id = await _me(client)
+    mine = await _flow(client, "Invoice mine")
+    theirs = await _flow(client, "Invoice theirs")
+    my_project = await _in_project(admin_engine, workspace_id, mine)
+    await _in_project(admin_engine, workspace_id, theirs)
+    their_run = await _run(admin_engine, workspace_id, theirs)
+    for kind, entity_id in [("flow", mine), ("flow", theirs), (RUN_KIND, their_run)]:
+        assert await _open(client, kind, entity_id) == 204  # recorded as a full member
+
+    member = _authz(
+        workspace_id, workspace=set(), by_project={my_project: {"read:workspace", "read:runs"}}
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        visible = await list_recent(conn, member, user_id, 20)
+        assert [hit.id for hit in visible] == [mine]
+        with pytest.raises(ApiError) as refused:
+            await record_open(conn, member, user_id, "flow", theirs)
+        assert refused.value.status == 404

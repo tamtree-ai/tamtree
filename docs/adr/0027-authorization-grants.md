@@ -1,6 +1,6 @@
 # ADR 0027 — Access is decided from permissions; a policy supplies grants and the core evaluates them
 
-**Status** Accepted · **Decided** 2026-11-16 · **Accepted** 2026-11-16 (merged to `main` as `7f41d0ac`)
+**Status** Accepted (amended by [ADR 0028](0028-project-scoped-access.md)) · **Decided** 2026-11-16 · **Accepted** 2026-11-16 (merged to `main` as `7f41d0ac`)
 
 *Planned in the `2026-11-16-acl-framework` planning subproject (rulings R1, R2, R5, R6 of its core plan). Citations
 are pinned to `7f41d0ac`, the merge commit.*

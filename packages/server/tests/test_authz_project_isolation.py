@@ -211,3 +211,15 @@ async def test_the_member_still_reaches_their_own_project(world: dict[str, Any])
     assert (await member.get(f"/api/flows/{a['flow']}")).status_code == 200
     flows = (await member.get("/api/flows")).json()["items"]
     assert [f["id"] for f in flows] == [a["flow"]]
+
+
+async def test_the_flows_rollup_sums_only_the_members_projects(world: dict[str, Any]) -> None:
+    """A9: the Workflows stat strip. B holds one run; the member sees A only."""
+    a, b = world["a"], world["b"]
+    member = (await world["member"].get("/api/flows/rollup")).json()
+    assert [entry["flow_id"] for entry in member["items"]] == [a["flow"]]
+    assert member["totals"]["flows_total"] == 1
+    assert member["totals"]["runs"] == 0
+    owner = (await world["owner"].get("/api/flows/rollup")).json()
+    assert {entry["flow_id"] for entry in owner["items"]} == {a["flow"], b["flow"]}
+    assert owner["totals"]["runs"] == 1

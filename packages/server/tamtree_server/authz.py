@@ -726,8 +726,7 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
 # the classification reads in one place; applied to the rows below.
 
 #: Aggregates across flows or runs that a project member does not plainly
-#: need. `/api/flows/rollup` is here rather than filtered: its stat strip sums
-#: the whole workspace (A9 revisits it with the Workflows page).
+#: need.
 WIDE_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/guardrail-events"),
@@ -744,7 +743,6 @@ WIDE_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/templates/origin/{kind}/{resource_id}"),
         ("GET", "/api/assets/retention"),
         ("GET", "/api/digests"),
-        ("GET", "/api/flows/rollup"),
     }
 )
 
@@ -797,6 +795,7 @@ HANDLER_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/flows"),
         ("POST", "/api/flows"),
+        ("GET", "/api/flows/rollup"),
         ("GET", "/api/folders"),
         ("POST", "/api/folders"),
         ("GET", "/api/projects"),

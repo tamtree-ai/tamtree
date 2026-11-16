@@ -9,7 +9,18 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { Button, Field, Input, Label } from '../components/ui';
+import {
+  Button,
+  Field,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui';
+import type { Folder, Project } from '../lib/organization';
 import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
 
@@ -31,6 +42,9 @@ const CARDS: { kind: WorkflowKind; title: string; blurb: string }[] = [
  *  "Untitled workflow", which is what filled the listing with indistinguishable
  *  rows. A type-based default at least says what it is until the author
  *  renames it — and renaming is now possible (R2-F-007/R3-F-004). */
+/** The folder picker's "No folder" value — Radix Select refuses `''`. */
+const UNFILED = 'unfiled';
+
 function defaultNameFor(kind: WorkflowKind): string {
   return kind === 'crew' ? 'New crew' : 'New pipeline';
 }
@@ -42,17 +56,26 @@ export function NewWorkflowDialog({
   onClose,
   creating,
   error,
+  folders = [],
+  projects = [],
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
   /** `isDefault`: the name is the type's default, untouched — the caller may
-   *  number it ("New pipeline 2") when that name is taken. */
-  onCreate: (name: string, isDefault: boolean) => void;
+   *  number it ("New pipeline 2") when that name is taken. `folderId`: where
+   *  to file it, `null` for unfiled. */
+  onCreate: (name: string, isDefault: boolean, folderId: string | null) => void;
   onClose: () => void;
   creating: boolean;
   error?: string | null;
+  /** authz A9 (Q3): offered only when the workspace has folders. A project
+   *  member must choose one in their project; the server says so if not. */
+  folders?: readonly Folder[];
+  projects?: readonly Project[];
 }) {
   const [name, setName] = useState(() => defaultNameFor(kind));
+  const [folderId, setFolderId] = useState<string>(UNFILED);
+  const projectName = new Map(projects.map((project) => [project.id, project.name]));
   // Tracks whether the author has typed a name of their own — once they have,
   // switching cards must not clobber it with the other kind's default.
   const nameTouched = useRef(false);
@@ -74,7 +97,7 @@ export function NewWorkflowDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (!trimmedName || creating) return;
-          onCreate(trimmedName, !nameTouched.current);
+          onCreate(trimmedName, !nameTouched.current, folderId === UNFILED ? null : folderId);
         }}
       >
         <div className="flex items-start justify-between border-b border-line px-5 py-4">
@@ -108,6 +131,30 @@ export function NewWorkflowDialog({
               />
             )}
           </Field>
+          {folders.length > 0 && (
+            <Field
+              htmlFor="new-workflow-folder"
+              label="Folder"
+              hint="A workflow in a project’s folder belongs to that project."
+            >
+              <Select value={folderId} onValueChange={setFolderId}>
+                <SelectTrigger id="new-workflow-folder" aria-describedby="new-workflow-folder-hint">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNFILED}>No folder</SelectItem>
+                  {folders.map((folder) => {
+                    const project = folder.project_id ? projectName.get(folder.project_id) : undefined;
+                    return (
+                      <SelectItem key={folder.id} value={folder.id}>
+                        {project ? `${folder.name} · ${project}` : folder.name}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <div>
             {/* Not a `Field`: the control below is a group of buttons rather
                 than one focusable input, so a label element would have nothing

@@ -621,10 +621,17 @@ export const createFlow = (
   name: string,
   definition: FlowDefinition,
   flowType: FlowDefinition['flow_type'] = definition.flow_type,
+  /** Files the new workflow (authz A6, Q3). Sent only when chosen. */
+  folderId: string | null = null,
 ) =>
   api<StudioFlow>('/api/flows', {
     method: 'POST',
-    body: { name, flow_type: flowType, definition },
+    body: {
+      name,
+      flow_type: flowType,
+      definition,
+      ...(folderId ? { folder_id: folderId } : {}),
+    },
   });
 
 export const updateFlow = (

@@ -1284,7 +1284,7 @@ async def list_flows(
 _ROLLUP_FLOWS_TOTALS = (
     "SELECT count(*) AS flows_total,"
     " count(*) filter (where created_at >= date_trunc('month', now())) AS added_this_month"
-    " FROM flows WHERE workspace_id = :ws"
+    " FROM flows f WHERE f.workspace_id = :ws AND {flow_scope}"
 )
 
 # `:days2` (`2 * days`, bound by the caller) both drives `runs_prev` and
@@ -1308,6 +1308,7 @@ _ROLLUP_FLOW_RUN_WINDOW_TOTALS = (
     "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
     " FROM runs"
     " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    " AND {run_scope}"
 )
 
 _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
@@ -1318,6 +1319,7 @@ _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
     "   and created_at < now() - make_interval(days => :days)), 0) AS spend_prev"
     " FROM usage_ledger"
     " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    " AND {spend_scope}"
 )
 
 # One row per flow (LEFT JOIN from the full `flows` set) — a flow with no
@@ -1340,7 +1342,7 @@ _ROLLUP_FLOW_RUN_TOTALS = (
     " FROM flows f"
     " LEFT JOIN run_totals rt ON rt.flow_id = f.id"
     " LEFT JOIN spend_totals st ON st.flow_id = f.id"
-    " WHERE f.workspace_id = :ws"
+    " WHERE f.workspace_id = :ws AND {flow_scope}"
     " ORDER BY f.id"
 )
 
@@ -1363,7 +1365,7 @@ _ROLLUP_FLOW_RUNS_BY_DAY = (
     " FROM flows f"
     " CROSS JOIN day_series d"
     " LEFT JOIN run_days rd ON rd.flow_id = f.id AND rd.day = d.day"
-    " WHERE f.workspace_id = :ws"
+    " WHERE f.workspace_id = :ws AND {flow_scope}"
     " ORDER BY f.id, d.day"
 )
 
@@ -1373,15 +1375,31 @@ _ROLLUP_FLOW_RUNS_BY_DAY = (
 # flow_id="rollup" (same trap `agents_api.py` documents).
 @studio_flows_router.get("/flows/rollup")
 async def get_flows_rollup(
-    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(7, ge=1, le=90)
+    ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep, days: int = Query(7, ge=1, le=90)
 ) -> FlowRollup:
-    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2}
+    """A9: sums over the flows the caller can see. For a workspace-wide holder
+    that is the whole workspace, spend not attributed to a run included; for a
+    project member it is their projects' flows, their runs and those runs'
+    spend only."""
+    flow_scope, scope_params = flow_filter(authz, "read:workspace", "f.id")
+    run_scope, _ = flow_filter(authz, "read:workspace", "flow_id")
+    if run_scope == "TRUE":
+        spend_scope = "TRUE"
+    else:
+        inner, _ = flow_filter(authz, "read:workspace", "authz_r.flow_id")
+        spend_scope = f"run_id IN (SELECT authz_r.id FROM runs authz_r WHERE {inner})"
+    scopes = {"flow_scope": flow_scope, "run_scope": run_scope, "spend_scope": spend_scope}
+
+    def sql(template: str) -> Any:
+        return text(template.format(**scopes))
+
+    params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2, **scope_params}
     async with _tx(deps, ctx.workspace_id) as conn:
-        flows_totals = (await conn.execute(text(_ROLLUP_FLOWS_TOTALS), params)).one()
-        run_window = (await conn.execute(text(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
-        spend_window = (await conn.execute(text(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
-        run_totals = (await conn.execute(text(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
-        day_rows = (await conn.execute(text(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
+        flows_totals = (await conn.execute(sql(_ROLLUP_FLOWS_TOTALS), params)).one()
+        run_window = (await conn.execute(sql(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
+        spend_window = (await conn.execute(sql(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
+        run_totals = (await conn.execute(sql(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
+        day_rows = (await conn.execute(sql(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
 
     runs_by_day: dict[str, list[int]] = {}
     for row in day_rows:

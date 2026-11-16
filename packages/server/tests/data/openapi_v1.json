@@ -13856,6 +13856,18 @@
             "title": "Name",
             "type": "string"
           },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "resource_scoped": {
+            "default": false,
+            "title": "Resource Scoped",
+            "type": "boolean"
+          },
           "role": {
             "title": "Role",
             "type": "string"

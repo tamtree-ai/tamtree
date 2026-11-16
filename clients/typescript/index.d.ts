@@ -6611,6 +6611,13 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Permissions */
+            permissions?: string[];
+            /**
+             * Resource Scoped
+             * @default false
+             */
+            resource_scoped: boolean;
             /** Role */
             role: string;
             /** Workspace Id */

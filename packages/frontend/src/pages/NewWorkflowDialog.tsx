@@ -122,6 +122,14 @@ export function NewWorkflowDialog({
                   Browse →
                 </span>
               </button>
+              {/* The two paths are alternatives, not steps: a hairline rule
+                  with a centred "or" says so without adding another box. The
+                  word stays readable to screen readers; only the rules hide. */}
+              <div className="flex items-center gap-3 px-1">
+                <span className="h-px flex-1 bg-line" aria-hidden />
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-2">or</span>
+                <span className="h-px flex-1 bg-line" aria-hidden />
+              </div>
             </>
           )}
           <section

@@ -712,7 +712,11 @@ export function AppShell() {
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const activeGroup = activeGroupLabel(location.pathname);
-  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(DEFAULT_COLLAPSED, activeGroup);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(
+    DEFAULT_COLLAPSED,
+    activeGroup,
+    location.pathname,
+  );
   const navGroups = visibleGroups(user?.permissions);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);

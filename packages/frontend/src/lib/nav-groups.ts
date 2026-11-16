@@ -18,7 +18,7 @@
  * preference is worth less than a sidebar that renders.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 // v2: the groups were renamed and regrouped (nav-focus), so the old labels
 // would read as "everything open". Resetting once is the accepted cost.
@@ -66,8 +66,19 @@ export interface CollapsedGroups {
 export function useCollapsedGroups(
   defaults: readonly string[] = [],
   locked: string | null = null,
+  pathname: string = '',
 ): CollapsedGroups {
   const [stored, setStored] = useState<Set<string>>(() => readCollapsed(defaults));
+
+  // On every landing (refresh or nav click) only the group holding the page may
+  // be open: none for a main-list page, otherwise just the locked one.
+  useEffect(() => {
+    const next = new Set(defaults.filter((label) => label !== locked));
+    setStored(next);
+    writeCollapsed(next);
+    // Keyed on the route, not on `defaults` identity, so it fires per navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, locked]);
 
   const toggle = useCallback(
     (label: string) => {

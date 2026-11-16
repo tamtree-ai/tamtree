@@ -311,18 +311,23 @@ describe('AppShell sidebar', () => {
     expect(screen.getByRole('link', { name: 'Workflows' })).toBeInTheDocument();
   });
 
-  it('toggles a foldable group and remembers it', async () => {
+  it('toggles a foldable group, and a fresh landing folds it again', async () => {
     const view = mountShell('/dashboard');
     fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
     expect(screen.getByRole('link', { name: 'Skills' })).toBeInTheDocument();
 
+    // A refresh on a main-list page folds every foldable group.
     view.unmount();
     mountShell('/dashboard');
-    expect(await screen.findByRole('link', { name: 'Skills' })).toBeInTheDocument();
-
-    // And back the other way, which must be remembered too.
-    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    await screen.findByRole('button', { name: 'Library' });
     expect(screen.queryByRole('link', { name: 'Skills' })).toBeNull();
+  });
+
+  it('opens only the active group on landing, whatever was saved', async () => {
+    localStorage.setItem('tamtree.nav.collapsed.v2', '[]');
+    mountShell('/knowledge');
+    expect(await screen.findByRole('link', { name: 'Skills' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
   });
 
   it('hints how many lines a folded group holds, and drops the hint once open', async () => {

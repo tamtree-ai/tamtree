@@ -78,9 +78,12 @@ describe('nav-groups', () => {
       expect([...result.current.collapsed]).toEqual(['Improve']);
     });
 
-    it('does not write the lock to storage', () => {
-      renderHook(() => useCollapsedGroups(ALL, 'Set up'));
-      expect(localStorage.getItem('tamtree.nav.collapsed.v2')).toBeNull();
+    it('folds every other group on landing, leaving the locked one open', () => {
+      const { result } = renderHook(() => useCollapsedGroups(ALL, 'Set up'));
+      expect(result.current.collapsed.has('Set up')).toBe(false);
+      expect(JSON.parse(localStorage.getItem('tamtree.nav.collapsed.v2') ?? 'null')).not.toContain(
+        'Set up',
+      );
     });
   });
 });

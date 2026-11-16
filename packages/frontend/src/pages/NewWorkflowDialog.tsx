@@ -42,6 +42,7 @@ export function NewWorkflowDialog({
   onClose,
   creating,
   error,
+  onBrowseTemplates,
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
@@ -51,6 +52,9 @@ export function NewWorkflowDialog({
   onClose: () => void;
   creating: boolean;
   error?: string | null;
+  /** Leaves the dialog for the Templates page — a template implies its own
+   *  kind and name, so nothing typed here carries over. Omitted: no row. */
+  onBrowseTemplates?: () => void;
 }) {
   const [name, setName] = useState(() => defaultNameFor(kind));
   // Tracks whether the author has typed a name of their own — once they have,
@@ -145,6 +149,17 @@ export function NewWorkflowDialog({
               You can combine them later — run a crew as a pipeline step, or hand a pipeline to a
               crew as a tool.
             </p>
+            {onBrowseTemplates && (
+              <div className="mt-3 border-t border-line pt-3">
+                <button
+                  type="button"
+                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
+                  onClick={onBrowseTemplates}
+                >
+                  Or start from a template →
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-line px-5 py-3.5">

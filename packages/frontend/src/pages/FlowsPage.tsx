@@ -1575,6 +1575,10 @@ export function FlowsPage() {
           onKindChange={setKind}
           onCreate={(name, isDefault) => create.mutate({ kind, name, isDefault })}
           onClose={() => setDialogOpen(false)}
+          onBrowseTemplates={() => {
+            setDialogOpen(false);
+            void navigate('/templates');
+          }}
           creating={create.isPending}
           error={
             create.isError

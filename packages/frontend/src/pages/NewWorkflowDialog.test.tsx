@@ -53,6 +53,15 @@ describe('NewWorkflowDialog', () => {
     expect(props.onKindChange).toHaveBeenCalledWith('pipeline');
   });
 
+  it('offers the Templates page only when the caller wires it', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: /start from a template/i })).toBeNull();
+    const onBrowseTemplates = vi.fn();
+    setup({ onBrowseTemplates });
+    fireEvent.click(screen.getByRole('button', { name: /start from a template/i }));
+    expect(onBrowseTemplates).toHaveBeenCalledTimes(1);
+  });
+
   // R2-F-006/R3-F-003: every workflow used to be created as "Untitled
   // workflow" with no way to name it up front.
   describe('naming (R2-F-006/R3-F-003)', () => {

@@ -73,7 +73,6 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Build',
     items: [
       { to: '/flows', label: 'Workflows', icon: GitBranch },
-      { to: '/templates', label: 'Templates', icon: LayoutTemplate },
       { to: '/agents', label: 'Agents', icon: Bot },
       { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
@@ -121,6 +120,15 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/**
+ * Pages that are real destinations but have no rail line. Templates is
+ * reached from "New workflow" (and the Workflows empty state) rather than the
+ * rail, but its hero still wears an icon, so `navIconFor` reads this too.
+ */
+const OFF_RAIL_ICONS: Record<string, LucideIcon> = {
+  '/templates': LayoutTemplate,
+};
+
 export function matchesPath(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
@@ -148,6 +156,7 @@ export function isItemActive(pathname: string, item: NavItem): boolean {
  */
 export function navIconFor(pathname: string): LucideIcon | null {
   const at = pathname.replace(/\/+$/, '') || '/';
+  if (OFF_RAIL_ICONS[at]) return OFF_RAIL_ICONS[at];
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (item.to === at) return item.icon;

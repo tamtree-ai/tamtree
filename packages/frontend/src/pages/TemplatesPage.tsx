@@ -552,6 +552,7 @@ export function TemplatesPage() {
     <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
+        back={{ to: '/flows', label: 'Workflows' }}
         title="Templates"
         lede="Ready-made setups you install as drafts, then make your own."
         docs="user-guide/workspace/install-a-template"

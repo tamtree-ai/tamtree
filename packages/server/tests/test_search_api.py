@@ -583,3 +583,21 @@ async def test_knowledge_and_eval_live_details(
     assert _group(body, "knowledge")["items"][0]["meta"]["doc_count"] == 3
     eval_meta = _group(body, "eval")["items"][0]["meta"]
     assert eval_meta["last_score"] == 0.82 and eval_meta["last_status"] == "succeeded"
+
+
+async def test_offset_pages_one_kind_and_the_run_group(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    flows = [await _flow(client, f"Payroll export {i:02d}") for i in range(7)]
+    for flow_id in flows[:3]:
+        await _run(admin_engine, workspace_id, flow_id)
+    first = await _search(client, q="payroll", kinds="flow", limit=5)
+    second = await _search(client, q="payroll", kinds="flow", limit=5, offset=5)
+    ids = [h["id"] for h in _group(first, "flow")["items"] + _group(second, "flow")["items"]]
+    assert sorted(ids) == sorted(flows) and _group(second, "flow")["total"] == 7
+    # The Runs tab alone still finds the runs of the matching workflows.
+    runs = _group(await _search(client, q="payroll", kinds="run", limit=2, offset=2), RUN_KIND)
+    assert runs is not None and runs["total"] == 3 and len(runs["items"]) == 1
+    bad = await client.get("/api/search", params={"q": "x", "offset": -1})
+    assert bad.status_code == 422

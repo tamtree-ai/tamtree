@@ -67,6 +67,8 @@ search_router = APIRouter(prefix="/api/search", dependencies=[Depends(require_wo
 RUN_KIND = "run"
 MAX_QUERY = 200
 MAX_LIMIT = 20
+#: Deep pages of a fuzzy search are noise; this keeps the window function cheap.
+MAX_OFFSET = 1000
 
 # A one-letter typo in a seven-letter word scores 0.57 ("invoce" vs
 # "Invoice"); the extension's default of 0.6 would miss it.
@@ -194,7 +196,7 @@ SELECT kind, entity_id, title, subtitle, url, meta, score, total,
                              'StartSel=' || chr(2) || ', StopSel=' || chr(3)
                              || ', MaxWords=24, MinWords=8, MaxFragments=1') END AS headline
   FROM ranked
- WHERE rn <= :limit
+ WHERE rn > :offset AND rn <= :offset + :limit
  ORDER BY kind, rn
 """
 
@@ -214,7 +216,7 @@ SELECT {columns},
    AND r.id BETWEEN CAST(:lo AS uuid) AND CAST(:hi AS uuid)
    AND {run_scope}
  ORDER BY r.created_at DESC
- LIMIT :limit
+ LIMIT :limit OFFSET :offset
 """
 
 # The newest runs of the workflows that matched (O2: runs are not indexed).
@@ -228,12 +230,12 @@ SELECT {columns},
    AND r.flow_id = ANY(CAST(:flows AS uuid[]))
    AND {run_scope}
  ORDER BY r.created_at DESC
- LIMIT :limit
+ LIMIT :limit OFFSET :offset
 """
 
 
 async def _documents(
-    conn: AsyncConnection, authz: Authz, q: str, kinds: list[str], limit: int
+    conn: AsyncConnection, authz: Authz, q: str, kinds: list[str], limit: int, offset: int = 0
 ) -> list[SearchGroup]:
     kinds = _allowed(authz, kinds)
     if not kinds:
@@ -253,6 +255,7 @@ async def _documents(
             "starts": _like_escape(q) + "%",
             "kinds": kinds,
             "limit": limit,
+            "offset": offset,
             **params,
         },
     )
@@ -308,7 +311,12 @@ def _run_hit(row: Any, score: float) -> SearchHit:
 
 
 async def _runs(
-    conn: AsyncConnection, authz: Authz, q: str, limit: int, flow_ids: list[str]
+    conn: AsyncConnection,
+    authz: Authz,
+    q: str,
+    limit: int,
+    flow_ids: list[str],
+    offset: int = 0,
 ) -> SearchGroup | None:
     """Runs whose id starts with the query or, failing that, the newest runs of
     the workflows that matched (`flow_ids`, already filtered to what the
@@ -319,7 +327,12 @@ async def _runs(
     run_scope, params = _scope_clause(
         authz.list_scope("read:runs"), "fo.project_id", "run_projects"
     )
-    args: dict[str, Any] = {"ws": authz.ctx.workspace_id, "limit": limit, **params}
+    args: dict[str, Any] = {
+        "ws": authz.ctx.workspace_id,
+        "limit": limit,
+        "offset": offset,
+        **params,
+    }
     if prefix is not None:
         sql = _RUNS_SQL.format(columns=_RUN_COLUMNS, run_scope=run_scope)
         args |= {"lo": prefix.ljust(32, "0"), "hi": prefix.ljust(32, "f")}
@@ -439,18 +452,30 @@ def _parse_kinds(raw: str | None) -> list[str]:
 
 
 async def run_search(
-    conn: AsyncConnection, authz: Authz, q: str, kinds: list[str], limit: int
+    conn: AsyncConnection,
+    authz: Authz,
+    q: str,
+    kinds: list[str],
+    limit: int,
+    offset: int = 0,
 ) -> list[SearchGroup]:
-    """The search itself, in the caller's workspace-scoped transaction."""
+    """The search itself, in the caller's workspace-scoped transaction.
+    `offset` skips that many hits in each kind (the `/search` page's pages).
+    Related runs follow the first page of matching workflows, whatever the
+    offset, so paging the run group is stable."""
     q = " ".join(q.split())
     if not q:
         return []
     doc_kinds = [k for k in kinds if k in SEARCH_KINDS]
-    groups = await _documents(conn, authz, q, doc_kinds, limit)
+    groups = await _documents(conn, authz, q, doc_kinds, limit, offset)
     await _live_details(conn, authz, groups)
     if RUN_KIND in kinds:
         flow_ids = [hit.id for g in groups if g.kind == "flow" for hit in g.items]
-        runs = await _runs(conn, authz, q, limit, flow_ids)
+        if offset or "flow" not in kinds:
+            # The run group pages on its own; anchor it to the top workflows.
+            top = await _documents(conn, authz, q, ["flow"], MAX_LIMIT)
+            flow_ids = [hit.id for g in top for hit in g.items]
+        runs = await _runs(conn, authz, q, limit, flow_ids, offset)
         if runs is not None:
             groups.append(runs)
     order = {kind: i for i, kind in enumerate(_GROUP_ORDER)}
@@ -475,11 +500,12 @@ async def search(
     q: str = Query("", max_length=MAX_QUERY),
     kinds: str | None = Query(None, description="Comma-separated kinds; all when omitted."),
     limit: int = Query(5, ge=1, le=MAX_LIMIT, description="Hits per kind."),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET, description="Hits to skip in each kind."),
 ) -> SearchResults:
     started = time.perf_counter()
     wanted = _parse_kinds(kinds)
     async with _tx(deps.db, ctx.workspace_id) as conn:
-        groups = await run_search(conn, authz, q, wanted, limit)
+        groups = await run_search(conn, authz, q, wanted, limit, offset)
     return SearchResults(groups=groups, took_ms=int((time.perf_counter() - started) * 1000))
 
 

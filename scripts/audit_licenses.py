@@ -103,7 +103,21 @@ def expression_allowed(expression: str) -> bool:
     return False
 
 
+# Pins that override a forbidden marker. Kept apart from EXCEPTIONS so a copyleft
+# licence is never waved through by accident: each one is a named decision.
+FORBIDDEN_EXCEPTIONS: dict[str, str] = {
+    # The crew checkpointer (langgraph-checkpoint-postgres) needs psycopg.
+    # LGPL library imported unmodified as an ordinary pip dependency, so users
+    # can replace it; no psycopg source is vendored or changed.
+    "psycopg": "LGPL-3.0-only — unmodified library dependency (crew checkpointer)",
+    "psycopg-binary": "LGPL-3.0-only — binary wheel of psycopg",
+    "psycopg-pool": "LGPL-3.0-only — psycopg's connection pool",
+}
+
+
 def check(name: str, expression: str, violations: list[str]) -> None:
+    if name in FORBIDDEN_EXCEPTIONS:
+        return
     upper = expression.upper()
     if any(marker in upper for marker in FORBIDDEN_MARKERS):
         violations.append(f"FORBIDDEN  {name}: {expression}")

@@ -85,6 +85,35 @@ HOP_BY_HOP_HEADERS = frozenset(
     }
 )
 
+# Headers an author may not set because the reply is served on the studio's own
+# origin (S1, security sweep 2026-11-17). A flow choosing `Set-Cookie` could
+# overwrite the studio session (login CSRF / fixation); choosing CSP, CORS,
+# `Refresh` or `Service-Worker-Allowed` could loosen what the forced sandbox
+# below takes away. Matched case-insensitively; the `*_PREFIXES` cover the
+# `-Report-Only` CSP twin and every `Access-Control-*` header.
+DENIED_RESPONSE_HEADERS = frozenset(
+    {
+        "set-cookie",
+        "set-cookie2",
+        "clear-site-data",
+        "refresh",
+        "service-worker-allowed",
+        "x-content-type-options",
+    }
+)
+DENIED_RESPONSE_HEADER_PREFIXES = ("content-security-policy", "access-control-")
+
+# Forced on every authored reply, overriding anything the flow asked for. The
+# sandbox gives an HTML body an opaque origin, so a `<script>` in it can reach
+# neither the studio's cookie jar nor its same-origin API — this is what stops
+# a Respond step from being stored or reflected XSS against every member who
+# opens the link. JSON, XML and text replies are unaffected: API clients do not
+# read CSP. Do not relax this without a separate webhook origin (decision D4).
+FORCED_RESPONSE_HEADERS = {
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+}
+
 # Status codes that must not carry a body (RFC 9110 §6.4.1, §15.3.5, §15.4.5).
 # A flow that asks for a 204 with content gets the 204 without it.
 BODYLESS_STATUSES = frozenset({204, 304})
@@ -202,8 +231,16 @@ def _authored_headers(raw: Any) -> dict[str, str]:
         if any(char in name or char in text_value for char in "\r\n"):
             logger.warning("webhook response header %r dropped: it contains a newline", name)
             continue
-        if name.lower() in HOP_BY_HOP_HEADERS:
+        lowered = name.lower()
+        if lowered in HOP_BY_HOP_HEADERS:
             logger.warning("webhook response header %r dropped: the connection owns it", name)
+            continue
+        if lowered in DENIED_RESPONSE_HEADERS or lowered.startswith(
+            DENIED_RESPONSE_HEADER_PREFIXES
+        ):
+            logger.warning(
+                "webhook response header %r dropped: it would act on the studio origin", name
+            )
             continue
         try:  # latin-1 is what an ASGI server can put on the wire
             f"{name}{text_value}".encode("latin-1")
@@ -218,9 +255,13 @@ def _authored_response(envelope: dict[str, Any], run_id: str) -> Response:
     """The §WS2 authored reply: the flow's own status, headers and body, with
     no Tamtree envelope around them. That absence is the whole point — a
     webhook that cannot answer `404 {"error": "unknown order"}` is not an
-    API."""
+    API.
+
+    It is served on the studio origin, so the flow's headers are filtered
+    (`_authored_headers`) and `FORCED_RESPONSE_HEADERS` are laid over them on
+    every branch, bodyless ones included."""
     status = _authored_status(envelope.get("status_code"))
-    headers = _authored_headers(envelope.get("headers"))
+    headers = {**_authored_headers(envelope.get("headers")), **FORCED_RESPONSE_HEADERS}
     body = envelope.get("body")
     if body is None or status in BODYLESS_STATUSES or status < 200:
         return Response(status_code=status, headers=headers)

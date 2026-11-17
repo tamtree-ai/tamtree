@@ -249,7 +249,7 @@ def open_route_table(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], A
 def test_register_routes_adds_rows(open_route_table: dict[tuple[str, str], Any]) -> None:
     from tamtree_server.authz import Rule, register_routes
 
-    key = ("GET", "/api/ee/roles")
+    key = ("GET", "/api/acme/roles")
     register_routes({key: Rule("write:settings", wide=True)})
     assert open_route_table[key] == Rule("write:settings", wide=True)
 
@@ -265,8 +265,8 @@ def test_register_routes_refuses_bad_rows(open_route_table: dict[tuple[str, str]
     with pytest.raises(ValueError, match="unknown permissions"):
         register_routes(
             {
-                ("GET", "/api/ee/a"): Rule("read:workspace"),
-                ("GET", "/api/ee/b"): Rule("bogus:thing"),
+                ("GET", "/api/acme/a"): Rule("read:workspace"),
+                ("GET", "/api/acme/b"): Rule("bogus:thing"),
             }
         )
     assert open_route_table == before  # all or nothing
@@ -279,4 +279,4 @@ def test_register_routes_after_freeze_raises(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(authz, "is_frozen", lambda: True)
     with pytest.raises(CatalogueFrozenError):
-        register_routes({("GET", "/api/ee/roles"): Rule("write:settings")})
+        register_routes({("GET", "/api/acme/roles"): Rule("write:settings")})

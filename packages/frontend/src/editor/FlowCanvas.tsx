@@ -92,6 +92,7 @@ import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { RunPlanPanel, type RunPlanPanelProps } from './RunPlanPanel';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';
+import { openGlobalSearch } from '../lib/search';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
@@ -7897,6 +7898,7 @@ function FlowCanvasInner({
         /* A query that matched no command is handed to the picker rather than
            dropped — the words were almost always a step name. */
         onSearchSteps={openAddCatalogue}
+        onSearchEverywhere={openGlobalSearch}
       />
       {/* T2.6: the panel's reference controls link into the child flow, and the
           trail they carry has to name the flow they are leaving and where its

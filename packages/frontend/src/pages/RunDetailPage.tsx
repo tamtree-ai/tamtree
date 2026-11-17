@@ -94,6 +94,7 @@ import { edgeId } from '../editor/convert';
 import type { RunGraphEdge } from '../editor/run-graph';
 import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
+import { useRecordOpen } from '../lib/search';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
 import { downloadJson } from '../lib/download';
@@ -427,6 +428,7 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
 
 export function RunDetailPage() {
   const { id = '' } = useParams();
+  useRecordOpen('run', id || undefined);
   const navigate = useNavigate();
   // Flips on any stream error, and never back: once we have fallen back to
   // polling, staying there is cheaper than flapping between the two.

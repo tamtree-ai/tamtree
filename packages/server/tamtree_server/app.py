@@ -83,6 +83,7 @@ from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
 from tamtree_server.records_api import records_router
 from tamtree_server.resume_route import resume_router
+from tamtree_server.search_api import search_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
@@ -363,6 +364,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
                     ensure_resume_token_sweep_schedule,
+                    ensure_search_reconcile_schedule,
                     ensure_trace_retention_schedule,
                     sync_app_build_schedule,
                     sync_app_runtime_schedule,
@@ -402,6 +404,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_partition_maintenance_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("partition-maintenance schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_search_reconcile_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("search-reconcile schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_guardrail_drift_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
@@ -582,6 +588,7 @@ def create_app(
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)
         plugin_set_router,  # declared plugin set + rollout convergence (H11, O2)
+        search_router,  # global search over search_documents (search-box S2)
     ]
     if models_router is not None:
         studio_routers.append(models_router)  # model profiles + price book (P4.1)

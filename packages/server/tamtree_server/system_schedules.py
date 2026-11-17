@@ -28,6 +28,7 @@ from tamtree_engine import (
     PartitionMaintenanceInput,
     ResumeTokenSweepInput,
     RuntimeSweepInput,
+    SearchReconcileInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
@@ -43,6 +44,7 @@ from tamtree_engine.workflows import (
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     ResumeTokenSweepWorkflow,
+    SearchReconcileWorkflow,
     TraceRetentionWorkflow,
     WorkspaceRuntimeSweepWorkflow,
 )
@@ -76,6 +78,7 @@ __all__ = [
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "RESUME_TOKEN_SWEEP_SCHEDULE_ID",
+    "SEARCH_RECONCILE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
@@ -90,6 +93,7 @@ __all__ = [
     "ensure_online_eval_schedule",
     "ensure_partition_maintenance_schedule",
     "ensure_resume_token_sweep_schedule",
+    "ensure_search_reconcile_schedule",
     "ensure_trace_retention_schedule",
     "remove_schedule",
     "sync_app_build_schedule",
@@ -170,6 +174,12 @@ GUARDRAIL_DRIFT_SCHEDULE_ID = "tamtree-guardrail-drift"
 _DRIFT_INTERVAL_HOURS = 24
 
 PARTITION_MAINTENANCE_SCHEDULE_ID = "tamtree-partition-maintenance"
+
+SEARCH_RECONCILE_SCHEDULE_ID = "tamtree-search-reconcile"
+
+# search-box S1: triggers keep the index current in each write's transaction;
+# the reconcile is only the safety net, so daily is plenty.
+_SEARCH_RECONCILE_INTERVAL_HOURS = 24
 
 # OB2-T6: the partitions are monthly, but the tick is **daily** (deviation from
 # the plan's "monthly", recorded there). A month that never gets created makes
@@ -291,6 +301,30 @@ async def ensure_partition_maintenance_schedule(client: Client) -> None:
             ),
             spec=ScheduleSpec(
                 intervals=[ScheduleIntervalSpec(every=timedelta(hours=_PARTITION_INTERVAL_HOURS))]
+            ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+async def ensure_search_reconcile_schedule(client: Client) -> None:
+    """Create the daily search-index reconcile Schedule if it does not exist
+    yet (search-box S1). Overlap SKIP like the other housekeeping ticks; the
+    work is idempotent, so a skipped tick is caught up by the next."""
+    await _ensure_schedule(
+        client,
+        SEARCH_RECONCILE_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                SearchReconcileWorkflow.run,
+                SearchReconcileInput(),
+                id="search-reconcile-tick",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(
+                intervals=[
+                    ScheduleIntervalSpec(every=timedelta(hours=_SEARCH_RECONCILE_INTERVAL_HOURS))
+                ]
             ),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
         ),

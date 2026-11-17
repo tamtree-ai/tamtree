@@ -49,6 +49,8 @@ import {
   type NavItem,
 } from './nav-map';
 import { useTheme } from '../lib/theme';
+import { GlobalSearch } from './GlobalSearch';
+import { OPEN_GLOBAL_SEARCH } from '../lib/search';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -711,6 +713,31 @@ export function AppShell() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  /* ⌘K / Ctrl-K opens global search everywhere but the canvas, which keeps
+     the key for its own command palette (search-box O3). */
+  useEffect(() => {
+    if (isEditorRoute(location.pathname)) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [location.pathname]);
+  /* Opened with words already typed — the editor's "Search everywhere" row. */
+  const [searchQuery, setSearchQuery] = useState('');
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const query = (event as CustomEvent<{ query?: string }>).detail?.query ?? '';
+      setSearchQuery(query);
+      setSearchOpen(true);
+    };
+    window.addEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+    return () => window.removeEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+  }, []);
   const activeGroup = activeGroupLabel(location.pathname);
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups(
     DEFAULT_COLLAPSED,
@@ -860,20 +887,22 @@ export function AppShell() {
             <Breadcrumb crumbs={routeCrumbs(location.pathname)} current={crumbFor(location.pathname)} />
           )}
           <span className="flex-1" />
-          <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3 hover:border-line hover:text-ink-2"
+          >
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
-            {/* The search behind this chip was never wired, so the ⌘K hint is
-                a label for a shortcut nothing handles. On the canvas the
-                editor *does* handle ⌘K — for its own command palette — so the
-                hint comes off there rather than pointing at the wrong thing.
-                It goes back the moment this search becomes real. */}
+            {/* On the canvas ⌘K is the editor's own command palette (O3), so
+                the hint comes off there rather than pointing at the wrong
+                thing; the chip still opens global search on a click. */}
             {!isEditorRoute(location.pathname) && (
               <kbd className="ml-auto rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs">
                 ⌘K
               </kbd>
             )}
-          </span>
+          </button>
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -920,6 +949,15 @@ export function AppShell() {
       </div>
 
       <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
+      <GlobalSearch
+        open={searchOpen}
+        onClose={() => {
+          setSearchOpen(false);
+          setSearchQuery('');
+        }}
+        permissions={user?.permissions}
+        initialQuery={searchQuery}
+      />
     </div>
   );
 }

@@ -8273,6 +8273,40 @@ export interface components {
             /** Sample Count */
             sample_count: number;
         };
+        /** RecentHit */
+        RecentHit: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Meta */
+            meta: {
+                [key: string]: unknown;
+            };
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** RecentItems */
+        RecentItems: {
+            /** Items */
+            items: components["schemas"]["RecentHit"][];
+        };
+        /** RecentOpen */
+        RecentOpen: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+        };
         /**
          * RecordColumn
          * @description One column, as the source can tell it. `choices` are the values a
@@ -8856,6 +8890,45 @@ export interface components {
             score: number;
             /** Text */
             text: string;
+        };
+        /** SearchGroup */
+        SearchGroup: {
+            /** Items */
+            items: components["schemas"]["SearchHit"][];
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Total */
+            total: number;
+        };
+        /** SearchHit */
+        SearchHit: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Meta */
+            meta: {
+                [key: string]: unknown;
+            };
+            /** Score */
+            score: number;
+            /** Snippet Html */
+            snippet_html: string | null;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** SearchResults */
+        SearchResults: {
+            /** Groups */
+            groups: components["schemas"]["SearchGroup"][];
+            /** Took Ms */
+            took_ms: number;
         };
         /**
          * SecuritySummary

@@ -9,17 +9,24 @@ own ephemeral engine, so there is one runner path, not two.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tamtree_testkit.runner import RunResult, run_flow
+if TYPE_CHECKING:
+    from tamtree_testkit.runner import RunResult
+
+# The runner is imported inside the call, not here. pytest loads this module
+# through the entry point before pytest-cov starts, so a top-level import would
+# pull in tamtree_kernel unmeasured and sink every package's coverage floor.
 
 
 class TamtreeInstance:
     """An engine you can run flows on (the ephemeral in-memory runner)."""
 
     def run_flow(self, source: Any, *, model: Any | None = None) -> RunResult:
+        from tamtree_testkit.runner import run_flow
+
         return run_flow(source, model=model)
 
 

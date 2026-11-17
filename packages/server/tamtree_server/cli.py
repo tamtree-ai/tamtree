@@ -1010,8 +1010,14 @@ def _seed(ollama: bool) -> int:
     from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
+    from tamtree_server.plugin_boot import install_dev_plugins
     from tamtree_server.seed import seed_dev
 
+    # Same dev-plugin install the API and worker do before discovery. Without
+    # it, a seed that races a running stack's reinstall (after `uv sync` has
+    # stripped the out-of-lock dev plugins) sees a plugin's entry point but
+    # cannot import its package, and the registry refuses it.
+    install_dev_plugins(settings)
     registry = PluginRegistry()
     registry.discover()
 

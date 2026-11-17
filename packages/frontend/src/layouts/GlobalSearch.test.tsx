@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { parseQuery, snippetParts, type RecentHit, type SearchResults } from '../lib/search';
+import { parseQuery, secondaryAction, snippetParts, type RecentHit, type SearchResults } from '../lib/search';
 import { GlobalSearch } from './GlobalSearch';
 
 const FLOW_ID = '01980000-0000-7000-8000-0000000000f1';
@@ -23,7 +23,17 @@ const RESULTS: SearchResults = {
           subtitle: 'Finance › Inbox',
           snippet_html: 'Sends &lt;b&gt; <mark>invoices</mark> on',
           url: `/flows/${FLOW_ID}/edit`,
-          meta: { live: true },
+          meta: {
+            live: true,
+            trigger: 'tamtree.gmail_trigger',
+            node_types: ['tamtree.gmail_trigger', 'tamtree.set'],
+            last_runs: [
+              { id: 'r1', status: 'failed', at: new Date().toISOString() },
+              { id: 'r2', status: 'succeeded', at: new Date().toISOString() },
+            ],
+            last_run: { id: 'r1', status: 'failed', at: new Date().toISOString() },
+            runs_7d: [0, 0, 1, 0, 2, 0, 3],
+          },
           score: 3,
         },
       ],
@@ -81,6 +91,8 @@ function setup() {
   return { calls, onClose };
 }
 
+const results = () => within(screen.getByLabelText('Results'));
+
 function type(value: string) {
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search everything' }), {
     target: { value },
@@ -95,7 +107,7 @@ afterEach(() => {
 describe('GlobalSearch', () => {
   it('shows recents and quick actions before typing', async () => {
     setup();
-    expect(await screen.findByText('AP clerk')).toBeInTheDocument();
+    expect(await results().findByText('AP clerk')).toBeInTheDocument();
     expect(screen.getByText('Recent')).toBeInTheDocument();
     expect(screen.getByText('New workflow')).toBeInTheDocument();
   });
@@ -103,10 +115,10 @@ describe('GlobalSearch', () => {
   it('searches after typing and shows grouped hits with the snippet as text and marks', async () => {
     const { calls } = setup();
     type('invoice');
-    expect(await screen.findByText('Invoice triage')).toBeInTheDocument();
+    expect(await results().findByText('Invoice triage')).toBeInTheDocument();
     expect(calls.some((c) => c.url === '/api/search?q=invoice')).toBe(true);
     expect(screen.getByText('1 of 7')).toBeInTheDocument();
-    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(results().getByText('Live')).toBeInTheDocument();
     const mark = screen.getByText('invoices');
     expect(mark.tagName).toBe('MARK');
     // The escaped `<b>` stays text: no element was made from it.
@@ -117,7 +129,7 @@ describe('GlobalSearch', () => {
   it('opens a hit with Enter, records the open and closes', async () => {
     const { calls, onClose } = setup();
     type('invoice');
-    await screen.findByText('Invoice triage');
+    await results().findByText('Invoice triage');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' });
     expect(screen.getByTestId('where').textContent).toBe(`/flows/${FLOW_ID}/edit`);
     expect(onClose).toHaveBeenCalled();
@@ -126,6 +138,39 @@ describe('GlobalSearch', () => {
         JSON.stringify({ kind: 'flow', id: FLOW_ID }),
       ),
     );
+  });
+
+  it('previews the highlighted workflow with its steps, last runs and sparkline', async () => {
+    setup();
+    type('invoice');
+    await results().findByText('Invoice triage');
+    const preview = within(screen.getByLabelText('Preview'));
+    expect(preview.getByText('Invoice triage')).toBeInTheDocument();
+    expect(preview.getByText('Gmail trigger', { selector: 'li' })).toBeInTheDocument();
+    expect(preview.getByText('Set')).toBeInTheDocument();
+    expect(preview.getAllByTitle(/^(failed|succeeded) · /)).toHaveLength(2);
+    expect(preview.getByRole('img', { name: '6 runs in the last 7 days' })).toBeInTheDocument();
+    expect(results().getByRole('img', { name: '6 runs in the last 7 days' })).toBeInTheDocument();
+  });
+
+  it('⌘↵ takes the secondary move: a workflow opens its runs', async () => {
+    setup();
+    type('invoice');
+    await results().findByText('Invoice triage');
+    expect(screen.getByText('⌘⏎ see runs')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter', metaKey: true });
+    expect(screen.getByTestId('where').textContent).toBe(`/runs?flow=${FLOW_ID}`);
+  });
+
+  it('⌘C copies the highlighted hit\'s link', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    setup();
+    type('invoice');
+    await results().findByText('Invoice triage');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'c', metaKey: true });
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/flows/${FLOW_ID}/edit`);
+    expect(await screen.findByText('Link copied')).toBeInTheDocument();
   });
 
   it('matches rail pages locally and opens them', async () => {
@@ -147,7 +192,7 @@ describe('GlobalSearch', () => {
 
   it('Tab cycles the kind chips', async () => {
     setup();
-    await screen.findByText('AP clerk');
+    await results().findByText('AP clerk');
     const dialog = screen.getByRole('dialog');
     act(() => {
       fireEvent.keyDown(dialog, { key: 'Tab' });
@@ -165,6 +210,18 @@ describe('search helpers', () => {
     expect(parseQuery('flow: invoice')).toEqual({ kind: 'flow', text: 'invoice' });
     expect(parseQuery('Workflow:x')).toEqual({ kind: 'flow', text: 'x' });
     expect(parseQuery('http://x')).toEqual({ kind: null, text: 'http://x' });
+    expect(parseQuery('kb: pricing')).toEqual({ kind: 'knowledge', text: 'pricing' });
+    expect(parseQuery('policy:refunds')).toEqual({ kind: 'policy', text: 'refunds' });
+    expect(parseQuery('memory: x')).toEqual({ kind: null, text: 'memory: x' });
+  });
+
+  it('secondaryAction only navigates, and only where there is somewhere to go', () => {
+    expect(secondaryAction({ kind: 'run', id: 'r', meta: { flow_id: 'f' } })).toEqual({
+      label: 'Open workflow',
+      to: '/flows/f/edit',
+    });
+    expect(secondaryAction({ kind: 'run', id: 'r', meta: {} })).toBeNull();
+    expect(secondaryAction({ kind: 'credential', id: 'c', meta: {} })).toBeNull();
   });
 
   it('snippetParts decodes entities and never treats other tags as marks', () => {

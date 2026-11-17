@@ -9,11 +9,39 @@
  */
 
 import { useEffect } from 'react';
-import { Bot, Gauge, GitBranch, LayoutTemplate, Sparkles, type LucideIcon } from 'lucide-react';
+import {
+  BookOpen,
+  Bot,
+  Boxes,
+  Cpu,
+  Gauge,
+  GitBranch,
+  Images,
+  KeyRound,
+  LayoutTemplate,
+  ListChecks,
+  ShieldCheck,
+  Sparkles,
+  Theater,
+  type LucideIcon,
+} from 'lucide-react';
 
 import { api } from './api';
 
-export type SearchKind = 'flow' | 'agent' | 'run' | 'skill' | 'template';
+export type SearchKind =
+  | 'flow'
+  | 'agent'
+  | 'run'
+  | 'skill'
+  | 'knowledge'
+  | 'template'
+  | 'persona'
+  | 'model'
+  | 'model_collection'
+  | 'credential'
+  | 'asset'
+  | 'eval'
+  | 'policy';
 
 export interface SearchHit {
   kind: SearchKind;
@@ -56,7 +84,15 @@ export const SEARCH_KINDS: { kind: SearchKind; label: string; plural: string; ic
   { kind: 'agent', label: 'Agent', plural: 'Agents', icon: Bot },
   { kind: 'run', label: 'Run', plural: 'Runs', icon: Gauge },
   { kind: 'skill', label: 'Skill', plural: 'Skills', icon: Sparkles },
+  { kind: 'knowledge', label: 'Knowledge base', plural: 'Knowledge', icon: BookOpen },
   { kind: 'template', label: 'Template', plural: 'Templates', icon: LayoutTemplate },
+  { kind: 'persona', label: 'Persona', plural: 'Personas', icon: Theater },
+  { kind: 'model', label: 'Model', plural: 'Models', icon: Cpu },
+  { kind: 'model_collection', label: 'Model collection', plural: 'Collections', icon: Boxes },
+  { kind: 'credential', label: 'Credential', plural: 'Credentials', icon: KeyRound },
+  { kind: 'asset', label: 'Asset', plural: 'Assets', icon: Images },
+  { kind: 'eval', label: 'Eval suite', plural: 'Evals', icon: ListChecks },
+  { kind: 'policy', label: 'Policy', plural: 'Policies', icon: ShieldCheck },
 ];
 
 export function kindInfo(kind: SearchKind) {
@@ -91,12 +127,46 @@ export function useRecordOpen(kind: SearchKind, id: string | undefined): void {
   }, [kind, id]);
 }
 
+/** Typed prefixes and the kind each picks; the kind's own key always works. */
+const PREFIXES: Record<string, SearchKind> = {
+  workflow: 'flow',
+  kb: 'knowledge',
+  collection: 'model_collection',
+  cred: 'credential',
+};
+
 /** `flow:invoice` → kind `flow`, text `invoice`. Unknown prefixes are text. */
 export function parseQuery(raw: string): { kind: SearchKind | null; text: string } {
-  const match = /^\s*(flow|workflow|agent|run|skill|template):\s*(.*)$/i.exec(raw);
+  const match = /^\s*([a-z_]+):\s*(.*)$/i.exec(raw);
   if (!match) return { kind: null, text: raw.trim() };
   const word = match[1].toLowerCase();
-  return { kind: (word === 'workflow' ? 'flow' : word) as SearchKind, text: match[2].trim() };
+  const kind = PREFIXES[word] ?? SEARCH_KINDS.find((k) => k.kind === word)?.kind;
+  if (!kind) return { kind: null, text: raw.trim() };
+  return { kind, text: match[2].trim() };
+}
+
+/** The `⌘↵` move for a hit, when its kind has one. Navigation only: the
+ *  palette never starts work (a run page offers no "run again" either). */
+export function secondaryAction(hit: {
+  kind: SearchKind;
+  id: string;
+  meta: Record<string, unknown>;
+}): { label: string; to: string } | null {
+  const flowId = typeof hit.meta.flow_id === 'string' ? hit.meta.flow_id : null;
+  switch (hit.kind) {
+    case 'flow':
+      return { label: 'See runs', to: `/runs?flow=${hit.id}` };
+    case 'run':
+    case 'eval':
+      return flowId ? { label: 'Open workflow', to: `/flows/${flowId}/edit` } : null;
+    default:
+      return null;
+  }
+}
+
+/** An absolute link to a hit, for `⌘C`. */
+export function hitLink(url: string, origin = window.location.origin): string {
+  return new URL(url, origin).toString();
 }
 
 const ENTITIES: Record<string, string> = {

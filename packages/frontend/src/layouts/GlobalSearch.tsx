@@ -10,6 +10,11 @@
  * The canvas keeps ⌘K for its own `CommandPalette` (O3); the shell only
  * listens off the editor route.
  *
+ * S4: a preview pane beside the list on wide screens (`SearchPreview`), `⌘↵`
+ * for the highlighted hit's second move (`secondaryAction`: navigation only,
+ * the palette never starts work), `⌘C` to copy its link, and a seven-day run
+ * sparkline on workflow rows.
+ *
  * Snippets come from the server already escaped, with `<mark>` as the only
  * tag, and are still rendered as text nodes and `<mark>` elements, never as
  * HTML: the palette does not trust a string to stay safe.
@@ -26,11 +31,13 @@ import { useFocusTrap } from '../lib/focus-trap';
 import { relativeTime } from '../lib/format';
 import {
   SEARCH_KINDS,
+  hitLink,
   kindInfo,
   listRecent,
   parseQuery,
   recordOpen,
   searchAll,
+  secondaryAction,
   snippetParts,
   type RecentHit,
   type SearchHit,
@@ -38,6 +45,7 @@ import {
 } from '../lib/search';
 import { cn } from '../lib/utils';
 import { visibleGroups } from './nav-map';
+import { SearchPreview, Sparkline, runs7d } from './SearchPreview';
 
 export const SEARCH_DEBOUNCE_MS = 120;
 
@@ -116,6 +124,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
   const [raw, setRaw] = useState('');
   const [chip, setChip] = useState<SearchKind | null>(null);
   const [cursor, setCursor] = useState(0);
+  const [copied, setCopied] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -130,6 +139,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
     } else {
       setRaw('');
       setChip(null);
+      setCopied(false);
       restoreTo.current?.focus?.();
       restoreTo.current = null;
     }
@@ -197,6 +207,11 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
 
   useEffect(() => setCursor(0), [debounced, chip]);
   useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  useEffect(() => {
     list.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [cursor, rows]);
 
@@ -204,15 +219,31 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
 
   const searching = text.length > 0 && (debounced !== text || results.isFetching) && !results.data;
 
-  function commit(row: Row | undefined) {
+  const activeRow = rows[cursor];
+  const activeHit = activeRow?.type === 'hit' ? activeRow.hit : null;
+  const activeAction = activeHit ? secondaryAction(activeHit) : null;
+  const showPreview = rows.some((row) => row.type === 'hit');
+
+  function commit(row: Row | undefined, secondary = false) {
     if (!row) return;
     if (row.type === 'hit') {
+      const action = secondary ? secondaryAction(row.hit) : null;
+      if (secondary && !action) return;
       recordOpen(row.hit.kind, row.hit.id);
-      void navigate(row.hit.url);
+      void navigate(action ? action.to : row.hit.url);
     } else {
       void navigate(row.to);
     }
     onClose();
+  }
+
+  function copyLink(row: Row | undefined) {
+    if (!row) return;
+    const link = hitLink(row.type === 'hit' ? row.hit.url : row.to);
+    void navigator.clipboard?.writeText(link).then(
+      () => setCopied(true),
+      () => undefined,
+    );
   }
 
   function cycleChip(delta: number) {
@@ -227,7 +258,15 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
       setCursor((current) => Math.min(rows.length - 1, Math.max(0, current + delta)));
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      commit(rows[cursor]);
+      commit(rows[cursor], event.metaKey || event.ctrlKey);
+    } else if (
+      event.key.toLowerCase() === 'c' &&
+      (event.metaKey || event.ctrlKey) &&
+      input.current?.selectionStart === input.current?.selectionEnd
+    ) {
+      // Only with no text selected in the input, so ⌘C on typed text still copies it.
+      event.preventDefault();
+      copyLink(rows[cursor]);
     } else if (event.key === 'Tab') {
       event.preventDefault();
       cycleChip(event.shiftKey ? -1 : 1);
@@ -251,7 +290,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
         aria-label="Search"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
-        className="flex max-h-[70vh] w-full max-w-[720px] flex-col overflow-hidden rounded border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
+        className="flex max-h-[70vh] w-full max-w-[720px] flex-col overflow-hidden md:max-w-[920px] rounded border border-line bg-surface shadow-pop animate-[slideUp_200ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
       >
         <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-3">
           <Search className="h-4 w-4 text-ink-3" aria-hidden />
@@ -260,7 +299,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
             type="search"
             value={raw}
             onChange={(event) => setRaw(event.target.value)}
-            placeholder="Search workflows, agents, runs, skills…"
+            placeholder="Search workflows, agents, runs, knowledge…"
             aria-label="Search everything"
             className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3"
           />
@@ -293,7 +332,8 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
           })}
         </div>
 
-        <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="flex min-h-0 flex-1">
+          <div ref={list} aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-2">
           {searching ? (
             <div aria-label="Searching" className="space-y-2 p-2">
               {[0, 1, 2].map((i) => (
@@ -352,13 +392,26 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
               </section>
             ))
           )}
+          </div>
+          {showPreview && !searching && (
+            <aside className="hidden w-[280px] flex-none overflow-y-auto border-l border-line md:block">
+              <SearchPreview hit={activeHit} />
+            </aside>
+          )}
         </div>
 
         <div className="flex flex-none items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-xs text-ink-3">
           <span>↑↓ move</span>
           <span>⏎ open</span>
+          {activeAction && <span>⌘⏎ {activeAction.label.toLowerCase()}</span>}
+          <span>⌘C copy link</span>
           <span>tab kind</span>
           <span>esc close</span>
+          {copied && (
+            <span role="status" className="ml-auto text-brand-ink">
+              Link copied
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -370,6 +423,9 @@ function HitRow({ hit }: { hit: SearchHit | RecentHit }) {
   const Icon = info.icon;
   const pill = metaPill(hit);
   const snippet = 'snippet_html' in hit ? hit.snippet_html : null;
+  const spark = runs7d(hit);
+  const lastRun = hit.meta.last_run as { at?: string } | undefined;
+  const lastRunAt = typeof lastRun?.at === 'string' ? lastRun.at : null;
   return (
     <>
       <Icon className="h-4 w-4 shrink-0 text-brand-ink" aria-hidden />
@@ -386,8 +442,9 @@ function HitRow({ hit }: { hit: SearchHit | RecentHit }) {
           {pill}
         </span>
       )}
+      {spark && <Sparkline counts={spark} className="shrink-0" />}
       <span className="shrink-0 text-xs text-ink-3">
-        {'opened_at' in hit ? relativeTime(hit.opened_at) : info.label}
+        {'opened_at' in hit ? relativeTime(hit.opened_at) : lastRunAt ? relativeTime(lastRunAt) : info.label}
       </span>
     </>
   );

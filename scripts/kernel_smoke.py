@@ -103,7 +103,7 @@ async def _boot_api() -> None:
         async with httpx.AsyncClient(transport=transport, base_url="http://kernel") as client:
             response = await client.get("/api/health")
         assert response.status_code == 200, response.text
-        assert response.json() == {"status": "ok"}
+        assert response.json() == {"status": "ok", "plugins_failed": 0}, response.text
     print("kernel-smoke: API booted with zero plugins; /api/health ok")
 
 

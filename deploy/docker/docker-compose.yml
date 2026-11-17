@@ -28,7 +28,11 @@ x-temporal-db: &temporal-db
   DB: postgres12
   DB_PORT: "5432"
   POSTGRES_USER: tamtree
-  POSTGRES_PWD: tamtree
+  # S6 (security sweep 2026-11-17): the owner password is configurable, not a
+  # literal. The default stays `tamtree` so an existing volume (initialised
+  # with it) keeps booting; set POSTGRES_PASSWORD in .env BEFORE the first
+  # `up` of a new install — Postgres applies it only at initdb.
+  POSTGRES_PWD: ${POSTGRES_PASSWORD:-tamtree}
   POSTGRES_SEEDS: postgres
   DBNAME: temporal
   VISIBILITY_DBNAME: temporal_visibility
@@ -39,7 +43,7 @@ x-app-env: &app-env
   TAMTREE_ENV: ${TAMTREE_ENV:-prod}
   # The owner/admin connection: migrations, first-boot bootstrap, and the
   # `provision-roles` init job only. Never serves a request (SEC-C1, §10.1).
-  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:tamtree@postgres:5432/tamtree
+  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:${POSTGRES_PASSWORD:-tamtree}@postgres:5432/tamtree
   # Runtime connections: the api/webhook run as the non-owner `tamtree_app`
   # role and the worker as `tamtree_engine`, both NOBYPASSRLS, so Row-Level
   # Security actually enforces tenant isolation (it is inert under a superuser).
@@ -177,7 +181,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: tamtree
-      POSTGRES_PASSWORD: tamtree
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tamtree}
       POSTGRES_DB: tamtree
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -405,8 +409,11 @@ services:
     profiles: ["local-ai"]
     volumes:
       - ollama:/root/.ollama
+    # S6: loopback only. The app reaches it as http://ollama:11434 on the
+    # compose network; the host port is for a laptop dev server, and a
+    # published port on every interface bypasses host firewalls (UFW).
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
 
   # ---- profile: minio — S3-compatible object store (D-DI10) -----------------
   # The base shape keeps objects on a local volume (`file:///data/objects`),
@@ -460,8 +467,13 @@ services:
     profiles: ["qdrant"]
     volumes:
       - qdrant:/qdrant/storage
+    # S6: loopback only — Qdrant runs with no API key here, so a port on every
+    # interface hands every tenant's vectors to the network. The app reaches it
+    # as http://qdrant:6333. To require a key as well, set
+    # QDRANT__SERVICE__API_KEY on this service in an override file and give the
+    # Studio connection the same key as its credential.
     ports:
-      - "6333:6333"
+      - "127.0.0.1:6333:6333"
 
   # ---- profile: app-runtime — Code steps run in the App Runtime agent -------
   # (D16, external-runtime batch 2.) Without this profile a Code step runs in a

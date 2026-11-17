@@ -44,9 +44,13 @@ Studio: <http://localhost:8000>.
 ## Profiles (additive services)
 
 ```sh
-docker compose --profile local-ai up -d   # + Ollama at :11434 (local model backend)
-docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector store)
+docker compose --profile local-ai up -d   # + Ollama at 127.0.0.1:11434 (local model backend)
+docker compose --profile qdrant up -d      # + Qdrant at 127.0.0.1:6333 (external vector store)
 ```
+
+Both bind to the host's loopback only: the app reaches them over the compose
+network by service name, and Docker's published ports bypass host firewalls
+such as UFW. Do not widen them to `0.0.0.0` — the bundled Qdrant has no API key.
 
 - **`local-ai`** — bundles Ollama. Add a model profile in the studio with
   provider `ollama` and base URL `http://ollama:11434`.

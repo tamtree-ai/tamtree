@@ -100,6 +100,12 @@ def _group(body: dict[str, Any], kind: str) -> dict[str, Any] | None:
     return next((g for g in body["groups"] if g["kind"] == kind), None)
 
 
+def _must(body: dict[str, Any], kind: str) -> dict[str, Any]:
+    group = _group(body, kind)
+    assert group is not None, kind
+    return group
+
+
 def _titles(body: dict[str, Any], kind: str = "flow") -> list[str]:
     group = _group(body, kind)
     return [] if group is None else [item["title"] for item in group["items"]]
@@ -144,7 +150,7 @@ async def test_stemming_applies_to_the_body(api: tuple[httpx.AsyncClient, str]) 
 async def test_snippet_is_escaped_and_only_marks(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     await _flow(client, "Desk", 'Before <img src=x onerror="alert(1)"> the invoices & receipts')
-    [item] = _group(await _search(client, q="invoices"), "flow")["items"]  # type: ignore[index]
+    [item] = _must(await _search(client, q="invoices"), "flow")["items"]
     snippet = item["snippet_html"]
     assert "<mark>invoices</mark>" in snippet
     assert "<img" not in snippet
@@ -499,8 +505,8 @@ async def test_new_kinds_are_searchable_and_grouped_in_order(
     body = await _search(client, q="refund")
     kinds = [g["kind"] for g in body["groups"]]
     assert kinds == ["flow", "persona", "policy"]
-    assert _group(body, "persona")["items"][0]["url"] == f"/personas/{persona}"
-    assert _group(body, "persona")["label"] == "Personas"
+    assert _must(body, "persona")["items"][0]["url"] == f"/personas/{persona}"
+    assert _must(body, "persona")["label"] == "Personas"
     assert _titles(await _search(client, q="refund", kinds="policy"), "policy") == ["Refund limits"]
 
 
@@ -533,7 +539,7 @@ async def test_workflow_hits_carry_runs_and_a_seven_day_sparkline(
         id=runs[0],
     )
     body = await _search(client, q="ledger")
-    hits = {h["id"]: h for h in _group(body, "flow")["items"]}
+    hits = {h["id"]: h for h in _must(body, "flow")["items"]}
     meta = hits[flow_id]["meta"]
     assert len(meta["last_runs"]) == 5
     assert meta["last_run"]["status"] == "failed"
@@ -580,8 +586,8 @@ async def test_knowledge_and_eval_live_details(
         f=await _flow(client, "Eval target"),
     )
     body = await _search(client, q="warranty")
-    assert _group(body, "knowledge")["items"][0]["meta"]["doc_count"] == 3
-    eval_meta = _group(body, "eval")["items"][0]["meta"]
+    assert _must(body, "knowledge")["items"][0]["meta"]["doc_count"] == 3
+    eval_meta = _must(body, "eval")["items"][0]["meta"]
     assert eval_meta["last_score"] == 0.82 and eval_meta["last_status"] == "succeeded"
 
 
@@ -594,8 +600,8 @@ async def test_offset_pages_one_kind_and_the_run_group(
         await _run(admin_engine, workspace_id, flow_id)
     first = await _search(client, q="payroll", kinds="flow", limit=5)
     second = await _search(client, q="payroll", kinds="flow", limit=5, offset=5)
-    ids = [h["id"] for h in _group(first, "flow")["items"] + _group(second, "flow")["items"]]
-    assert sorted(ids) == sorted(flows) and _group(second, "flow")["total"] == 7
+    ids = [h["id"] for h in _must(first, "flow")["items"] + _must(second, "flow")["items"]]
+    assert sorted(ids) == sorted(flows) and _must(second, "flow")["total"] == 7
     # The Runs tab alone still finds the runs of the matching workflows.
     runs = _group(await _search(client, q="payroll", kinds="run", limit=2, offset=2), RUN_KIND)
     assert runs is not None and runs["total"] == 3 and len(runs["items"]) == 1

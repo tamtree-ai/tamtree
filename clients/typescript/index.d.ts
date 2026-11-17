@@ -8583,6 +8583,24 @@ export interface components {
             /** Outputs */
             outputs: number;
         };
+        /** RolePermissionOut */
+        RolePermissionOut: {
+            /** Area */
+            area: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Roles */
+            roles: string[];
+        };
+        /** RolesOut */
+        RolesOut: {
+            /** Permissions */
+            permissions: components["schemas"]["RolePermissionOut"][];
+            /** Roles */
+            roles: string[];
+        };
         /** RolloutOut */
         RolloutOut: {
             /** Components */

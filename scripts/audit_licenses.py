@@ -47,6 +47,8 @@ NORMALIZE = {
     "THE UNLICENSE (UNLICENSE)": "Unlicense",
     "ZLIB/LIBPNG LICENSE": "Zlib",
     "MOZILLA PUBLIC LICENSE 2.0 (MPL 2.0)": "MPL-2.0",
+    "APACHE LICENSE 2.0": "Apache-2.0",
+    "3-CLAUSE BSD LICENSE": "BSD-3-Clause",
 }
 
 # Explicit, per-package exceptions — weak/file-level copyleft or vetted
@@ -61,6 +63,19 @@ EXCEPTIONS: dict[str, str] = {
     "lightningcss-linux-arm64-gnu": "MPL-2.0 — platform binary of lightningcss",
     "lightningcss-win32-x64-msvc": "MPL-2.0 — platform binary of lightningcss",
     "minimatch": "BlueOak-1.0.0 — permissive, OSI-adjacent",
+    "lru-cache": "BlueOak-1.0.0 — permissive, OSI-adjacent",
+    "hypothesis": "MPL-2.0 — dev-only (test dependency), unmodified",
+    "orjson": "MPL-2.0 AND (Apache-2.0 OR MIT) — file-level copyleft, unmodified",
+    "tqdm": "MPL-2.0 AND MIT — file-level copyleft, unmodified",
+    "regex": "Apache-2.0 AND CNRI-Python — permissive, OSI-approved",
+    "pillow": "MIT-CMU — permissive (HPND family)",
+    "@csstools/color-helpers": "MIT-0 — permissive, no attribution required",
+    "@csstools/css-syntax-patches-for-csstree": "MIT-0 — permissive, no attribution required",
+    # Mislabelled metadata: the declared licence is permissive, the field the
+    # report reads is not.
+    "fastembed": "Apache-2.0 — License field and upstream; classifier says Other/Proprietary",
+    "py_rust_stemmers": "MIT — bundled LICENSE file; the wheel declares no licence metadata",
+    "tiktoken": "MIT — the License field holds the full MIT text, not an identifier",
 }
 
 
@@ -77,6 +92,10 @@ def expression_allowed(expression: str) -> bool:
     expression = normalize(expression)
     if expression in ALLOWED:
         return True
+    if "; " in expression:
+        # pip-licenses joins several classifiers with "; ". Treated as AND so a
+        # package passes only when every licence it lists is allowed.
+        return all(expression_allowed(part) for part in expression.split("; "))
     if " OR " in expression:
         return any(token_allowed(t) for t in expression.split(" OR "))
     if " AND " in expression:
@@ -84,7 +103,21 @@ def expression_allowed(expression: str) -> bool:
     return False
 
 
+# Pins that override a forbidden marker. Kept apart from EXCEPTIONS so a copyleft
+# licence is never waved through by accident: each one is a named decision.
+FORBIDDEN_EXCEPTIONS: dict[str, str] = {
+    # The crew checkpointer (langgraph-checkpoint-postgres) needs psycopg.
+    # LGPL library imported unmodified as an ordinary pip dependency, so users
+    # can replace it; no psycopg source is vendored or changed.
+    "psycopg": "LGPL-3.0-only — unmodified library dependency (crew checkpointer)",
+    "psycopg-binary": "LGPL-3.0-only — binary wheel of psycopg",
+    "psycopg-pool": "LGPL-3.0-only — psycopg's connection pool",
+}
+
+
 def check(name: str, expression: str, violations: list[str]) -> None:
+    if name in FORBIDDEN_EXCEPTIONS:
+        return
     upper = expression.upper()
     if any(marker in upper for marker in FORBIDDEN_MARKERS):
         violations.append(f"FORBIDDEN  {name}: {expression}")

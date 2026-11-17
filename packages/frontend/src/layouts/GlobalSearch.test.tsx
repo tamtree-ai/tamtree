@@ -58,7 +58,7 @@ function Where() {
   return <output data-testid="where">{location.pathname + location.search}</output>;
 }
 
-function setup() {
+function setup(initialQuery?: string) {
   const calls: { url: string; method: string; body?: string }[] = [];
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -79,7 +79,7 @@ function setup() {
             path="*"
             element={
               <>
-                <GlobalSearch open onClose={onClose} permissions={['read:workspace']} />
+                <GlobalSearch open onClose={onClose} permissions={['read:workspace']} initialQuery={initialQuery} />
                 <Where />
               </>
             }
@@ -171,6 +171,15 @@ describe('GlobalSearch', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'c', metaKey: true });
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/flows/${FLOW_ID}/edit`);
     expect(await screen.findByText('Link copied')).toBeInTheDocument();
+  });
+
+  it('opens with a handed-over query and offers the full results page', async () => {
+    const { calls } = setup('invoice');
+    expect(screen.getByRole('searchbox', { name: 'Search everything' })).toHaveValue('invoice');
+    await results().findByText('Invoice triage');
+    expect(calls.some((c) => c.url === '/api/search?q=invoice')).toBe(true);
+    fireEvent.click(results().getByRole('button', { name: /See all 7 results for “invoice”/ }));
+    expect(screen.getByTestId('where').textContent).toBe('/search?q=invoice');
   });
 
   it('matches rail pages locally and opens them', async () => {

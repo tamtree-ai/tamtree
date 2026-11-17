@@ -176,3 +176,40 @@ describe('CommandPalette', () => {
     opener.remove();
   });
 });
+
+describe('CommandPalette — Search everywhere (search-box O3)', () => {
+  const typeQuery = (value: string) =>
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search commands' }), { target: { value } });
+
+  it('adds a last row that hands the words to global search', () => {
+    const onSearchEverywhere = vi.fn();
+    const { onClose } = renderPalette({ onSearchEverywhere });
+    expect(screen.queryByText(/Search everywhere/)).toBeNull(); // nothing typed yet
+    typeQuery('set');
+    const rows = within(dialog()).getAllByRole('button');
+    expect(rows[rows.length - 1]).toHaveTextContent('Search everywhere for “set”');
+    fireEvent.click(rows[rows.length - 1]);
+    expect(onSearchEverywhere).toHaveBeenCalledWith('set');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('⌘↵ searches everywhere even with a command highlighted', () => {
+    const onSearchEverywhere = vi.fn();
+    const { list } = renderPalette({ onSearchEverywhere });
+    typeQuery('set');
+    fireEvent.keyDown(dialog(), { key: 'Enter', metaKey: true });
+    expect(onSearchEverywhere).toHaveBeenCalledWith('set');
+    expect(list.find((c) => c.id === 'jump-set_2')!.run).not.toHaveBeenCalled();
+  });
+
+  it('with no matching command, Enter still goes to the step picker', () => {
+    const onSearchEverywhere = vi.fn();
+    const { onSearchSteps } = renderPalette({ onSearchEverywhere });
+    typeQuery('invoice parser');
+    fireEvent.keyDown(dialog(), { key: 'Enter' });
+    expect(onSearchSteps).toHaveBeenCalledWith('invoice parser');
+    expect(onSearchEverywhere).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Search everywhere for “invoice parser”/ }));
+    expect(onSearchEverywhere).toHaveBeenCalledWith('invoice parser');
+  });
+});

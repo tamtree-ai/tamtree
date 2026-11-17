@@ -101,11 +101,12 @@ export function kindInfo(kind: SearchKind) {
 
 export function searchAll(
   q: string,
-  options: { kinds?: SearchKind[]; limit?: number } = {},
+  options: { kinds?: SearchKind[]; limit?: number; offset?: number } = {},
 ): Promise<SearchResults> {
   const params = new URLSearchParams({ q });
   if (options.kinds?.length) params.set('kinds', options.kinds.join(','));
   if (options.limit) params.set('limit', String(options.limit));
+  if (options.offset) params.set('offset', String(options.offset));
   return api<SearchResults>(`/api/search?${params.toString()}`);
 }
 
@@ -162,6 +163,24 @@ export function secondaryAction(hit: {
     default:
       return null;
   }
+}
+
+/** The window event the shell listens for to open the global palette. */
+export const OPEN_GLOBAL_SEARCH = 'tamtree:global-search';
+
+/** Open the global palette with `query` typed in, from anywhere (the editor's
+ *  "Search everywhere" row, O3). Dispatched on the next tick so a palette
+ *  closing in the same click restores its focus first and the global one
+ *  takes focus last. */
+export function openGlobalSearch(query: string): void {
+  setTimeout(() => window.dispatchEvent(new CustomEvent(OPEN_GLOBAL_SEARCH, { detail: { query } })), 0);
+}
+
+/** The `/search` page for a query, optionally on one kind's tab. */
+export function searchPageUrl(query: string, kind?: SearchKind | null): string {
+  const params = new URLSearchParams({ q: query });
+  if (kind) params.set('kind', kind);
+  return `/search?${params.toString()}`;
 }
 
 /** An absolute link to a hit, for `⌘C`. */

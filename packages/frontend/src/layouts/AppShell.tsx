@@ -50,6 +50,7 @@ import {
 } from './nav-map';
 import { useTheme } from '../lib/theme';
 import { GlobalSearch } from './GlobalSearch';
+import { OPEN_GLOBAL_SEARCH } from '../lib/search';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -726,6 +727,17 @@ export function AppShell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [location.pathname]);
+  /* Opened with words already typed — the editor's "Search everywhere" row. */
+  const [searchQuery, setSearchQuery] = useState('');
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const query = (event as CustomEvent<{ query?: string }>).detail?.query ?? '';
+      setSearchQuery(query);
+      setSearchOpen(true);
+    };
+    window.addEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+    return () => window.removeEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+  }, []);
   const activeGroup = activeGroupLabel(location.pathname);
   const { collapsed, toggle: toggleGroup } = useCollapsedGroups(
     DEFAULT_COLLAPSED,
@@ -939,8 +951,12 @@ export function AppShell() {
       <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
       <GlobalSearch
         open={searchOpen}
-        onClose={() => setSearchOpen(false)}
+        onClose={() => {
+          setSearchOpen(false);
+          setSearchQuery('');
+        }}
         permissions={user?.permissions}
+        initialQuery={searchQuery}
       />
     </div>
   );

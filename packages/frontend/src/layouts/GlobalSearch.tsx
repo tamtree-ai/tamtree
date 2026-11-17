@@ -37,8 +37,8 @@ import {
   parseQuery,
   recordOpen,
   searchAll,
+  searchPageUrl,
   secondaryAction,
-  snippetParts,
   type RecentHit,
   type SearchHit,
   type SearchKind,
@@ -46,6 +46,7 @@ import {
 import { cn } from '../lib/utils';
 import { visibleGroups } from './nav-map';
 import { SearchPreview, Sparkline, runs7d } from './SearchPreview';
+import { Snippet, metaPill } from './search-hit';
 
 export const SEARCH_DEBOUNCE_MS = 120;
 
@@ -91,35 +92,15 @@ function pageRows(permissions: readonly string[] | undefined, text: string): Row
     }));
 }
 
-function metaPill(hit: SearchHit | RecentHit): string | null {
-  if (hit.kind === 'run' && typeof hit.meta.status === 'string') return hit.meta.status;
-  if (hit.kind === 'flow' && hit.meta.live === true) return 'Live';
-  return null;
-}
-
-function Snippet({ html }: { html: string }) {
-  return (
-    <>
-      {snippetParts(html).map((part, i) =>
-        part.marked ? (
-          <mark key={i} className="rounded-sm bg-brand-soft px-[1px] text-brand-ink">
-            {part.text}
-          </mark>
-        ) : (
-          <span key={i}>{part.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
 export interface GlobalSearchProps {
   open: boolean;
   onClose: () => void;
   permissions: readonly string[] | undefined;
+  /** Typed into the box on open (the editor's "Search everywhere"). */
+  initialQuery?: string;
 }
 
-export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) {
+export function GlobalSearch({ open, onClose, permissions, initialQuery }: GlobalSearchProps) {
   const navigate = useNavigate();
   const [raw, setRaw] = useState('');
   const [chip, setChip] = useState<SearchKind | null>(null);
@@ -135,6 +116,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
   useEffect(() => {
     if (open) {
       restoreTo.current = document.activeElement as HTMLElement | null;
+      if (initialQuery) setRaw(initialQuery);
       input.current?.focus();
     } else {
       setRaw('');
@@ -143,6 +125,7 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
       restoreTo.current?.focus?.();
       restoreTo.current = null;
     }
+    // `initialQuery` is read on open only (not a dependency): a later change must not retype the box.
   }, [open]);
 
   useBodyScrollLock(open);
@@ -199,6 +182,22 @@ export function GlobalSearch({ open, onClose, permissions }: GlobalSearchProps) 
         (row) => row.type === 'link' && row.label.toLowerCase().includes(text.toLowerCase()),
       );
       if (actions.length) out.push({ title: 'Actions', rows: actions });
+    }
+    const found = (results.data?.groups ?? []).reduce((sum, group) => sum + group.total, 0);
+    if (found > 0) {
+      out.push({
+        title: 'More',
+        rows: [
+          {
+            type: 'link',
+            key: 'see-all',
+            label: `See all ${found} results for “${text}”`,
+            hint: 'Page',
+            icon: Search,
+            to: searchPageUrl(text, chip),
+          },
+        ],
+      });
     }
     return out;
   }, [text, chip, recent.data, results.data, permissions]);
@@ -423,6 +422,8 @@ function HitRow({ hit }: { hit: SearchHit | RecentHit }) {
   const Icon = info.icon;
   const pill = metaPill(hit);
   const snippet = 'snippet_html' in hit ? hit.snippet_html : null;
+  // A run's subtitle is its status, which the pill already says.
+  const subtitle = hit.subtitle === pill ? null : hit.subtitle;
   const spark = runs7d(hit);
   const lastRun = hit.meta.last_run as { at?: string } | undefined;
   const lastRunAt = typeof lastRun?.at === 'string' ? lastRun.at : null;
@@ -431,9 +432,9 @@ function HitRow({ hit }: { hit: SearchHit | RecentHit }) {
       <Icon className="h-4 w-4 shrink-0 text-brand-ink" aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold text-ink">{hit.title}</span>
-        {(snippet || hit.subtitle) && (
+        {(snippet || subtitle) && (
           <span className="block truncate text-xs text-ink-3">
-            {snippet ? <Snippet html={snippet} /> : hit.subtitle}
+            {snippet ? <Snippet html={snippet} /> : subtitle}
           </span>
         )}
       </span>

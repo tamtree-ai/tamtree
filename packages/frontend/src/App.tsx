@@ -58,6 +58,7 @@ import { ModelCollectionDetailPage } from './pages/ModelCollectionDetailPage';
 import { ModelCollectionNewPage } from './pages/ModelCollectionNewPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
+import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillNewPage } from './pages/SkillNewPage';
@@ -82,6 +83,7 @@ export function App() {
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/templates/:source/:name" element={<TemplateDetailPage />} />
+          <Route path="/search" element={<SearchPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
           {/* Chat run grouping A7: a chat read as one conversation. */}

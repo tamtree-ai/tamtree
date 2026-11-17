@@ -125,6 +125,7 @@ const LISTING_PAGES = [
   'src/pages/PersonasPage.tsx',
   'src/pages/ProposalsPage.tsx',
   'src/pages/RunsPage.tsx',
+  'src/pages/SearchPage.tsx',
   'src/pages/SkillsPage.tsx',
   'src/pages/TemplatesPage.tsx',
   'src/pages/ToolsPage.tsx',

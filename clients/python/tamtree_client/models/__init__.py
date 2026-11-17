@@ -615,6 +615,8 @@ from .replay_in import ReplayIn
 from .required_service import RequiredService
 from .resource_summary import ResourceSummary
 from .retention_preview import RetentionPreview
+from .role_permission_out import RolePermissionOut
+from .roles_out import RolesOut
 from .rollout_out import RolloutOut
 from .run_asset_out import RunAssetOut
 from .run_asset_page import RunAssetPage
@@ -1486,6 +1488,8 @@ __all__ = (
     "RequiredService",
     "ResourceSummary",
     "RetentionPreview",
+    "RolePermissionOut",
+    "RolesOut",
     "RolloutOut",
     "RunAssetOut",
     "RunAssetPage",

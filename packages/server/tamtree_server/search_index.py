@@ -44,13 +44,16 @@ class SearchKind:
     `key` is the value in `search_documents.kind` and in `?kinds=`.
     `table` is where its rows come from (the entity id is that table's `id`).
     `trigger_tables` is every table whose writes can change the row's text;
-    each must carry a `search_*` trigger."""
+    each must carry a `search_*` trigger.
+    `permission` is what a caller must hold to see the kind at all (the
+    kind's own list route rule); flows are narrowed further by project."""
 
     key: str
     label: str
     plural: str
     table: str
     trigger_tables: tuple[str, ...]
+    permission: str = "read:workspace"
 
 
 SEARCH_KINDS: dict[str, SearchKind] = {}
@@ -102,6 +105,32 @@ register_kind(
         trigger_tables=("templates",),
     )
 )
+
+# search-box S4: the remaining kinds (migration 1795000000, `search/v2/`).
+for _kind in (
+    SearchKind(
+        "knowledge",
+        "Knowledge base",
+        "Knowledge",
+        "knowledge_bases",
+        ("knowledge_bases", "kb_documents"),
+    ),
+    SearchKind("persona", "Persona", "Personas", "personas", ("personas",)),
+    # Name and provider type only: the secret columns are never read.
+    SearchKind("credential", "Credential", "Credentials", "credentials", ("credentials",)),
+    SearchKind("model", "Model", "Models", "model_profiles", ("model_profiles",)),
+    SearchKind(
+        "model_collection",
+        "Model collection",
+        "Model collections",
+        "model_collections",
+        ("model_collections",),
+    ),
+    SearchKind("asset", "Asset", "Assets", "assets", ("assets",), permission="read:assets"),
+    SearchKind("eval", "Eval suite", "Eval suites", "eval_suites", ("eval_suites",)),
+    SearchKind("policy", "Policy", "Policies", "policies", ("policies",)),
+):
+    register_kind(_kind)
 
 
 @dataclass(frozen=True)

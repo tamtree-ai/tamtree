@@ -233,6 +233,33 @@ def test_seed_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli_main(["seed", "--dev"]) != 0
 
 
+def test_seed_installs_dev_plugins_before_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `make bootstrap`'s seed must editable-install TAMTREE_DEV_PLUGINS_DIR the
+    # way the API and worker do, so discovery never meets a plugin whose entry
+    # point is registered but whose package is not importable yet.
+    import tamtree_server.plugin_boot as plugin_boot
+
+    calls: list[str] = []
+
+    class _Stop(Exception):
+        pass
+
+    def _install(settings: object) -> list[str]:
+        calls.append("install")
+        return []
+
+    def _discover(self: PluginRegistry, *args: object, **kwargs: object) -> None:
+        calls.append("discover")
+        raise _Stop
+
+    monkeypatch.setenv("TAMTREE_ENV", "dev")
+    monkeypatch.setattr(plugin_boot, "install_dev_plugins", _install)
+    monkeypatch.setattr(PluginRegistry, "discover", _discover)
+    with pytest.raises(_Stop):
+        cli_main(["seed", "--dev"])
+    assert calls == ["install", "discover"]
+
+
 def test_examples_dir_honors_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # P10.6: the production image sets TAMTREE_EXAMPLES_DIR because a
     # --no-editable install can't resolve examples/ relative to the package.

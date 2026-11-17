@@ -139,6 +139,13 @@ Invariants. Do not weaken these without a new decision:
   enforced). Compose binds Qdrant and Ollama to `127.0.0.1` only. Docker's
   published ports bypass UFW. A new bundled service gets no `ports:`, or a
   loopback one.
+- **Dependencies stay audited** (S4, enforced). `make deps-audit` (weekly
+  in `.github/workflows/deps-audit.yml`) fails on any known advisory not
+  accepted in `security/audit-ignore.toml`, and every acceptance carries a
+  reason and an expiry ≤ 90 days. Never accept on "probably unreachable".
+  Name the code path you checked. Bump within the major first. A major
+  bump of a transitive dependency is its own decision, not a lockfile
+  side effect (`uv lock -P 'pkg>=fix,<next-major'`).
 - **Externally triggered runs are an untrusted channel** (D1, decided;
   SEC5 pending). An agent/crew step in a run started by a webhook, form or
   email gates side-effecting tools by default. Per-tool `allow_autonomous`

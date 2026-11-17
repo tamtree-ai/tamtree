@@ -176,9 +176,9 @@ async def test_kinds_filter_and_unknown_kind(api: tuple[httpx.AsyncClient, str])
     await _flow(client, "Invoice triage")
     assert _titles(await _search(client, q="invoice", kinds="agent,skill")) == []
     assert _titles(await _search(client, q="invoice", kinds="flow")) == ["Invoice triage"]
-    # Credentials are not an indexed kind, so asking for them is refused rather
+    # Memories are not an indexed kind, so asking for them is refused rather
     # than silently answered.
-    refused = await client.get("/api/search", params={"q": "x", "kinds": "credential"})
+    refused = await client.get("/api/search", params={"q": "x", "kinds": "memory"})
     assert refused.status_code == 422
 
 
@@ -311,6 +311,9 @@ async def test_project_member_sees_only_their_projects_flows_and_runs(
     assert _ids(groups, "agent") == {"a1"}  # shared workspace content
     flow_group = next(g for g in groups if g.kind == "flow")
     assert flow_group.total == 1  # the total does not leak hidden flows either
+    # Runs of the matching workflows: only those of flows the member can see.
+    assert _ids(groups, RUN_KIND) == {my_run}
+    assert "last_run" in flow_group.items[0].meta
 
     assert _ids(await _as(admin_engine, member, my_run[:12]), RUN_KIND) == {my_run}
     assert _ids(await _as(admin_engine, member, their_run[:12]), RUN_KIND) == set()
@@ -398,7 +401,7 @@ async def test_recording_refuses_unknown_kinds_and_unseen_things(ws_app: FastAPI
     theirs, _ = await _register(ws_app)
     try:
         their_flow = await _flow(theirs, "Invoice triage")
-        assert await _open(mine, "credential", their_flow) == 422
+        assert await _open(mine, "memory", their_flow) == 422
         assert await _open(mine, "flow", their_flow) == 404  # another workspace's
         assert await _open(mine, "flow", str(uuid.uuid4())) == 404
         assert await _open(mine, RUN_KIND, "not-a-uuid") == 404
@@ -466,3 +469,117 @@ async def test_recents_follow_project_grants(
         with pytest.raises(ApiError) as refused:
             await record_open(conn, member, user_id, "flow", theirs)
         assert refused.value.status == 404
+
+
+# -- S4: more kinds, related runs, live details ----------------------------------
+
+
+async def _sql(admin_engine: AsyncEngine, sql: str, **params: Any) -> Any:
+    async with admin_engine.begin() as conn:
+        result = await conn.execute(text(sql), params)
+        return result.scalar() if result.returns_rows else None
+
+
+async def test_new_kinds_are_searchable_and_grouped_in_order(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    await _flow(client, "Refund approvals")
+    persona = await _sql(
+        admin_engine,
+        "INSERT INTO personas (workspace_id, name) VALUES (:ws, 'Refund desk voice')"
+        " RETURNING id::text",
+        ws=workspace_id,
+    )
+    await _sql(
+        admin_engine,
+        "INSERT INTO policies (workspace_id, name) VALUES (:ws, 'Refund limits')",
+        ws=workspace_id,
+    )
+    body = await _search(client, q="refund")
+    kinds = [g["kind"] for g in body["groups"]]
+    assert kinds == ["flow", "persona", "policy"]
+    assert _group(body, "persona")["items"][0]["url"] == f"/personas/{persona}"
+    assert _group(body, "persona")["label"] == "Personas"
+    assert _titles(await _search(client, q="refund", kinds="policy"), "policy") == ["Refund limits"]
+
+
+async def test_assets_need_read_assets(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    _, workspace_id = api
+    asset = await _sql(
+        admin_engine,
+        "INSERT INTO assets (workspace_id, name, kind, mime_type, size_bytes, storage_key)"
+        " VALUES (:ws, 'brand-logo.svg', 'logo', 'image/svg+xml', 10, 'k') RETURNING id::text",
+        ws=workspace_id,
+    )
+    with_assets = _authz(workspace_id, workspace={"read:workspace", "read:assets"}, by_project={})
+    without = _authz(workspace_id, workspace={"read:workspace"}, by_project={})
+    assert _ids(await _as(admin_engine, with_assets, "brand logo"), "asset") == {asset}
+    assert _ids(await _as(admin_engine, without, "brand logo"), "asset") == set()
+
+
+async def test_workflow_hits_carry_runs_and_a_seven_day_sparkline(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    flow_id = await _flow(client, "Nightly ledger sync")
+    quiet = await _flow(client, "Ledger archive")
+    runs = [await _run(admin_engine, workspace_id, flow_id) for _ in range(6)]
+    await _sql(
+        admin_engine,
+        "UPDATE runs SET created_at = now() - interval '2 days' WHERE id = :id",
+        id=runs[0],
+    )
+    body = await _search(client, q="ledger")
+    hits = {h["id"]: h for h in _group(body, "flow")["items"]}
+    meta = hits[flow_id]["meta"]
+    assert len(meta["last_runs"]) == 5
+    assert meta["last_run"]["status"] == "failed"
+    assert meta["runs_7d"][-1] == 5 and meta["runs_7d"][-3] == 1 and sum(meta["runs_7d"]) == 6
+    assert hits[quiet]["meta"]["last_runs"] == [] and sum(hits[quiet]["meta"]["runs_7d"]) == 0
+    assert "last_run" not in hits[quiet]["meta"]
+
+    run_group = _group(body, RUN_KIND)
+    assert run_group is not None and run_group["total"] == 6
+    assert {h["id"] for h in run_group["items"]} <= set(runs)
+    assert all(h["score"] < hits[flow_id]["score"] for h in run_group["items"])
+    assert run_group["items"][0]["meta"]["flow_name"] == "Nightly ledger sync"
+
+
+async def test_knowledge_and_eval_live_details(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, workspace_id = api
+    kb = await _sql(
+        admin_engine,
+        "INSERT INTO knowledge_bases (workspace_id, name) VALUES (:ws, 'Warranty docs')"
+        " RETURNING id::text",
+        ws=workspace_id,
+    )
+    await _sql(
+        admin_engine,
+        "INSERT INTO kb_documents (workspace_id, kb_id, source_kind, title)"
+        " SELECT :ws, CAST(:kb AS uuid), 'upload', 'doc ' || g FROM generate_series(1, 3) g",
+        ws=workspace_id,
+        kb=kb,
+    )
+    suite = await _sql(
+        admin_engine,
+        "INSERT INTO eval_suites (workspace_id, name) VALUES (:ws, 'Warranty answers')"
+        " RETURNING id::text",
+        ws=workspace_id,
+    )
+    await _sql(
+        admin_engine,
+        "INSERT INTO eval_runs (workspace_id, suite_id, flow_id, flow_version, status, score)"
+        " VALUES (:ws, CAST(:s AS uuid), CAST(:f AS uuid), 1, 'succeeded', 0.82)",
+        ws=workspace_id,
+        s=suite,
+        f=await _flow(client, "Eval target"),
+    )
+    body = await _search(client, q="warranty")
+    assert _group(body, "knowledge")["items"][0]["meta"]["doc_count"] == 3
+    eval_meta = _group(body, "eval")["items"][0]["meta"]
+    assert eval_meta["last_score"] == 0.82 and eval_meta["last_status"] == "succeeded"

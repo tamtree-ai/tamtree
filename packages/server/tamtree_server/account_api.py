@@ -382,7 +382,7 @@ async def request_email_change(
     ip = _client_ip(request)
     if await auth.throttle.throttled(str(user.email), ip):
         raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
-    if not _verify_password(str(user.password_hash), body.current_password):
+    if not await _verify_password(str(user.password_hash), body.current_password):
         await auth.throttle.record_failure(str(user.email), ip)
         try:
             async with auth.db.begin() as conn:

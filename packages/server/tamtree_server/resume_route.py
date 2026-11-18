@@ -55,6 +55,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
+from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.deps import IngressDepsDep, V1Deps
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.resume_tokens import token_hash
@@ -214,7 +215,7 @@ def _too_large(cap: int) -> ApiError:
 
 
 async def _by_hash(conn: AsyncConnection, digest: str) -> None:
-    await conn.execute(text("SELECT set_config('app.resume_token_hash', :h, true)"), {"h": digest})
+    await set_app_setting(conn, "resume_token_hash", digest)
 
 
 async def _lookup(deps: V1Deps, digest: str) -> _Token | None:
@@ -337,10 +338,7 @@ async def _audit(deps: V1Deps, found: _Token, result: str, **extra: Any) -> None
     accepted callback into a failure the sender retries."""
     try:
         async with deps.db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": found.workspace_id},
-            )
+            await set_tenant(conn, found.workspace_id)
             await record_audit(
                 conn,
                 WorkspaceContext(

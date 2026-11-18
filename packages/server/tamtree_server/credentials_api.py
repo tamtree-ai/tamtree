@@ -8,8 +8,6 @@ Secrets never appear in list/get responses, run data, or logs. Pattern:
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -37,6 +35,7 @@ from tamtree_server.credential_types import (
 )
 from tamtree_server.credentials import EnvelopeEncryptionProvider, test_connection
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.oauth import oauth_status
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -44,16 +43,6 @@ from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 __all__ = ["credentials_router"]
 
 credentials_router = APIRouter(prefix="/api/credentials", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _check_uuid(value: str, what: str) -> None:

@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import AuditEntry, AuditSink
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.plugin_set import installed_plugin_set, plugin_set_hash
 from tamtree_server.telemetry import record_soft_failure
 
@@ -77,10 +78,7 @@ class PgAuditSink:
         try:
             async with self._engine.begin() as conn:
                 if entry.workspace_id is not None:
-                    await conn.execute(
-                        text("SELECT set_config('app.workspace_id', :ws, true)"),
-                        {"ws": entry.workspace_id},
-                    )
+                    await set_tenant(conn, entry.workspace_id)
                 await conn.execute(
                     _INSERT,
                     {

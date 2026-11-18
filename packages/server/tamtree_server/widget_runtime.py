@@ -39,6 +39,7 @@ from tamtree_server.auth import (
     verify_visitor_token,
     visitor_token_needs_refresh,
 )
+from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.endusers_api import resolve_end_user
 from tamtree_server.events import run_sse_frames
 from tamtree_server.ratelimit import KeyLimits, RateLimited
@@ -103,7 +104,7 @@ async def _load_widget(deps: V1Deps, widget_id: str) -> _Widget:
     except ValueError:
         raise ApiError(404, "not_found", "no such widget") from None
     async with deps.db.begin() as conn:
-        await conn.execute(text("SELECT set_config('app.widget_id', :id, true)"), {"id": widget_id})
+        await set_app_setting(conn, "widget_id", widget_id)
         row = (
             await conn.execute(
                 text(
@@ -364,10 +365,7 @@ async def open_widget_conversation(
     scoped = _deps_for(request, widget)
     force_new = body is not None and body.new
     async with scoped.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": widget.workspace_id},
-        )
+        await set_tenant(conn, widget.workspace_id)
         flow = (
             await conn.execute(
                 text("SELECT flow_type FROM flows WHERE id = :id"), {"id": widget.flow_id}
@@ -520,10 +518,7 @@ async def post_widget_message(
         scopes=[],
     )
     async with scoped.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": widget.workspace_id},
-        )
+        await set_tenant(conn, widget.workspace_id)
         # A visitor may only message a thread they own on this widget's flow.
         owns = (
             await conn.execute(
@@ -591,10 +586,7 @@ async def cancel_widget_run(
     from tamtree_engine import TERMINAL_STATUSES
 
     async with scoped.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": widget.workspace_id},
-        )
+        await set_tenant(conn, widget.workspace_id)
         # A visitor may only cancel a run on a thread they own on this
         # widget's flow — same ownership join `stream_widget_run` uses.
         row = (
@@ -687,10 +679,7 @@ async def _visitor_run_status(
     Workspace-scoped + visitor-scoped, so one widget's visitor can never reach
     another's run."""
     async with scoped.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": widget.workspace_id},
-        )
+        await set_tenant(conn, widget.workspace_id)
         row = (
             await conn.execute(
                 text(

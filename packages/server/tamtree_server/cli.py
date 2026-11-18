@@ -799,6 +799,7 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
     from tamtree_server.app_runtime import STATUS_DEPROVISIONING, STATUS_REQUESTED, load_runtime
     from tamtree_server.audit import record_audit
     from tamtree_server.db import create_engine
+    from tamtree_server.db.tenant import set_tenant
     from tamtree_server.settings import Settings
 
     settings = Settings()
@@ -819,10 +820,7 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
         engine = create_engine(settings.database_url)
         try:
             async with engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": workspace_id},
-                )
+                await set_tenant(conn, workspace_id)
                 existing = await load_runtime(conn, workspace_id)
                 if existing is None:
                     # Not created here: the runtime row is a tenant's ask and
@@ -1361,10 +1359,10 @@ def _template(args: "argparse.Namespace") -> int:
     import sys
     from pathlib import Path
 
-    from sqlalchemy import text as sql_text
     from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
+    from tamtree_server.db.tenant import set_tenant
     from tamtree_server.settings import Settings
     from tamtree_server.template_io import (
         TemplateError,
@@ -1384,10 +1382,7 @@ def _template(args: "argparse.Namespace") -> int:
         engine = create_engine(settings.database_url)
         try:
             async with engine.begin() as conn:
-                await conn.execute(
-                    sql_text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": args.workspace},
-                )
+                await set_tenant(conn, args.workspace)
                 if args.template_command == "package":
                     raw_version = str(args.version)
                     version: str | int = int(raw_version) if raw_version.isdigit() else raw_version

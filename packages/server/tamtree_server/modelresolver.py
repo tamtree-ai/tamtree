@@ -19,6 +19,7 @@ from tamtree_plugin_sdk import AwsCredentials, NodeConfigurationError, StepExecu
 
 from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+from tamtree_server.db.tenant import set_tenant
 
 __all__ = ["MODELS_SESSION_NAME", "PostgresModelResolver", "bedrock_role_keys"]
 
@@ -148,9 +149,7 @@ class PostgresModelResolver:
     ) -> dict[str, Any] | None:
         where = "p.name = :name" if name is not None else "p.is_default"
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -204,9 +203,7 @@ class PostgresModelResolver:
         `api` — §7), and run one minimal completion. The `fake` provider is
         short-circuited by the caller, so this never probes it."""
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -328,9 +325,7 @@ class PostgresModelResolver:
         distinguish from an empty collection — deliberately, since both fall
         through to the workspace default."""
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(
                     text(

@@ -19,8 +19,7 @@ import binascii
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -33,6 +32,7 @@ from tamtree_kernel.guardrails import detector_tier
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.guardrail_gateway import (
     DEFAULT_DRIFT_FACTOR,
     DEFAULT_DRIFT_MIN_EVENTS,
@@ -83,16 +83,6 @@ _ACTION_OUTCOME = {
     "flag": "flagged",
     "retract_and_regenerate": "retracted",
 }
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _registry(request: Request) -> PluginRegistry:

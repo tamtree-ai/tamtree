@@ -26,6 +26,7 @@ from tamtree_engine import PromotionGateItem, PromotionGateResult, PromotionOutc
 from tamtree_kernel import FlowDefinition
 from temporalio.client import Client
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.triggers import rearm_published_triggers
 
 __all__ = ["PgPromotionGateway"]
@@ -44,10 +45,7 @@ class PgPromotionGateway:
 
     @staticmethod
     async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     async def _client(self) -> Client | None:
         if self._runs_client_factory is None:

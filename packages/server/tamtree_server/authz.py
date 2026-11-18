@@ -52,6 +52,7 @@ from tamtree_kernel.application import ExtensionAuthorization
 from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 
 from tamtree_server.auth import ApiKeyAuth, require_workspace
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.deps import base_deps
 from tamtree_server.permissions import (
     ANY_MEMBER,
@@ -1112,10 +1113,7 @@ async def _require_on_target(
     assert rtype.project_sql is not None
     deps = base_deps(request)
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": authz.ctx.workspace_id},
-        )
+        await set_tenant(conn, authz.ctx.workspace_id)
         rows = (await conn.execute(text(rtype.project_sql), {"id": str(resource_id)})).all()
     if any(not row.linked for row in rows):
         return

@@ -8,8 +8,6 @@ via plain SQL — it never imports `tamtree_ai`, so it stays outside the
 guarded try/except block in `app.py` that other AI-dependent routers use.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -21,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.cost_bands import cost_band_columns
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, scope
 
 __all__ = ["budgets_router", "usage_v1_router"]
@@ -29,17 +28,6 @@ budgets_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspac
 #: Lives here rather than in `v1.py` because this module already imports `v1`
 #: (the `v1_evals` precedent); `app.py` mounts it beside the `/v1` router.
 usage_v1_router = APIRouter(prefix="/v1")
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ------------------------------------------------------------------

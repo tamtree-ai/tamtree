@@ -25,6 +25,7 @@ from tamtree_engine.models import GuardrailDriftTarget
 from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
 
 from tamtree_server import telemetry
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.guardrail_seeding import seed_guardrail_case
 from tamtree_server.trust import TRUST_STATUS_LADDER, trust_status_for_action
 from tamtree_server.usage_ledger import NS_GUARDRAIL, node_id, record_usage
@@ -111,10 +112,7 @@ class PgGuardrailGateway:
 
     @staticmethod
     async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     @staticmethod
     def _rule(row: Any) -> GuardrailRule:

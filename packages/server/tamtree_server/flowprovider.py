@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import PublishedFlow
 from tamtree_kernel import FlowDefinition
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PostgresFlowProvider"]
 
 
@@ -39,10 +41,7 @@ class PostgresFlowProvider:
         if flow_uuid is None:
             raise LookupError(f"no flow {flow_id!r} version {flow_version}")
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -64,10 +63,7 @@ class PostgresFlowProvider:
         if flow_uuid is None:
             return None
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(

@@ -19,6 +19,7 @@ from tamtree_server.db.preflight import (
     head_revision,
     packaged_heads,
 )
+from tamtree_server.db.tenant import set_app_setting, set_tenant, tenant_tx
 
 __all__ = [
     "DEFAULT_WORKSPACE_SLUG",
@@ -33,5 +34,8 @@ __all__ = [
     "packaged_heads",
     "require_non_superuser",
     "resolve_default_workspace",
+    "set_app_setting",
+    "set_tenant",
+    "tenant_tx",
     "workspace_session",
 ]

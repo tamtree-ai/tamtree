@@ -22,7 +22,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -84,6 +84,7 @@ from tamtree_server.conversation_queue import (
     settle,
     start_crew_turn,
 )
+from tamtree_server.db.tenant import set_tenant, tenant_tx
 from tamtree_server.deps import V1Deps, base_deps
 from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
 from tamtree_server.permissions import CATALOGUE
@@ -388,15 +389,9 @@ def _audit_ctx(deps: V1Deps, context: "WorkspaceContext | None") -> "WorkspaceCo
 DepsDep = Annotated[V1Deps, Depends(_deps)]
 
 
-@asynccontextmanager
-async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
+def _tx(deps: V1Deps) -> AbstractAsyncContextManager[AsyncConnection]:
     """One transaction carrying the RLS tenant context (§10.3)."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": deps.workspace_id},
-        )
-        yield conn
+    return tenant_tx(deps.db, deps.workspace_id)
 
 
 # -- schemas ----------------------------------------------------------------
@@ -707,10 +702,7 @@ async def _audit_entitlement_denied(
     `policies_api._audit_denied`).
     """
     async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,

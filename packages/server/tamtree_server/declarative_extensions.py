@@ -44,6 +44,8 @@ from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.manifest import HttpOperationSpec, NodeManifest
 
+from tamtree_server.db.tenant import set_tenant
+
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import FieldMap
 
@@ -314,9 +316,7 @@ async def declarative_extension_rows(
     caller's job — a row for a family this build does not know about must still
     be listable rather than crash the page."""
     async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         rows = (
             await conn.execute(
                 text(

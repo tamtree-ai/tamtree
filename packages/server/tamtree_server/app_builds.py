@@ -52,6 +52,7 @@ from tamtree_server.apps import (
     STATUS_PENDING,
     STATUS_READY,
 )
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
 
 __all__ = [
@@ -435,9 +436,7 @@ class PgAppBuildReconciler:
         queues: list[list[tuple[datetime, AppBuildTarget]]] = []
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 rows = (
                     await conn.execute(
                         text(
@@ -616,9 +615,7 @@ class PgAppBuildReconciler:
         keep: dict[str, list[str]] = {}
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 pinned = await self._pinned_versions(conn)
                 rows = (
                     await conn.execute(
@@ -847,9 +844,7 @@ class PgAppBuildReconciler:
         @asynccontextmanager
         async def _ctx() -> Any:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 yield conn
 
         return _ctx()

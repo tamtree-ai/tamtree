@@ -12,32 +12,18 @@ v1 scope choice: eval/test runs count as executions here. The summary is an
 them out is deferred until there is a product reason to.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.cost_bands import cost_band_columns
-from tamtree_server.v1 import DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import DepsDep
 
 __all__ = ["insights_router"]
 
 insights_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ------------------------------------------------------------------

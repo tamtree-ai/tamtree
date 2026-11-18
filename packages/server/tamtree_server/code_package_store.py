@@ -36,6 +36,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_nodes.packages import PackagePaths, PackageUnavailable
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_package_cache
 
 __all__ = ["PgCodePackageStore", "cached_paths"]
@@ -115,9 +116,7 @@ class PgCodePackageStore:
         self, workspace_id: str, language: str, set_hash: str
     ) -> list[dict[str, Any]]:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(

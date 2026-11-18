@@ -25,6 +25,7 @@ from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.knowledge_provider import Ingestable, IngestDocument
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
@@ -343,9 +344,7 @@ class PostgresKbStore:
 
     async def prepare_ingest(self, workspace_id: str, document_id: str) -> IngestPlan:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -420,9 +419,7 @@ class PostgresKbStore:
         if self._object_store is None:
             return
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             config = (
                 await conn.execute(
                     text("SELECT source_config FROM kb_documents WHERE id = :doc"),
@@ -460,9 +457,7 @@ class PostgresKbStore:
             assignments += ", chunk_count = :chunk_count"
             params["chunk_count"] = chunk_count
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     f"UPDATE kb_documents SET {assignments} WHERE id = :doc AND workspace_id = :ws"
@@ -588,10 +583,7 @@ class _IngestContext:
             return
         try:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": self.workspace_id},
-                )
+                await set_tenant(conn, self.workspace_id)
                 await conn.execute(
                     text(
                         "UPDATE kb_documents SET ingest_stage = :stage, updated_at = now()"
@@ -675,10 +667,7 @@ class _IngestContext:
                     f"(serves: {', '.join(sorted(served))}) — the child would be unroutable"
                 )
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": self.workspace_id},
-            )
+            await set_tenant(conn, self.workspace_id)
             child_id = (
                 await conn.execute(
                     text(
@@ -748,9 +737,7 @@ class ServerIngestor:
         """The KB's provider when it is provider-backed, or `None` for a
         vector-store (or unbound) KB, which `_adapter` then handles."""
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -837,9 +824,7 @@ class ServerIngestor:
         workspace, so the endpoint is a property of the KB, not of the process.
         """
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -875,10 +860,7 @@ class ServerIngestor:
         """
         try:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": plan.workspace_id},
-                )
+                await set_tenant(conn, plan.workspace_id)
                 await conn.execute(
                     text(
                         "UPDATE kb_documents SET source_version = :version, updated_at = now()"
@@ -1630,10 +1612,7 @@ class ServerIngestor:
         try:
             cost = await self._prep_cost(provider, model, summary)
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": plan.workspace_id},
-                )
+                await set_tenant(conn, plan.workspace_id)
                 await conn.execute(
                     text(
                         "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
@@ -1682,10 +1661,7 @@ class ServerIngestor:
         than none because it teaches people to ignore the field.
         """
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": plan.workspace_id},
-            )
+            await set_tenant(conn, plan.workspace_id)
             await conn.execute(
                 text(
                     "UPDATE kb_documents SET warning = :warning, updated_at = now()"
@@ -1723,10 +1699,7 @@ class ServerIngestor:
         if not emitted:
             return
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": plan.workspace_id},
-            )
+            await set_tenant(conn, plan.workspace_id)
             stale = (
                 await conn.execute(
                     text(
@@ -1752,10 +1725,7 @@ class ServerIngestor:
             # row is going, so they go too (ADR D1: no originals left behind).
             await self._delete_objects([_as_dict(row.source_config).get("content_ref")])
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": plan.workspace_id},
-            )
+            await set_tenant(conn, plan.workspace_id)
             await conn.execute(
                 text("DELETE FROM kb_documents WHERE workspace_id = :ws AND id = ANY(:ids)"),
                 {"ws": plan.workspace_id, "ids": [str(row.id) for row in stale]},
@@ -1778,10 +1748,7 @@ class ServerIngestor:
         raising and retrying the activity.
         """
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": plan.workspace_id},
-            )
+            await set_tenant(conn, plan.workspace_id)
             await conn.execute(
                 text(
                     "UPDATE kb_documents SET content_hash = :hash,"
@@ -1824,10 +1791,7 @@ class ServerIngestor:
         """
         try:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": plan.workspace_id},
-                )
+                await set_tenant(conn, plan.workspace_id)
                 await conn.execute(
                     text(
                         "UPDATE kb_documents SET title = :title, updated_at = now()"

@@ -11,14 +11,11 @@ first, for the inspector's side-by-side.
 """
 
 import contextlib
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import CrewRunInput, draft_definition_key, trigger_input_key
 from tamtree_engine.workflows import CrewWorkflow
 from tamtree_kernel.ids import uuid7
@@ -27,23 +24,14 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from tamtree_server.admission import check_budget, check_concurrency
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.crew_turns import crew_turn_input
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["turn_try_router"]
 
 turn_try_router = APIRouter(prefix="/api/runs", dependencies=[Depends(require_workspace)])
 
 _SETTLED = ("succeeded", "failed", "cancelled")
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class TurnTryOut(BaseModel):

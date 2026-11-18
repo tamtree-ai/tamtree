@@ -24,8 +24,6 @@ credential stays in `/api/credentials`, referenced by id.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -38,6 +36,7 @@ from tamtree_plugin_sdk.http_client import EgressPolicyError, check_egress_host
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.observability_presets import PRESETS, PresetSpec, resolve_endpoint, trace_url
 from tamtree_server.settings import Settings
 from tamtree_server.telemetry import (
@@ -46,7 +45,7 @@ from tamtree_server.telemetry import (
     run_trace_id_hex,
     send_test_span,
 )
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["observability_connectors_router", "workspace_export_available"]
 
@@ -60,16 +59,6 @@ _MAX_CONNECTORS = 10
 _MAX_NAME_LEN = 100
 _MAX_ENDPOINT_LEN = 500
 _MAX_OPTION_LEN = 200
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": workspace_id},
-        )
-        yield conn
 
 
 def workspace_export_available(settings: Settings | None = None) -> bool:

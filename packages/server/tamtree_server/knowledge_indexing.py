@@ -39,6 +39,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
@@ -374,9 +375,7 @@ class ChunkWriter:
         tokens = sum(count_tokens(chunk.text) for chunk in chunks)
         keys = sorted({key for chunk in chunks for key in chunk.metadata})
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "UPDATE kb_documents SET chunk_count = :chunks, token_count = :tokens,"
@@ -409,9 +408,7 @@ class ChunkWriter:
         """
         model = f"{batch.provider}/{batch.model}"
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "UPDATE knowledge_bases SET embed_model = :model, embed_dim = :dim,"
@@ -441,9 +438,7 @@ class ChunkWriter:
         try:
             cost = await self._embedding_cost(batch)
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 await conn.execute(
                     text(
                         "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
@@ -725,9 +720,7 @@ class KnowledgeIndexService:
 
     async def _kb_config(self, workspace_id: str, kb_id: str) -> _KbConfig:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -784,9 +777,7 @@ class KnowledgeIndexService:
                 " ingestion; workflows cannot write chunks into it"
             )
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             return await resolve_kb_adapter(
                 conn,
                 self._registry,
@@ -817,9 +808,7 @@ class KnowledgeIndexService:
         re-embedded. They survive the `DO UPDATE` because it never touches them.
         """
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(
@@ -876,9 +865,7 @@ class KnowledgeIndexService:
             assignments += ", chunk_count = :chunk_count"
             params["chunk_count"] = chunk_count
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     f"UPDATE kb_documents SET {assignments} WHERE id = :doc AND workspace_id = :ws"
@@ -896,9 +883,7 @@ class KnowledgeIndexService:
         next run skip a document whose vectors were never stored.
         """
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "UPDATE kb_documents SET content_hash = :hash,"

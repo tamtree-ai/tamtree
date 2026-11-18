@@ -20,7 +20,6 @@ import json
 import re
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -29,13 +28,13 @@ from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFi
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import WorkspaceObjectStore
 from tamtree_engine.assets import KEEP_TAG, LIVE
 
 from tamtree_server import assets_service
 from tamtree_server.assets_service import AssetRecord
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -53,18 +52,6 @@ assets_router = APIRouter(prefix="/api/assets", dependencies=[Depends(require_wo
 # `v1.py`, because this module already imports `v1` (the A5 `usage_v1_router`
 # precedent).
 assets_v1_router = APIRouter(prefix="/v1")
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """A transaction with the RLS tenant context set (§10.3), so every asset
-    read/write is scoped to the caller's workspace."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # 500 MB per asset — generous for reusable media (intro/outro clips, music

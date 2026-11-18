@@ -18,7 +18,7 @@ CREATE POLICY tenant_isolation ON t
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 ```
 
-Tamtree sets `app.workspace_id` for each transaction (`set_config('app.workspace_id', …, true)`, which lasts until the transaction ends). If it is not set, the policy matches no rows.
+Tamtree sets `app.workspace_id` for each transaction (`set_config('app.workspace_id', …, true)`, which lasts until the transaction ends). If it is not set, the policy matches no rows. Code sets it only through `tamtree_server.db.tenant`: open a scoped transaction with `tenant_tx(engine, workspace_id)` (an API module imports `deps.workspace_tx` as its `_tx`), or scope one already open with `set_tenant(conn, workspace_id)`. `tests/test_tenant_tx_single_home.py` fails if `set_config('app.` is written anywhere else.
 
 A few tables are not per workspace and have no `workspace_id`: `users` (a user has no workspace until a membership row exists), `workspaces`, `model_pricing`, `plugin_set_revisions` and `plugin_set_boot_reports` (per instance), and `error_reports` (operator data). `NON_TENANT_TABLES` in `packages/server/tests/test_migration_0002.py` lists them. `test_every_tenant_scoped_table_has_workspace_id_and_force_rls` in the same file checks every other table, so a new table without the column and the policy fails CI unless you add it to that list on purpose.
 

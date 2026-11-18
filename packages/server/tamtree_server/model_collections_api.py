@@ -31,8 +31,6 @@ mount unconditionally, so the modality tuple is repeated here.
 
 import re
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -42,7 +40,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["model_collections_router"]
 
@@ -77,17 +76,6 @@ RESERVED_SLUGS = frozenset({"composer", "embedding", "default", "none", "new", "
 
 _SLUG_MAX = 64
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _check_uuid(value: str, what: str) -> None:

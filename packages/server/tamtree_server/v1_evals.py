@@ -23,6 +23,7 @@ from sqlalchemy import text
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.authz import flow_filter, require_on, resolve_ref
+from tamtree_server.deps import workspace_tx as _eval_tx
 from tamtree_server.evals_api import _EVAL_RUN_COLUMNS as EVAL_RUN_COLUMNS
 from tamtree_server.evals_api import _SUITE_SELECT as SUITE_SELECT
 from tamtree_server.evals_api import (
@@ -37,7 +38,6 @@ from tamtree_server.evals_api import (
     eval_target_version,
     require_one_target,
 )
-from tamtree_server.evals_api import _tx as _eval_tx
 from tamtree_server.v1 import ApiError, DepsDep, V1AuthzDep, check_budget, scope
 
 __all__ = ["evals_v1_router"]

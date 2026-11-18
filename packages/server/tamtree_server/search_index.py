@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = [
     "SEARCH_KINDS",
     "PgSearchIndexMaintainer",
@@ -141,9 +143,7 @@ class ReconcileCount:
 
 
 async def _scope(conn: AsyncConnection, workspace_id: str) -> None:
-    await conn.execute(
-        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-    )
+    await set_tenant(conn, workspace_id)
 
 
 async def reindex(conn: AsyncConnection, workspace_id: str, kind: str | None = None) -> int:

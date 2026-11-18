@@ -46,6 +46,7 @@ from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
+from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.profile import PROFILE_COLUMNS, ProfileFields, profile_from_row
 from tamtree_server.ratelimit import KeyLimits
 from tamtree_server.settings import Settings
@@ -188,9 +189,7 @@ async def api_key_context(
     workspace_id, secret = parsed
     expected = hash_api_key(token)
     async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         rows = (
             await conn.execute(
                 text(
@@ -245,9 +244,7 @@ async def _touch_api_key(engine: AsyncEngine, workspace_id: str, key_hash: bytes
     (read-only) under any role."""
     try:
         async with engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "UPDATE api_keys SET last_used_at = now() WHERE key_hash = :key_hash"
@@ -294,9 +291,7 @@ async def _redeem_invite(conn: Any, token: str, email: str) -> RedeemedInvite:
     if parsed is None:
         raise ApiError(*_INVITE_INVALID)
     workspace_id, _ = parsed
-    await conn.execute(
-        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-    )
+    await set_tenant(conn, workspace_id)
     row = (
         await conn.execute(
             text(
@@ -921,9 +916,7 @@ async def _create_workspace(conn: Any, name: str, owner_user_id: str) -> tuple[s
         text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :name, :slug)"),
         {"id": workspace_id, "name": name, "slug": slug},
     )
-    await conn.execute(
-        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-    )
+    await set_tenant(conn, workspace_id)
     await conn.execute(
         text(
             "INSERT INTO workspace_memberships (workspace_id, user_id, role) "
@@ -1076,9 +1069,7 @@ async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> No
         async with deps.db.begin() as conn:
             # 0003 user_own_memberships: membership reads before any
             # workspace context exists are scoped by app.user_id.
-            await conn.execute(
-                text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id}
-            )
+            await set_app_setting(conn, "user_id", user_id)
             membership = (
                 await conn.execute(
                     text(
@@ -1090,10 +1081,7 @@ async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> No
             ).first()
             if membership is None:
                 return
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": str(membership.workspace_id)},
-            )
+            await set_tenant(conn, str(membership.workspace_id))
             await record_audit(
                 conn,
                 WorkspaceContext(
@@ -1162,9 +1150,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             # P9.3: an existing account joins the inviting workspace. Redeem
             # sets the RLS context; an existing membership keeps its role.
             invite = await _redeem_and_join(conn, body.invite_token, str(user.id), str(user.email))
-        await conn.execute(
-            text("SELECT set_config('app.user_id', :user, true)"), {"user": str(user.id)}
-        )
+        await set_app_setting(conn, "user_id", str(user.id))
         membership_where = (
             "m.user_id = :user AND m.workspace_id = :ws"
             if body.invite_token is not None
@@ -1197,10 +1183,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             # SEC-H1 auth.login, atomic with the session issuance path. The
             # plain login tx only carries app.user_id; the audit row needs
             # the landing workspace's RLS context.
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": str(membership.workspace_id)},
-            )
+            await set_tenant(conn, str(membership.workspace_id))
             await record_audit(
                 conn,
                 WorkspaceContext(
@@ -1257,10 +1240,7 @@ async def logout(request: Request, response: Response) -> Response:
         deps = _auth_deps(request)
         try:
             async with deps.db.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": context.workspace_id},
-                )
+                await set_tenant(conn, context.workspace_id)
                 await record_audit(
                     conn,
                     context,
@@ -1304,10 +1284,7 @@ async def change_password(
         await deps.throttle.record_failure(str(user.email), ip)
         try:
             async with deps.db.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": ctx.workspace_id},
-                )
+                await set_tenant(conn, ctx.workspace_id)
                 await record_audit(
                     conn,
                     ctx,
@@ -1332,10 +1309,7 @@ async def change_password(
                 {"hash": new_hash, "id": user_id},
             )
         ).one()
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,
@@ -1393,7 +1367,7 @@ async def list_workspaces(request: Request, context: WorkspaceDep) -> WorkspaceM
     deps = _auth_deps(request)
     user_id = context.principal.removeprefix("user:")
     async with deps.db.begin() as conn:
-        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+        await set_app_setting(conn, "user_id", user_id)
         rows = (
             await conn.execute(
                 text(
@@ -1430,7 +1404,7 @@ async def switch_workspace(
     user_id = context.principal.removeprefix("user:")
     target = str(body.workspace_id)
     async with deps.db.begin() as conn:
-        await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+        await set_app_setting(conn, "user_id", user_id)
         # One read: the membership (RLS-scoped to the caller) plus the identity
         # columns MeOut needs and the *live* token_version. Re-reading tv here,
         # not trusting the cookie's, lets a concurrent password change or
@@ -1456,7 +1430,7 @@ async def switch_workspace(
             {"ws": target, "id": user_id},
         )
         # The audit row lives in the target workspace (IW5).
-        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": target})
+        await set_tenant(conn, target)
         await record_audit(
             conn,
             WorkspaceContext(
@@ -1510,9 +1484,7 @@ async def preview_invite(
             .email
         )
         # The token names its workspace, so scope the invites read to it (RLS).
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         row = (
             await conn.execute(
                 text(

@@ -74,6 +74,7 @@ from tamtree_plugin_sdk.retrieval import (
 from tamtree_plugin_sdk.vectorstore import Chunk, ScoredChunk, rrf_fuse
 
 from tamtree_server.context_packing import PackOrder, budget_for_window, pack
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_pipeline import (
     ServerPipelineContext,
     StageRef,
@@ -636,9 +637,7 @@ class RetrievalPipeline:
                 else Decimal(0)
             )
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 await conn.execute(
                     text(
                         "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"

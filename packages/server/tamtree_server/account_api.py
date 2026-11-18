@@ -28,6 +28,7 @@ from tamtree_server.auth import (
     _verify_password,
     build_me,
 )
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.email_settings_api import EMAIL_RE, smtp_provider
 from tamtree_server.mailer import MailError, MailNotConfigured, email_configured, send_email
 from tamtree_server.profile import (
@@ -177,10 +178,7 @@ async def update_profile(body: ProfilePatch, request: Request, ctx: WorkspaceDep
                 text(f"UPDATE users SET {', '.join(sets)} WHERE id = :id"),
                 params,
             )
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": ctx.workspace_id},
-            )
+            await set_tenant(conn, ctx.workspace_id)
             await record_audit(
                 conn,
                 ctx,
@@ -248,10 +246,7 @@ async def get_avatar(user_id: str, request: Request, ctx: WorkspaceDep) -> Respo
     me = ctx.principal.removeprefix("user:")
     not_found = ApiError(404, "not_found", "No profile picture")
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         try:
             key = (
                 await conn.execute(
@@ -300,10 +295,7 @@ async def revoke_other_sessions(
                 {"id": user_id},
             )
         ).one()
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,
@@ -386,10 +378,7 @@ async def request_email_change(
         await auth.throttle.record_failure(str(user.email), ip)
         try:
             async with auth.db.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": ctx.workspace_id},
-                )
+                await set_tenant(conn, ctx.workspace_id)
                 await record_audit(
                     conn,
                     ctx,
@@ -437,9 +426,7 @@ async def request_email_change(
                     "minutes": EMAIL_CHANGE_TTL_MINUTES,
                 },
             )
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,
@@ -526,9 +513,7 @@ async def confirm_email_change(
                 {"email": pending.new_email, "id": user_id},
             )
         ).one()
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,

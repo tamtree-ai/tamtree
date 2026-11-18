@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from tamtree_server.db.tenant import set_tenant
+
 logger = logging.getLogger("tamtree.db")
 
 
@@ -82,8 +84,5 @@ async def workspace_session(
 ) -> AsyncIterator[AsyncSession]:
     """Yield a session whose transaction carries `app.workspace_id = workspace_id`."""
     async with factory() as session, session.begin():
-        await session.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(session, workspace_id)
         yield session

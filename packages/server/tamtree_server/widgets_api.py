@@ -19,6 +19,7 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep, flow_filter, require_on, resolve_ref
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -114,9 +115,7 @@ def _widget_out(row: Any) -> WidgetOut:
 
 async def _load(deps: V1Deps, workspace_id: str, widget_id: str) -> WidgetOut:
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": widget_id})).first()
     if row is None:
         raise ApiError(404, "not_found", f"widget {widget_id} not found")
@@ -127,9 +126,7 @@ async def _load(deps: V1Deps, workspace_id: str, widget_id: str) -> WidgetOut:
 async def list_widgets(ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep) -> list[WidgetOut]:
     scope, params = flow_filter(authz, "read:workspace", "flow_id")
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         rows = (
             await conn.execute(text(f"{_SELECT} WHERE {scope} ORDER BY created_at DESC"), params)
         ).all()
@@ -145,9 +142,7 @@ async def create_widget(
     origins = _normalize_origins(body.allowed_origins)
     widget_id = str(uuid7())
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         flow = (
             await conn.execute(
                 text("SELECT flow_type FROM flows WHERE id = :id"), {"id": body.flow_id}
@@ -212,9 +207,7 @@ async def update_widget(
         return await _load(deps, ctx.workspace_id, widget_id)
     sets.append("updated_at = now()")
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         result = await conn.execute(
             text(f"UPDATE widgets SET {', '.join(sets)} WHERE id = :id"), params
         )
@@ -226,9 +219,7 @@ async def update_widget(
 @widgets_router.delete("/{widget_id}", status_code=204)
 async def delete_widget(widget_id: str, ctx: WorkspaceDep, deps: DepsDep) -> None:
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         result = await conn.execute(text("DELETE FROM widgets WHERE id = :id"), {"id": widget_id})
         if result.rowcount == 0:
             raise ApiError(404, "not_found", f"widget {widget_id} not found")

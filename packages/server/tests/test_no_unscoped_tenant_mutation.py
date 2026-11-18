@@ -13,7 +13,7 @@ Two guards:
      a subset of the frozen known-good set. A new one fails until an author adds it
      here (and, in review, confirms it is scoped).
   2. **Scoping marker** — every module that contains such a mutation must either
-     establish workspace scope itself (`set_config('app.workspace_id'`, `_tx(`,
+     establish workspace scope itself (`set_tenant(`, `_tx(`,
      `workspace_session`, `require_workspace` / `ctx.workspace_id`) or operate on a
      caller-supplied, already-scoped `AsyncConnection`.
 """
@@ -99,8 +99,8 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
 
 # In-module workspace-scope establishers, or a caller-supplied scoped connection.
 _SCOPE_MARKERS = (
-    "set_config('app.workspace_id'",
-    "_tx(",
+    "set_tenant(",  # R4: the one statement, in `db.tenant`
+    "_tx(",  # `_tx`, `tenant_tx`, `workspace_tx`
     "workspace_session",
     "require_workspace",
     "ctx.workspace_id",

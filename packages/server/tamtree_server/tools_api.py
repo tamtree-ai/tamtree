@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -14,7 +12,6 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.mcp_client import assert_https_mcp_url
 from tamtree_ai.mcp_sync import sync_mcp_server
 from tamtree_kernel.ids import uuid7
@@ -25,6 +22,7 @@ from tamtree_server.authz import AuthzDep, flow_filter
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
 from tamtree_server.credentials_api import _provider, _validate_payload
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -51,16 +49,6 @@ async def _tool_runtime(request: Request, deps: V1Deps) -> ToolRuntime:
     runtime = build_tool_runtime(db_engine=deps.db, registry=deps.registry, crypto=deps.crypto)
     request.app.state.tool_runtime = runtime
     return runtime
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _check_uuid(value: str, what: str) -> None:

@@ -8,6 +8,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PostgresSkillResolver"]
 
 
@@ -21,9 +23,7 @@ class PostgresSkillResolver:
         if not skill_version_ids:
             return []
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(
                     text(

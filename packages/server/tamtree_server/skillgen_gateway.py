@@ -29,8 +29,6 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -43,6 +41,7 @@ from tamtree_ai.skillscan import MAX_SKILL_BYTES
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.concurrency import concurrency_exceeded
+from tamtree_server.deps import workspace_tx as _scoped_tx
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
 from tamtree_server.usage_ledger import NS_SKILLGEN, node_id, record_usage
@@ -183,17 +182,6 @@ class _Generated:
     skill_markdown: str
     model_used: str
     source: str
-
-
-@asynccontextmanager
-async def _scoped_tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """The `skills_api._tx` shape: every statement carries `app.workspace_id`,
-    so RLS fences the flow lookup and the run insert (IS4)."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
-        yield conn
 
 
 def _unwrap(reply: str) -> str:

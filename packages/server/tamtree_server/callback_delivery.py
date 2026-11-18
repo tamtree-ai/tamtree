@@ -14,13 +14,12 @@ import hashlib
 import hmac
 import json
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import DeliveryRequest
 from tamtree_plugin_sdk.http_client import (
     EgressPolicyError,
@@ -30,6 +29,7 @@ from tamtree_plugin_sdk.http_client import (
 from temporalio.exceptions import ApplicationError
 
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.db.tenant import tenant_tx as _tenant
 from tamtree_server.run_views import _RUN_SELECT, APPROVAL_SELECT, _approval_out, _run_out
 
 __all__ = [
@@ -84,15 +84,6 @@ def _aad(workspace_id: str, flow_id: str) -> bytes:
     """Binds a sealed secret to its row, so a ciphertext copied onto another
     flow will not open (the `credential_aad` idea)."""
     return f"flow_callback:{workspace_id}:{flow_id}".encode()
-
-
-@asynccontextmanager
-async def _tenant(db: AsyncEngine, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
-        yield conn
 
 
 # -- the deliverer (worker) ---------------------------------------------------

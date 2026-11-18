@@ -18,8 +18,6 @@ register/login (`auth.py`); the plaintext link is returned exactly once.
 
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -45,6 +43,8 @@ from tamtree_server.auth import (
     require_workspace,
 )
 from tamtree_server.authz import Authz, AuthzDep
+from tamtree_server.db.tenant import set_app_setting
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.profile import AvatarOut, avatar_out
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -74,17 +74,6 @@ _PRIVILEGED = frozenset({"admin", "owner"})
 
 DEFAULT_AUDIT_LIMIT = 50
 MAX_AUDIT_LIMIT = 200
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _allow_none(authz: Authz, role: str) -> None:
@@ -141,7 +130,7 @@ async def _land_after_removal(conn: AsyncConnection, user_id: str) -> Any | None
     `last_workspace_id` at the choice. Returns None when nothing remains (the
     caller clears the cookie). Reads memberships under the 0003 `app.user_id`
     policy, so the caller must have set it or this sets nothing — set it here."""
-    await conn.execute(text("SELECT set_config('app.user_id', :user, true)"), {"user": user_id})
+    await set_app_setting(conn, "user_id", user_id)
     row = (
         await conn.execute(
             text(

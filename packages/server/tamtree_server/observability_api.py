@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.runevents import (
     CAPTURE_SETTING,
     DEFAULT_RETENTION_DAYS,
@@ -82,9 +83,7 @@ class TestTraceResult(BaseModel):
 
 async def _read_config(deps: DepsDep, workspace_id: str) -> ObservabilityConfig:
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         row = (
             await conn.execute(
                 text(
@@ -135,9 +134,7 @@ async def put_observability_config(
     documents).
     """
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await conn.execute(
             text(
                 "UPDATE workspaces SET settings = jsonb_set(settings, :path,"

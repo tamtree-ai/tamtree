@@ -16,8 +16,6 @@ history — the message route parks them in the object store under the turn id
 and hands the workflow coordinates only (refs-not-payloads, §6.2).
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -32,8 +30,9 @@ from tamtree_kernel.ids import uuid7
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
 from tamtree_server.crew_member_agents import materialize_new_agents
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.events import run_sse_frames
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
+from tamtree_server.v1 import ApiError, DepsDep, check_budget
 
 __all__ = ["COMPOSER_INPUT_KEY", "composer_router"]
 
@@ -72,17 +71,6 @@ def _check_body_size(request: Request) -> None:
             "payload_too_large",
             f"the request is too large (the limit is {_MAX_BODY_BYTES} bytes)",
         )
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class ComposerChatTurn(BaseModel):

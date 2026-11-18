@@ -15,8 +15,6 @@ its text. A metadata-only edit leaves the embedding intact.
 """
 
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -26,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["memories_router"]
@@ -34,16 +33,6 @@ memories_router = APIRouter(prefix="/api/memories", dependencies=[Depends(requir
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class MemoryOut(BaseModel):

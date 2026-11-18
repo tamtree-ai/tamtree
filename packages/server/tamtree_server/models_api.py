@@ -14,8 +14,6 @@ row via the §7 envelope crypto (`crypto.py`) and surfaces only as the
 
 import json
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -31,6 +29,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.cost_bands import UNPRICED_PREDICATE
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["models_router"]
@@ -45,17 +44,6 @@ _MODALITY_PATTERN = f"^({'|'.join(MODALITIES)})$"
 
 #: The two `params` keys `_litellm_params` reads as the endpoint (CHG-G3).
 _BASE_URL_PARAMS = ("base_url", "api_base")
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _check_uuid(value: str, what: str) -> None:

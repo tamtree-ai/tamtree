@@ -48,6 +48,7 @@ from tamtree_server.app_builds import (
 from tamtree_server.app_runtime_egress import gateway_host
 from tamtree_server.app_runtime_reconciler import admits_work, run_helm
 from tamtree_server.apps import STATUS_READY
+from tamtree_server.db.tenant import set_tenant
 
 if TYPE_CHECKING:
     from tamtree_server.settings import Settings
@@ -342,10 +343,7 @@ class PgAppDeploymentReconciler:
                 # all RLS'd, so the sweep is a loop over workspaces with the
                 # policy variable set rather than one fleet-wide query. The same
                 # shape every cross-workspace sweep here takes.
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": workspace_id},
-                )
+                await set_tenant(conn, workspace_id)
                 runtime = await self._hostable_runtime(conn, workspace_id)
                 if runtime is None:
                     continue

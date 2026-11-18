@@ -12,21 +12,19 @@ Tamtree MCP M1.4: a key records who minted it (`created_by`) and may expire
 table `api_key_context` narrows by at every use (`key_scopes.py`).
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, generate_api_key, require_workspace
 from tamtree_server.authz import AuthzDep
-from tamtree_server.v1 import V1_SCOPES, ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import V1_SCOPES, ApiError, DepsDep
 
 __all__ = ["keys_router"]
 
@@ -43,17 +41,6 @@ _KEY_COLUMNS = (
     "id, name, prefix, scopes, rate_limit_rpm, daily_quota, max_concurrency, created_at,"
     " last_used_at, revoked_at, expires_at, created_by, mcp_flow_tools"
 )
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ------------------------------------------------------------------

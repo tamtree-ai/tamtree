@@ -18,6 +18,7 @@ from tamtree_kernel.breaker import BreakerBoard, BreakerPolicy
 from tamtree_plugin_sdk.host import ObjectStoreHandle, UsageEntry
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.retrieval_budget import RetrievalBudget
 from tamtree_server.settings import Settings
 from tamtree_server.telemetry import record_soft_failure
@@ -131,10 +132,7 @@ class ServerHostServices:
         """
         try:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": entry.workspace_id},
-                )
+                await set_tenant(conn, entry.workspace_id)
                 await conn.execute(
                     text(
                         "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"

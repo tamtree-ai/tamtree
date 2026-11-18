@@ -22,8 +22,6 @@ the caller, and is the same for every workspace, so any member may read it.
 
 import uuid
 from collections import defaultdict
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -32,8 +30,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import RESOURCE_TYPES, Authz, AuthzDep, ResourceRef
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.permissions import CATALOGUE, FIXED_ROLES, ROLE_PERMISSIONS
-from tamtree_server.v1 import DepsDep, V1Deps
+from tamtree_server.v1 import DepsDep
 
 __all__ = ["authz_router"]
 
@@ -55,16 +54,6 @@ class CheckIn(BaseModel):
 class CheckOut(BaseModel):
     #: One answer per item, in order.
     results: list[bool]
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _valid_uuid(value: str) -> bool:

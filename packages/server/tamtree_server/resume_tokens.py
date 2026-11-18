@@ -25,19 +25,18 @@ import base64
 import hashlib
 import json
 import secrets
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ResumeTokenRecord, ResumeTokenRequest
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.suspension import ResumeHandle
 
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.db.tenant import tenant_tx as _tenant
 
 TOKEN_PREFIX = "rt_"
 RESUME_PATH = "/webhook/resume/"
@@ -59,15 +58,6 @@ def _aad(workspace_id: str, token_id: str) -> bytes:
     """Binds a sealed token to its row, so a ciphertext copied onto another
     row will not open (the `credential_aad` idea)."""
     return f"resume_token:{workspace_id}:{token_id}".encode()
-
-
-@asynccontextmanager
-async def _tenant(db: AsyncEngine, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
-        yield conn
 
 
 _COLUMNS = (

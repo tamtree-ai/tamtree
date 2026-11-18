@@ -16,7 +16,7 @@ variable "acme_email" {
 variable "tamtree_repo_url" {
   description = "Git remote the server clones the deployment files from."
   type        = string
-  default     = "https://github.com/checkolo/tamtree.git"
+  default     = "https://github.com/tamtree-ai/tamtree.git"
 }
 
 variable "tamtree_ref" {

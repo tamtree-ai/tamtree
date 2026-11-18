@@ -18,7 +18,7 @@ Both stacks build one server running Docker Compose, the same setup as [Running 
 Check [What it costs](../size-and-cost/costs.md) before you pick. Hetzner changed its prices in June 2026, and its Arm servers now cost about a third of the x86 price for the same CPU and memory. The Tamtree image is built for Arm as well as x86.
 
 !!! warning "Keep the secrets safe"
-    OpenTofu's state file contains every secret the stack generates, in plain text. Encrypt it, and keep the restic backup password somewhere other than the state. The server also receives its secrets as cloud-init user data, which the provider's metadata service keeps readable from the server. [Keep the state file secret](infrastructure-as-code.md#keep-the-state-file-secret) explains both, and [deploy/tofu/README.md](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md) has the details; read it before your first `apply`.
+    OpenTofu's state file contains every secret the stack generates, in plain text. Encrypt it, and keep the restic backup password somewhere other than the state. The server also receives its secrets as cloud-init user data, which the provider's metadata service keeps readable from the server. [Keep the state file secret](infrastructure-as-code.md#keep-the-state-file-secret) explains both, and [deploy/tofu/README.md](https://github.com/tamtree-ai/tamtree/blob/main/deploy/tofu/README.md) has the details; read it before your first `apply`.
 
 !!! note "Not yet applied against a real cloud"
     CI checks these stacks for consistency, but neither has been applied against a live cloud API yet. Read your first `plan` before you apply it.
@@ -101,7 +101,7 @@ app = "tamtree"
 primary_region = "fra"
 
 [build]
-  image = "ghcr.io/checkolo/tamtree:v0.1.0"
+  image = "ghcr.io/tamtree-ai/tamtree:v0.1.0"
 
 [env]
   TAMTREE_ENV = "prod"

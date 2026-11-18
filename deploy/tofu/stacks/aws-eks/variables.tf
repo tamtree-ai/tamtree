@@ -339,7 +339,7 @@ variable "deploy_app" {
 variable "chart_repository" {
   description = "OCI registry holding the chart. release.yml pushes it here on every tagged release."
   type        = string
-  default     = "oci://ghcr.io/checkolo/tamtree/charts"
+  default     = "oci://ghcr.io/tamtree-ai/tamtree/charts"
 }
 
 variable "chart_version" {
@@ -351,7 +351,7 @@ variable "chart_version" {
 variable "image_repository" {
   description = "Image the chart runs. Must be multi-arch if node_ami_type is arm64."
   type        = string
-  default     = "ghcr.io/checkolo/tamtree"
+  default     = "ghcr.io/tamtree-ai/tamtree"
 }
 
 variable "image_tag" {

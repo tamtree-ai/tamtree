@@ -31,7 +31,21 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _lock_timeout() -> str:
+    """R11 (architecture review F11): how long a migration waits for a lock
+    before it fails. Without it, a migration queued behind a long transaction
+    on `runs` queues every writer behind itself, and a release stops run
+    starts for as long as that takes. Failing fast is the better outage: the
+    job retries, nothing else waits. `TAMTREE_MIGRATION_LOCK_TIMEOUT`, any
+    Postgres interval; `0` turns it off."""
+    return Settings().migration_lock_timeout
+
+
 def _run_migrations(connection: Connection) -> None:
+    # Session-level, before the migration transaction, so it covers every
+    # statement in it (and `CREATE INDEX CONCURRENTLY` outside one).
+    connection.exec_driver_sql(f"SET lock_timeout = '{_lock_timeout()}'")
+    connection.commit()  # end the autobegun transaction; the session setting stays
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()

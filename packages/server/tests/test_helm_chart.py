@@ -861,3 +861,19 @@ def test_sec9_webhook_host_moves_webhooks_off_the_studio_host() -> None:
         for rule in ingress["spec"]["rules"]
     }
     assert paths == {"hooks.example.com": ["/webhook"], "tamtree.example.com": ["/"]}
+
+
+def test_r11_migrations_run_before_the_new_pods_on_upgrade() -> None:
+    """R11: pre-upgrade, so new workers never boot ahead of their schema;
+    post-install, because a fresh install has no database to migrate yet."""
+    out = _template()
+    assert out.returncode == 0, out.stderr
+    hooks = {
+        doc["metadata"]["labels"]["app.kubernetes.io/component"]: doc["metadata"]["annotations"][
+            "helm.sh/hook"
+        ]
+        for doc in yaml.safe_load_all(out.stdout)
+        if doc and doc.get("kind") == "Job"
+    }
+    assert hooks["migrate"] == "post-install,pre-upgrade"
+    assert hooks["provision-roles"] == "post-install,pre-upgrade"

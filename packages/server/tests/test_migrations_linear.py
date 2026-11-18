@@ -12,6 +12,7 @@ pytest for this package, so a forked history goes red on the PR that forked it.
 Nothing here needs a database.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -199,3 +200,122 @@ def test_migration_heads_are_current() -> None:
     """`db/_heads.py` must name exactly the heads the scripts declare. If this
     fails, run `make migration-heads` and commit the result."""
     assert tuple(sorted(_script_dir(MIGRATIONS_DIR).get_heads())) == HEADS
+
+
+# -- R11 (architecture review F11): release-safety lint ----------------------
+#
+# Two rules for every migration written after this gate landed (older ones
+# are history: they have already run everywhere, and 118 of 160 would fail).
+#
+# 1. The two-release rule. A release's migration must work with the previous
+#    release's code still running, because old pods finish their work during a
+#    rollout and `helm rollback` returns old code to the new schema. So a
+#    release may add; the release after may remove. A statement that drops,
+#    renames, retypes or tightens something says on a `# two-release:` line why
+#    the previous release no longer reads it (or why it is safe anyway).
+# 2. An index on a hot table is built `CONCURRENTLY` (inside
+#    `op.get_context().autocommit_block()`), so a release does not block every
+#    run start for as long as the build takes.
+
+#: The newest migration when the gate landed; everything after it is linted.
+LINT_AFTER = 1795300000
+
+HOT_TABLES = (
+    "runs",
+    "run_steps",
+    "run_events",
+    "usage_ledger",
+    "conversations",
+    "conversation_messages",
+    "kb_documents",
+    "audit_log",
+    "flows",
+    "search_documents",
+)
+_BREAKING = re.compile(
+    r"DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DROP\s+TABLE|ALTER\s+COLUMN\s+\S+\s+(SET\s+DATA\s+)?TYPE|SET\s+NOT\s+NULL",
+    re.IGNORECASE,
+)
+_HOT_INDEX = re.compile(
+    r"CREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY)(IF\s+NOT\s+EXISTS\s+)?\S*\s+ON\s+(ONLY\s+)?("
+    + "|".join(HOT_TABLES)
+    + r")\b",
+    re.IGNORECASE,
+)
+
+
+def release_safety_problems(path: Path) -> list[str]:
+    """What the R11 rules find in one migration file's `upgrade()`."""
+    source = path.read_text()
+    upgrade = source.split("def downgrade", 1)[0]
+    problems: list[str] = []
+    if _BREAKING.search(upgrade) and "# two-release:" not in upgrade:
+        problems.append(
+            f"{path.name}: drops, renames, retypes or tightens without a '# two-release:' line"
+        )
+    for match in _HOT_INDEX.finditer(upgrade):
+        problems.append(f"{path.name}: index on {match.group(4)} is not CONCURRENTLY")
+    return problems
+
+
+def _revision_number(path: Path) -> int | None:
+    head = path.name.split("_", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+def test_new_migrations_follow_the_release_safety_rules() -> None:
+    problems = [
+        problem
+        for path in sorted((MIGRATIONS_DIR / "versions").glob("*.py"))
+        if (number := _revision_number(path)) is not None and number > LINT_AFTER
+        for problem in release_safety_problems(path)
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def _migration(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "1799000000_x.py"
+    path.write_text(f"def upgrade() -> None:\n{body}\n\n\ndef downgrade() -> None:\n    pass\n")
+    return path
+
+
+def test_the_lint_catches_a_drop_without_a_reason(tmp_path: Path) -> None:
+    flagged = _migration(tmp_path, '    op.execute("ALTER TABLE flows DROP COLUMN legacy")')
+    assert release_safety_problems(flagged)
+    explained = _migration(
+        tmp_path,
+        "    # two-release: 1.4 stopped reading legacy; this is 1.5.\n"
+        '    op.execute("ALTER TABLE flows DROP COLUMN legacy")',
+    )
+    assert release_safety_problems(explained) == []
+
+
+def test_the_lint_catches_a_blocking_index_on_a_hot_table(tmp_path: Path) -> None:
+    blocking = _migration(tmp_path, '    op.execute("CREATE INDEX runs_x ON runs (flow_id)")')
+    assert release_safety_problems(blocking) == [
+        "1799000000_x.py: index on runs is not CONCURRENTLY"
+    ]
+    concurrent = _migration(
+        tmp_path, '    op.execute("CREATE INDEX CONCURRENTLY runs_x ON runs (flow_id)")'
+    )
+    assert release_safety_problems(concurrent) == []
+    cold = _migration(tmp_path, '    op.execute("CREATE INDEX t_x ON tags (name)")')
+    assert release_safety_problems(cold) == []
+
+
+def test_a_downgrade_may_drop_freely(tmp_path: Path) -> None:
+    path = tmp_path / "1799000000_x.py"
+    path.write_text(
+        "def upgrade() -> None:\n    pass\n\n\n"
+        'def downgrade() -> None:\n    op.execute("DROP TABLE things")\n'
+    )
+    assert release_safety_problems(path) == []
+
+
+def test_the_lock_timeout_setting_cannot_carry_sql() -> None:
+    from pydantic import ValidationError
+    from tamtree_server.settings import Settings
+
+    assert Settings.model_validate({"TAMTREE_MIGRATION_LOCK_TIMEOUT": "1min"})
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"TAMTREE_MIGRATION_LOCK_TIMEOUT": "10s'; DROP TABLE runs; --"})

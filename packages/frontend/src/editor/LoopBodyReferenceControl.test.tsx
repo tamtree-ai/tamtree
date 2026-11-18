@@ -9,16 +9,16 @@ beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import {
   isRunnableLoopBody,
   isSubworkflow,
   LoopBodyReferenceControl,
 } from './LoopBodyReferenceControl';
 
-const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): StudioFlow => ({
+const flow = (overrides: Partial<StudioFlowSummary> & { id: string; name: string }): StudioFlowSummary => ({
   flow_type: 'pipeline',
-  definition: null,
+  step_count: 0,
   published_version: 1,
   is_active: true,
   publish_status: 'idle',
@@ -33,7 +33,7 @@ const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): St
   ...overrides,
 });
 
-const FLOWS: StudioFlow[] = [
+const FLOWS: StudioFlowSummary[] = [
   flow({ id: 'pipe-live', name: 'Generate one scene' }),
   flow({ id: 'pipe-draft', name: 'Render scene', published_version: 0 }),
   flow({ id: 'crew-1', name: 'Support Assistant', flow_type: 'crew' }),
@@ -42,7 +42,7 @@ const FLOWS: StudioFlow[] = [
   flow({ id: 'pipe-plain', name: 'Nightly digest', has_subworkflow_trigger: false }),
 ];
 
-function setup(options: { value?: unknown; flows?: StudioFlow[]; label?: string } = {}) {
+function setup(options: { value?: unknown; flows?: StudioFlowSummary[]; label?: string } = {}) {
   const onChange = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal(

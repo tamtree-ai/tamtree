@@ -49,7 +49,7 @@ import {
   updateFlow,
   type FlowRollupEntry,
   type FlowRollupTotals,
-  type StudioFlow,
+  type StudioFlowSummary,
 } from '../lib/flows';
 import { relativeTime } from '../lib/format';
 import {
@@ -160,7 +160,7 @@ const TABS: { key: TabKey; label: string }[] = [
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-function matchesSearch(flow: StudioFlow, needle: string): boolean {
+function matchesSearch(flow: StudioFlowSummary, needle: string): boolean {
   if (!needle) return true;
   const hay = `${flow.name} ${flow.description ?? ''}`.toLowerCase();
   return hay.includes(needle);
@@ -184,7 +184,7 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
  *  Folder/Tag chips, so `clearFilters` and the active count stay uniform.
  *  The type labels are `flowTypeLabel`'s, not the raw `pipeline`/`crew`, so
  *  the menu reads the way the rows do. */
-type TypeFilter = '' | StudioFlow['flow_type'];
+type TypeFilter = '' | StudioFlowSummary['flow_type'];
 type StatusFilter = '' | FlowStatusKey;
 
 const TYPE_OPTIONS: { value: TypeFilter; label: string }[] = [
@@ -264,7 +264,7 @@ export async function createStarterFlow({
   /** Q3 (authz A6): a project member must name a folder in one of their
    *  projects; anyone else may leave the workflow unfiled. */
   folderId?: string | null;
-}): Promise<StudioFlow> {
+}): Promise<StudioFlowSummary> {
   const definition = starterDefinitionFor(kind, manifests);
   /* The next free number is read from the workspace's own names rather than
      found by trying 2, 3, 4… one POST at a time: that walk gave up at 50, and a
@@ -312,7 +312,7 @@ function OrganizeDialog({
   tags,
   onClose,
 }: {
-  flow: StudioFlow;
+  flow: StudioFlowSummary;
   folders: Folder[];
   tags: Tag[];
   onClose: () => void;
@@ -481,7 +481,7 @@ function OrganizeDialog({
 
 /** R2-F-007/R3-F-004: renaming used to require opening the editor. Mirrors
  *  `OrganizeDialog`'s shape so the listing has one dialog vocabulary. */
-function RenameFlowDialog({ flow, onClose }: { flow: StudioFlow; onClose: () => void }) {
+function RenameFlowDialog({ flow, onClose }: { flow: StudioFlowSummary; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(flow.name);
   const trimmedName = name.trim();
@@ -560,7 +560,7 @@ function FlowActionsMenu({
   removing,
   triggerClassName,
 }: {
-  flow: StudioFlow;
+  flow: StudioFlowSummary;
   pinned: boolean;
   onOpen: () => void;
   onTogglePin: () => void;
@@ -633,7 +633,7 @@ function FlowPinToggle({
   pinned,
   onToggle,
 }: {
-  flow: StudioFlow;
+  flow: StudioFlowSummary;
   pinned: boolean;
   onToggle: () => void;
 }) {
@@ -741,7 +741,7 @@ function SubflowChildRow({ child, onOpen }: { child: FlowChild; onOpen: () => vo
 
 /** The ⤷ chip on a sub-workflow shown at the top level — either an orphan
  *  nobody runs, or any child while a search has flattened the tree. */
-function SubflowChip({ parents }: { parents?: readonly StudioFlow[] }) {
+function SubflowChip({ parents }: { parents?: readonly StudioFlowSummary[] }) {
   if (parents && parents.length > 0) {
     const label =
       parents.length === 1 ? `in ${parents[0].name}` : `in ${parents.length} workflows`;
@@ -776,13 +776,13 @@ function FlowCard({
   nest,
   parents,
 }: {
-  flow: StudioFlow;
+  flow: StudioFlowSummary;
   entry: FlowRollupEntry | undefined;
   /** Absent while a search flattens the tree. */
   nest?: NestState;
   /** The parents this flow is run by, when it is showing at the top level
    *  because search flattened the list. */
-  parents?: readonly StudioFlow[];
+  parents?: readonly StudioFlowSummary[];
   pinned: boolean;
   onTogglePin: () => void;
   onDuplicate: () => void;
@@ -897,19 +897,19 @@ function FlowsTable({
   nestOf,
   parentsOf,
 }: {
-  flows: StudioFlow[];
+  flows: StudioFlowSummary[];
   pinned: Set<string>;
   /** Per-parent nesting state, or `undefined` per row when nesting is off. */
-  nestOf?: (flow: StudioFlow) => NestState | undefined;
+  nestOf?: (flow: StudioFlowSummary) => NestState | undefined;
   /** The parents of a child surfaced at the top level by a search. */
-  parentsOf?: (flow: StudioFlow) => readonly StudioFlow[] | undefined;
+  parentsOf?: (flow: StudioFlowSummary) => readonly StudioFlowSummary[] | undefined;
   onTogglePin: (id: string) => void;
-  onDuplicate: (flow: StudioFlow) => void;
+  onDuplicate: (flow: StudioFlowSummary) => void;
   duplicatingId: string | undefined;
-  onExport: (flow: StudioFlow) => void;
+  onExport: (flow: StudioFlowSummary) => void;
   exportingId: string | undefined;
-  onOrganize: (flow: StudioFlow) => void;
-  onRename: (flow: StudioFlow) => void;
+  onOrganize: (flow: StudioFlowSummary) => void;
+  onRename: (flow: StudioFlowSummary) => void;
   onRemove: (id: string) => void;
   removingId: string | undefined;
 }) {
@@ -1065,8 +1065,8 @@ export function FlowsPage() {
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [kind, setKind] = useState<WorkflowKind>('pipeline');
-  const [organizing, setOrganizing] = useState<StudioFlow | null>(null);
-  const [renaming, setRenaming] = useState<StudioFlow | null>(null);
+  const [organizing, setOrganizing] = useState<StudioFlowSummary | null>(null);
+  const [renaming, setRenaming] = useState<StudioFlowSummary | null>(null);
   const [managingProjects, setManagingProjects] = useState(false);
   const canOrganize = useCan('organize:workspace');
 
@@ -1129,12 +1129,12 @@ export function FlowsPage() {
   // workflow-promote W5.1/W5.2: Export opens the version/evaluations dialog;
   // Import workflow re-deploys a package, updating the workflow an earlier
   // import created rather than adding a copy beside it.
-  const [exportTarget, setExportTarget] = useState<StudioFlow | null>(null);
+  const [exportTarget, setExportTarget] = useState<StudioFlowSummary | null>(null);
   const [importPicking, setImportPicking] = useState(false);
   const [importSource, setImportSource] = useState<TemplateSource | null>(null);
 
   const duplicate = useMutation({
-    mutationFn: (flow: StudioFlow) => duplicateFlow(flow.id),
+    mutationFn: (flow: StudioFlowSummary) => duplicateFlow(flow.id),
     onSuccess: (copy) => {
       invalidate();
       void navigate(`/flows/${copy.id}/edit`);
@@ -1198,7 +1198,7 @@ export function FlowsPage() {
 
   const matchesTab = useMemo(
     () =>
-      (flow: StudioFlow, key: TabKey): boolean => {
+      (flow: StudioFlowSummary, key: TabKey): boolean => {
         switch (key) {
           case 'all':
             return true;
@@ -1216,7 +1216,7 @@ export function FlowsPage() {
   );
 
   const compareFlows = useCallback(
-    (a: StudioFlow, b: StudioFlow): number => {
+    (a: StudioFlowSummary, b: StudioFlowSummary): number => {
       switch (sort) {
         case 'name':
           return a.name.localeCompare(b.name);
@@ -1287,7 +1287,7 @@ export function FlowsPage() {
   } = useListPipeline(rootFlows, {
     id: (flow) => flow.id,
     match: useCallback(
-      (flow: StudioFlow) =>
+      (flow: StudioFlowSummary) =>
         matchesSearch(flow, needle) &&
         matchesProject(flow, projectFilter, projectByFolder) &&
         (folderFilter === '' || flow.folder_id === folderFilter) &&
@@ -1314,7 +1314,7 @@ export function FlowsPage() {
   });
 
   const nestOf = useCallback(
-    (flow: StudioFlow): NestState | undefined =>
+    (flow: StudioFlowSummary): NestState | undefined =>
       nesting
         ? {
             children: hierarchy.childrenOf.get(flow.id) ?? [],
@@ -1329,7 +1329,7 @@ export function FlowsPage() {
   /** Only while a search has flattened the tree: a child showing at the top
    *  level needs to say whose it is. */
   const parentsOf = useCallback(
-    (flow: StudioFlow): readonly StudioFlow[] | undefined =>
+    (flow: StudioFlowSummary): readonly StudioFlowSummary[] | undefined =>
       nesting ? undefined : hierarchy.parentsOf.get(flow.id),
     [nesting, hierarchy],
   );

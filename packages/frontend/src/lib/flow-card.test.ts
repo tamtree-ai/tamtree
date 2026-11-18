@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { flowAttentionTone, flowChips, flowStatus, flowStatusKey, flowTypeLabel } from './flow-card';
-import type { FlowRollupEntry, StudioFlow } from './flows';
+import type { FlowRollupEntry, StudioFlowSummary } from './flows';
 
-function makeFlow(overrides: Partial<StudioFlow> = {}): StudioFlow {
+function makeFlow(overrides: Partial<StudioFlowSummary> = {}): StudioFlowSummary {
   return {
     id: 'f1',
     name: 'Support triage',
     flow_type: 'pipeline',
-    definition: null,
+    step_count: 0,
     published_version: 0,
     is_active: false,
     publish_status: 'idle',

@@ -14,8 +14,6 @@ back here as well: `GET /api/guardrail-events` (the feed) and
 carry a `created_at >=` window bound so the month-partitioned table prunes.
 """
 
-import base64
-import binascii
 import json
 import logging
 import uuid
@@ -43,6 +41,7 @@ from tamtree_server.guardrail_gateway import (
     MAX_DRIFT_WINDOW_DAYS,
 )
 from tamtree_server.guardrail_seeding import SUITE_NAME, seed_guardrail_case
+from tamtree_server.keyset import decode_cursor, encode_cursor
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -245,18 +244,10 @@ _EVENT_COLUMNS = (
 _SIGNIFICANT = "(action <> 'allow' OR detector_error)"
 
 
-def _encode_cursor(created_at: datetime, event_id: str) -> str:
-    return base64.urlsafe_b64encode(f"{created_at.isoformat()}|{event_id}".encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[datetime, str]:
-    """Opaque keyset cursor over `(created_at, id)` — both halves, because
-    `created_at` alone is not unique within one step's decisions."""
-    try:
-        stamp, _, event_id = base64.urlsafe_b64decode(cursor.encode()).decode().partition("|")
-        return datetime.fromisoformat(stamp), str(uuid.UUID(event_id))
-    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
-        raise ApiError(422, "validation_error", "invalid cursor") from error
+#: Keyset over `(created_at, id)`: `created_at` alone is not unique within one
+#: step's decisions.
+_encode_cursor = encode_cursor
+_decode_cursor = decode_cursor
 
 
 _BUCKET_STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}

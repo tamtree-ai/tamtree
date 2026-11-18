@@ -9,7 +9,7 @@
  */
 
 import { api } from './api';
-import type { StudioFlow } from './flows';
+import type { StudioFlowSummary } from './flows';
 
 export interface Project {
   id: string;
@@ -74,4 +74,4 @@ export const deleteTag = (id: string) => api<void>(`/api/tags/${id}`, { method: 
 export const setFlowOrganization = (
   flowId: string,
   body: { folder_id: string | null; tag_ids: string[] },
-) => api<StudioFlow>(`/api/flows/${flowId}/organization`, { method: 'PUT', body });
+) => api<StudioFlowSummary>(`/api/flows/${flowId}/organization`, { method: 'PUT', body });

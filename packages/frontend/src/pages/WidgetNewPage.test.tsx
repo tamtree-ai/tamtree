@@ -4,12 +4,12 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import { HeaderHarness } from '../test/header-harness';
 import { WidgetNewPage } from './WidgetNewPage';
 import { flow, json, stubRadixJsdom, widget } from './widget-fixtures';
 
-function stubApi(opts: { flows?: StudioFlow[] } = {}) {
+function stubApi(opts: { flows?: StudioFlowSummary[] } = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'POST' && url === '/api/widgets') return json(widget({ id: 'w-new' }));

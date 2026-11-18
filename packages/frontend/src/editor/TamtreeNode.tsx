@@ -386,7 +386,7 @@ export const TamtreeNode = memo(function TamtreeNode({
     ? new Map<string, SubflowSummary>(
         flows.data.items.map((item) => [
           item.id,
-          { name: item.name, steps: item.definition?.nodes?.length ?? 0 },
+          { name: item.name, steps: item.step_count },
         ]),
       )
     : null;

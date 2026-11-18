@@ -80,7 +80,7 @@ function renderNode(
       items: seedFlows.map((flow) => ({
         id: flow.id,
         name: flow.name,
-        definition: { nodes: Array.from({ length: flow.steps }, () => ({})) },
+        step_count: flow.steps,
       })),
     });
   }

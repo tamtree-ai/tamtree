@@ -19,7 +19,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../lib/api';
-import { listFlows, type StudioFlow } from '../lib/flows';
+import { listFlows, type StudioFlowSummary } from '../lib/flows';
 import { createStarterFlow } from '../pages/FlowsPage';
 import type { NodeManifest } from './types';
 import { cn } from '../lib/utils';
@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 
 /** The runtime resolves `crew_flow_id` against published crews only
  *  (`resolve_published`), so this is exactly what the step can run. */
-export function isRunnableCrew(flow: StudioFlow): boolean {
+export function isRunnableCrew(flow: StudioFlowSummary): boolean {
   return flow.flow_type === 'crew' && flow.published_version > 0;
 }
 
@@ -54,7 +54,7 @@ export function CrewReferenceControl({
   // The variable is the tab, opened by the click itself before the request: a
   // `window.open` after an await is no longer a user gesture, and gets
   // blocked as a popup.
-  const createCrew = useMutation<StudioFlow, Error, Window | null>({
+  const createCrew = useMutation<StudioFlowSummary, Error, Window | null>({
     mutationFn: () =>
       createStarterFlow({
         kind: 'crew',

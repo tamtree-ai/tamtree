@@ -27,11 +27,11 @@
  *   to reach it.
  */
 
-import type { StudioFlow } from './flows';
+import type { StudioFlowSummary } from './flows';
 
 /** One child row under a parent, with the fact the row needs to badge itself. */
 export interface FlowChild {
-  readonly flow: StudioFlow;
+  readonly flow: StudioFlowSummary;
   /** How many listed parents run this child. `> 1` earns the "shared" badge. */
   readonly parentCount: number;
   /** Package name when this row is a sibling from the same template install,
@@ -42,7 +42,7 @@ export interface FlowChild {
 export interface FlowHierarchy {
   /** The rows `/flows` shows at the top level: everything except flows that
    *  are run by at least one listed parent, in the input's order. */
-  readonly topLevel: readonly StudioFlow[];
+  readonly topLevel: readonly StudioFlowSummary[];
   /** Children by parent id, in the parent's `sub_workflow_ids` order. Parents
    *  with no *resolvable* child are absent, so `.get(id)?.length` is the
    *  chevron's condition and a parent whose only reference dangles correctly
@@ -50,18 +50,18 @@ export interface FlowHierarchy {
   readonly childrenOf: ReadonlyMap<string, readonly FlowChild[]>;
   /** Every listed parent of a child, by child id — what the "in ‹parent›"
    *  context chip reads when search flattens the tree. */
-  readonly parentsOf: ReadonlyMap<string, readonly StudioFlow[]>;
+  readonly parentsOf: ReadonlyMap<string, readonly StudioFlowSummary[]>;
   /** Sub-workflows nobody runs. A subset of `topLevel`, flagged so the page
    *  can mark them rather than let them read as ordinary flows. */
   readonly orphanIds: ReadonlySet<string>;
 }
 
-export function buildFlowHierarchy(flows: readonly StudioFlow[]): FlowHierarchy {
+export function buildFlowHierarchy(flows: readonly StudioFlowSummary[]): FlowHierarchy {
   const byId = new Map(flows.map((flow) => [flow.id, flow]));
 
   // A flow does not run itself. A self-reference is a broken definition rather
   // than a hierarchy, and treating it as one would hide the flow under itself.
-  const parentsOf = new Map<string, StudioFlow[]>();
+  const parentsOf = new Map<string, StudioFlowSummary[]>();
   for (const parent of flows) {
     for (const childId of dedupe(parent.sub_workflow_ids ?? [])) {
       if (childId === parent.id) continue;
@@ -100,7 +100,7 @@ export function buildFlowHierarchy(flows: readonly StudioFlow[]): FlowHierarchy 
      a package's helper flows before its main one made a helper the head, with
      the real parent tucked underneath it, until the parent was published too
      (issues batch 2, #2). */
-  const byInstall = new Map<string, StudioFlow[]>();
+  const byInstall = new Map<string, StudioFlowSummary[]>();
   for (const flow of topLevelUnnested) {
     const installId = flow.template_install_id;
     if (!installId) continue;
@@ -109,7 +109,7 @@ export function buildFlowHierarchy(flows: readonly StudioFlow[]): FlowHierarchy 
     else byInstall.set(installId, [flow]);
   }
   const nestedByInstall = new Set<string>();
-  const nestedCount = (flow: StudioFlow) => descendantCount(flow.id, childrenOf);
+  const nestedCount = (flow: StudioFlowSummary) => descendantCount(flow.id, childrenOf);
   for (const members of byInstall.values()) {
     if (members.length < 2) continue;
     const head = [...members].sort((a, b) => compareHeads(a, b, nestedCount))[0];
@@ -157,14 +157,14 @@ function descendantCount(
  *  3. the larger definition — a package's main flow does the most work;
  *  4. the earlier created, then the name, so ties still resolve one way. */
 function compareHeads(
-  a: StudioFlow,
-  b: StudioFlow,
-  nestedCount: (flow: StudioFlow) => number,
+  a: StudioFlowSummary,
+  b: StudioFlowSummary,
+  nestedCount: (flow: StudioFlowSummary) => number,
 ): number {
   return (
     nestedCount(b) - nestedCount(a) ||
     Number(a.has_subworkflow_trigger) - Number(b.has_subworkflow_trigger) ||
-    (b.definition?.nodes.length ?? 0) - (a.definition?.nodes.length ?? 0) ||
+    b.step_count - a.step_count ||
     a.created_at.localeCompare(b.created_at) ||
     a.name.localeCompare(b.name)
   );

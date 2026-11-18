@@ -1886,7 +1886,12 @@ export interface paths {
         /**
          * List Flows
          * @description Optionally filtered by organization (P9.3): a folder, a project (any
-         *     folder in it), or a tag.
+         *     folder in it), or a tag. Newest-edited first.
+         *
+         *     R13: rows are summaries (no draft definition; `GET /flows/{id}` has it).
+         *     Without `limit` every flow comes back, as the pickers and the `/flows`
+         *     hierarchy need the whole catalog. With it, a keyset page over
+         *     `(updated_at, id)`; `next_cursor` continues it.
          */
         get: operations["list_flows_api_flows_get"];
         put?: never;
@@ -14755,14 +14760,9 @@ export interface components {
         };
         /**
          * StudioFlowOut
-         * @description A flow as the editor sees it: the mutable draft, plus the published
-         *     version number (0 = never published) for the eval-gate status line and
-         *     the activation state for the Active toggle.
-         *
-         *     `publish_status` reflects the latest version's promotion state (P7.5):
-         *     `idle` (published/none), `pending_gate` (a publish is running its gate),
-         *     or `blocked` (the last publish attempt failed its gate). The per-suite
-         *     breakdown lives on `GET /flows/{id}/publish-status`.
+         * @description A flow as the editor sees it: the summary plus the mutable draft, the
+         *     published version number (0 = never published) for the eval-gate status
+         *     line and the activation state for the Active toggle.
          */
         StudioFlowOut: {
             /**
@@ -14808,6 +14808,11 @@ export interface components {
             /** Published Version */
             published_version: number;
             /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
+            /**
              * Sub Workflow Ids
              * @default []
              */
@@ -14830,7 +14835,84 @@ export interface components {
         /** StudioFlowPage */
         StudioFlowPage: {
             /** Items */
-            items: components["schemas"]["StudioFlowOut"][];
+            items: components["schemas"]["StudioFlowSummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * StudioFlowSummary
+         * @description A flow as a list shows it: everything `StudioFlowOut` carries except the
+         *     draft definition, which can be large and which no list renders (R13). The
+         *     list's one use of it, the step count, is sent as `step_count`.
+         *
+         *     `publish_status` reflects the latest version's promotion state (P7.5):
+         *     `idle` (published/none), `pending_gate` (a publish is running its gate),
+         *     or `blocked` (the last publish attempt failed its gate). The per-suite
+         *     breakdown lives on `GET /flows/{id}/publish-status`.
+         */
+        StudioFlowSummary: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description?: string | null;
+            /** Draft Revision Id */
+            draft_revision_id?: string | null;
+            edit_lock?: components["schemas"]["EditLockOut"] | null;
+            /**
+             * Flow Type
+             * @enum {string}
+             */
+            flow_type: "pipeline" | "crew";
+            /** Folder Id */
+            folder_id?: string | null;
+            /**
+             * Has Subworkflow Trigger
+             * @default false
+             */
+            has_subworkflow_trigger: boolean;
+            /** Id */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Managed By */
+            managed_by?: "code" | null;
+            /** Name */
+            name: string;
+            /**
+             * Publish Status
+             * @default idle
+             * @enum {string}
+             */
+            publish_status: "idle" | "pending_gate" | "blocked";
+            /** Published Version */
+            published_version: number;
+            /**
+             * Step Count
+             * @default 0
+             */
+            step_count: number;
+            /**
+             * Sub Workflow Ids
+             * @default []
+             */
+            sub_workflow_ids: string[];
+            /**
+             * Tags
+             * @default []
+             */
+            tags: components["schemas"]["FlowTagOut"][];
+            /** Template Install Id */
+            template_install_id?: string | null;
+            /** Template Package Name */
+            template_package_name?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** StudioFlowUpdate */
         StudioFlowUpdate: {
@@ -19982,6 +20064,8 @@ export interface operations {
                 folder_id?: string | null;
                 project_id?: string | null;
                 tag_id?: string | null;
+                limit?: number | null;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;

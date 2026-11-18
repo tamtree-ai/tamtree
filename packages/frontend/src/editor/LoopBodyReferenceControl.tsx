@@ -17,7 +17,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 
-import { listFlows, type StudioFlow } from '../lib/flows';
+import { listFlows, type StudioFlowSummary } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { OpenChildLink } from './drill-in';
 import { CONTROL_CLASS } from './controls';
@@ -28,14 +28,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
  *  Only sub-workflows belong in this picker at all — see `isRunnableLoopBody`
  *  for the second half (publishing), which is a state a sub-workflow passes
  *  through rather than a different kind of flow. */
-export function isSubworkflow(flow: StudioFlow): boolean {
+export function isSubworkflow(flow: StudioFlowSummary): boolean {
   return flow.flow_type === 'pipeline' && flow.has_subworkflow_trigger;
 }
 
 /** The runtime resolves `flow_id` against published pipelines only, same as
  *  `resolve_published` for crews, and then refuses a child with no Sub-workflow
  *  Trigger (`stage_loop_iteration`) — this is exactly what the loop can run. */
-export function isRunnableLoopBody(flow: StudioFlow): boolean {
+export function isRunnableLoopBody(flow: StudioFlowSummary): boolean {
   return isSubworkflow(flow) && flow.published_version > 0;
 }
 

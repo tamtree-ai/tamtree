@@ -9,11 +9,11 @@ vi.mock('../lib/flows', () => ({
   listFlows: vi.fn(),
 }));
 
-const flow = (id: string, name: string, flowType: flows.StudioFlow['flow_type']): flows.StudioFlow => ({
+const flow = (id: string, name: string, flowType: flows.StudioFlowSummary['flow_type']): flows.StudioFlowSummary => ({
   id,
   name,
   flow_type: flowType,
-  definition: null,
+  step_count: 0,
   published_version: 0,
   is_active: false,
   publish_status: 'idle',
@@ -27,14 +27,14 @@ const flow = (id: string, name: string, flowType: flows.StudioFlow['flow_type'])
   updated_at: '2026-07-01T00:00:00Z',
 });
 
-const FLOWS: flows.StudioFlow[] = [
+const FLOWS: flows.StudioFlowSummary[] = [
   flow('flow-1', 'This flow', 'pipeline'),
   flow('flow-err', 'Error handler', 'pipeline'),
   flow('flow-crew', 'Support crew', 'crew'),
 ];
 
 function setup(overrides: Partial<Parameters<typeof FlowSettingsDialog>[0]> = {}) {
-  vi.mocked(flows.listFlows).mockResolvedValue({ items: FLOWS });
+  vi.mocked(flows.listFlows).mockResolvedValue({ items: FLOWS, next_cursor: null });
   const props = {
     flowId: 'flow-1',
     settings: undefined,

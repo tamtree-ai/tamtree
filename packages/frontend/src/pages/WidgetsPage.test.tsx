@@ -3,12 +3,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import type { Widget } from '../lib/widgets';
 import { WidgetsPage } from './WidgetsPage';
 import { flow, json, stubRadixJsdom, widget } from './widget-fixtures';
 
-function stubApi(opts: { widgets?: Widget[]; flows?: StudioFlow[] } = {}) {
+function stubApi(opts: { widgets?: Widget[]; flows?: StudioFlowSummary[] } = {}) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/api/flows')) return json({ items: opts.flows ?? [flow()] });

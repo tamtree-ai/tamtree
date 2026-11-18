@@ -1220,6 +1220,11 @@ class PartitionMaintainer(Protocol):
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
 
+    async def reconcile_usage_month_totals(self) -> int:
+        """R5: re-sum the month-to-date spend totals from the ledger, correct
+        any that differ, and return how many were corrected (0 normally)."""
+        ...
+
 
 @runtime_checkable
 class SearchIndexMaintainer(Protocol):

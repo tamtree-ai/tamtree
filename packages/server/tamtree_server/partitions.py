@@ -97,3 +97,12 @@ class PgPartitionMaintainer:
                         created += 1
                         logger.info("created partition %s_%s", table, start.strftime("%Y%m"))
         return created
+
+    async def reconcile_usage_month_totals(self) -> int:
+        """R5: `tamtree_reconcile_usage_month_totals()` (migration 1795400000),
+        a `SECURITY DEFINER` function granted to the worker's login: re-sum the
+        current and previous month's ledger per workspace and correct the
+        budget gate's totals. Returns how many it corrected."""
+        async with self._engine.begin() as conn:
+            corrected = await conn.scalar(text("SELECT tamtree_reconcile_usage_month_totals()"))
+        return int(corrected or 0)

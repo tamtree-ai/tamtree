@@ -71,6 +71,13 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **The budget gate reads a running month-to-date total (R5).** Admission and
+  every step boundary used to sum the month's `usage_ledger` rows. A trigger now
+  keeps `usage_month_totals` in the ledger insert's own transaction, and the
+  daily partition tick re-sums it and corrects any drift (logged as
+  `month_totals_corrected`). Migration `1795400000` backfills the current and
+  previous month while it briefly holds a lock on `usage_ledger`. Months are UTC
+  calendar months.
 - **A trigger's test data has one home: Test with.** The trigger card shows
   and edits the selected test case's trigger data, or the flow's *Default*
   case when nothing is selected (the first data entered creates it). A

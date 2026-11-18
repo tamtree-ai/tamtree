@@ -169,6 +169,12 @@
         "allowWorkspaceCreate": {
           "type": "boolean"
         },
+        "allowOpenSignup": {
+          "type": "boolean"
+        },
+        "instanceOperators": {
+          "type": "string"
+        },
         "binaryGcTtlDays": {
           "type": "integer",
           "minimum": 0

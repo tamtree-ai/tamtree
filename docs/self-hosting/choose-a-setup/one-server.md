@@ -81,7 +81,7 @@ sudo -u tamtree vi .env      # set DOMAIN and TAMTREE_PUBLIC_URL
 sudo -u tamtree docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
 ```
 
-Then open `https://your-domain` and create the first account. The first account becomes the owner, so create it straight away, before anyone else finds the server.
+Then open `https://your-domain` and create the first account. The first account becomes the owner, so create it straight away, before anyone else finds the server. After that, sign-up is by invitation: invite people from **Settings → Members**. To let anyone who can reach the server make their own workspace, set `TAMTREE_ALLOW_OPEN_SIGNUP=true`. The first workspace's owners are also the only people who can declare the instance's plugin set, unless you name others in `TAMTREE_INSTANCE_OPERATORS`.
 
 ### Start it with systemd
 

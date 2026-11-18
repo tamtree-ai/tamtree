@@ -904,6 +904,21 @@ async def _redeem_and_join(conn: Any, token: str, user_id: str, email: str) -> R
     return invite
 
 
+# SEC7: one lock key for "is this the instance's first account", so two
+# sign-ups racing on an empty instance cannot both become its first owner.
+_FIRST_ACCOUNT_LOCK = 0x7A6D_5EC7
+
+
+async def _require_first_account(conn: Any) -> None:
+    """SEC7 (security sweep S5): without an invite, sign-up is the first-run
+    bootstrap and nothing more. Inside the register transaction, under an
+    advisory lock, so the check and the INSERT are one step."""
+    await conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _FIRST_ACCOUNT_LOCK})
+    has_accounts = (await conn.execute(text("SELECT EXISTS (SELECT 1 FROM users)"))).scalar_one()
+    if has_accounts:
+        raise ApiError(403, "forbidden", "Sign-up on this instance is by invitation only")
+
+
 @auth_router.post("/register", status_code=201)
 async def register(body: RegisterBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
@@ -924,6 +939,8 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
     role = "owner"
     try:
         async with deps.db.begin() as conn:
+            if body.invite_token is None and not settings.allow_open_signup:
+                await _require_first_account(conn)
             row = (
                 await conn.execute(
                     text(

@@ -96,6 +96,12 @@ config:
   # Set false once your users exist, so self-registration cannot mint new
   # workspaces on a shared install.
   allowWorkspaceCreate: true
+  # SEC7: sign-up without an invite is open only for the instance's first
+  # account. true lets anyone who can reach the instance make a workspace.
+  allowOpenSignup: false
+  # Comma-separated emails that may declare the plugin set, besides owners
+  # of the first workspace.
+  instanceOperators: ""
   binaryGcTtlDays: 30
   codePackages:
     # Under readOnlyRootFilesystem only /tmp is writable, and /tmp is an unsized

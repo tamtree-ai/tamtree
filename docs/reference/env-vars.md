@@ -11,6 +11,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 
 | Variable | Type | Default | Notes |
 |---|---|---|---|
+| `TAMTREE_ALLOW_OPEN_SIGNUP` | `bool` | `False` | SEC7 (security sweep S5, decision D3): sign-up without an invite is open only for the instance's first account (first-run bootstrap). After that a stranger who can reach the instance cannot make a workspace of their own unless the operator opts in here (and `allow_workspace_create` is on). Members still create workspaces through `POST /api/workspaces`. |
 | `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). Off also makes sign-up invite-only: `POST /api/auth/register` without an invite returns 403 (M9). |
 | `TAMTREE_APP_BUILD_BASE_IMAGE` | `str` | — | The agent image App images are built *on*, as `repository@sha256:…`. It must be the build the fleet's runtimes are actually running: an App image based on a different agent than the pod that will serve it is a version skew nothing else would catch. `app_runtime_image_digest` is what the reconciler installs, and the builder refuses to run when the two disagree — so a release sets both from the same manifest, once. |
 | `TAMTREE_APP_BUILD_BUILDER_BIN` | `str` | — | The builder ships with the runtime, not with the product: a path to `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the worker image, shelled the way `helm` already is. |
@@ -64,6 +65,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_EXAMPLES_DIR` | `str` | — | P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a source checkout it resolves relative to the package; the production image ships the corpus and sets this so a `--no-editable` install (where the package lands in site-packages) still finds it. |
 | `TAMTREE_FORWARDED_ALLOW_IPS` | `str` | `127.0.0.1` | Whose `X-Forwarded-For` the api and webhook roles believe: uvicorn's `forwarded_allow_ips` (comma-separated addresses or CIDRs, or `*`). Behind a reverse proxy it must name the proxy, or `request.client` is the proxy for everyone and each per-address limit (login, resume) becomes one shared bucket. `*` is right only where nothing but the proxy can reach the roles: the prod compose overlay, and Helm with its NetworkPolicy. |
 | `TAMTREE_GOOGLE_BOT_PROJECT` | `str` | — | sheet-records 3b: the Google Cloud project where Tamtree makes one bot (service account) per workspace. Empty ⇒ no "Google (Tamtree bot)" connections; the key of the identity that makes and acts as them is the standard GOOGLE_APPLICATION_CREDENTIALS, read where it is used. |
+| `TAMTREE_INSTANCE_OPERATORS` | `str` | — | SEC7: who may declare the instance's plugin set (`declare:plugins`, an instance-wide act). Owners of the first workspace always may; these emails (comma-separated) may too, as owners of any workspace. |
 | `TAMTREE_JWT_SECRET` | `str` | — |  |
 | `TAMTREE_KB_BREAKER_COOLDOWN_S` | `float` | `30.0` |  |
 | `TAMTREE_KB_BREAKER_FAILURES` | `int` | `5` |  |

@@ -124,7 +124,7 @@ dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxie
 		fi; \
 	done; \
 	trap 'kill 0' EXIT; \
-	uv run tamtree api --reload & \
+	TAMTREE_ALLOW_OPEN_SIGNUP=$${TAMTREE_ALLOW_OPEN_SIGNUP:-true} uv run tamtree api --reload & \
 	pnpm --filter @tamtree/frontend dev & \
 	wait
 

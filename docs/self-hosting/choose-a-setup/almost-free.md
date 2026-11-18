@@ -116,7 +116,7 @@ Either paste the generated cloud-config as the instance's user data, or create t
 |---|---|---|
 | Object store | `file://` | allowed on one machine; no MinIO, bucket or credentials |
 | Postgres, Redis, Temporal | the bundled containers | managed services are what you are avoiding paying for |
-| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `false` | set it after you register the first workspace, or anyone on the internet can make their own |
+| `TAMTREE_ALLOW_OPEN_SIGNUP` | `false` (the default) | after the first account, people join by invitation; leave it off unless you want anyone on the internet to make their own workspace |
 | Monitoring profile | off at first | saves memory; turn it on when something puzzles you |
 | Backups | on | the one thing not to skip (see below) |
 

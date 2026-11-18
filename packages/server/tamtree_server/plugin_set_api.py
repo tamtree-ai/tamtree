@@ -32,6 +32,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import RowMapping, text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -64,6 +65,35 @@ async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
     state belongs to one."""
     async with deps.db.begin() as conn:
         yield conn
+
+
+async def _require_instance_operator(
+    conn: AsyncConnection, ctx: WorkspaceContext, settings: Settings
+) -> None:
+    """SEC7 (security sweep S5): `declare:plugins` is an owner permission, but a
+    declared set is instance-wide, and on an instance with open sign-up any
+    stranger owns a workspace. So the owner must also be an instance operator:
+    acting in the instance's first workspace (the one the first-run account
+    made), or named in `TAMTREE_INSTANCE_OPERATORS`."""
+    first = (
+        await conn.execute(text("SELECT id FROM workspaces ORDER BY created_at, id LIMIT 1"))
+    ).scalar_one_or_none()
+    if first is not None and str(first) == ctx.workspace_id:
+        return
+    operators = settings.instance_operator_emails()
+    user_id = ctx.principal.removeprefix("user:") if ctx.principal.startswith("user:") else None
+    if operators and user_id is not None:
+        email = (
+            await conn.execute(text("SELECT email FROM users WHERE id = :id"), {"id": user_id})
+        ).scalar_one_or_none()
+        if email is not None and str(email).lower() in operators:
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "Only an instance operator can declare the plugin set: an owner of the first"
+        " workspace, or an address in TAMTREE_INSTANCE_OPERATORS.",
+    )
 
 
 def _refuse_on_hosted() -> None:
@@ -173,6 +203,7 @@ async def append_plugin_set(
 
     set_hash = plugin_set_hash(requirements)
     async with _tx(deps) as conn:
+        await _require_instance_operator(conn, ctx, settings)
         row = (
             await conn.execute(
                 text(

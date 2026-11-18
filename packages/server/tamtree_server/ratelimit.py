@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 from redis.asyncio import Redis
 
+from tamtree_server.telemetry import record_soft_failure
+
 __all__ = ["Admission", "KeyLimits", "KeyRateLimiter", "RateLimited", "RateWindow"]
 
 logger = logging.getLogger("tamtree.ratelimit")
@@ -102,6 +104,7 @@ class KeyRateLimiter:
             return bool(await self._redis.set(f"once:{key}", "1", nx=True, ex=ttl_s))
         except Exception:
             logger.warning("claim_once: Redis unavailable, admitting")
+            record_soft_failure("limits.claim_once")  # R8
             return True
 
     async def acquire(self, limits: KeyLimits) -> bool:
@@ -162,6 +165,7 @@ class KeyRateLimiter:
             raise
         except Exception:
             logger.warning("rate-limit check failed open (redis unavailable?)", exc_info=True)
+            record_soft_failure("limits.rate_limit")  # R8
             return Admission(permit=False)
         return Admission(permit=False, window=window)
 

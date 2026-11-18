@@ -31,6 +31,7 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.hooks import AuditEntry, AuditSink
 
 from tamtree_server.plugin_set import installed_plugin_set, plugin_set_hash
+from tamtree_server.telemetry import record_soft_failure
 
 __all__ = ["PgAuditSink", "record_plugin_inventory"]
 
@@ -94,6 +95,7 @@ class PgAuditSink:
                 )
         except Exception:
             logger.warning("audit sink write failed (entry dropped)", exc_info=True)
+            record_soft_failure("audit.sink")  # R8
 
 
 async def record_plugin_inventory(

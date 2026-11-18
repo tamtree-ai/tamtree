@@ -83,7 +83,7 @@ On the all-in-one setup, then, **the overview dashboard's run, duration, step, t
 
 ## What raises an alert
 
-Eight alert rules come with Tamtree. Each has a `summary` and a `runbook` note saying what to do next.
+Nine alert rules come with Tamtree. Each has a `summary` and a `runbook` note saying what to do next.
 
 | Alert | Fires when |
 |---|---|
@@ -91,6 +91,7 @@ Eight alert rules come with Tamtree. Each has a `summary` and a `runbook` note s
 | `TamtreeRunFailureRatioHigh` | more than 25% of runs have failed for 10 minutes |
 | `TamtreeRunLatencyDegraded` | the 95th percentile run takes more than 5 minutes, for 15 minutes |
 | `TamtreeTraceExportFailing` | more than 10% of trace batches fail to send |
+| `TamtreeSoftFailuresSustained` | a failure Tamtree deliberately carries on through has kept happening at one place for 15 minutes. The `site` label says where: `audit.*` and `money.*` mean audit or cost rows are going missing, and `limits.*` mean Redis is unreachable, so each process enforces its limits alone |
 | `PostgresDatabaseLarge` | the Postgres databases total more than 20 GB |
 | `PostgresConnectionsNearMax` | Postgres is above 80% of `max_connections` |
 | `RedisMemoryNearLimit` | Redis is above 85% of its memory limit |

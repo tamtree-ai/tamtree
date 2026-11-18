@@ -109,6 +109,41 @@ _GUARDRAIL_FAIL_OPEN = Counter(
     ["detector"],
 )
 
+# R8 (architecture review F9): a failure the code swallows on purpose (a cost
+# row, an audit row, a rate limit that fails open) used to leave only a log
+# line, so a trace sink dropping rows for a week or a limiter off since a Redis
+# failover told nobody. Each such site increments this; one alert watches its
+# rate. `site` is one of `SOFT_FAILURE_SITES`, a closed set, so the label stays
+# bounded.
+_SOFT_FAILURES = Counter(
+    "tamtree_soft_failures_total",
+    "Failures swallowed on purpose (fail-soft or fail-open), by site.",
+    ["site"],
+)
+SOFT_FAILURE_SITES: frozenset[str] = frozenset(
+    {
+        "audit.sink",  # an audit entry was dropped
+        "audit.run_store",  # a run lifecycle audit row was not written
+        "audit.sweep",
+        "limits.login_throttle",  # login throttle fell back to this process
+        "limits.claim_once",  # an idempotency claim admitted without Redis
+        "limits.rate_limit",  # a rate limit failed open
+        "money.usage_ledger",  # a cost row was not written
+        "money.host_ledger",
+        "money.embedding_spend",
+        "money.rerank_spend",
+        "money.query_transform_spend",
+    }
+)
+
+
+def record_soft_failure(site: str) -> None:
+    """Count one swallowed failure at `site` (R8). The caller still logs."""
+    if site not in SOFT_FAILURE_SITES:
+        raise ValueError(f"unknown soft-failure site {site!r}; add it to SOFT_FAILURE_SITES")
+    _SOFT_FAILURES.labels(site=site).inc()
+
+
 _TERMINAL_STEP = frozenset({"succeeded", "failed", "skipped"})
 
 # OB2-D2 names blocked outcomes alongside failures as span-status `ERROR`:

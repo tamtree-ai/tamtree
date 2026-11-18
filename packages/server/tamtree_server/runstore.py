@@ -36,6 +36,7 @@ from tamtree_server import telemetry
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.conversation_queue import advance_conversation
+from tamtree_server.telemetry import record_soft_failure
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
 
@@ -212,6 +213,7 @@ class PostgresRunStore:
                 )
         except Exception:
             logger.warning("%s audit write failed", action, exc_info=True)
+            record_soft_failure("audit.run_store")  # R8
 
     async def transition_run(
         self,

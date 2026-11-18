@@ -44,6 +44,7 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeBaseUnboundError,
 )
+from tamtree_server.telemetry import record_soft_failure
 from tamtree_server.vector_store_resolution import resolve_kb_adapter
 
 if TYPE_CHECKING:
@@ -467,6 +468,7 @@ class ChunkWriter:
                 )
         except Exception:
             logger.warning("could not ledger embedding spend for %s", node_id, exc_info=True)
+            record_soft_failure("money.embedding_spend")  # R8
 
     async def _embedding_cost(self, batch: Any) -> Decimal:
         """Priced through the same `step_cost_usd` every other ledger row uses,

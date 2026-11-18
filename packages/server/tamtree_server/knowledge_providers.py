@@ -53,6 +53,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
+from tamtree_server.telemetry import record_soft_failure
 from tamtree_server.vector_store_resolution import resolve_kb_adapter
 from tamtree_server.vectorstores import quarantine_hint
 
@@ -689,6 +690,7 @@ async def ledger_rerank(
             )
     except Exception:
         logger.warning("could not ledger rerank spend for kb %s", kb_id, exc_info=True)
+        record_soft_failure("money.rerank_spend")  # R8
 
 
 def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk:

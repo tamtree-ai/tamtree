@@ -52,6 +52,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.promotions import PromotionActivities
     from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
     from tamtree_engine.activities.skillscan import SkillScanActivities
+    from tamtree_engine.activities.stranded_runs import StrandedRunActivities
     from tamtree_engine.digest import release_due_at
     from tamtree_engine.models import (
         CONVERSATION_BUSY,
@@ -179,6 +180,8 @@ with workflow.unsafe.imports_passed_through():
         StepTestInput,
         StepTestOutcome,
         StepTestRun,
+        StrandedRunSweepInput,
+        StrandedRunSweepResult,
         SuspensionInfo,
         TakeTurnInputInput,
         TraceRetentionInput,
@@ -223,6 +226,7 @@ __all__ = [
     "SearchReconcileWorkflow",
     "SkillScanWorkflow",
     "StepTestWorkflow",
+    "StrandedRunSweepWorkflow",
     "TraceRetentionWorkflow",
     "WorkspaceRuntimeSweepWorkflow",
 ]
@@ -3013,6 +3017,24 @@ class ConversationQueueSweepWorkflow:
     async def run(self, inp: ConversationQueueSweepInput) -> ConversationQueueSweepResult:
         return await workflow.execute_activity_method(
             ConversationQueueActivities.sweep_conversation_queues,
+            inp,
+            start_to_close_timeout=timedelta(minutes=2),
+            heartbeat_timeout=timedelta(seconds=30),
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class StrandedRunSweepWorkflow:
+    """R1 (architecture review F1, tamtree-system): every 5 minutes, fail the
+    `queued` runs whose workflow never started, so their concurrency slots come
+    back. Overlap SKIP, like the other sweeps: the next tick re-reads what is
+    still stranded."""
+
+    @workflow.run
+    async def run(self, inp: StrandedRunSweepInput) -> StrandedRunSweepResult:
+        return await workflow.execute_activity_method(
+            StrandedRunActivities.sweep_stranded_runs,
             inp,
             start_to_close_timeout=timedelta(minutes=2),
             heartbeat_timeout=timedelta(seconds=30),

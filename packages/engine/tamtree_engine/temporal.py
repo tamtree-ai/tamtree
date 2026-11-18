@@ -40,6 +40,7 @@ with workflow.unsafe.imports_passed_through():
         PipelineActivities,
         PromotionActivities,
         SkillScanActivities,
+        StrandedRunActivities,
         WorkspaceRuntimeActivities,
     )
     from tamtree_engine.activities.boundary import run_error_boundary
@@ -75,6 +76,7 @@ with workflow.unsafe.imports_passed_through():
         SearchReconcileWorkflow,
         SkillScanWorkflow,
         StepTestWorkflow,
+        StrandedRunSweepWorkflow,
         TraceRetentionWorkflow,
         WorkspaceRuntimeSweepWorkflow,
     )
@@ -237,6 +239,7 @@ WORKFLOWS: list[type] = [
     HelloWorkflow,
     KbIngestWorkflow,
     ConversationQueueSweepWorkflow,
+    StrandedRunSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -288,6 +291,7 @@ SYSTEM_WORKFLOWS: list[type] = [
     GuardrailDriftWorkflow,
     KbIngestWorkflow,
     ConversationQueueSweepWorkflow,
+    StrandedRunSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -381,6 +385,7 @@ SYSTEM_ACTIVITIES: frozenset[str] = frozenset(
         "KbIngestActivities.prepare_ingest",
         "KbIngestActivities.run_ingest",
         "ConversationQueueActivities.sweep_conversation_queues",
+        "StrandedRunActivities.sweep_stranded_runs",
         "KbIngestActivities.scan_due_kbs",
         "PipelineActivities.ensure_partitions",
         "PipelineActivities.purge_asset_trash",
@@ -458,6 +463,9 @@ def worker_activities(
     conversations = ConversationQueueActivities(
         ctx, runs_client=_eval_runs_client if eval_runs_client is not None else _connect_runs
     )
+    stranded = StrandedRunActivities(
+        ctx, runs_client=_eval_runs_client if eval_runs_client is not None else _connect_runs
+    )
     composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
     guardrails = GuardrailActivities(ctx)
@@ -533,6 +541,7 @@ def worker_activities(
         kb_ingest.fail_ingest,
         kb_ingest.scan_due_kbs,
         conversations.sweep_conversation_queues,
+        stranded.sweep_stranded_runs,
         kb_ingest.mark_kbs_synced,
         workspace_runtimes.scan_runtimes,
         workspace_runtimes.reconcile_egress_gateway,

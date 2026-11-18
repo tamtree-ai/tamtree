@@ -312,6 +312,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
     from tamtree_server.provider_limits import PgProviderLimiter
+    from tamtree_server.stranded_runs import PgStrandedRunScanner
     from tamtree_server.tool_runtime_wiring import build_tool_runtime
 
     tool_runtime = build_tool_runtime(
@@ -471,6 +472,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         kb_sync=PgKbSyncScanner(db_engine, registry),
         # Chat midturn message B4: the conversation-queue recovery sweep.
         conversation_queue=PgConversationQueueSweeper(db_engine),
+        # R1 (architecture review F1): runs whose workflow never started.
+        stranded_runs=PgStrandedRunScanner(db_engine),
         # D16 batch 3: the App Runtime's actuator. It shares this process's
         # edge-⑦ client material with the dispatch path deliberately — a
         # reconciler that could certify a runtime the driver cannot speak to

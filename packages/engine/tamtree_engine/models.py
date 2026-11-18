@@ -1920,6 +1920,30 @@ class ConversationQueueSweepInput(BaseModel):
     limit: int = Field(default=100, gt=0)
 
 
+class StrandedRunSweepInput(BaseModel):
+    """`StrandedRunSweepWorkflow` argument (tamtree-system, architecture review
+    R1 / F1). A run row is committed `queued` and *then* its workflow is
+    started; the two cannot be atomic. When the start fails (Temporal down, the
+    API pod killed between the two), the row stays `queued` forever and holds
+    one of the workspace's concurrency slots. A row older than
+    `stranded_after_s` with no workflow behind it is failed, which frees the
+    slot. `limit` bounds each tick."""
+
+    stranded_after_s: int = Field(default=600, gt=0)
+    limit: int = Field(default=200, gt=0)
+
+
+class StrandedRunSweepResult(BaseModel):
+    failed: int = 0
+    # A workflow exists: the worker simply has not picked it up yet.
+    started: int = 0
+
+
+class StrandedRun(BaseModel):
+    workspace_id: str
+    run_id: str
+
+
 class ConversationQueueSweepResult(BaseModel):
     expired: int = 0
     recovered: int = 0

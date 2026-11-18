@@ -29,6 +29,7 @@ from tamtree_engine import (
     ResumeTokenSweepInput,
     RuntimeSweepInput,
     SearchReconcileInput,
+    StrandedRunSweepInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
@@ -45,6 +46,7 @@ from tamtree_engine.workflows import (
     PartitionMaintenanceWorkflow,
     ResumeTokenSweepWorkflow,
     SearchReconcileWorkflow,
+    StrandedRunSweepWorkflow,
     TraceRetentionWorkflow,
     WorkspaceRuntimeSweepWorkflow,
 )
@@ -94,6 +96,7 @@ __all__ = [
     "ensure_partition_maintenance_schedule",
     "ensure_resume_token_sweep_schedule",
     "ensure_search_reconcile_schedule",
+    "ensure_stranded_run_sweep_schedule",
     "ensure_trace_retention_schedule",
     "remove_schedule",
     "sync_app_build_schedule",
@@ -485,6 +488,32 @@ async def ensure_conversation_queue_sweep_schedule(client: Client) -> None:
             spec=ScheduleSpec(
                 intervals=[ScheduleIntervalSpec(every=_CONVERSATION_QUEUE_SWEEP_INTERVAL)]
             ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+STRANDED_RUN_SWEEP_SCHEDULE_ID = "tamtree-stranded-run-sweep"
+# R1 (architecture review F1): a stranded run is found 10 to 15 minutes after
+# it was admitted (`StrandedRunSweepInput.stranded_after_s` plus one interval).
+_STRANDED_RUN_SWEEP_INTERVAL = timedelta(minutes=5)
+
+
+async def ensure_stranded_run_sweep_schedule(client: Client) -> None:
+    """Create the stranded-run Schedule if it does not exist yet. Overlap SKIP:
+    the next tick re-reads what is still stranded, and failing a run re-checks
+    its status under a row lock, so a tick racing a late start is harmless."""
+    await _ensure_schedule(
+        client,
+        STRANDED_RUN_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                StrandedRunSweepWorkflow.run,
+                StrandedRunSweepInput(),
+                id="stranded-run-sweep",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=_STRANDED_RUN_SWEEP_INTERVAL)]),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
         ),
     )

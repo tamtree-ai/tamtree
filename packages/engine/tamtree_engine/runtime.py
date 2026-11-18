@@ -48,6 +48,7 @@ from tamtree_engine.stores import (
     SegmentRunner,
     SkillScanGateway,
     SkillSource,
+    StrandedRunScanner,
     TraceStore,
     WorkspaceRuntimeReconciler,
 )
@@ -162,6 +163,8 @@ class RuntimeContext:
     # Chat midturn message B4: the conversation-queue recovery sweep, read
     # across workspaces in `tamtree-system`. None ⇒ the sweep reports zero.
     conversation_queue: ConversationQueueSweeper | None = None
+    # R1 (architecture review F1): the stranded-run sweep's cross-workspace read.
+    stranded_runs: StrandedRunScanner | None = None
     # D16 batch 3: the App Runtime's actuator, swept in `tamtree-system`. Like
     # `kb_sync` it reads across workspaces rather than acting on one. None ⇒ this
     # deployment has no App Runtime fleet to reconcile (self-host, the CLI local

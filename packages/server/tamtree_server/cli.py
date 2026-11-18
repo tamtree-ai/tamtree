@@ -86,7 +86,22 @@ def _db_upgrade() -> int:
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     config.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(config, "head")
+    # R3 (architecture review F6): the default workspace is created here, as
+    # the owner, so the serving processes never need the owner's credentials.
+    import asyncio
+
+    asyncio.run(_bootstrap_default_workspace(database_url))
     return 0
+
+
+async def _bootstrap_default_workspace(database_url: str) -> None:
+    from tamtree_server.db import create_engine, ensure_default_workspace
+
+    engine = create_engine(database_url)
+    try:
+        await ensure_default_workspace(engine)
+    finally:
+        await engine.dispose()
 
 
 def _db_upgrade_extension() -> int:

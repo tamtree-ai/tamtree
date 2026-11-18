@@ -63,8 +63,8 @@ from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, res
 from tamtree_server.db import (
     check_schema_revision,
     create_engine,
-    ensure_default_workspace,
     require_non_superuser,
+    resolve_default_workspace,
 )
 from tamtree_server.db.extension_migrations import check_extension_revision
 from tamtree_server.edition_api import edition_router
@@ -261,8 +261,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
     # R2: the request path's pool is a setting; the owner engine only boots.
-    admin_engine = create_engine(settings.database_url)
     engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
+    # R3 (architecture review F6): no long-lived owner connection in a process
+    # that takes traffic from the internet. The one reader that needs it is the
+    # D-E8 error-detail view, and only when the operator turned that on.
+    owner_engine = create_engine(settings.database_url) if settings.show_error_details else None
     try:
         await require_non_superuser(engine, component="api", env=settings.env)
         # D-E5, warning-only here: the worker exits on schema drift because a
@@ -336,9 +339,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             object_store=object_store,
         )
     try:
-        # Bootstrap runs on the owner connection: on a first boot the default
-        # workspace must exist before any request-scoped role can serve traffic.
-        workspace_id = await ensure_default_workspace(admin_engine)
+        # R3: `tamtree db upgrade` creates the default workspace as the owner;
+        # here it is only read (created once outside prod, for dev and tests).
+        workspace_id = await resolve_default_workspace(
+            engine, owner_url=settings.database_url, may_create=settings.env != "prod"
+        )
     except Exception as exc:  # DB may not be up yet in dev
         logger.warning("default-workspace bootstrap skipped (database unavailable): %s", exc)
         workspace_id = None
@@ -499,7 +504,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 # the one connection that can read `error_reports` at all, so
                 # passing it here is the entire decision — with the flag off no
                 # route has anything to read a traceback with.
-                error_details_db=admin_engine if settings.show_error_details else None,
+                error_details_db=owner_engine,
             )
             if settings.show_error_details:
                 logger.warning(
@@ -518,7 +523,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 auth_deps.throttle.attach(Redis.from_url(settings.redis_url))
         yield
     await engine.dispose()
-    await admin_engine.dispose()
+    if owner_engine is not None:
+        await owner_engine.dispose()
 
 
 def create_app(

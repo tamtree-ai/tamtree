@@ -36,7 +36,7 @@ spec:
             {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
           envFrom:
             {{- include "tamtree.envFrom" . | nindent 12 }}
-          {{- include "tamtree.extraEnv" . | nindent 10 }}
+          {{- include "tamtree.servingEnv" . | nindent 10 }}
           ports:
             - name: http
               containerPort: {{ .Values.api.port }}

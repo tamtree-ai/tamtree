@@ -35,6 +35,10 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Security
 
+- The API and webhook processes no longer hold the schema owner's database
+  credentials (R3). `tamtree db upgrade` creates the default workspace; Helm
+  and the Compose scale overlay blank `TAMTREE_DATABASE_URL` for those roles.
+  To use `TAMTREE_SHOW_ERROR_DETAILS`, give the API the owner URL again.
 - Secure deployments name the session cookie `__Host-tamtree_session`; the old
   name is still read for one release (SEC8).
 - A template package's decompressed size is capped at 20 MB in total (SEC8).

@@ -20,7 +20,7 @@ x-app-env: &app-env
   TAMTREE_ENV: ${TAMTREE_ENV:-prod}
   # Owner (migrations/bootstrap/provision-roles) + non-owner runtime roles
   # (api→tamtree_app, worker→tamtree_engine) so RLS enforces (SEC-C1, §10.1).
-  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:tamtree@postgres:5432/tamtree
+  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:${POSTGRES_PASSWORD:-tamtree}@postgres:5432/tamtree
   TAMTREE_DATABASE_URL_RUNTIME: postgresql+asyncpg://tamtree_app:${TAMTREE_APP_DB_PASSWORD:-tamtree_app}@postgres:5432/tamtree
   TAMTREE_ENGINE_DATABASE_URL: postgresql+asyncpg://tamtree_engine:${TAMTREE_ENGINE_DB_PASSWORD:-tamtree_engine}@postgres:5432/tamtree
   # H1 (§10.3): the ai-worker thread pool connects as tamtree_threads (owns the
@@ -71,7 +71,11 @@ services:
 
   api:
     <<: *app-build
-    environment: *app-env
+    # R3 (architecture review F6): no schema-owner URL in a process that
+    # takes traffic from the internet; it runs on TAMTREE_DATABASE_URL_RUNTIME.
+    environment:
+      <<: *app-env
+      TAMTREE_DATABASE_URL: ""
     command: ["api", "--host", "0.0.0.0", "--port", "8000"]
     depends_on: *app-deps
     ports:
@@ -90,7 +94,11 @@ services:
 
   webhook:
     <<: *app-build
-    environment: *app-env
+    # R3 (architecture review F6): no schema-owner URL in a process that
+    # takes traffic from the internet; it runs on TAMTREE_DATABASE_URL_RUNTIME.
+    environment:
+      <<: *app-env
+      TAMTREE_DATABASE_URL: ""
     command: ["webhook", "--host", "0.0.0.0", "--port", "8001"]
     depends_on: *app-deps
     ports:

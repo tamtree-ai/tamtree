@@ -1,6 +1,11 @@
 """App-DB access: engine factory, tenant session scope (§10.3), bootstrap."""
 
-from tamtree_server.db.bootstrap import DEFAULT_WORKSPACE_SLUG, ensure_default_workspace
+from tamtree_server.db.bootstrap import (
+    DEFAULT_WORKSPACE_SLUG,
+    ensure_default_workspace,
+    find_default_workspace,
+    resolve_default_workspace,
+)
 from tamtree_server.db.engine import (
     create_engine,
     create_session_factory,
@@ -23,8 +28,10 @@ __all__ = [
     "create_engine",
     "create_session_factory",
     "ensure_default_workspace",
+    "find_default_workspace",
     "head_revision",
     "packaged_heads",
     "require_non_superuser",
+    "resolve_default_workspace",
     "workspace_session",
 ]

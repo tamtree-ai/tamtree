@@ -24,7 +24,7 @@ const DATE_FORMATTING_MESSAGE =
   'Format dates with the helpers in src/lib/format.ts (formatDate, formatTime, formatDateTime, formatTimestamp, formatWith…): they apply the timezone and clock from the user’s account.';
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  { ignores: ['dist', 'src/lib/studio-api.gen.ts'] },
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.{ts,tsx}'],

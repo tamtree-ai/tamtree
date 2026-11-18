@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -181,6 +181,12 @@ clients: ## DP-A/R9: regenerate the typed client SDKs (Python + TS) from the /v1
 clients-check: clients ## fail if the committed clients/ are stale (CI determinism gate)
 	git diff --exit-code clients/
 
+studio-types: ## R7: regenerate the Studio API (/api) schema snapshot and frontend types (lib/studio-api.gen.ts)
+	bash scripts/gen_studio_types.sh
+
+studio-types-check: studio-types ## fail if the committed Studio API schema or frontend types are stale (CI determinism gate)
+	git diff --exit-code packages/server/tests/data/openapi_studio.json packages/frontend/src/lib/studio-api.gen.ts
+
 schemas: ## DP-B/B6: regenerate JSON Schema for every §17.10 resource kind into schemas/
 	uv run python scripts/gen_schemas.py
 
@@ -298,6 +304,7 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory kernel-smoke
 	$(MAKE) --no-print-directory public-wheels-check
 	$(MAKE) --no-print-directory clients-check
+	$(MAKE) --no-print-directory studio-types-check
 	$(MAKE) --no-print-directory schemas-check
 	$(MAKE) --no-print-directory migration-heads-check
 	$(MAKE) --no-print-directory docs-check

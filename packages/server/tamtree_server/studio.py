@@ -377,7 +377,7 @@ class StudioFlowOut(BaseModel):
 
     id: str
     name: str
-    flow_type: str
+    flow_type: Literal["pipeline", "crew"]  # the flow_kind enum
     definition: dict[str, Any] | None
     published_version: int
     is_active: bool

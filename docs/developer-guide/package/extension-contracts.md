@@ -436,6 +436,23 @@ async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Gra
 request from the `Grants` it returns, so a policy cannot widen a decision the
 evaluator would refuse.
 
+An application extension registers its policy in `on_api_boot`. The
+permissions that policy grants, and the rule for each route the extension
+mounts under `/api/x/{name}`, come from `ApplicationExtension.authorization()`,
+which the core reads before its permission catalogue closes:
+
+```python
+ExtensionAuthorization(
+    permissions=(ExtensionPermission("use:things", "workspace", "Things", "Open a thing."),),
+    routes=(ExtensionRoute("GET", "/things/{thing_id}", "use:things"),),
+    path_params={"thing_id": None},   # a core resource type, or None
+)
+```
+
+A route without a row is refused. With `min_role`, a permission is also held
+by that fixed role and every role above it; without it, only the policy grants
+it.
+
 > The member lists in both tables are checked against the live Protocols by
 > `packages/server/tests/test_docs_interface_reference.py`, so this page fails CI
 > rather than rotting, including when a family or hook is added with no entry

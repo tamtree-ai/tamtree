@@ -122,6 +122,11 @@ def test_first_party_distributions_matches_the_workspace_members() -> None:
     members = root["tool"]["uv"]["workspace"]["members"]
     names = set()
     for member in members:
+        # A glob member is optional: it matches nothing in a community build.
+        # The only one is the application extension, which is never discovered
+        # as a plugin, so the core's constant does not list it.
+        if "*" in member:
+            continue
         member_toml = tomllib.loads((REPO_ROOT / member / "pyproject.toml").read_text())
         names.add(member_toml["project"]["name"])
     assert names == set(FIRST_PARTY_DISTRIBUTIONS)

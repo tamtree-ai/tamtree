@@ -1,0 +1,220 @@
+"""The server's side of the application extension (`tamtree_kernel.application`).
+
+One place answers "is an extension installed, and which": `application_extension()`
+loads it once per process against this server's facade version and remembers
+the answer. The API app, the worker and the CLI all ask here, so they cannot
+disagree. Everything is a no-op when none is installed.
+
+A worker imports this module at boot, so it imports nothing the worker's import
+budget excludes (`tamtree_server.auth`, `tamtree_server.v1`): the one route that
+needs a session, `GET /api/edition`, lives in `edition_api`.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from tamtree_kernel.application import (
+    ApplicationExtension,
+    load_application_extension,
+    validate_application_extension,
+)
+from tamtree_kernel.hooks import AuditEntry, AuditSink
+from tamtree_kernel.registry import PluginRegistry
+
+from tamtree_server.ext import EXT_VERSION
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+    from tamtree_engine.runtime import RuntimeContext
+
+__all__ = [
+    "EXTENSION_ROUTE_PREFIX",
+    "EditionOut",
+    "application_extension",
+    "attach_to_worker",
+    "boot_api_extension",
+    "edition",
+    "ensure_extension_schedules",
+    "extension_routers",
+    "override_application_extension",
+]
+
+logger = logging.getLogger(__name__)
+
+#: Every extension route lives under here, outside the studio role matrix.
+EXTENSION_ROUTE_PREFIX = "/api/x"
+COMMUNITY_EDITION = "community"
+
+_UNSET: Any = object()
+_cached: Any = _UNSET
+
+
+def application_extension() -> ApplicationExtension | None:
+    """The installed extension, loaded once per process. Raises
+    `ApplicationExtensionError` if one is installed and cannot be used."""
+    global _cached
+    if _cached is _UNSET:
+        _cached = load_application_extension(host_version=EXT_VERSION)
+    extension: ApplicationExtension | None = _cached
+    return extension
+
+
+def override_application_extension(extension: object | None) -> Callable[[], None]:
+    """Install `extension` as this process's answer without an entry point, or
+    `None` for "none installed". Returns the function that restores what was
+    there. For tests; `tamtree_testkit` wraps it in a fixture."""
+    global _cached
+    previous = _cached
+    _cached = (
+        None
+        if extension is None
+        else validate_application_extension(extension, host_version=EXT_VERSION)
+    )
+    try:
+        _swap_authorization(_cached)
+    except Exception:
+        _cached = previous
+        _swap_authorization(None if previous is _UNSET else previous)
+        raise
+
+    def restore() -> None:
+        global _cached
+        _cached = previous
+        _swap_authorization(None if previous is _UNSET else previous)
+
+    return restore
+
+
+def _swap_authorization(extension: ApplicationExtension | None) -> None:
+    # The catalogue is closed by the first `create_app` in a test process, so
+    # an extension installed afterwards swaps its rows in past the freeze.
+    from tamtree_server.authz import _swap_extension_authorization
+
+    if extension is None:
+        _swap_extension_authorization(None, None)
+    else:
+        _swap_extension_authorization(extension.name, extension.authorization())
+
+
+def install_extension_authorization() -> None:
+    """Add the installed extension's permissions, route rows and path
+    parameters to the core's authorization. `create_app` calls it before the
+    catalogue closes; once they are in, a second call is a no-op."""
+    from tamtree_server.authz import install_extension_authorization as install
+    from tamtree_server.authz import installed_extension_name
+
+    extension = application_extension()
+    if extension is None or installed_extension_name() == extension.name:
+        return
+    install(extension.name, extension.authorization())
+
+
+# -- the edition ------------------------------------------------------------------
+
+
+class EditionOut(BaseModel):
+    edition: str
+    features: list[str]
+    ext_version: str
+
+
+def edition() -> EditionOut:
+    """Which edition this instance runs and which features it turned on. With
+    no extension: the community edition and no features."""
+    extension = application_extension()
+    if extension is None:
+        return EditionOut(edition=COMMUNITY_EDITION, features=[], ext_version=EXT_VERSION)
+    return EditionOut(
+        edition=extension.edition,
+        features=sorted(set(extension.features())),
+        ext_version=EXT_VERSION,
+    )
+
+
+# -- API boot -------------------------------------------------------------------
+
+
+def extension_routers(
+    gate: Callable[..., Awaitable[object]],
+) -> list[tuple[APIRouter, str, list[Any]]]:
+    """`(router, prefix, dependencies)` for each router the extension
+    contributes, mounted under `/api/x/{name}` behind `gate`."""
+    extension = application_extension()
+    if extension is None:
+        return []
+    prefix = f"{EXTENSION_ROUTE_PREFIX}/{extension.name}"
+    return [(router, prefix, [Depends(gate)]) for router in extension.routers()]
+
+
+async def boot_api_extension(
+    registry: PluginRegistry, engine: "AsyncEngine", settings: object, audit_sink: AuditSink
+) -> None:
+    """Hand the extension the registry after the server registered its own
+    hooks, and record that it loaded where the plugin inventory is recorded."""
+    extension = application_extension()
+    if extension is None:
+        return
+    await extension.on_api_boot(registry, engine, settings)
+    await _record_boot(audit_sink, extension, component="api")
+
+
+async def ensure_extension_schedules(client: object) -> None:
+    extension = application_extension()
+    if extension is None:
+        return
+    try:
+        await extension.ensure_schedules(client)
+    except Exception as exc:  # a schedule is retried at the next boot, like the core's
+        logger.warning("application extension %s: schedules not ensured: %s", extension.name, exc)
+
+
+# -- worker boot ----------------------------------------------------------------
+
+
+async def attach_to_worker(
+    context: "RuntimeContext", engine: "AsyncEngine", settings: object
+) -> "RuntimeContext":
+    """Boot the extension in a worker process and return the context carrying
+    its workflows and activities. The engine imports nothing from here: it only
+    sees two more tuples on the context it already takes."""
+    extension = application_extension()
+    if extension is None:
+        return context
+    await extension.on_worker_boot(context.registry, engine, settings)
+    namespace = context.settings.namespace
+    await _record_boot(context.registry.audit_sink(), extension, component="worker")
+    return replace(
+        context,
+        extra_workflows=tuple(extension.workflows(namespace)),
+        extra_activities=tuple(extension.activities(namespace)),
+    )
+
+
+async def _record_boot(sink: AuditSink, extension: ApplicationExtension, *, component: str) -> None:
+    logger.info(
+        "application extension %s loaded (edition=%s, component=%s)",
+        extension.name,
+        extension.edition,
+        component,
+    )
+    try:
+        await sink.record(
+            AuditEntry(
+                action="application_extension.loaded",
+                resource_type="application_extension",
+                resource_id=extension.name,
+                detail={
+                    "component": component,
+                    "edition": extension.edition,
+                    "features": sorted(set(extension.features())),
+                    "supports_ext_version": extension.ext_version,
+                    "ext_version": EXT_VERSION,
+                },
+            )
+        )
+    except Exception as exc:  # the record is evidence, not a precondition of serving
+        logger.warning("application extension %s: boot record failed: %s", extension.name, exc)

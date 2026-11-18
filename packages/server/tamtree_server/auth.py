@@ -667,13 +667,15 @@ async def require_workspace(request: Request) -> WorkspaceContext:
     request.state.workspace = context
     # authz-framework A3: the member's grants, resolved once per request and
     # parked beside the context for the route gate and handlers (`AuthzDep`).
-    from tamtree_server.authz import Authz, policy_of, resolve_grants
+    from tamtree_server.authz import Authz, is_extended, policy_of, resolve_grants
 
     policy = policy_of(getattr(request.app.state, "registry", None))
     grants = await resolve_grants(
         policy, context.workspace_id, context.principal.removeprefix("user:"), context.role
     )
-    request.state.authz = Authz(context, grants, policy.resource_scoped, request=request)
+    request.state.authz = Authz(
+        context, grants, policy.resource_scoped, request=request, extended=is_extended(policy)
+    )
     return context
 
 

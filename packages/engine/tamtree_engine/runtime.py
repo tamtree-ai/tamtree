@@ -6,7 +6,9 @@ exclusively through `RuntimeContext.registry` (§20.2 rule 4: the kernel
 never imports a concrete extension class — import-linter enforced).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel
 from tamtree_kernel import PluginRegistry
@@ -204,3 +206,9 @@ class RuntimeContext:
     # booted without one, where the node raises rather than reporting a
     # successful upsert that stored nothing (I4).
     indexer: Indexer | None = None
+    # Workflows and activities an application extension adds to this worker
+    # (`tamtree_kernel.application`). The server fills them at boot; the engine
+    # registers them beside its own and knows nothing else about where they
+    # came from. Empty on every worker without an extension.
+    extra_workflows: tuple[type, ...] = ()
+    extra_activities: tuple[Callable[..., Any], ...] = ()

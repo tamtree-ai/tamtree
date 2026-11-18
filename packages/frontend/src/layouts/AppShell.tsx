@@ -34,6 +34,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
+import { extensionSettingsSections } from '../ext/registry';
 import { TamtreeMark } from '../components/brand/TamtreeMark';
 import { UserAvatar } from '../components/UserAvatar';
 import { saveThemeChoice } from '../lib/account';
@@ -44,7 +45,7 @@ import { cn } from '../lib/utils';
 import { useSession, useSessionActions, useWorkspaceGuard, useWorkspaces, useCan } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
 import { startPath } from '../lib/start-pages';
-import { NAV_GROUPS, isItemActive, type NavGroup, type NavItem } from './nav-map';
+import { isItemActive, matchesPath, navGroups, type NavGroup, type NavItem } from './nav-map';
 import { adoptAccountTheme, useTheme } from '../lib/theme';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
@@ -59,8 +60,13 @@ function roleLabel(role: string | undefined): string {
   return (role && ROLE_LABEL[role]) || role || '';
 }
 
-/* Every foldable group starts folded. */
-const DEFAULT_COLLAPSED = NAV_GROUPS.filter((g) => g.collapsible).map((g) => g.label);
+/* Every foldable group starts folded. Read when the shell mounts, not when this
+   module loads, so a group an extension registered is counted. */
+function defaultCollapsed(): string[] {
+  return navGroups()
+    .filter((g) => g.collapsible)
+    .map((g) => g.label);
+}
 
 function initialsOf(name: string, email: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -120,14 +126,17 @@ function crumbFor(pathname: string): string {
   // Before the `/settings` prefix, which would otherwise claim it.
   if (pathname.startsWith('/account')) return 'Your account';
   if (pathname.startsWith('/confirm-email')) return 'Confirm email';
-  if (pathname.startsWith('/settings/observability')) return 'Observability';
+  // A settings page of its own (Observability is one) is labelled as itself.
+  for (const section of extensionSettingsSections()) {
+    if (matchesPath(pathname, `/settings/${section.path}`)) return section.label;
+  }
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
   // The foundations pages carry their own in-page <h1> (they don't call
   // `usePageHeader`), so the bar shows where you are and nothing more.
   if (pathname.startsWith('/foundations')) return 'Foundations';
-  for (const group of NAV_GROUPS) {
+  for (const group of navGroups()) {
     for (const item of group.items) {
       if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.label;
     }
@@ -664,7 +673,7 @@ export function AppShell() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
-  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(DEFAULT_COLLAPSED);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(defaultCollapsed());
   const openAsk = useCallback(() => setAskOpen(true), []);
   const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
   const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
@@ -708,7 +717,7 @@ export function AppShell() {
       >
         <WorkspaceSwitcher collapsed={railCollapsed} />
         <nav className="flex-1" aria-label="Primary">
-          {NAV_GROUPS.map((group) => (
+          {navGroups().map((group) => (
             <NavGroupSection
               key={group.label}
               group={group}

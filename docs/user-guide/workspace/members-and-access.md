@@ -33,6 +33,9 @@ Two more rules:
 - Only an owner can make someone an admin or owner, or take that away, including through an invite. An admin cannot create an owner invite.
 - The last owner can be neither demoted nor removed, so there is always someone who can let people back in.
 
+!!! note "No workspace role"
+    A member can also have **no workspace role**. On its own that allows nothing: such a member can sign in, but Tamtree refuses them every page and action above, and they see a page saying they have no access. It is for people whose access comes from an installed feature instead, such as access to one project only, or a feature built for people outside your team. That feature decides what they can see. The role menus do not offer it; if a member has it, their row shows **No workspace role**, and you can change it like any other role.
+
 !!! note "An editor can publish"
     Publishing is not limited by role, because the [evaluations](../runs/evals.md) are the real safety net: a version cannot go live unless it passes every suite attached to the workflow. The role controls who may publish; the evaluations control whether the change is good enough.
 

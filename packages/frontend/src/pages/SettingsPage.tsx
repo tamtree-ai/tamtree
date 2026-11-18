@@ -37,7 +37,6 @@ import {
 import { useSession, useSessionActions, useCan } from '../lib/session';
 import { getRegistryConfig, putRegistryConfig } from '../lib/templates';
 import {
-  Activity,
   Building2,
   CircleDollarSign,
   KeyRound,
@@ -48,6 +47,7 @@ import {
   LogOut,
   Palette,
   ScrollText,
+  Settings2,
   ShieldCheck,
   SquarePen,
   UserMinus,
@@ -58,6 +58,9 @@ import {
 import { usePageHeader } from '../layouts/AppShell';
 import { EmailSection } from './settings/EmailSection';
 import { RoleGuideDialog } from './RoleGuideDialog';
+import { extensionSettingsSections } from '../ext/registry';
+// Side-effect import: registers the editor's own settings sections.
+import './builtin-sections';
 import {
   ROLE_LABELS,
   addMember,
@@ -175,7 +178,9 @@ interface HubCard {
 /* Budgets and Observability are the two cards that leave `/settings` — they are
    full pages of their own (`/budgets`, `/settings/observability`) that used to
    sit in the sidebar. Neither is admin-only: a viewer may read what this
-   workspace spends and what it records, they just cannot change it (OB-T8). */
+   workspace spends and what it records, they just cannot change it (OB-T8).
+   Observability is not in this list: it is a registered settings section
+   (`builtin-sections`), and `hubCards` appends every registered one. */
 const HUB_CARDS: HubCard[] = [
   {
     to: '/settings/workspace',
@@ -212,12 +217,6 @@ const HUB_CARDS: HubCard[] = [
     icon: Wallet,
   },
   {
-    to: '/settings/observability',
-    title: 'Observability',
-    description: 'What runs record, and the tracing backend it is sent to.',
-    icon: Activity,
-  },
-  {
     to: '/settings/pricing',
     title: 'Model pricing',
     description: 'Set what models cost, and see which ones have no price at all.',
@@ -246,6 +245,21 @@ const HUB_CARDS: HubCard[] = [
     adminOnly: true,
   },
 ];
+
+/** The hub's cards for this session: the editor's own, then one per registered
+ *  settings section. A registered section gates itself, so its card is shown
+ *  to everyone. */
+function hubCards(isAdmin: boolean): HubCard[] {
+  return [
+    ...HUB_CARDS.filter((card) => isAdmin || !card.adminOnly),
+    ...extensionSettingsSections().map((section) => ({
+      to: `/settings/${section.path}`,
+      title: section.label,
+      description: section.description ?? '',
+      icon: section.icon ?? Settings2,
+    })),
+  ];
+}
 
 
 /** Roles this session may assign: an admin stops at editor; only an owner
@@ -1616,7 +1630,7 @@ export function SettingsPage() {
   /* An unknown slug is the hub, not a 404: `/settings/anything` is a URL people
      type and edit, and the hub is the honest answer to "not that". */
   if (!section) {
-    return <SettingsHub cards={HUB_CARDS.filter((card) => isAdmin || !card.adminOnly)} isAdmin={isAdmin} />;
+    return <SettingsHub cards={hubCards(isAdmin)} isAdmin={isAdmin} />;
   }
   if (!isAdmin) return <AdminOnly />;
 

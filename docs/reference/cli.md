@@ -138,6 +138,10 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 
 #### `db upgrade`
 
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--core-only` | no | — | skip the installed application extension's own migrations |
+
 #### `db provision-roles`
 
 ### `dev`

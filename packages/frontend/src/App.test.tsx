@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
+import { withPermissions } from './test/permissions';
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -46,14 +47,14 @@ describe('App', () => {
   });
 
   it('reaches the dashboard on the first login attempt after a 401 bounce', async () => {
-    const user = {
+    const user = withPermissions({
       id: 'u1',
       email: 'ada@example.com',
       name: 'Ada',
       workspace_id: 'ws1',
       workspace_name: "Ada's workspace",
       role: 'owner',
-    };
+    });
     let signedIn = false;
     vi.stubGlobal(
       'fetch',
@@ -136,14 +137,14 @@ describe('App', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const body = String(input).includes('/api/insights/summary')
           ? emptySummary
-          : {
+          : withPermissions({
               id: 'u1',
               email: 'ada@example.com',
               name: 'Ada',
               workspace_id: 'ws1',
               workspace_name: "Ada's workspace",
               role: 'owner',
-            };
+            });
         return new Response(JSON.stringify(body), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -166,14 +167,14 @@ describe('App', () => {
   });
 
   it('redirects /plugins to /extensions (B2 — linked from docs, bookmarked by operators)', async () => {
-    const user = {
+    const user = withPermissions({
       id: 'u1',
       email: 'ada@example.com',
       name: 'Ada',
       workspace_id: 'ws1',
       workspace_name: "Ada's workspace",
       role: 'owner',
-    };
+    });
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {

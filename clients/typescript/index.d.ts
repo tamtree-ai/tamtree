@@ -5993,7 +5993,7 @@ export interface components {
              * @default editor
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
         };
         /** InviteCreated */
         InviteCreated: {
@@ -6019,7 +6019,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
             /** Token */
             token: string;
         };
@@ -6052,7 +6052,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
         };
         /** InvitePreview */
         InvitePreview: {
@@ -6796,7 +6796,7 @@ export interface components {
              * @default editor
              * @enum {string}
              */
-            role: "viewer" | "editor" | "admin" | "owner";
+            role: "none" | "viewer" | "editor" | "admin" | "owner";
         };
         /** MemberList */
         MemberList: {

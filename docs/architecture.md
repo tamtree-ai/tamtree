@@ -689,7 +689,7 @@ A workflow can collect items from many runs and act on them once (one email per 
 **Access control (normative; authz-framework, [ADR 0027](adr/0027-authorization-grants.md)).** Every access decision is about a **permission** from one catalogue (`tamtree_server/permissions.py`, 34 names): the 14 `/v1` API-key scopes unchanged, plus finer studio permissions (`write:agents`, `enforce:policies`, `grant:admin`, `delete:workspace`, …). Each permission has a **kind**, `workspace` or `project`; a grant on a project confers only project-kind permissions. The four fixed roles are nested permission sets (viewer ⊆ editor ⊆ admin ⊆ owner); the role `none` holds none.
 
 - **Grants come from one hook.** The `AuthorizationPolicy` hook (§17.7) returns a member's `Grants` (workspace-wide names plus per-project sets). The core's default, `RoleTablePolicy`, returns the role's set and never varies by project. The policy only supplies grants; the core evaluates them (`authz.Authz`), so a policy cannot build its own yes/no or list filter. A policy that raises fails the request with `503 authz_unavailable`.
-- **One route table.** `ROUTE_TABLE` maps every `/api` route to a `Rule` (a permission, or `ANY_MEMBER`); every `/v1` route declares one scope. Both go through one `enforce`. A mounted `/api` route missing from the table is refused (default deny) and a CI bijection test keeps the two equal. A trusted extension adds permissions and rows with `register_permissions` / `register_routes` before `freeze()`, which `create_app` calls before plugins load.
+- **One route table.** `ROUTE_TABLE` maps every `/api` route to a `Rule` (a permission, or `ANY_MEMBER`); every `/v1` route declares one scope. Both go through one `enforce`. A mounted `/api` route missing from the table is refused (default deny) and a CI bijection test keeps the two equal. A trusted extension adds permissions, rows and path parameters through `ApplicationExtension.authorization()` (§17.7), installed with `register_permissions` / `register_routes` before `freeze()`, which `create_app` calls before plugins load.
 - **Keys.** A key's grants are its creator's *current* grants narrowed to its declared scopes; `admin` on a key means "everything the creator holds". A legacy key with no creator is not narrowed.
 - **Handlers and the studio.** A rule finer than the route row is `authz.can(...)` / `authz.require(...)` in the handler. Outside `permissions.py`, `authz.py` and `key_scopes.py` no code decides from `ctx.role` or `ctx.scopes` (`test_no_role_decisions.py`). The session (`MeOut`) carries `permissions` and `resource_scoped`, and the studio decides its controls with `useCan(permission)`, never by comparing role names (an eslint rule).
 - **Denials.** A target the principal cannot read answers 404; one they can read but not act on answers 403 with the permission named. Every denial is audited with the permission (SEC-H1, P9.5 sweep).
@@ -1664,6 +1664,37 @@ class AuthorizationPolicy(Protocol):
 `AuthorizationPolicy` (authz-framework, [ADR 0027](adr/0027-authorization-grants.md)) supplies a member's grants; the core sanitizes them (unknown names and workspace-kind names inside `by_project` are dropped) and evaluates them (§7 **Access control**). Unlike the other hooks its accessor returns `None` when nothing is registered; the API boot then registers `RoleTablePolicy` (the fixed-role table) only if no policy is registered yet, so a trusted extension's policy is never replaced. Plugins cannot register it: `_Registrar.register_hook` refuses every hook by name. It is not registered at worker boot, because no worker code makes an access decision. It is part of the internal core/enterprise contract, not the plugin contract, so `CONTRACTS_VERSION` is unaffected.
 
 Plugins register via entry point group `tamtree.plugins`; core resolves at startup through the §17.8 registry (last registration wins; OSS defaults otherwise).
+
+#### The application extension
+
+Hooks are registered by the application, never by a plugin (a plugin's registrar refuses `register_hook`). Code that ships apart from the core reaches them through one seam: **at most one application extension**, a trusted first-party package the operator installs beside the server, found through the entry-point group `tamtree.application`. That group is not a plugin family: it has no manifest and no allow-list, and plugin discovery never reads it.
+
+```python
+class ApplicationExtension(Protocol):          # tamtree_kernel.application
+    name: str                                  # routes mount under /api/x/{name}
+    edition: str                               # reported by GET /api/edition
+    ext_version: str                           # caret range of EXT_VERSION it supports
+    def features(self) -> list[str]: ...
+    def routers(self) -> list[APIRouter]: ...
+    def authorization(self) -> ExtensionAuthorization: ...  # permissions, route rows, path params
+    async def on_api_boot(self, registry, engine, settings) -> None: ...
+    async def on_worker_boot(self, registry, engine, settings) -> None: ...
+    def workflows(self, namespace) -> list[type]: ...
+    def activities(self, namespace) -> list[Callable]: ...
+    async def ensure_schedules(self, client) -> None: ...
+    def migrations(self) -> ExtensionMigrations | None: ...
+    async def nudge(self, kind, workspace_id) -> None: ...
+```
+
+- **Loading.** None installed changes nothing. Two installed, or one whose `ext_version` excludes the server's `EXT_VERSION`, refuses to boot and names both. `TAMTREE_APPLICATION_EXTENSION=off` boots without it.
+- **API.** `on_api_boot` runs after the server registers its own hooks, so a hook the extension registers wins. Its routers mount under `/api/x/{name}` behind the same gate as every studio route.
+- **Authorization.** `authorization()` returns the extension's `ExtensionAuthorization`: the permissions it adds (each with a kind, an area, a description and an optional `min_role`), one rule per route it mounts (path relative to `/api/x/{name}`, a permission or `*member`, `wide`, `partial`), and the classification of each path parameter (a core resource type or `None`). `create_app` installs them before the catalogue closes (`freeze()`), so a plugin can never add to them. A route with no rule is refused, as an unlisted core route is. The extension's `AuthorizationPolicy`, registered in `on_api_boot`, only returns grants; the core evaluates them (§7 **Access control**). A member may be stored with the role `none` (no permissions of its own) on add, invite or update only while such a policy is registered; the studio keeps a session that holds no `read:workspace` anywhere out of the Studio shell, sending it to the extension's landing shell or a no-access page. Its schedules are ensured beside the core's.
+- **Worker.** `on_worker_boot` runs before polling starts; its workflows and activities ride on `RuntimeContext.extra_workflows` / `extra_activities`, so the engine imports nothing from the server.
+- **Migrations.** An extension that owns tables returns `ExtensionMigrations(script_location, version_table, requires_core)`: an Alembic environment of its own with a version table of its own, never revisions on the core chain, which stays single-headed. `tamtree db upgrade` runs the core's migrations and then the extension's, and refuses the second step unless the database's core revision is `requires_core` or a descendant of it. `--core-only` skips the extension's. Its `env.py` is one call, `ext.db.run_extension_migrations()`, which records revisions in the extension's table and lets the API and engine roles read it. Both processes compare that table to the extension's head at boot and only warn on a difference: the core preflight alone decides whether a worker starts.
+- **Editor.** Screens are composed when the bundle is built. `main.tsx` imports the empty `src/ext/installed` first; a build with `TAMTREE_EDITOR_EXTENSION=<file>` loads that file in its place and adds its folder to the stylesheet's Tailwind sources. The file calls `registerEditorExtension` with any of: routes inside the Studio shell, sidebar items, settings sections (a page under `/settings/{path}` and its hub card), shells (signed-in route trees beside the Studio shell, under the extension's own layout) and a landing function that decides where `/` goes. With nothing registered each reader returns an empty list. The Observability settings page is registered this way by the editor itself, so the registry runs in every build.
+- **What it may import.** `tamtree_kernel`, `tamtree_plugin_sdk` and the facade `tamtree_server.ext` (in the editor, `src/ext`). The facade is versioned as `EXT_VERSION`, separately from `CONTRACTS_VERSION`: adding a name is a minor change, changing or removing one is major.
+- **`GET /api/edition`** answers `{edition, features, ext_version}` to any signed-in member: `community` and an empty list with no extension.
+- **The core never names an extension.** `make edition-check` fails on any reference in the published tree; `make community-check` builds and tests the committed tree with the extension's folder removed.
 
 ### 17.8 Plugin system: protocols, entry points, manifest, registry
 

@@ -48,6 +48,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.application import ExtensionAuthorization
 from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 
 from tamtree_server.auth import ApiKeyAuth, require_workspace
@@ -57,7 +58,11 @@ from tamtree_server.permissions import (
     CATALOGUE,
     ROLE_PERMISSIONS,
     CatalogueFrozenError,
+    Permission,
+    _unfrozen,
+    _withdraw_permissions,
     is_frozen,
+    register_permissions,
 )
 from tamtree_server.v1 import ApiError
 
@@ -76,6 +81,8 @@ __all__ = [
     "current_authz",
     "enforce",
     "enforce_studio_authz",
+    "install_extension_authorization",
+    "is_extended",
     "key_is_wildcard",
     "policy_of",
     "register_routes",
@@ -142,6 +149,9 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/auth/email/change"),
         ("POST", "/api/auth/email/confirm"),
         ("GET", "/api/users/{user_id}/avatar"),
+        # Which edition is running and which features are on: the editor asks
+        # before it knows anything else, so any signed-in member may read it.
+        ("GET", "/api/edition"),
     }
 )
 
@@ -858,6 +868,94 @@ def register_routes(rows: Mapping[tuple[str, str], Rule]) -> None:
     ROUTE_TABLE.update(rows)
 
 
+_EXTENSION_PREFIX = "/api/x"
+
+
+@dataclass
+class _Installed:
+    """What `install_extension_authorization` added, so a test can swap the
+    installed extension (`_swap_extension_authorization`)."""
+
+    name: str | None = None
+    permissions: tuple[str, ...] = ()
+    routes: tuple[tuple[str, str], ...] = ()
+    path_params: tuple[str, ...] = ()
+
+
+_INSTALLED = _Installed()
+
+
+def _extension_rules(name: str, spec: ExtensionAuthorization) -> dict[tuple[str, str], Rule]:
+    rows: dict[tuple[str, str], Rule] = {}
+    for route in spec.routes:
+        if not route.path.startswith("/"):
+            raise ValueError(f"extension route {route.path!r} must start with '/'")
+        key = (route.method.upper(), f"{_EXTENSION_PREFIX}/{name}{route.path}")
+        if key in rows:
+            raise ValueError(f"extension route {key} is listed twice")
+        rows[key] = Rule(route.permission, wide=route.wide, partial=route.partial)
+    return rows
+
+
+def _check_path_params(params: Mapping[str, str | None]) -> None:
+    for param, type_name in params.items():
+        if type_name is not None and type_name not in RESOURCE_TYPES:
+            raise ValueError(
+                f"extension path parameter {param!r} names unknown resource type {type_name!r}"
+            )
+        if param in PATH_PARAMS and PATH_PARAMS[param] != type_name:
+            raise ValueError(
+                f"extension path parameter {param!r} is already {PATH_PARAMS[param]!r}"
+            )
+
+
+def install_extension_authorization(name: str, spec: ExtensionAuthorization) -> None:
+    """Add an application extension's permissions, route rows and path
+    parameters (contract 3.7). `create_app` calls it before `freeze()`, so it
+    raises once the catalogue is closed. Each row's path is prefixed with
+    `/api/x/{name}`, where the extension's routers mount."""
+    if is_frozen():
+        raise CatalogueFrozenError("extension authorization must be installed before freeze()")
+    rows = _extension_rules(name, spec)
+    _check_path_params(spec.path_params)
+    by_role: dict[str | None, list[Permission]] = {}
+    for perm in spec.permissions:
+        by_role.setdefault(perm.min_role, []).append(
+            Permission(perm.name, perm.kind, perm.area, perm.description)
+        )
+    for min_role, perms in by_role.items():
+        register_permissions(perms, min_role=min_role)
+    register_routes(rows)
+    added = {p: t for p, t in spec.path_params.items() if p not in PATH_PARAMS}
+    PATH_PARAMS.update(added)
+    _INSTALLED.name = name
+    _INSTALLED.permissions = tuple(perm.name for perm in spec.permissions)
+    _INSTALLED.routes = tuple(rows)
+    _INSTALLED.path_params = tuple(added)
+
+
+def installed_extension_name() -> str | None:
+    """The extension whose authorization is installed, if any."""
+    return _INSTALLED.name
+
+
+def _swap_extension_authorization(name: str | None, spec: ExtensionAuthorization | None) -> None:
+    """Tests only (`override_application_extension`): withdraw what the
+    installed extension added and install another, ignoring the freeze. The
+    application never calls this; it installs once, before `freeze()`."""
+    for key in _INSTALLED.routes:
+        ROUTE_TABLE.pop(key, None)
+    for param in _INSTALLED.path_params:
+        PATH_PARAMS.pop(param, None)
+    _withdraw_permissions(_INSTALLED.permissions)
+    _INSTALLED.name = None
+    _INSTALLED.permissions = _INSTALLED.routes = _INSTALLED.path_params = ()
+    if name is None or spec is None:
+        return
+    with _unfrozen():
+        install_extension_authorization(name, spec)
+
+
 #: Path parameter -> resource type (a `RESOURCE_TYPES` key) or `None` (not a
 #: resource: a child looked up under its parent, or a name). Every parameter
 #: of every mounted `/api` and `/v1` route is a key (the bijection test in
@@ -1023,11 +1121,27 @@ async def _require_on_target(
     authz.require(permission, readable[0] if readable else refs[0])
 
 
+def _route_template(request: Request, route: APIRoute) -> str:
+    """The matched route's full path template.
+
+    An application extension's routers are mounted with a prefix, and FastAPI
+    includes a prefixed router lazily: the matched route's `path_format` is
+    then the router's own (`/things/{thing_id}`). The prefix is
+    `/api/x/{name}`, and a name has no slash, so it is the request path's
+    first three segments."""
+    template = route.path_format
+    if template.startswith("/api") or not request.url.path.startswith(f"{_EXTENSION_PREFIX}/"):
+        return template
+    prefix = "/".join(request.url.path.split("/")[:4])
+    return f"{prefix}{template}"
+
+
 async def enforce_studio_authz(
     request: Request,
     ctx: Annotated[WorkspaceContext, Depends(require_workspace)],
 ) -> WorkspaceContext:
-    """The route gate, attached to every studio router in `create_app`.
+    """The route gate, attached to every studio router in `create_app`, and
+    to every router an application extension mounts under `/api/x/{name}`.
 
     Looks the matched route up in `ROUTE_TABLE` and enforces its `Rule`. A
     mounted `/api` route missing from the table is denied outright (default
@@ -1036,7 +1150,7 @@ async def enforce_studio_authz(
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):  # pragma: no cover - routing always sets it
         raise ApiError(403, "forbidden", "Unresolvable route")
-    key = (request.method, route.path_format)
+    key = (request.method, _route_template(request, route))
     rule = ROUTE_TABLE.get(key)
     if rule is None:
         raise _deny(request, "", "This route is not registered in the authorization matrix")
@@ -1061,6 +1175,11 @@ class RoleTablePolicy:
 
 
 _ROLE_TABLE_POLICY = RoleTablePolicy()
+
+
+def is_extended(policy: AuthorizationPolicy) -> bool:
+    """Whether `policy` is not the fixed-role table (`Authz.extended`)."""
+    return not isinstance(policy, RoleTablePolicy)
 
 
 def policy_of(registry: PluginRegistry | None) -> AuthorizationPolicy:
@@ -1215,6 +1334,10 @@ class Authz:
     resource_scoped: bool
     request: Request | None = None
     resource_types: Mapping[str, ResourceType] | None = None
+    #: A policy other than the fixed-role table is registered (an
+    #: application extension's): grants may come from somewhere other than
+    #: the member's role, so a member may be stored with the role `none`.
+    extended: bool = False
 
     def _types(self) -> Mapping[str, ResourceType]:
         return RESOURCE_TYPES if self.resource_types is None else self.resource_types

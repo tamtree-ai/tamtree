@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check ee-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -256,6 +256,7 @@ lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run mypy
 	uv run lint-imports
 	$(MAKE) --no-print-directory migrations-check
+	$(MAKE) --no-print-directory edition-check
 	pnpm lint
 	pnpm typecheck
 
@@ -263,6 +264,22 @@ lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 # rather than on the PR. Needs an up-to-date origin/main to compare against.
 migrations-check: ## fail if this branch edits a migration already on origin/main (§10.1)
 	python3 scripts/check_migrations_append_only.py
+
+# The core is built so an application extension can live in another repository:
+# it never names one, and a commit touches the extension's folder or the rest,
+# never both. `community-check` proves the committed tree builds and passes with
+# that folder removed; `ee-check` runs the extension's own gates when it is here.
+EDITION_BASE ?= origin/main
+edition-check: ## the core names no extension, each commit touches one side, extension files carry their header
+	python3 scripts/check_edition_boundary.py
+	scripts/check_commit_sides.sh $(EDITION_BASE)
+	python3 scripts/check_ee_headers.py
+
+community-check: ## build and test the committed tree with the extension folder removed (COMMUNITY_FULL=1 for the whole suites)
+	scripts/community_check.sh
+
+ee-check: ## the extension's own gates, when its folder is present
+	@if [ -f ee/Makefile ]; then $(MAKE) --no-print-directory -C ee check; else echo "ee-check skipped: no extension folder."; fi
 
 test: ## pytest + the JS test suites
 	uv run pytest
@@ -290,6 +307,8 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory docs-build
 	$(MAKE) --no-print-directory docs-lint
 	$(MAKE) --no-print-directory monitoring-sync-check
+	$(MAKE) --no-print-directory community-check
+	$(MAKE) --no-print-directory ee-check
 
 coverage: ## pytest per package with the §13 coverage floors (runs them all, then fails if any did)
 	@failed=""; for gate in $(COV_GATES); do \

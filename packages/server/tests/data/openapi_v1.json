@@ -11904,6 +11904,7 @@
           "role": {
             "default": "editor",
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",
@@ -11965,6 +11966,7 @@
           },
           "role": {
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",
@@ -12053,6 +12055,7 @@
           },
           "role": {
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",
@@ -14263,6 +14266,7 @@
           "role": {
             "default": "editor",
             "enum": [
+              "none",
               "viewer",
               "editor",
               "admin",

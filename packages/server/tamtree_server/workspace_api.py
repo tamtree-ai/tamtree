@@ -65,11 +65,10 @@ _INSTANCE_DELETE_AUDIT = text(
     " 'success', CAST(:metadata AS jsonb))"
 )
 
-Role = Literal["viewer", "editor", "admin", "owner"]
-#: A stored membership may also be `none` (authz A5, AD8): no permissions of
-#: its own, for a member who reaches the workspace through project grants
-#: only. Invites and adds keep `Role`; only the member update accepts it, and
-#: only under a resource-scoped policy.
+#: A membership may also be `none` (authz A5, AD8): no permissions of its
+#: own, for a member whose grants come from an application extension's policy
+#: (project grants, or an extension's own permissions). Accepted on add,
+#: invite and update only while such a policy is registered (`_allow_none`).
 MemberRole = Literal["none", "viewer", "editor", "admin", "owner"]
 _PRIVILEGED = frozenset({"admin", "owner"})
 
@@ -86,6 +85,19 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
             {"workspace_id": workspace_id},
         )
         yield conn
+
+
+def _allow_none(authz: Authz, role: str) -> None:
+    """`none` holds nothing under the fixed-role table, so it is refused
+    unless an application extension's policy can grant such a member
+    something (`Authz.extended`)."""
+    if role == "none" and not authz.extended:
+        raise ApiError(
+            422,
+            "validation_error",
+            "The 'none' role needs access granted outside the workspace role, "
+            "which this workspace does not have",
+        )
 
 
 def _require_owner_for(authz: Authz, *roles: str | None) -> None:
@@ -194,7 +206,7 @@ class MemberList(BaseModel):
 
 class MemberAdd(BaseModel):
     email: str
-    role: Role = "editor"
+    role: MemberRole = "editor"
 
 
 class MemberPatch(BaseModel):
@@ -203,14 +215,14 @@ class MemberPatch(BaseModel):
 
 class InviteCreate(BaseModel):
     email: str
-    role: Role = "editor"
+    role: MemberRole = "editor"
     expires_in_hours: int = Field(default=INVITE_DEFAULT_TTL_HOURS, ge=1, le=90 * 24)
 
 
 class InviteOut(BaseModel):
     id: str
     email: str
-    role: Role
+    role: MemberRole
     expires_at: datetime
     accepted_at: datetime | None
     revoked_at: datetime | None
@@ -625,6 +637,7 @@ async def add_member(
 ) -> MemberOut:
     """Directly attach an existing account by email (the no-invite path for
     accounts that already exist on this instance)."""
+    _allow_none(authz, body.role)
     _require_owner_for(authz, body.role)
     async with _tx(deps, ctx.workspace_id) as conn:
         user = (
@@ -683,12 +696,7 @@ async def change_member_role(
         ).one_or_none()
         if current is None:
             raise ApiError(404, "not_found", "This account is not a member of the workspace")
-        if body.role == "none" and not authz.resource_scoped:
-            raise ApiError(
-                422,
-                "validation_error",
-                "The 'none' role needs per-project access, which this workspace does not have",
-            )
+        _allow_none(authz, body.role)
         _require_owner_for(authz, str(current.role), body.role)
         if str(current.role) == "owner" and body.role != "owner":
             await _guard_last_owner(conn, ctx.workspace_id, user_id)
@@ -786,6 +794,7 @@ async def list_invites(deps: DepsDep, ctx: WorkspaceDep) -> InviteList:
 async def create_invite(
     body: InviteCreate, deps: DepsDep, ctx: WorkspaceDep, authz: AuthzDep
 ) -> InviteCreated:
+    _allow_none(authz, body.role)
     _require_owner_for(authz, body.role)
     token, token_hash = generate_invite_token(ctx.workspace_id)
     invite_id = str(uuid7())

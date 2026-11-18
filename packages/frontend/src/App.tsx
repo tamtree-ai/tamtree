@@ -8,6 +8,7 @@
  * (TC-D1 — one page for policies and guardrails together).
  */
 
+import { ConnectionsHubPage, FeedbackHubPage, ModelsHubPage } from './pages/hubs';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 
 import {
@@ -37,14 +38,12 @@ import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialEditPage } from './pages/CredentialEditPage';
 import { CredentialNewPage } from './pages/CredentialNewPage';
-import { CredentialsPage } from './pages/CredentialsPage';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage';
 import { ConversationPage } from './pages/ConversationPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvalSuiteDetailPage } from './pages/EvalSuiteDetailPage';
 import { EvalsPage } from './pages/EvalsPage';
 import { ExtensionsPage } from './pages/ExtensionsPage';
-import { FeedbackPage } from './pages/FeedbackPage';
 import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -57,7 +56,6 @@ import { MemoriesPage } from './pages/MemoriesPage';
 import { NoAccessPage } from './pages/NoAccessPage';
 import { ModelDetailPage } from './pages/ModelDetailPage';
 import { ModelNewPage } from './pages/ModelNewPage';
-import { ModelsPage } from './pages/ModelsPage';
 import { PersonaDetailPage } from './pages/PersonaDetailPage';
 import { PersonaNewPage } from './pages/PersonaNewPage';
 import { PersonasPage } from './pages/PersonasPage';
@@ -67,20 +65,18 @@ import { SampleListPage } from './pages/foundations/samples/SampleListPage';
 import { Placeholder } from './pages/Placeholder';
 import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
-import { ProposalsPage } from './pages/ProposalsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ModelCollectionDetailPage } from './pages/ModelCollectionDetailPage';
 import { ModelCollectionNewPage } from './pages/ModelCollectionNewPage';
-import { ModelCollectionsPage } from './pages/ModelCollectionsPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
+import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillNewPage } from './pages/SkillNewPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { TemplateDetailPage } from './pages/TemplateDetailPage';
 import { TemplatesPage } from './pages/TemplatesPage';
-import { ToolsPage } from './pages/ToolsPage';
 import { TrustPage } from './pages/TrustPage';
 import { WidgetDetailPage } from './pages/WidgetDetailPage';
 import { WidgetNewPage } from './pages/WidgetNewPage';
@@ -160,6 +156,7 @@ export function App() {
             <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
             <Route path="/templates" element={<TemplatesPage />} />
             <Route path="/templates/:source/:name" element={<TemplateDetailPage />} />
+            <Route path="/search" element={<SearchPage />} />
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/runs/:id" element={<RunDetailPage />} />
             {/* Chat run grouping A7: a chat read as one conversation. */}
@@ -169,7 +166,7 @@ export function App() {
                 segment higher either way, so /agents/new is never an agent. */}
             <Route path="/agents/new" element={<AgentNewPage />} />
             <Route path="/agents/:id" element={<AgentDetailPage />} />
-            <Route path="/tools" element={<ToolsPage />} />
+            <Route path="/tools" element={<ConnectionsHubPage />} />
             {/* Before `:id`, or `new` matches the detail route as an id. */}
             <Route path="/tools/servers/new" element={<McpServerNewPage />} />
             <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
@@ -177,17 +174,17 @@ export function App() {
             {/* Linked from docs and bookmarked by operators (TC-D1-style permanent
                 redirect, same shape as /policies -> /trust below). */}
             <Route path="/plugins" element={<Navigate to="/extensions" replace />} />
-            <Route path="/models" element={<ModelsPage />} />
+            <Route path="/models" element={<ModelsHubPage />} />
             <Route path="/models/new" element={<ModelNewPage />} />
             <Route path="/models/:id" element={<ModelDetailPage />} />
-            <Route path="/model-collections" element={<ModelCollectionsPage />} />
+            <Route path="/model-collections" element={<Navigate to="/models?tab=collections" replace />} />
             {/* Before `:id`, or `new` matches the detail route as an id. */}
             <Route path="/model-collections/new" element={<ModelCollectionNewPage />} />
             <Route path="/model-collections/:id" element={<ModelCollectionDetailPage />} />
             {/* The three fixed tiers became ordinary collections; the page that
                 edited them is gone. Bookmarked and linked from docs, so it
                 redirects rather than 404s (same shape as /plugins -> /extensions). */}
-            <Route path="/routing" element={<Navigate to="/model-collections" replace />} />
+            <Route path="/routing" element={<Navigate to="/models?tab=collections" replace />} />
             <Route path="/skills" element={<SkillsPage />} />
             <Route path="/skills/new" element={<SkillNewPage />} />
             <Route path="/skills/:id" element={<SkillDetailPage />} />
@@ -199,7 +196,7 @@ export function App() {
             <Route path="/policies" element={<Navigate to="/trust" replace />} />
             <Route path="/policies/:id" element={<PolicyDetailRedirect />} />
             <Route path="/guardrails" element={<Navigate to="/trust" replace />} />
-            <Route path="/proposals" element={<ProposalsPage />} />
+            <Route path="/proposals" element={<Navigate to="/feedback?tab=fixes" replace />} />
             <Route path="/knowledge" element={<KnowledgePage />} />
             {/* Before `:id`, or `new` matches the detail route as an id. */}
             <Route path="/knowledge/new" element={<KnowledgeNewPage />} />
@@ -212,9 +209,9 @@ export function App() {
             <Route path="/memories" element={<MemoriesPage />} />
             <Route path="/evals" element={<EvalsPage />} />
             <Route path="/evals/:id" element={<EvalSuiteDetailPage />} />
-            <Route path="/feedback" element={<FeedbackPage />} />
+            <Route path="/feedback" element={<FeedbackHubPage />} />
             <Route path="/budgets" element={<BudgetsPage />} />
-            <Route path="/credentials" element={<CredentialsPage />} />
+            <Route path="/credentials" element={<Navigate to="/tools?tab=credentials" replace />} />
             <Route path="/credentials/new" element={<CredentialNewPage />} />
             <Route path="/credentials/:id/edit" element={<CredentialEditPage />} />
             <Route path="/widgets" element={<WidgetsPage />} />

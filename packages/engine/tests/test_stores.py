@@ -16,6 +16,7 @@ from tamtree_engine import (
     ObjectStoreTenantError,
     PartitionMaintenanceInput,
     RuntimeContext,
+    SearchReconcileInput,
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
@@ -551,6 +552,39 @@ async def test_ensure_partitions_activity_is_a_no_op_without_the_seam() -> None:
         RuntimeContext(registry=PluginRegistry(), settings=EngineSettings())
     )
     assert (await activities.ensure_partitions(PartitionMaintenanceInput())).created == 0
+
+
+# -- search-box S1 search index reconcile ---------------------------------------
+
+
+class _SearchIndex:
+    """Stand-in for the server's `PgSearchIndexMaintainer`."""
+
+    def __init__(self, counts: tuple[int, int, int]) -> None:
+        self.counts = counts
+        self.calls = 0
+
+    async def reconcile_all(self) -> tuple[int, int, int]:
+        self.calls += 1
+        return self.counts
+
+
+async def test_reconcile_search_index_activity_reports_the_repairs() -> None:
+    index = _SearchIndex((3, 2, 1))
+    activities = PipelineActivities(
+        RuntimeContext(registry=PluginRegistry(), settings=EngineSettings(), search_index=index)
+    )
+    result = await activities.reconcile_search_index(SearchReconcileInput())
+    assert (result.workspaces, result.inserted, result.deleted) == (3, 2, 1)
+    assert index.calls == 1
+
+
+async def test_reconcile_search_index_activity_is_a_no_op_without_the_seam() -> None:
+    activities = PipelineActivities(
+        RuntimeContext(registry=PluginRegistry(), settings=EngineSettings())
+    )
+    result = await activities.reconcile_search_index(SearchReconcileInput())
+    assert (result.workspaces, result.inserted, result.deleted) == (0, 0, 0)
 
 
 # -- draft-run definition loading (§6.2 flow_version = 0) -----------------------

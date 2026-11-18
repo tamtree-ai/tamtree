@@ -21,20 +21,19 @@ import {
   SelectValue,
 } from '../components/ui';
 import type { Folder, Project } from '../lib/organization';
-import { WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
+import { TemplateThumbnail, WorkflowKindThumbnail } from '../editor/WorkflowKindThumbnail';
 import type { WorkflowKind } from './FlowsPage';
 
 const CARDS: { kind: WorkflowKind; title: string; blurb: string }[] = [
   {
     kind: 'pipeline',
     title: 'Step by step',
-    blurb: 'Runs fixed steps in order — best for moving data, notifications, and syncs.',
+    blurb: 'Fixed steps in order. For data, alerts and syncs.',
   },
   {
     kind: 'crew',
     title: 'AI crew',
-    blurb:
-      'An agent figures out the steps as it goes — best for chat, research, and judgement calls.',
+    blurb: 'An agent picks the steps. For chat and research.',
   },
 ];
 
@@ -58,6 +57,7 @@ export function NewWorkflowDialog({
   error,
   folders = [],
   projects = [],
+  onBrowseTemplates,
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
@@ -72,6 +72,9 @@ export function NewWorkflowDialog({
    *  member must choose one in their project; the server says so if not. */
   folders?: readonly Folder[];
   projects?: readonly Project[];
+  /** Leaves the dialog for the Templates page — a template implies its own
+   *  kind and name, so nothing typed here carries over. Omitted: no row. */
+  onBrowseTemplates?: () => void;
 }) {
   const [name, setName] = useState(() => defaultNameFor(kind));
   const [folderId, setFolderId] = useState<string>(UNFILED);
@@ -85,14 +88,14 @@ export function NewWorkflowDialog({
   const trimmedName = name.trim();
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4"
       role="presentation"
       onClick={onClose}
     >
       <form
         role="dialog"
         aria-labelledby="new-workflow-title"
-        className="w-full max-w-lg rounded border border-line bg-surface"
+        className="flex max-h-[100dvh] w-full max-w-xl flex-col rounded-t border border-line bg-surface sm:max-h-[calc(100dvh-2rem)] sm:rounded"
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
@@ -100,13 +103,10 @@ export function NewWorkflowDialog({
           onCreate(trimmedName, !nameTouched.current, folderId === UNFILED ? null : folderId);
         }}
       >
-        <div className="flex items-start justify-between border-b border-line px-5 py-4">
-          <div>
-            <h2 id="new-workflow-title" className="text-lg font-semibold text-ink">
-              New workflow
-            </h2>
-            <p className="mt-0.5 text-sm text-ink-3">You can change all of this later.</p>
-          </div>
+        <div className="flex items-center justify-between border-b border-line px-5 py-3">
+          <h2 id="new-workflow-title" className="text-lg font-semibold text-ink">
+            New workflow
+          </h2>
           <button
             type="button"
             className="text-ink-3 hover:text-ink"
@@ -116,7 +116,55 @@ export function NewWorkflowDialog({
             ✕
           </button>
         </div>
-        <div className="space-y-4 px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {onBrowseTemplates && (
+            <>
+              {/* The quick path leads: most people want a working start, not a
+                  blank canvas. It leaves the dialog, so it comes before the
+                  fields that only apply to building from scratch. */}
+              <button
+                type="button"
+                className="group flex w-full items-center gap-3 rounded border border-brand/40 bg-brand-soft/30 px-3 py-2.5 text-left transition-colors hover:border-brand hover:bg-brand-soft/60"
+                onClick={onBrowseTemplates}
+              >
+                <span className="hidden w-[84px] shrink-0 sm:block" aria-hidden>
+                  <TemplateThumbnail />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-ink">
+                    Start from a template
+                  </span>
+                  <span className="block text-sm leading-snug text-ink-3">
+                    Ready-made and wired up. Connect your accounts and run.
+                  </span>
+                </span>
+                <span
+                  className="shrink-0 text-sm font-medium text-brand-ink transition-transform group-hover:translate-x-0.5"
+                  aria-hidden
+                >
+                  Browse →
+                </span>
+              </button>
+              {/* The two paths are alternatives, not steps: a hairline rule
+                  with a centred "or" says so without adding another box. The
+                  word stays readable to screen readers; only the rules hide. */}
+              <div className="flex items-center gap-3 px-1">
+                <span className="h-px flex-1 bg-line" aria-hidden />
+                <span className="text-xs font-bold uppercase tracking-wider text-ink-2">or</span>
+                <span className="h-px flex-1 bg-line" aria-hidden />
+              </div>
+            </>
+          )}
+          <section
+            aria-labelledby="new-workflow-scratch"
+            className="space-y-4 rounded border border-line bg-surface-2/40 p-4"
+          >
+            <div>
+              <h3 id="new-workflow-scratch" className="text-base font-semibold text-ink">
+                Build from scratch
+              </h3>
+              <p className="text-sm text-ink-3">Name it, then pick the kind you are building.</p>
+            </div>
           <Field htmlFor="new-workflow-name" label="Name" error={error}>
             {(field) => (
               <Input
@@ -156,52 +204,41 @@ export function NewWorkflowDialog({
             </Field>
           )}
           <div>
-            {/* Not a `Field`: the control below is a group of buttons rather
-                than one focusable input, so a label element would have nothing
-                to point at. `Label as="span"` keeps the typography in one
-                place without claiming a `htmlFor` it cannot honour. */}
+            {/* Not a `Field`: a group of buttons, not one focusable input. */}
             <Label as="span" className="mb-2 block">
-              How should it work?
+              Kind of workflow
             </Label>
-            <div className="grid gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {CARDS.map((card) => (
                 <button
                   key={card.kind}
                   type="button"
                   aria-pressed={kind === card.kind}
-                  className={`flex items-center gap-3.5 rounded border px-3.5 py-3 text-left transition-colors ${
+                  title="You can combine both later — a crew can run as a pipeline step."
+                  className={`flex flex-col gap-2 rounded border px-3 py-2.5 text-left transition-colors ${
                     kind === card.kind
                       ? 'border-brand bg-brand-soft/40'
                       : 'border-line hover:bg-surface-2'
                   }`}
                   onClick={() => onKindChange(card.kind)}
                 >
-                  <span className="w-[92px] shrink-0" aria-hidden>
+                  <span className="block" aria-hidden>
                     <WorkflowKindThumbnail kind={card.kind} />
                   </span>
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-ink">{card.title}</span>
-                    <span className="mt-1 block text-sm leading-snug text-ink-3">
-                      {card.blurb}
-                    </span>
+                    <span className="block text-sm leading-snug text-ink-3">{card.blurb}</span>
                   </span>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-sm leading-snug text-ink-3">
-              You can combine them later — run a crew as a pipeline step, or hand a pipeline to a
-              crew as a tool.
-            </p>
           </div>
+          </section>
         </div>
-        <div className="flex items-center gap-2 border-t border-line px-5 py-3.5">
-          {/* R2-F-011/R3-F-007: false for a pipeline, which test-runs as a
-              draft — publish gates triggers and production chat, not test
-              runs. Reworded to say what it actually gates. */}
-          <p className="text-sm text-ink-3">
-            Starts as a draft — you can test it right away. Publish to turn on triggers and
-            production chat.
-          </p>
+        <div className="flex items-center gap-2 border-t border-line px-5 py-3">
+          {/* Starts as a draft: publish gates triggers and production chat, not
+              test runs (R2-F-011/R3-F-007). Kept to one short line. */}
+          <p className="hidden text-sm text-ink-3 sm:block">Starts as a draft you can test now.</p>
           <span className="ml-auto" />
           <Button variant="ghost" size="sm" type="button" onClick={onClose}>
             Cancel

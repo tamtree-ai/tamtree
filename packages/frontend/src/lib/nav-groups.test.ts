@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { readCollapsed, writeCollapsed } from './nav-groups';
+import { renderHook, act } from '@testing-library/react';
+
+import { readCollapsed, useCollapsedGroups, writeCollapsed } from './nav-groups';
 
 describe('nav-groups', () => {
   beforeEach(() => {
@@ -24,13 +26,13 @@ describe('nav-groups', () => {
   });
 
   it('ignores garbage and non-string entries rather than trusting them', () => {
-    localStorage.setItem('tamtree.nav.collapsed', 'not json');
+    localStorage.setItem('tamtree.nav.collapsed.v2', 'not json');
     expect([...readCollapsed(['Connect'])]).toEqual(['Connect']);
 
-    localStorage.setItem('tamtree.nav.collapsed', '{"Build":true}');
+    localStorage.setItem('tamtree.nav.collapsed.v2', '{"Build":true}');
     expect([...readCollapsed(['Connect'])]).toEqual(['Connect']);
 
-    localStorage.setItem('tamtree.nav.collapsed', '["Build",7,null]');
+    localStorage.setItem('tamtree.nav.collapsed.v2', '["Build",7,null]');
     expect([...readCollapsed()]).toEqual(['Build']);
   });
 
@@ -47,5 +49,41 @@ describe('nav-groups', () => {
     expect(() => writeCollapsed(['Quality'])).not.toThrow();
 
     vi.restoreAllMocks();
+  });
+
+  describe('accordion', () => {
+    const ALL = ['Library', 'Set up', 'Improve'];
+
+    it('opening a group folds the others', () => {
+      const { result } = renderHook(() => useCollapsedGroups(ALL));
+      act(() => result.current.toggle('Set up'));
+      expect([...result.current.collapsed].sort()).toEqual(['Improve', 'Library']);
+      act(() => result.current.toggle('Improve'));
+      expect([...result.current.collapsed].sort()).toEqual(['Library', 'Set up']);
+    });
+
+    it('closing the open group folds it and leaves the rest', () => {
+      const { result } = renderHook(() => useCollapsedGroups(ALL));
+      act(() => result.current.toggle('Set up'));
+      act(() => result.current.toggle('Set up'));
+      expect([...result.current.collapsed].sort()).toEqual(ALL.slice().sort());
+    });
+
+    it('never folds the locked group, never draws it folded, and spares it when another opens', () => {
+      const { result } = renderHook(() => useCollapsedGroups(ALL, 'Set up'));
+      expect(result.current.collapsed.has('Set up')).toBe(false);
+      act(() => result.current.toggle('Set up'));
+      expect(result.current.collapsed.has('Set up')).toBe(false);
+      act(() => result.current.toggle('Library'));
+      expect([...result.current.collapsed]).toEqual(['Improve']);
+    });
+
+    it('folds every other group on landing, leaving the locked one open', () => {
+      const { result } = renderHook(() => useCollapsedGroups(ALL, 'Set up'));
+      expect(result.current.collapsed.has('Set up')).toBe(false);
+      expect(JSON.parse(localStorage.getItem('tamtree.nav.collapsed.v2') ?? 'null')).not.toContain(
+        'Set up',
+      );
+    });
   });
 });

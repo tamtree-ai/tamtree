@@ -47,3 +47,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0026](0026-code-execution-is-built-in.md) | Code execution (Code node, `code_run`) is built in and never runs on the App Runtime; hosted runs it too | Accepted | 2026-11-11 |
 | [0027](0027-authorization-grants.md) | Access is decided from one permission catalogue; a policy supplies grants and only the core evaluates them | Accepted (amended by 0028) | 2026-11-16 |
 | [0028](0028-project-scoped-access.md) | Flows and runs belong to projects; a partial holder is checked on every target, listing and body | Accepted | 2026-11-16 |
+| [0029](0029-search-index-table.md) | Global search reads one trigger-maintained index table in Postgres, with access applied at read time | Accepted | 2026-11-18 |

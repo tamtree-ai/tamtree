@@ -44,6 +44,10 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     "PUT /api/settings/email": ["admin", "owner"],
     "DELETE /api/settings/email": ["admin", "owner"],
     "POST /api/settings/email/test": ["admin", "owner"],
+    # search-box S2: a read across the indexed content.
+    "GET /api/search": list(FIXED_ROLES),
+    "GET /api/search/recent": list(FIXED_ROLES),
+    "POST /api/search/recent": list(FIXED_ROLES),
 }
 SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
 

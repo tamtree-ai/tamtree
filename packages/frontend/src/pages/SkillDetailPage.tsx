@@ -41,6 +41,7 @@ import { InstructionsEditor } from '../components/editor/InstructionsEditor';
 import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, Tooltip, useToast, Timestamp } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
+import { useRecordOpen } from '../lib/search';
 import {
   attachmentLabel,
   hasUpdateAvailable,
@@ -62,6 +63,7 @@ const DOT_TONE = { clean: 'good', pending: 'warn', quarantined: 'danger' } as co
 
 export function SkillDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
+  useRecordOpen('skill', id || undefined);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();

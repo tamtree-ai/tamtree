@@ -125,6 +125,7 @@ const LISTING_PAGES = [
   'src/pages/PersonasPage.tsx',
   'src/pages/ProposalsPage.tsx',
   'src/pages/RunsPage.tsx',
+  'src/pages/SearchPage.tsx',
   'src/pages/SkillsPage.tsx',
   'src/pages/TemplatesPage.tsx',
   'src/pages/ToolsPage.tsx',
@@ -399,6 +400,8 @@ const ALLOW: Record<string, string[]> = {
     // A hidden file picker behind the Upload photo button, as in CaseFileActions.
     'src/pages/AccountPage.tsx',
     'src/editor/CommandPalette.tsx',
+    // The global ⌘K palette's borderless query line, the same as the editor's.
+    'src/layouts/GlobalSearch.tsx',
     'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
     'src/editor/NodeSettingsSection.tsx',

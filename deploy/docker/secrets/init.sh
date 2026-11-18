@@ -39,7 +39,7 @@ write jwt_secret "$(rand)"
 APP_PW="${APP_PW:-$(rand | tr -d '/+=' | cut -c1-24)}"
 ENGINE_PW="${ENGINE_PW:-$(rand | tr -d '/+=' | cut -c1-24)}"
 THREADS_PW="${THREADS_PW:-$(rand | tr -d '/+=' | cut -c1-24)}"
-OWNER_PW="${OWNER_PW:-tamtree}"
+OWNER_PW="${OWNER_PW:-${POSTGRES_PASSWORD:-tamtree}}"
 
 write database_url "postgresql+asyncpg://tamtree:${OWNER_PW}@${PG_HOST}:5432/${PG_DB}"
 write database_url_runtime "postgresql+asyncpg://tamtree_app:${APP_PW}@${PG_HOST}:5432/${PG_DB}"
@@ -69,8 +69,9 @@ cat <<'NOTE'
 Done. Two things to know:
 
   * The owner URL keeps the bundled Postgres's own password (POSTGRES_PASSWORD
-    in docker-compose.yml, default `tamtree`). Change both together, or point
-    at a managed database.
+    in .env, default `tamtree`). On a NEW install, set POSTGRES_PASSWORD in
+    .env before running this and before the first `up` — Postgres applies it
+    only when the volume is first created. Or point at a managed database.
   * `provision-roles` mints each runtime role's login from the password in its
     URL file, so these files are the source of truth — change one and re-run
     that job, do not ALTER ROLE by hand.

@@ -23,8 +23,25 @@ from sqlalchemy.ext.asyncio import (
 logger = logging.getLogger("tamtree.db")
 
 
-def create_engine(database_url: str) -> AsyncEngine:
-    return create_async_engine(database_url, pool_pre_ping=True)
+def create_engine(
+    database_url: str,
+    *,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+    pool_timeout_s: float = 30,
+) -> AsyncEngine:
+    """R2 (architecture review F2): the pool is sized on purpose, not by
+    SQLAlchemy's defaults (which these defaults equal). The serving processes
+    pass `Settings.db_pool_*`; the worker's activity concurrency defaults from
+    the same numbers (`Settings.worker_activity_concurrency`), so the two are
+    never set apart by accident."""
+    return create_async_engine(
+        database_url,
+        pool_pre_ping=True,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_timeout=pool_timeout_s,
+    )
 
 
 async def require_non_superuser(engine: AsyncEngine, *, component: str, env: str) -> None:

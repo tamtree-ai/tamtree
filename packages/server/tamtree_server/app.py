@@ -260,8 +260,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # SEC-C1 (§10.1): two engines. `admin_engine` owns the schema and creates
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
+    # R2: the request path's pool is a setting; the owner engine only boots.
     admin_engine = create_engine(settings.database_url)
-    engine = create_engine(settings.runtime_database_url())
+    engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
     try:
         await require_non_superuser(engine, component="api", env=settings.env)
         # D-E5, warning-only here: the worker exits on schema drift because a

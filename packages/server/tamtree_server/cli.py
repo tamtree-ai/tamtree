@@ -232,7 +232,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # RLS enforces. The crew thread-store pool still uses the admin URL until
     # Batch 3 gives it the dedicated `tamtree_threads` role (it must CREATE the
     # `threads` schema, which a non-owner role cannot).
-    db_engine = create_engine(settings.worker_database_url())
+    db_engine = create_engine(settings.worker_database_url(), **settings.db_pool())
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     from tamtree_server.credentials import configure as configure_credentials
 
@@ -433,6 +433,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             max_suspend_s=settings.max_suspend_s,
             public_url=settings.public_url,
             code_run_available=settings.code_run_available(),
+            # R2: from the pool size, so the two cannot drift apart.
+            max_concurrent_activities=settings.worker_activity_concurrency(),
         ),
         object_store=object_store,
         flows=flows,

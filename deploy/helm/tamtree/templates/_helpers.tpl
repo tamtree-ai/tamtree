@@ -380,6 +380,22 @@ topologySpreadConstraints:
 
      Container `env` beats `envFrom`, so anything set here overrides both the
      ConfigMap and the Secret. */}}
+{{/* R3 (architecture review F6): the env for a role that takes traffic from
+     the internet (api, webhook). It blanks the schema owner's URL, which the
+     shared Secret carries for the migrate job and the worker: these roles run
+     on their runtime URLs, and `tamtree db upgrade` creates the default
+     workspace. The api's D-E8 error-detail view is the one reader of the owner
+     URL; an operator who turns TAMTREE_SHOW_ERROR_DETAILS on sets
+     TAMTREE_DATABASE_URL again in extraEnv, which comes after and wins. */}}
+{{- define "tamtree.servingEnv" -}}
+env:
+  - name: TAMTREE_DATABASE_URL
+    value: ""
+{{- with .Values.extraEnv }}
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
 {{- define "tamtree.extraEnv" -}}
 {{- with .Values.extraEnv }}
 env:

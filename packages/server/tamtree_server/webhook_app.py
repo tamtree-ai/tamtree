@@ -65,8 +65,8 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
     from tamtree_server.db import (
         check_schema_revision,
         create_engine,
-        ensure_default_workspace,
         require_non_superuser,
+        resolve_default_workspace,
     )
     from tamtree_server.events import RedisRunEventStream
     from tamtree_server.objectstore import build_object_store
@@ -76,9 +76,9 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     settings = Settings()
     # SEC-C1 (§10.1), as in the api: requests run on the non-owner runtime
-    # login; the owner engine only makes sure the default workspace exists.
-    admin_engine = create_engine(settings.database_url)
-    engine = create_engine(settings.runtime_database_url())
+    # login. R3: and this process, the most exposed one, holds no owner
+    # connection at all.
+    engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
     try:
         await require_non_superuser(engine, component="webhook", env=settings.env)
         # D-E5, warning-only like the api: refusing to accept a delivery during a
@@ -98,7 +98,9 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_telemetry(settings, component="webhook", registry=_telemetry_registry(settings))
     app.state.settings = settings
     try:
-        workspace_id = await ensure_default_workspace(admin_engine)
+        workspace_id = await resolve_default_workspace(
+            engine, owner_url=settings.database_url, may_create=settings.env != "prod"
+        )
     except Exception as exc:  # DB may not be up yet in dev
         logger.warning("default-workspace bootstrap skipped (database unavailable): %s", exc)
         workspace_id = None
@@ -135,7 +137,6 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.rate_limiter = KeyRateLimiter(Redis.from_url(settings.redis_url))
     yield
     await engine.dispose()
-    await admin_engine.dispose()
 
 
 def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:

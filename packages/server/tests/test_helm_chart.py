@@ -877,3 +877,19 @@ def test_r11_migrations_run_before_the_new_pods_on_upgrade() -> None:
     }
     assert hooks["migrate"] == "post-install,pre-upgrade"
     assert hooks["provision-roles"] == "post-install,pre-upgrade"
+
+
+def test_r3_internet_facing_roles_get_no_owner_database_url() -> None:
+    """R3: api and webhook run on their runtime URLs; only they blank the
+    owner URL the shared Secret carries for the migrate job and the worker."""
+    out = _template()
+    assert out.returncode == 0, out.stderr
+    blanked = {}
+    for doc in yaml.safe_load_all(out.stdout):
+        if not doc or doc.get("kind") != "Deployment":
+            continue
+        component = doc["metadata"]["labels"].get("app.kubernetes.io/component")
+        env = doc["spec"]["template"]["spec"]["containers"][0].get("env") or []
+        blanked[component] = {"name": "TAMTREE_DATABASE_URL", "value": ""} in env
+    assert blanked["api"] and blanked["webhook"]
+    assert not any(value for name, value in blanked.items() if name not in {"api", "webhook"})

@@ -122,11 +122,13 @@ visual editor → `{{ }}` expressions → code nodes (sandboxed Python/JS) → P
 
 **Six services (D14), one monorepo, one microkernel.** A *service* is a subset of `packages/` + an entry point + a Temporal queue set + a Postgres grant set (§10.1) — code stays in the existing package layout with the existing import-linter rules.
 
+**As built (R10, decided 2026-11-19): four roles, no separate orchestrator.** What ships is `api`, `webhook`, and worker pools started as `tamtree worker --queues … [--namespace …]`: Helm's `default` (`tq-default,tq-io`), `crew` (`tq-crew,tq-heavy,tq-tool`) and `system` (`tamtree-system`) pools, Compose `scale`'s `worker-runs` and `worker-system`, and `tamtree all` for everything in one container. **Every worker registers both the workflows and the activities of the queues it polls** (`create_worker`, `tamtree_engine/temporal.py`). There is no `orchestrator` process: the `orchestrator` row, box and edges ②/③ below describe a logical role, not a deployable unit. The decision was to make the spec match the code rather than build the split. What that gives up: an activity pile-up shares a process (CPU, event loop, memory) with the workflow tasks that would drain it, and workflow code cannot be deployed or rolled back separately from activity code. What bounds it: Temporal keeps workflow-task slots separate from activity slots, so a pile-up cannot take a workflow task's slot; R2 caps activities per queue per worker (`TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES`, default 2 × the DB pool); and workflow changes are gated by `workflow.patched` (§6.12). **Build the split** when workflow-task schedule-to-start latency rises with activity load, or when a workflow-only rollback is needed. It is configuration, not architecture: workflow-only workers and activity-only workers can poll the same task queue names.
+
 | Service | Contents (packages) | Polls / serves | Scaling profile |
 |---|---|---|---|
 | `api` | server, frontend (static) | REST + SSE + studio | CPU-light; replicas ∝ traffic |
 | `webhook-ingress` | server (thin subset) | `POST /webhook/*` | burst-tolerant; small |
-| `orchestrator` | engine (workflow defs only) | workflow task queues | tiny — workflow tasks are milliseconds of pure decision logic; 2 replicas for HA |
+| `orchestrator` | engine (workflow defs only) | workflow task queues | tiny — workflow tasks are milliseconds of pure decision logic; 2 replicas for HA. **As built: runs inside every worker pool, not as its own process (R10, above).** |
 | `engine-workers` | engine activities, nodes, runner | `tq-default`, `tq-io` | KEDA on queue backlog |
 | `ai-workers` | ai, guardrails (inline tier), runner | `tq-crew`, `tq-heavy` | memory-heavy; KEDA; the **only** service holding LLM provider keys and `threads.*` grants (§10.3) |
 | `batch-workers` | knowledge, evals, guardrails (async tier) | `tamtree-system` ns: ingestion, eval fan-out, online evals, async guardrails, scans, purge jobs | scale-to-zero |
@@ -160,7 +162,8 @@ Five layers; each layer only initiates communication with the layer below it. Ci
       │ ② workflow     │ ③ activity dispatch,
       │    task queues │    results, heartbeats
  ┌────▼────────────────┴──────────────────────────────┐
- │ orchestrator — workflow workers ONLY:              │
+ │ orchestrator — workflow workers (as built: inside  │
+ │ each worker pool, R10 — see "As built" above):     │
  │ PipelineWorkflow · CrewWorkflow · durable timers · │
  │ signals · Continue-As-New. Pure decision logic,    │
  │ no I/O (§6.12) — milliseconds per task             │
@@ -529,7 +532,9 @@ Sync `POST /run` subscribes to the stream **then** checks terminal run status in
 
 *Validation:* stream 5 000 token deltas through a crew turn, disconnect and reconnect mid-run with `Last-Event-ID` — every lifecycle event is replayed with no gap; a sub-100 ms run requested via sync `POST /run` returns its result (no hang until timeout).
 
-### 6.11 Worker pools & scaling (six services, D14)
+### 6.11 Worker pools & scaling (six services, D14; as built: four roles, R10)
+
+As built, the workflow role below runs inside each worker pool rather than as an `orchestrator` service; §4 "As built" says what that gives up, what bounds it, and when to build the split.
 
 Queue → service map (normative): `tq-default`, `tq-io` → **engine-workers** · `tq-crew` (crew segments — the default routing for crews, so segments holding a slot for up to 30 min never sit in front of two-second pipelines), `tq-heavy` → **ai-workers** · `tamtree-system` namespace (ingestion, eval fan-out, online evals, async guardrails, scans, retention purge) → **batch-workers** · workflow task queues → **orchestrator** (workflow workers *only* — separating replay/decision logic from activity execution means an activity pile-up can never starve workflow progress: timers, signals, and HiL resumes keep firing; the deterministic workflow code also gets its own deploy cadence and rollback, which matters because it is the most upgrade-sensitive code in the system, §6.12 Patching).
 

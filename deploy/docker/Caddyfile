@@ -28,6 +28,11 @@
 	admin off
 }
 
+# SEC9: optional extra sites, such as a separate webhook origin. Every
+# *.caddy file in deploy/docker/caddy-sites/ is loaded; none are by default
+# (the shipped one ends in .example). See webhook-origin.caddy.example.
+import /etc/caddy/sites/*.caddy
+
 {$DOMAIN} {
 	# No `tls` directive on purpose. Caddy already picks the right issuer from
 	# the hostname: a public name goes to Let's Encrypt, while `localhost` and

@@ -843,3 +843,21 @@ def test_priority_class_reaches_every_role_that_takes_one() -> None:
     )
     # A pool that was not given one must not inherit another pool's.
     assert "priorityClassName" not in by_component["worker-crew"]["spec"]["template"]["spec"]
+
+
+def test_sec9_webhook_host_moves_webhooks_off_the_studio_host() -> None:
+    """SEC9: with `ingress.webhookHost`, `/webhook` is routed only on that host
+    and the TLS block names both."""
+    out = _template(
+        "--set", "ingress.enabled=true", "--set", "ingress.webhookHost=hooks.example.com"
+    )
+    assert out.returncode == 0, out.stderr
+    ingress = next(
+        doc for doc in yaml.safe_load_all(out.stdout) if doc and doc.get("kind") == "Ingress"
+    )
+    assert ingress["spec"]["tls"][0]["hosts"] == ["tamtree.example.com", "hooks.example.com"]
+    paths = {
+        rule["host"]: [p["path"] for p in rule["http"]["paths"]]
+        for rule in ingress["spec"]["rules"]
+    }
+    assert paths == {"hooks.example.com": ["/webhook"], "tamtree.example.com": ["/"]}

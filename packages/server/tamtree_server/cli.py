@@ -516,7 +516,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # §17.13 step suspension (cloud-functions F2): where `ctx.prepare_resume`
         # mints a token, on the engine role. The URL it hands out is the public
         # one, because the caller is outside this deployment.
-        resume_tokens=DbResumeTokenStore(db_engine, crypto, public_url=settings.public_url),
+        resume_tokens=DbResumeTokenStore(db_engine, crypto, public_url=settings.webhook_url()),
         # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
         # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
         # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service

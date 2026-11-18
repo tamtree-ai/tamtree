@@ -34,6 +34,7 @@ data:
   # SEC7: after the first account, sign-up without an invite is refused unless true.
   TAMTREE_ALLOW_OPEN_SIGNUP: {{ .Values.config.allowOpenSignup | quote }}
   TAMTREE_INSTANCE_OPERATORS: {{ .Values.config.instanceOperators | quote }}
+  TAMTREE_WEBHOOK_PUBLIC_URL: {{ .Values.config.webhookPublicUrl | quote }}
   # Code-node package cache: up to this many MB per package set, under an
   # unsized /tmp emptyDir. Size the node's ephemeral disk accordingly
   # (docs/self-hosting/size-and-cost/sizing.md).

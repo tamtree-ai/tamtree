@@ -298,7 +298,9 @@ async def _make_widget(
 async def _wait_run_status(
     engine: AsyncEngine, workspace_id: str, run_id: str, status: str
 ) -> None:
-    for _ in range(200):
+    # 30 s at most: returns as soon as the status lands. 10 s was enough alone
+    # but not under a full `-n auto` run, where the crew worker shares the box.
+    for _ in range(600):
         async with engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}

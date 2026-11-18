@@ -321,7 +321,7 @@ describe('McpServerDetailPage', () => {
     fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Enter' });
     await screen.findByText('You have unsaved changes.');
 
-    fireEvent.click(screen.getByRole('link', { name: 'Tools & MCP' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Connections' }));
     expect(confirmSpy).toHaveBeenCalled();
     expect(screen.queryByText('Tools list')).toBeNull();
     confirmSpy.mockRestore();

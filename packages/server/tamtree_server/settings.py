@@ -197,6 +197,13 @@ class Settings(BaseSettings):
     # model calls and HTTP. Temporal's own default (100 per queue, with a worker
     # serving up to five queues) could put hundreds of activities on 15
     # connections, which then wait out the pool timeout and fail.
+    # R11 (architecture review F11): `lock_timeout` for migrations, any
+    # Postgres interval ("10s", "1min"); "0" waits forever, as before.
+    migration_lock_timeout: str = Field(
+        default="10s",
+        pattern=r"^\d+\s*(ms|s|min|h)?$",
+        validation_alias="TAMTREE_MIGRATION_LOCK_TIMEOUT",
+    )
     worker_max_concurrent_activities: int = Field(
         default=0, ge=0, validation_alias="TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES"
     )

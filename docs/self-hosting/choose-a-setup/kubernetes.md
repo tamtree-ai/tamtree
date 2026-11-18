@@ -112,7 +112,7 @@ helm upgrade tamtree deploy/helm/tamtree -f values-medium.yaml --set image.tag=0
 ```
 
 !!! danger "Rolling back the image does not roll back the database"
-    Migrations only go forward. `helm rollback` returns the pods to the previous tag, against a database still on the newer schema. That is only safe when the newer schema works with the older code. It is designed to, but check it for the exact versions involved before relying on it in an incident. If it does not, restore from backup ([Backup and restore](../keep-it-running/backup-restore.md)) instead of rolling back the image.
+    Migrations only go forward. On an upgrade they run before the new pods start, and each release's migrations are written to work with the release before it, so `helm rollback` to the previous release runs its code against the newer schema safely. Rolling back further than one release is not covered by that rule: check the versions involved, or restore from backup ([Backup and restore](../keep-it-running/backup-restore.md)) instead of rolling back the image.
 
 ### Plugin changes
 

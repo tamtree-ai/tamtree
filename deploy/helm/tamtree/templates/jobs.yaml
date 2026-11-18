@@ -1,6 +1,14 @@
-{{- /* §18.2: migrations run as a Job, never at app boot. Both jobs are
-   post-install/post-upgrade hooks so they run after the bundled (or external)
-   infra is reachable; the wait initContainers gate on actual readiness. */ -}}
+{{- /* §18.2: migrations run as a Job, never at app boot.
+   Install: post-install, after the bundled (or external) infra is reachable;
+   the wait initContainers gate on actual readiness.
+   Upgrade (R11, architecture review F11): pre-upgrade, so the schema is at the
+   new revision before any new pod starts. A new worker exits at boot on a
+   schema it was not built for, so a post-upgrade job made every release with a
+   migration crash-loop the new workers until it finished. This relies on the
+   two-release rule (product CLAUDE.md): the migration works with the previous
+   release's pods, which keep running until the rollout replaces them. A
+   pre-upgrade hook reads the previous release's ConfigMap and Secret, so a
+   release must not change the database URL and carry a migration at once. */ -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -9,7 +17,7 @@ metadata:
     {{- include "tamtree.labels" . | nindent 4 }}
     app.kubernetes.io/component: migrate
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook": post-install,pre-upgrade
     "helm.sh/hook-weight": "0"
     "helm.sh/hook-delete-policy": before-hook-creation
 spec:
@@ -68,7 +76,8 @@ metadata:
     {{- include "tamtree.labels" . | nindent 4 }}
     app.kubernetes.io/component: provision-roles
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
+    # R11: right after migrate, before the new pods, for the same reason.
+    "helm.sh/hook": post-install,pre-upgrade
     "helm.sh/hook-weight": "1"
     "helm.sh/hook-delete-policy": before-hook-creation
 spec:

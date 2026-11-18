@@ -146,16 +146,42 @@ Invariants. Do not weaken these without a new decision:
   Name the code path you checked. Bump within the major first. A major
   bump of a transitive dependency is its own decision, not a lockfile
   side effect (`uv lock -P 'pkg>=fix,<next-major'`).
-- **Externally triggered runs are an untrusted channel** (D1, decided;
-  SEC5 pending). An agent/crew step in a run started by a webhook, form or
-  email gates side-effecting tools by default. Per-tool `allow_autonomous`
-  is the opt-out.
-- **"Read-only" is not "sends nothing"** (D2, decided; SEC6 pending). After
-  an untrusted read, egress tools (`web_fetch`, `http_request`, `web_search`,
-  MCP/HTTP tools) are gated unless their URL came from earlier tool output
-  or trusted input (URL provenance).
-- **Self-host is single-tenant, so sign-up closes after first run** (D3,
-  decided; SEC7 pending), and `declare:plugins` requires an instance operator.
+- **Externally triggered runs are an untrusted channel** (SEC5). Only
+  `schedule`, `eval` and `api` with no end user are trusted
+  (`untrusted_trigger`, an allow-list: a new trigger type is untrusted until
+  added). An agent/crew step in any other run gates side-effecting tools.
+  Per-tool `allow_autonomous` is the opt-out.
+- **"Read-only" is not "sends nothing"** (SEC6). A tool whose arguments leave
+  the workspace sets `ToolSpec.egress` (MCP tools always count). After an
+  untrusted read, or on an untrusted channel, an egress call parks unless its
+  URL was seen verbatim in content the model did not write.
+- **Self-host is single-tenant, so sign-up closes after the first account**
+  (SEC7; `TAMTREE_ALLOW_OPEN_SIGNUP` opts in), and `declare:plugins` requires
+  an instance operator.
+- **When tenant data chooses a response header, a tool or a destination,
+  the review names the origin it is served from and the channel the data
+  came in on.** Every S1–S3 defect was invisible from inside the feature and
+  obvious from the seam.
+
+## Release safety (do not skip)
+
+- **The two-release rule.** A migration works with the previous release's
+  code: a release may add, and the release after may remove. A drop,
+  rename, retype or `SET NOT NULL` carries a `# two-release:` comment saying
+  why the previous release no longer reads it. The migrate job runs
+  pre-upgrade, so old pods meet the new schema for the whole rollout.
+- **An index on a hot table is `CONCURRENTLY`**, inside
+  `op.get_context().autocommit_block()`. `test_migrations_linear.py` lints
+  both rules for every migration after `1795300000`.
+
+## Keeping rules in one place (do not skip)
+
+- **A cross-cutting rule is enforced by a test, not a comment.** If a
+  docstring says "every caller must", the same change adds a guard test
+  that fails when a caller does not.
+- **Before adding a helper to an API module, search for it.** If the same
+  five lines exist in another module, lift them to a shared module in the
+  same change.
 
 ## Local development
 

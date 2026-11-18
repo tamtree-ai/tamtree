@@ -23,7 +23,6 @@ activity, in a compare-and-swap from `pending` — never routing. That is what
 makes the ambiguous Update timeout safe (design §3).
 """
 
-import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -43,11 +42,11 @@ from temporalio.client import (
     WorkflowUpdateStage,
 )
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.api_errors import ApiError
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.run_admission import start_run
 
 logger = logging.getLogger("tamtree.conversation_queue")
 
@@ -255,15 +254,16 @@ async def start_crew_turn(
                 " Upgrade the cluster, or enable frontend.enableExecuteMultiOperation.",
                 error,
             )
-    with contextlib.suppress(WorkflowAlreadyStartedError):
-        await temporal.start_workflow(
-            CrewWorkflow.run,
-            # §6.12 scenario 3: if the thread holds a pending interrupt from a
-            # torn-down workflow, the fresh workflow resumes it with this.
-            turn.model_copy(update={"resume_value": message.resume_payload()}),
-            id=workflow_id,
-            task_queue=task_queue,
-        )
+    await start_run(
+        temporal,
+        CrewWorkflow.run,
+        # §6.12 scenario 3: if the thread holds a pending interrupt from a
+        # torn-down workflow, the fresh workflow resumes it with this.
+        turn.model_copy(update={"resume_value": message.resume_payload()}),
+        run_id=run_id,
+        task_queue=task_queue,
+        workflow_id=workflow_id,
+    )
     return workflow_id
 
 

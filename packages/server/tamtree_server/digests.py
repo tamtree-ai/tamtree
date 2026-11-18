@@ -49,6 +49,7 @@ from temporalio.service import RPCError
 
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.db.tenant import tenant_tx as _tenant
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, PostgresRunStore, write_trigger_state
 
 __all__ = [
@@ -75,12 +76,6 @@ _ACTIVE_TRIGGER = text(
     " WHERE t.type = 'digest' AND t.enabled AND f.is_active"
     " AND t.config->>'digest_name' = :name"
     " ORDER BY t.id LIMIT 1"
-)
-
-_AUDIT_INSERT = text(
-    "INSERT INTO audit_log (workspace_id, actor_role, action, target_type,"
-    " target_id, outcome, metadata)"
-    " VALUES (:ws, 'system', 'run.trigger', 'flow', :flow, 'success', CAST(:metadata AS jsonb))"
 )
 
 
@@ -245,20 +240,20 @@ class PostgresDigestStore:
     async def _insert_release_run(
         self, conn: AsyncConnection, key: DigestKey, flow_id: str, flow: Any, spec: DigestRunSpec
     ) -> TriggeredRun:
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, idempotency_key, input_ref)"
-                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'digest', :key, :input_ref)"
+        # The run and its SEC-H1 row first; the claim below raises if another
+        # release took an item, which rolls both back.
+        await admit_run(
+            conn,
+            NewRun(
+                id=spec.run_id,
+                workspace_id=key.workspace_id,
+                flow_id=flow_id,
+                flow_version=int(flow.version),
+                trigger_type="digest",
+                idempotency_key=spec.idempotency_key,
+                input_ref=spec.input_ref,
             ),
-            {
-                "id": spec.run_id,
-                "ws": key.workspace_id,
-                "flow_id": flow_id,
-                "version": int(flow.version),
-                "key": spec.idempotency_key,
-                "input_ref": spec.input_ref,
-            },
+            audit=RunAudit(metadata={"digest": key.digest_name, "items": len(spec.item_ids)}),
         )
         # The claim. `released_run_id IS NULL` is the guard: a row another
         # release already took makes the count short, and raising rolls the run
@@ -272,21 +267,6 @@ class PostgresDigestStore:
         )
         if (claimed.rowcount or 0) != len(spec.item_ids):
             raise RuntimeError("digest items were claimed by another release")
-        await conn.execute(
-            _AUDIT_INSERT,
-            {
-                "ws": key.workspace_id,
-                "flow": flow_id,
-                "metadata": json.dumps(
-                    {
-                        "run_id": spec.run_id,
-                        "trigger": "digest",
-                        "digest": key.digest_name,
-                        "items": len(spec.item_ids),
-                    }
-                ),
-            },
-        )
         return TriggeredRun(
             run_id=spec.run_id, flow_version=int(flow.version), task_queue=str(flow.task_queue)
         )

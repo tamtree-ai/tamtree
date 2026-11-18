@@ -17,7 +17,6 @@ falls back to the injected `V1Deps.workspace_id` exactly as before.
 """
 
 import asyncio
-import contextlib
 import json
 import logging
 import uuid
@@ -63,7 +62,7 @@ from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.manifest import NodeManifest
 from temporalio.client import WorkflowUpdateFailedError, WorkflowUpdateRPCTimeoutOrCancelledError
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.admission import budget_exceeded_conn, check_budget, check_concurrency
@@ -89,6 +88,7 @@ from tamtree_server.deps import V1Deps, base_deps
 from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
 from tamtree_server.permissions import CATALOGUE
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 from tamtree_server.run_plan import RunPlanError, resolve_run_options
 from tamtree_server.run_views import (
     _RUN_SELECT,
@@ -1518,33 +1518,24 @@ async def run_flow(
         async with _tx(deps) as conn:
             # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
             await check_concurrency(conn, deps.workspace_id)
-            await conn.execute(
-                text(
-                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                    " trigger_type, idempotency_key, input_ref, metadata, end_user_id)"
-                    " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'api', :key,"
-                    " :input_ref, CAST(:metadata AS jsonb), :end_user_id)"
-                ),
-                {
-                    "id": run_id,
-                    "workspace_id": deps.workspace_id,
-                    "flow_id": flow_id,
-                    "version": flow.version,
-                    "key": idempotency_key,
-                    "input_ref": input_ref,
-                    "metadata": json.dumps(run_metadata) if run_metadata is not None else None,
-                    "end_user_id": end_user_id,
-                },
-            )
             # SEC-H1 run trigger, atomic with the run row (an idempotent
             # replay returns above and never re-audits the fire).
-            await record_audit(
+            await admit_run(
                 conn,
-                _audit_ctx(deps, context),
-                action="run.trigger",
-                target_type="flow",
-                target_id=flow_id,
-                metadata={"run_id": run_id, "trigger": "api", "surface": current_surface()},
+                NewRun(
+                    id=run_id,
+                    workspace_id=deps.workspace_id,
+                    flow_id=flow_id,
+                    flow_version=int(flow.version),
+                    trigger_type="api",
+                    idempotency_key=idempotency_key,
+                    input_ref=input_ref,
+                    metadata=run_metadata,
+                    end_user_id=end_user_id,
+                ),
+                audit=RunAudit(
+                    ctx=_audit_ctx(deps, context), metadata={"surface": current_surface()}
+                ),
             )
     except IntegrityError as error:  # lost the (workspace, key) race: replay
         if idempotency_key is None:
@@ -1562,18 +1553,18 @@ async def run_flow(
 
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
-    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
-        await deps.temporal.start_workflow(
-            PipelineWorkflow.run,
-            RunInput(
-                run_id=run_id,
-                flow_id=flow_id,
-                flow_version=int(flow.version),
-                workspace_id=deps.workspace_id,
-            ),
-            id=f"run-{run_id}",
-            task_queue=flow.task_queue,
-        )
+    await start_run(
+        deps.temporal,
+        PipelineWorkflow.run,
+        RunInput(
+            run_id=run_id,
+            flow_id=flow_id,
+            flow_version=int(flow.version),
+            workspace_id=deps.workspace_id,
+        ),
+        run_id=run_id,
+        task_queue=str(flow.task_queue),
+    )
 
     wait = body.wait if body is not None else True
     finished = wait and await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
@@ -2071,50 +2062,42 @@ async def replay_run(
     async with _tx(deps) as conn:
         await check_budget(conn, deps.workspace_id)  # P4.9: a replay spends real tokens
         await check_concurrency(conn, deps.workspace_id)  # P9.7: advisory-lock exact
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref, replay_of_run_id, replay_scope, replay_step)"
-                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref,"
-                " :replay_of, 'from', :replay_step)"
-            ),
-            {
-                "id": new_run_id,
-                "ws": deps.workspace_id,
-                "flow_id": str(orig.flow_id),
-                "input_ref": snapshot_key,
-                "replay_of": run_id,
-                "replay_step": body.from_step,
-            },
-        )
         # SEC-H1: a replay is a fresh run trigger; carry what it replays.
-        await record_audit(
+        await admit_run(
             conn,
-            _audit_ctx(deps, context),
-            action="run.trigger",
-            target_type="flow",
-            target_id=str(orig.flow_id),
-            metadata={
-                "run_id": new_run_id,
-                "trigger": "api",
-                "surface": current_surface(),
-                "replay_of": run_id,
-                "from_step": body.from_step,
-            },
-        )
-
-    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
-        await deps.temporal.start_workflow(
-            PipelineWorkflow.run,
-            RunInput(
-                run_id=new_run_id,
+            NewRun(
+                id=new_run_id,
+                workspace_id=deps.workspace_id,
                 flow_id=str(orig.flow_id),
                 flow_version=0,
-                workspace_id=deps.workspace_id,
+                trigger_type="api",
+                input_ref=snapshot_key,
+                replay_of_run_id=run_id,
+                replay_scope="from",
+                replay_step=body.from_step,
             ),
-            id=f"run-{new_run_id}",
-            task_queue=str(orig.task_queue),
+            audit=RunAudit(
+                ctx=_audit_ctx(deps, context),
+                metadata={
+                    "surface": current_surface(),
+                    "replay_of": run_id,
+                    "from_step": body.from_step,
+                },
+            ),
         )
+
+    await start_run(
+        deps.temporal,
+        PipelineWorkflow.run,
+        RunInput(
+            run_id=new_run_id,
+            flow_id=str(orig.flow_id),
+            flow_version=0,
+            workspace_id=deps.workspace_id,
+        ),
+        run_id=new_run_id,
+        task_queue=str(orig.task_queue),
+    )
     response.status_code = 202
     return await _fetch_run_detail(deps, new_run_id)
 
@@ -2328,30 +2311,24 @@ async def _admit_chat_run(
         await deps.object_store.put_json(
             draft_definition_key(deps.workspace_id, run_id), draft_snapshot
         )
-    await conn.execute(
-        text(
-            "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-            " trigger_type, conversation_id)"
-            " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'chat',"
-            " :conversation_id)"
-        ),
-        {
-            "id": run_id,
-            "workspace_id": deps.workspace_id,
-            "flow_id": str(row.flow_id),
-            "version": version,
-            "conversation_id": conversation_id,
-        },
-    )
     # SEC-H1 run trigger — only a message that *starts or queues* a run is a
     # trigger; input to a live workflow belongs to an already audited run.
-    await record_audit(
+    await admit_run(
         conn,
-        audit_ctx,
-        action="run.trigger",
-        target_type="conversation",
-        target_id=conversation_id,
-        metadata={"run_id": run_id, "trigger": "chat", "surface": surface},
+        NewRun(
+            id=run_id,
+            workspace_id=deps.workspace_id,
+            flow_id=str(row.flow_id),
+            flow_version=version,
+            trigger_type="chat",
+            conversation_id=conversation_id,
+        ),
+        audit=RunAudit(
+            ctx=audit_ctx,
+            target_type="conversation",
+            target_id=conversation_id,
+            metadata={"surface": surface},
+        ),
     )
     return run_id, version
 
@@ -2651,35 +2628,25 @@ async def retry_conversation_turn(
         await deps.object_store.put_json(
             draft_definition_key(deps.workspace_id, new_run_id), snapshot
         )
-    await conn.execute(
-        text(
-            "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type,"
-            " conversation_id, replay_of_run_id, replay_scope, replay_step)"
-            " VALUES (:id, :ws, :flow_id, :version, 'queued', 'chat', :c,"
-            " :replay_of, 'from', :replay_step)"
-        ),
-        {
-            "id": new_run_id,
-            "ws": deps.workspace_id,
-            "flow_id": str(failed.flow_id),
-            "version": version,
-            "c": conversation_id,
-            "replay_of": run_id,
-            "replay_step": error.get("node_id"),
-        },
-    )
-    await record_audit(
+    await admit_run(
         conn,
-        audit_ctx,
-        action="run.trigger",
-        target_type="conversation",
-        target_id=conversation_id,
-        metadata={
-            "run_id": new_run_id,
-            "trigger": "chat",
-            "surface": surface,
-            "replay_of": run_id,
-        },
+        NewRun(
+            id=new_run_id,
+            workspace_id=deps.workspace_id,
+            flow_id=str(failed.flow_id),
+            flow_version=version,
+            trigger_type="chat",
+            conversation_id=conversation_id,
+            replay_of_run_id=run_id,
+            replay_scope="from",
+            replay_step=error.get("node_id"),
+        ),
+        audit=RunAudit(
+            ctx=audit_ctx,
+            target_type="conversation",
+            target_id=conversation_id,
+            metadata={"surface": surface, "replay_of": run_id},
+        ),
     )
     # The pointer first, as for a fresh turn: a start that never reaches
     # Temporal leaves a pointer the sweeper can see (design §4.1).
@@ -2738,10 +2705,14 @@ async def post_conversation_turn_retry(
         workflow_id, turn, task_queue = await retry_conversation_turn(
             conn, deps, conversation_id, run_id, audit_ctx, surface=surface
         )
-    with contextlib.suppress(WorkflowAlreadyStartedError):
-        await deps.temporal.start_workflow(
-            CrewWorkflow.run, turn, id=workflow_id, task_queue=task_queue
-        )
+    await start_run(
+        deps.temporal,
+        CrewWorkflow.run,
+        turn,
+        run_id=turn.run_id,
+        task_queue=task_queue,
+        workflow_id=workflow_id,
+    )
     return TurnRetryAccepted(run_id=turn.run_id, replay_of_run_id=run_id)
 
 

@@ -20,7 +20,6 @@ scopes it needs.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import json
 from collections.abc import AsyncIterator
@@ -40,13 +39,13 @@ from starlette.types import Receive, Scope, Send
 from tamtree_engine import PipelineWorkflow, RunInput, trigger_input_key
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from tamtree_server.audit import KEY_AUDIT_EXTRAS, record_audit
+from tamtree_server.audit import KEY_AUDIT_EXTRAS
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import CONCURRENCY_LIMIT_MESSAGE, concurrency_exceeded
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.mcp.registry import Invocation, McpTool, all_tools
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 
 if TYPE_CHECKING:
     from tamtree_server.authz import Authz
@@ -463,43 +462,33 @@ async def _execute_flow(
             return json.dumps({"error": block.message})
         if await concurrency_exceeded(conn, workspace_id):
             return json.dumps({"error": CONCURRENCY_LIMIT_MESSAGE})
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref)"
-                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'api', :input_ref)"
-            ),
-            {
-                "id": run_id,
-                "ws": workspace_id,
-                "flow_id": flow_id,
-                "version": int(flow.version),
-                "input_ref": input_ref,
-            },
-        )
         # SEC-H1 run trigger, atomic with the run row, attributed to the key
         # that made the call (H4) — its `api_key:{prefix}` principal and scopes.
-        await record_audit(
+        await admit_run(
             conn,
-            context,
-            action="run.trigger",
-            target_type="flow",
-            target_id=flow_id,
-            metadata={"run_id": run_id, "trigger": "api", "surface": "mcp"},
-        )
-
-    with contextlib.suppress(WorkflowAlreadyStartedError):
-        await deps.temporal.start_workflow(
-            PipelineWorkflow.run,
-            RunInput(
-                run_id=run_id,
+            NewRun(
+                id=run_id,
                 workspace_id=workspace_id,
                 flow_id=flow_id,
                 flow_version=int(flow.version),
+                trigger_type="api",
+                input_ref=input_ref,
             ),
-            id=f"run-{run_id}",
-            task_queue=str(flow.task_queue),
+            audit=RunAudit(ctx=context, metadata={"surface": "mcp"}),
         )
+
+    await start_run(
+        deps.temporal,
+        PipelineWorkflow.run,
+        RunInput(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            flow_id=flow_id,
+            flow_version=int(flow.version),
+        ),
+        run_id=run_id,
+        task_queue=str(flow.task_queue),
+    )
 
     handle = deps.temporal.get_workflow_handle(f"run-{run_id}")
     output = await handle.result()

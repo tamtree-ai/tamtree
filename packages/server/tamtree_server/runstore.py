@@ -37,6 +37,7 @@ from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.conversation_queue import advance_conversation
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run
 from tamtree_server.telemetry import record_soft_failure
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
@@ -886,32 +887,19 @@ class PostgresRunStore:
                 run_id = str(uuid7())
                 try:
                     async with conn.begin_nested():
-                        await conn.execute(
-                            text(
-                                "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
-                                " status, trigger_type, idempotency_key)"
-                                " VALUES (:id, :ws, :flow_id, :version, 'queued', :trigger, :key)"
-                            ),
-                            {
-                                "id": run_id,
-                                "ws": workspace_id,
-                                "flow_id": flow_id,
-                                "version": int(flow.version),
-                                "trigger": trigger_type,
-                                "key": idempotency_key,
-                            },
-                        )
                         # SEC-H1: inside the nested block so a replayed fire
                         # rolls the row back with the duplicate INSERT.
-                        await conn.execute(
-                            _AUDIT_INSERT,
-                            {
-                                "ws": workspace_id,
-                                "action": "run.trigger",
-                                "flow": flow_id,
-                                "outcome": "success",
-                                "metadata": json.dumps({"run_id": run_id, "trigger": trigger_type}),
-                            },
+                        await admit_run(
+                            conn,
+                            NewRun(
+                                id=run_id,
+                                workspace_id=workspace_id,
+                                flow_id=flow_id,
+                                flow_version=int(flow.version),
+                                trigger_type=trigger_type,
+                                idempotency_key=idempotency_key,
+                            ),
+                            audit=RunAudit(),
                         )
                         if trigger_id is not None:
                             # TR10e health, in the nested block for the same
@@ -1002,35 +990,17 @@ class PostgresRunStore:
                 run_id = str(uuid7())
                 try:
                     async with conn.begin_nested():
-                        await conn.execute(
-                            text(
-                                "INSERT INTO runs (id, workspace_id, flow_id, flow_version,"
-                                " status, trigger_type, idempotency_key)"
-                                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'error', :key)"
+                        await admit_run(
+                            conn,
+                            NewRun(
+                                id=run_id,
+                                workspace_id=workspace_id,
+                                flow_id=flow_id,
+                                flow_version=int(flow.version),
+                                trigger_type="error",
+                                idempotency_key=idempotency_key,
                             ),
-                            {
-                                "id": run_id,
-                                "ws": workspace_id,
-                                "flow_id": flow_id,
-                                "version": int(flow.version),
-                                "key": idempotency_key,
-                            },
-                        )
-                        await conn.execute(
-                            _AUDIT_INSERT,
-                            {
-                                "ws": workspace_id,
-                                "action": "run.trigger",
-                                "flow": flow_id,
-                                "outcome": "success",
-                                "metadata": json.dumps(
-                                    {
-                                        "run_id": run_id,
-                                        "trigger": "error",
-                                        "failed_run_id": failed_run_id,
-                                    }
-                                ),
-                            },
+                            audit=RunAudit(metadata={"failed_run_id": failed_run_id}),
                         )
                 except IntegrityError:  # replayed dispatch: hand back the original run
                     existing = (
@@ -1149,30 +1119,18 @@ class PostgresRunStore:
         """One `trigger_type='polling'` run row + its SEC-H1 audit, inside the
         caller's nested transaction. The pre-generated `run_id` keys the trigger
         items at `input_ref`; `idempotency_key` makes a retry converge."""
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, idempotency_key, input_ref)"
-                " VALUES (:id, :ws, :flow_id, :version, 'queued', 'polling', :key, :input_ref)"
+        await admit_run(
+            conn,
+            NewRun(
+                id=spec.run_id,
+                workspace_id=workspace_id,
+                flow_id=flow_id,
+                flow_version=int(flow.version),
+                trigger_type="polling",
+                idempotency_key=spec.idempotency_key,
+                input_ref=spec.input_ref,
             ),
-            {
-                "id": spec.run_id,
-                "ws": workspace_id,
-                "flow_id": flow_id,
-                "version": int(flow.version),
-                "key": spec.idempotency_key,
-                "input_ref": spec.input_ref,
-            },
-        )
-        await conn.execute(
-            _AUDIT_INSERT,
-            {
-                "ws": workspace_id,
-                "action": "run.trigger",
-                "flow": flow_id,
-                "outcome": "success",
-                "metadata": json.dumps({"run_id": spec.run_id, "trigger": "polling"}),
-            },
+            audit=RunAudit(),
         )
         return TriggeredRun(
             run_id=spec.run_id,

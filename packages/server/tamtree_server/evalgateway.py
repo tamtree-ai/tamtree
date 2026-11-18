@@ -61,6 +61,7 @@ from tamtree_server.case_issues import case_issues, incompatible_message
 from tamtree_server.case_seeding import replayed_in_evals
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run
 from tamtree_server.usage_ledger import NS_EVAL, node_id, record_usage
 
 __all__ = ["PgEvalGateway"]
@@ -299,43 +300,20 @@ class PgEvalGateway:
                 # fresh admit — skip + audit, and the case fails closed.
                 if await concurrency_exceeded(conn, workspace_id):
                     raise _OverConcurrencyCap
-                await conn.execute(
-                    text(
-                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                        " trigger_type, idempotency_key, input_ref)"
-                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'eval', :key,"
-                        " :input_ref)"
-                    ),
-                    {
-                        "id": run_id,
-                        "ws": workspace_id,
-                        "flow_id": flow_id,
-                        "version": flow_version,
-                        "key": idempotency_key,
-                        "input_ref": input_ref,
-                    },
-                )
                 # SEC-H1 run trigger: eval case children are engine-fired
                 # runs too; same tx, so a lost retry race rolls it back.
-                await conn.execute(
-                    text(
-                        "INSERT INTO audit_log (workspace_id, actor_role, action,"
-                        " target_type, target_id, outcome, metadata)"
-                        " VALUES (:ws, 'system', 'run.trigger', 'flow', :flow,"
-                        " 'success', CAST(:metadata AS jsonb))"
+                await admit_run(
+                    conn,
+                    NewRun(
+                        id=run_id,
+                        workspace_id=workspace_id,
+                        flow_id=flow_id,
+                        flow_version=flow_version,
+                        trigger_type="eval",
+                        idempotency_key=idempotency_key,
+                        input_ref=input_ref,
                     ),
-                    {
-                        "ws": workspace_id,
-                        "flow": flow_id,
-                        "metadata": json.dumps(
-                            {
-                                "run_id": run_id,
-                                "trigger": "eval",
-                                "eval_run_id": eval_run_id,
-                                "case_id": case_id,
-                            }
-                        ),
-                    },
+                    audit=RunAudit(metadata={"eval_run_id": eval_run_id, "case_id": case_id}),
                 )
         except _OverConcurrencyCap:
             # The unwind rolled the admission transaction back (releasing

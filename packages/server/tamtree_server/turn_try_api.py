@@ -10,7 +10,6 @@ lists leave it out (P2-b) and `GET /api/runs/{id}/tries` finds it, newest
 first, for the inspector's side-by-side.
 """
 
-import contextlib
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
@@ -19,12 +18,12 @@ from sqlalchemy import text
 from tamtree_engine import CrewRunInput, draft_definition_key, trigger_input_key
 from tamtree_engine.workflows import CrewWorkflow
 from tamtree_kernel.ids import uuid7
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.admission import check_budget, check_concurrency
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.crew_turns import crew_turn_input
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["turn_try_router"]
@@ -88,30 +87,36 @@ async def try_turn_on_draft(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Tu
         await deps.object_store.put_json(
             trigger_input_key(ctx.workspace_id, new_id), {"main": [{"json": replay}]}
         )
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, replay_of_run_id, replay_scope)"
-                " VALUES (:id, :ws, :flow, 0, 'queued', 'api', :source, 'turn')"
-            ),
-            {"id": new_id, "ws": ctx.workspace_id, "flow": str(row.flow_id), "source": run_id},
-        )
-    with contextlib.suppress(WorkflowAlreadyStartedError):
-        await deps.temporal.start_workflow(
-            CrewWorkflow.run,
-            CrewRunInput(
-                run_id=new_id,
+        # R6 (D-R6a): audited like every other admission (it was not before).
+        await admit_run(
+            conn,
+            NewRun(
+                id=new_id,
+                workspace_id=ctx.workspace_id,
                 flow_id=str(row.flow_id),
                 flow_version=0,
-                workspace_id=ctx.workspace_id,
-                # The synthetic thread H1 replays history on; no conversation
-                # row matches it, so finalizing touches none.
-                conversation_id=new_id,
-                simulate=True,
+                trigger_type="api",
+                replay_of_run_id=run_id,
+                replay_scope="turn",
             ),
-            id=f"run-{new_id}",
-            task_queue=str(row.task_queue),
+            audit=RunAudit(ctx=ctx, metadata={"surface": "studio", "replay_of": run_id}),
         )
+    await start_run(
+        deps.temporal,
+        CrewWorkflow.run,
+        CrewRunInput(
+            run_id=new_id,
+            flow_id=str(row.flow_id),
+            flow_version=0,
+            workspace_id=ctx.workspace_id,
+            # The synthetic thread H1 replays history on; no conversation
+            # row matches it, so finalizing touches none.
+            conversation_id=new_id,
+            simulate=True,
+        ),
+        run_id=new_id,
+        task_queue=str(row.task_queue),
+    )
     return TurnTryOut(run_id=new_id, replay_of_run_id=run_id)
 
 

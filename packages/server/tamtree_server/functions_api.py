@@ -39,6 +39,7 @@ from tamtree_plugin_sdk.functions import FunctionError
 from tamtree_plugin_sdk.http_client import check_egress_host
 
 from tamtree_server.auth import require_workspace
+from tamtree_server.bounded_cache import BoundedTTLCache
 from tamtree_server.credential_setup_aws import AwsPurpose, aws_role_setup, role_template
 from tamtree_server.credentials_api import _provider, _tx
 from tamtree_server.settings import Settings
@@ -54,7 +55,7 @@ aws_setup_router = APIRouter(prefix="/api/credentials", dependencies=[Depends(re
 WorkspaceDep = Annotated[WorkspaceContext, Depends(require_workspace)]
 
 _LIST_TTL_S = 60.0
-_list_cache: dict[tuple[str, ...], tuple[float, "FunctionOptions"]] = {}
+_list_cache: BoundedTTLCache[tuple[str, ...], "FunctionOptions"] = BoundedTTLCache(256)  # R14
 
 
 class FunctionOption(BaseModel):

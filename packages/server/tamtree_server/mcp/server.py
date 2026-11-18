@@ -293,9 +293,9 @@ def origin_allowed(origin: str | None) -> bool:
     `Origin` must be this instance's own public origin."""
     if origin is None:
         return True
-    from tamtree_server.settings import Settings
+    from tamtree_server.settings import current_settings
 
-    return origin.strip().lower() == _origin_of(Settings().public_url)
+    return origin.strip().lower() == _origin_of(current_settings().public_url)  # R14
 
 
 async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:

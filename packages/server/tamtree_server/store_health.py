@@ -26,13 +26,15 @@ from pydantic import BaseModel
 from tamtree_kernel.breaker import BreakerBoard, BreakerStatus
 from tamtree_plugin_sdk.knowledge_provider import HealthCheckable
 
+from tamtree_server.bounded_cache import BoundedTTLCache
 from tamtree_server.retrieval_budget import RetrievalBudget
 
 __all__ = ["CACHE_TTL_S", "StoreHealthOut", "check_store_health", "host_breakers", "host_budget"]
 
 CACHE_TTL_S = 30.0
 
-_cache: dict[tuple[str, str], tuple[float, StoreHealthOut]] = {}
+# R14: bounded; the expiry is on the caller-supplied `clock`, so no sweep here.
+_cache: BoundedTTLCache[tuple[str, str], StoreHealthOut] = BoundedTTLCache(512, clock=None)
 #: For a registry with no host (tests, ephemeral registries).
 _LOCAL_BREAKERS = BreakerBoard()
 

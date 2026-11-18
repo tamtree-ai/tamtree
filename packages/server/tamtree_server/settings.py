@@ -828,3 +828,19 @@ class Settings(BaseSettings):
         except ValueError:
             return None
         return cap if cap > 0 else None
+
+
+# R14 (architecture review F14): `Settings()` re-reads and re-validates the
+# whole environment (about 0.6 ms), and some paths built one per request (the
+# run-admission gate). `current_settings()` keeps the last instance and builds
+# a new one only when the environment changed, so a test that sets a variable,
+# or an operator's `TAMTREE_*` change in a long-lived shell, is still seen.
+_current: tuple[int, Settings] | None = None
+
+
+def current_settings() -> Settings:
+    global _current
+    fingerprint = hash(frozenset(os.environ.items()))
+    if _current is None or _current[0] != fingerprint:
+        _current = (fingerprint, Settings())
+    return _current[1]

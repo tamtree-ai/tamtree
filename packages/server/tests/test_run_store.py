@@ -854,3 +854,26 @@ async def test_a_step_records_the_model_it_ran_on(
             )
         ).one()
     assert row.model == "openai/gpt-4o-mini"
+
+
+async def test_run_origin_reads_the_trigger_and_the_end_user(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """SEC5: a crew step asks what started its run; the answer comes off the
+    run row, and a missing row says so (the caller fails closed)."""
+    ws_id, run_id = seeded_run
+    end_user_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO end_users (id, workspace_id) VALUES (:id, :ws)"),
+            {"id": end_user_id, "ws": ws_id},
+        )
+        await conn.execute(
+            text("UPDATE runs SET trigger_type = 'webhook', end_user_id = :user WHERE id = :id"),
+            {"user": end_user_id, "id": run_id},
+        )
+
+    origin = await store.run_origin(ws_id, run_id)
+    assert origin is not None
+    assert (origin.trigger_type, origin.end_user_id) == ("webhook", end_user_id)
+    assert await store.run_origin(ws_id, str(uuid.uuid4())) is None

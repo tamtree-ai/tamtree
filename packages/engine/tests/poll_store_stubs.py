@@ -34,6 +34,12 @@ class PollStoreStubs:
     async def agents_may_run_code(self, workspace_id: str) -> bool:
         return True  # CE15: on, as in a new workspace (D2)
 
+    async def run_origin(self, workspace_id: str, run_id: str) -> Any:
+        # SEC5: a member's own run unless a test says otherwise.
+        from tamtree_engine.models import RunOrigin
+
+        return RunOrigin(trigger_type="api")
+
     async def create_polled_run(
         self,
         workspace_id: str,

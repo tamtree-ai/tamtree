@@ -75,6 +75,7 @@ if TYPE_CHECKING:
         PublishedFlow,
         ResumeTokenRecord,
         ResumeTokenRequest,
+        RunOrigin,
         RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
@@ -477,6 +478,12 @@ class RunStore(Protocol):
     async def agents_may_run_code(self, workspace_id: str) -> bool:
         """CE15: the workspace admin's "Agents may run code" switch, read
         before every `code_run` call so turning it off takes effect at once."""
+        ...
+
+    async def run_origin(self, workspace_id: str, run_id: str) -> "RunOrigin | None":
+        """SEC5: the run row's `trigger_type` and `end_user_id`, so a crew step
+        can tell whether its input came in on an external channel. None when
+        the row is gone (the caller treats that as untrusted)."""
         ...
 
     async def clear_conversation(

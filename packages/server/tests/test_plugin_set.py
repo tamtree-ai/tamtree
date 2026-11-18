@@ -192,20 +192,22 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
 
 @pytest.fixture
 async def owner_client(
-    plugin_set_app: FastAPI, admin_engine: AsyncEngine
+    plugin_set_app: FastAPI, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
-    """A fresh workspace's owner, and a clean `plugin_set_revisions` table —
-    the tables are instance-scoped, so tests share them and must not inherit
-    each other's revisions."""
+    """A fresh workspace's owner, named an instance operator (SEC7), and a
+    clean `plugin_set_revisions` table — the tables are instance-scoped, so
+    tests share them and must not inherit each other's revisions."""
     async with admin_engine.begin() as conn:
         await conn.execute(text("DELETE FROM plugin_set_revisions"))
         await conn.execute(text("DELETE FROM plugin_set_boot_reports"))
     client = _client(plugin_set_app)
+    email = f"plugin-set-{uuid.uuid4().hex[:10]}@example.com"
+    monkeypatch.setenv("TAMTREE_INSTANCE_OPERATORS", f"someone@example.com, {email.upper()}")
     register = await client.post(
         "/api/auth/register",
         json={
             "name": "Set Owner",
-            "email": f"plugin-set-{uuid.uuid4().hex[:10]}@example.com",
+            "email": email,
             "password": "long-enough-password",
         },
         headers=CSRF,
@@ -624,3 +626,45 @@ def test_rollout_wait_times_out_without_hanging(operator_db: str) -> None:
     forever — the per-component view printed above it is the diagnosis."""
     _seed_state(operator_db, ["acme-source==1.2.0"], {"api": ["acme-source==1.1.0"]})
     assert cli.main(["plugin", "rollout", "--wait", "--timeout", "0.2", "--interval", "0.05"]) == 1
+
+
+# -- SEC7: declaring the set needs an instance operator ------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_owner_who_is_not_an_operator_cannot_declare(
+    owner_client: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any stranger with open sign-up owns a workspace; owning one is not
+    enough to change what the whole instance installs."""
+    client, _ = owner_client
+    monkeypatch.setenv("TAMTREE_INSTANCE_OPERATORS", "")
+    response = await client.post("/api/admin/plugin-set", json={"requirements": []}, headers=CSRF)
+    assert response.status_code == 403, response.text
+    assert "instance operator" in response.json()["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_the_first_workspace_s_owner_can_declare(
+    owner_client: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, workspace_id = owner_client
+    monkeypatch.setenv("TAMTREE_INSTANCE_OPERATORS", "")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE workspaces SET created_at = '1970-01-01' WHERE id = :id"),
+            {"id": workspace_id},
+        )
+    try:
+        response = await client.post(
+            "/api/admin/plugin-set", json={"requirements": []}, headers=CSRF
+        )
+        assert response.status_code == 200, response.text
+    finally:
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE workspaces SET created_at = now() WHERE id = :id"),
+                {"id": workspace_id},
+            )

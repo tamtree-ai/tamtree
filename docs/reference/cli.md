@@ -5,7 +5,7 @@
 
 Every `tamtree` command and flag, generated from the CLI's argument parser. For the commands arranged by task, with the mistakes to avoid, read [Using the CLI](../developer-guide/connect/cli.md).
 
-**29 top-level commands.**
+**30 top-level commands.**
 
 | Command | What it does |
 |---|---|
@@ -32,6 +32,7 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 | [`push`](#push) | upsert local YAML into the workspace as drafts (P9.6) |
 | [`replay`](#replay) | re-run a run from one node (DP-C/C4) |
 | [`run`](#run) | run a flow — a local definition file (P1.8) or on the instance (P9.6) |
+| [`search`](#search) | the global search index (search-box) |
 | [`seed`](#seed) | install idempotent dev fixtures (P2.9) |
 | [`template`](#template) | template packages (P9.4, §17.9) |
 | [`use`](#use) | switch the current CLI context (DP-C/C1) |
@@ -322,6 +323,14 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 | `--no-wait` | no | — | trigger and return without waiting |
 | `--watch` | no | — | stream the run's think/act/observe events with per-step token/cost (§17.4) |
 | `--context` | no | — | CLI context to target (else current) |
+
+### `search`
+
+#### `search reindex`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--kind` | no | — | rebuild one kind only |
 
 ### `seed`
 

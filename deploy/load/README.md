@@ -55,3 +55,7 @@ are read from the instance during/after the run:
 - Run against the **Compose** stack (`deploy/docker`) or a **Helm** release
   (port-forward `svc/<release>-tamtree-api`); scale workers (KEDA or
   `--set workers.*.replicas`) to see the queue drain faster.
+
+## Sign-up on the target
+
+The locust setup registers one workspace without an invite. Since SEC7 an instance allows that only for its first account, so run it against a fresh stack, or start the API with `TAMTREE_ALLOW_OPEN_SIGNUP=true` (`make dev` does).

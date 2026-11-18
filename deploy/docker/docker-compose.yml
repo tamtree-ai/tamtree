@@ -148,6 +148,9 @@ x-app-env: &app-env
   # Set false once your users exist, so a self-registration cannot create a new
   # workspace on a shared install.
   TAMTREE_ALLOW_WORKSPACE_CREATE: ${TAMTREE_ALLOW_WORKSPACE_CREATE:-true}
+  # SEC7: after the first account, sign-up needs an invite unless this is true.
+  TAMTREE_ALLOW_OPEN_SIGNUP: ${TAMTREE_ALLOW_OPEN_SIGNUP:-false}
+  TAMTREE_INSTANCE_OPERATORS: ${TAMTREE_INSTANCE_OPERATORS:-}
   TAMTREE_LOG_LEVEL: ${TAMTREE_LOG_LEVEL:-info}
   # 0 = off. The api serves /metrics on its own port regardless; this is what
   # makes the worker serve them, and it has no HTTP server otherwise.

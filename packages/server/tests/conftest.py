@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,11 @@ from tamtree_server.db import create_engine
 from tamtree_server.partitions import PARTITIONED_TABLES
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
+
+# SEC7: most tests sign up several strangers without invites, which an instance
+# allows only for its first account by default. The closed default has its own
+# tests (`test_signup_closed.py`), which set the setting explicitly.
+os.environ.setdefault("TAMTREE_ALLOW_OPEN_SIGNUP", "true")
 
 MIGRATIONS_DIR = Path(tamtree_server.__file__).parent / "migrations"
 APP_ROLE_PASSWORD = "app-test-password"  # test-container-only

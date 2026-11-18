@@ -406,6 +406,22 @@ class Settings(BaseSettings):
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )
+    # SEC7 (security sweep S5, decision D3): sign-up without an invite is open
+    # only for the instance's first account (first-run bootstrap). After that a
+    # stranger who can reach the instance cannot make a workspace of their own
+    # unless the operator opts in here (and `allow_workspace_create` is on).
+    # Members still create workspaces through `POST /api/workspaces`.
+    allow_open_signup: bool = Field(default=False, validation_alias="TAMTREE_ALLOW_OPEN_SIGNUP")
+    # SEC7: who may declare the instance's plugin set (`declare:plugins`, an
+    # instance-wide act). Owners of the first workspace always may; these
+    # emails (comma-separated) may too, as owners of any workspace.
+    instance_operators: str = Field(default="", validation_alias="TAMTREE_INSTANCE_OPERATORS")
+
+    def instance_operator_emails(self) -> frozenset[str]:
+        return frozenset(
+            email.strip().lower() for email in self.instance_operators.split(",") if email.strip()
+        )
+
     # SEC-D3 (TI-4/TI-5): `self_host` runs Code nodes in the shared-worker
     # subprocess sandbox; `hosted` multi-tenant refuses subprocess code
     # execution (it requires the per-tool pod runtime). The Run Code endpoint

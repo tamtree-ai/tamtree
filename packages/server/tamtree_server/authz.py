@@ -1241,7 +1241,19 @@ async def resolve_grants(
     if not isinstance(grants, Grants):
         logger.error("authorization policy returned %s, not Grants", type(grants).__name__)
         raise ApiError(503, "authz_unavailable", "Access control is unavailable; try again shortly")
-    return _sanitize(grants)
+    sanitized = _sanitize(grants)
+    if not getattr(policy, "resource_scoped", False) and sanitized.by_project:
+        # SEC8 (security sweep S7): a policy that is not resource-scoped never
+        # has its project grants checked against a target (`enforce` allows
+        # without one), so a project grant would act as a workspace-wide one.
+        # Dropped, loudly, rather than honoured.
+        logger.warning(
+            "authorization policy %s is not resource-scoped but returned project grants;"
+            " ignoring them",
+            type(policy).__name__,
+        )
+        sanitized = Grants(workspace=sanitized.workspace)
+    return sanitized
 
 
 @dataclass(frozen=True)

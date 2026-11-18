@@ -102,9 +102,13 @@ def _provision(environment: Environment, **_: object) -> None:
         # an explicit header so the harness works against the shipped prod
         # shape over plain HTTP, which is what a pre-TLS single-server
         # deployment is.
-        session = registered.cookies.get("tamtree_session")
-        if session:
-            c.headers["Cookie"] = f"tamtree_session={session}"
+        # SEC8: a secure deployment names it `__Host-tamtree_session`.
+        name = next(
+            (n for n in ("__Host-tamtree_session", "tamtree_session") if registered.cookies.get(n)),
+            None,
+        )
+        if name is not None:
+            c.headers["Cookie"] = f"{name}={registered.cookies.get(name)}"
         profile = c.post(
             "/api/models",
             headers=STUDIO,

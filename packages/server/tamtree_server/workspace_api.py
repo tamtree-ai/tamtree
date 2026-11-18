@@ -32,7 +32,6 @@ from tamtree_kernel.ids import uuid7
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import (
     INVITE_DEFAULT_TTL_HOURS,
-    SESSION_COOKIE,
     AuthDeps,
     MeOut,
     WorkspaceDep,
@@ -41,6 +40,7 @@ from tamtree_server.auth import (
     _mint_session,
     _set_session_cookie,
     build_me,
+    clear_session_cookie,
     generate_invite_token,
     require_workspace,
 )
@@ -351,7 +351,7 @@ async def _remint_or_clear(
     workspace (MeOut), or clear the cookie when the account has none left
     (LeftWorkspace → the FE routes to /login)."""
     if landing is None:
-        response.delete_cookie(SESSION_COOKIE, path="/")
+        clear_session_cookie(response, auth_deps)
         return LeftWorkspace(workspaces_remaining=0)
     token = _mint_session(
         auth_deps,

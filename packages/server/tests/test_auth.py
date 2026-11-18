@@ -93,6 +93,27 @@ async def test_session_cookie_flags(api: httpx.AsyncClient) -> None:
     assert "Secure" not in cookie  # dev app; prod sets secure_cookies=True
 
 
+async def test_a_secure_deployment_uses_the_host_prefixed_cookie(
+    app_engine: AsyncEngine,
+) -> None:
+    """SEC8: `__Host-` so a subdomain cannot shadow the session; the old name
+    is still accepted for one release, so an upgrade logs nobody out."""
+    app = create_app(auth=AuthDeps(db=app_engine, jwt_secret=JWT_SECRET, secure_cookies=True))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
+        response = await _register(client, _email())
+        assert response.status_code == 201, response.text
+        cookies = response.headers.get_list("set-cookie")
+        session = next(c for c in cookies if c.startswith("__Host-tamtree_session="))
+        assert "Secure" in session and "Path=/" in session and "Domain" not in session
+        token = session.split(";", 1)[0].split("=", 1)[1]
+        assert (await client.get("/api/auth/me")).status_code == 200
+
+        client.cookies.clear()
+        client.cookies.set("tamtree_session", token)  # a browser from before the upgrade
+        assert (await client.get("/api/auth/me")).status_code == 200
+
+
 async def test_duplicate_email_conflict(api: httpx.AsyncClient) -> None:
     email = _email()
     assert (await _register(api, email)).status_code == 201

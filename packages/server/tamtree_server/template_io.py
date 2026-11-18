@@ -80,6 +80,9 @@ if TYPE_CHECKING:  # `template_collisions` imports this module, so the
 MANIFEST_PATH = "template.yaml"
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
 MAX_PACKAGE_FILES = 200
+# SEC8 (security sweep S7): the decompressed total, so a package of many
+# members just under the per-member cap cannot unpack to hundreds of MB.
+MAX_PACKAGE_UNPACKED_BYTES = 4 * MAX_PACKAGE_BYTES
 
 _KIND_DIRS = {
     "Flow": "flows",
@@ -243,11 +246,17 @@ def parse_package_zip(data: bytes) -> TemplatePackage:
         if len(infos) > MAX_PACKAGE_FILES:
             raise TemplateError("template_invalid", "package has too many files")
         files: dict[str, bytes] = {}
+        unpacked = 0
         for info in infos:
             if info.is_dir():
                 continue
             if info.file_size > MAX_PACKAGE_BYTES:
                 raise TemplateError("template_invalid", f"{info.filename} is too large")
+            # The header's size bounds what `read` returns, so the running
+            # total is checked before anything is decompressed.
+            unpacked += info.file_size
+            if unpacked > MAX_PACKAGE_UNPACKED_BYTES:
+                raise TemplateError("template_invalid", "package unpacks to more than 20 MB")
             files[_safe_member_path(info.filename)] = archive.read(info)
     return _package_from_files(files)
 

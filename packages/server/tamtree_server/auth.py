@@ -73,6 +73,13 @@ __all__ = [
 logger = logging.getLogger("tamtree.auth")
 
 SESSION_COOKIE = "tamtree_session"
+# SEC8 (security sweep S7): on a secure deployment the session cookie carries
+# the `__Host-` prefix, so a page on a subdomain (an App endpoint, a webhook
+# origin) cannot set a domain cookie that shadows it. Browsers accept the
+# prefix only with `Secure`, `Path=/` and no `Domain`, so plain-http dev keeps
+# the old name. The old name is still read for one release, so signed-in users
+# are not logged out by the upgrade; remove the fallback after that.
+SECURE_SESSION_COOKIE = "__Host-tamtree_session"
 SESSION_TTL_S = 24 * 3600
 JWT_ALG = "HS256"  # pinned (SEC-A3); decode rejects everything else incl. "none"
 MIN_PASSWORD_CHARS = 10
@@ -619,9 +626,23 @@ def _decode_session(deps: AuthDeps, token: str) -> dict[str, Any] | None:
         return None
 
 
+def session_cookie_name(deps: AuthDeps) -> str:
+    return SECURE_SESSION_COOKIE if deps.secure_cookies else SESSION_COOKIE
+
+
+def clear_session_cookie(response: Response, deps: AuthDeps) -> None:
+    """Expire the session under every name it may have (SEC8)."""
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    if deps.secure_cookies:
+        response.delete_cookie(SECURE_SESSION_COOKIE, path="/", secure=True, httponly=True)
+
+
 def _set_session_cookie(response: Response, deps: AuthDeps, token: str) -> None:
+    if deps.secure_cookies:
+        # SEC8: an upgraded browser would otherwise send both names.
+        response.delete_cookie(SESSION_COOKIE, path="/")
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(deps),
         token,
         max_age=SESSION_TTL_S,
         httponly=True,
@@ -634,10 +655,12 @@ def _set_session_cookie(response: Response, deps: AuthDeps, token: str) -> None:
 async def session_context(request: Request) -> WorkspaceContext | None:
     """Cookie → verified claims → `tv` check against `users.token_version`
     (SEC-A3 single-column revocation) → WorkspaceContext."""
-    token = request.cookies.get(SESSION_COOKIE)
+    deps = _auth_deps(request)
+    # SEC8: the prefixed name wins; the old one is read for one release.
+    token = request.cookies.get(SECURE_SESSION_COOKIE) if deps.secure_cookies else None
+    token = token or request.cookies.get(SESSION_COOKIE)
     if not token:
         return None
-    deps = _auth_deps(request)
     claims = _decode_session(deps, token)
     if claims is None:
         return None
@@ -1185,7 +1208,7 @@ async def logout(request: Request, response: Response) -> Response:
                 )
         except Exception:
             logger.warning("auth.logout audit write failed", exc_info=True)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    clear_session_cookie(response, _auth_deps(request))
     response.status_code = 204
     return response
 

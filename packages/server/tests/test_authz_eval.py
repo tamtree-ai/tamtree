@@ -187,6 +187,22 @@ async def test_resolve_grants_strips_unknown_and_workspace_kind_names() -> None:
     assert grants.by_project == {"A": {"draft:flows"}}
 
 
+class _UnscopedPolicy(_FixedPolicy):
+    resource_scoped = False
+
+
+async def test_project_grants_from_an_unscoped_policy_are_dropped() -> None:
+    """SEC8: without resource scoping nothing checks a target, so a project
+    grant would act workspace-wide. It is ignored instead."""
+    raw = Grants(
+        workspace=frozenset({"read:workspace"}),
+        by_project={"A": frozenset({"draft:flows"})},
+    )
+    grants = await resolve_grants(_UnscopedPolicy(raw), "ws", "u", None)
+    assert grants.workspace == {"read:workspace"}
+    assert grants.by_project == {}
+
+
 @pytest.mark.parametrize("result", [RuntimeError("db down"), {"workspace": []}, None])
 async def test_a_failing_policy_is_503(result: Any) -> None:
     with pytest.raises(ApiError) as caught:

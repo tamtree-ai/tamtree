@@ -25,6 +25,7 @@ class ToolSpec:
         allow_autonomous (Union[Unset, bool]):  Default: False.
         config (Union[Unset, ToolSpecConfig]):
         description (Union[Unset, str]):  Default: ''.
+        egress (Union[Unset, bool]):  Default: False.
         endpoint (Union[None, Unset, str]):
         entrypoint (Union[None, Unset, str]):
         input_schema (Union[Unset, ToolSpecInputSchema]):
@@ -39,6 +40,7 @@ class ToolSpec:
     allow_autonomous: Union[Unset, bool] = False
     config: Union[Unset, "ToolSpecConfig"] = UNSET
     description: Union[Unset, str] = ""
+    egress: Union[Unset, bool] = False
     endpoint: Union[None, Unset, str] = UNSET
     entrypoint: Union[None, Unset, str] = UNSET
     input_schema: Union[Unset, "ToolSpecInputSchema"] = UNSET
@@ -60,6 +62,8 @@ class ToolSpec:
             config = self.config.to_dict()
 
         description = self.description
+
+        egress = self.egress
 
         endpoint: Union[None, Unset, str]
         if isinstance(self.endpoint, Unset):
@@ -105,6 +109,8 @@ class ToolSpec:
             field_dict["config"] = config
         if description is not UNSET:
             field_dict["description"] = description
+        if egress is not UNSET:
+            field_dict["egress"] = egress
         if endpoint is not UNSET:
             field_dict["endpoint"] = endpoint
         if entrypoint is not UNSET:
@@ -142,6 +148,8 @@ class ToolSpec:
             config = ToolSpecConfig.from_dict(_config)
 
         description = d.pop("description", UNSET)
+
+        egress = d.pop("egress", UNSET)
 
         def _parse_endpoint(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -194,6 +202,7 @@ class ToolSpec:
             allow_autonomous=allow_autonomous,
             config=config,
             description=description,
+            egress=egress,
             endpoint=endpoint,
             entrypoint=entrypoint,
             input_schema=input_schema,

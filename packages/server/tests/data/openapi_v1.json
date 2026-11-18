@@ -24257,6 +24257,11 @@
             "title": "Description",
             "type": "string"
           },
+          "egress": {
+            "default": false,
+            "title": "Egress",
+            "type": "boolean"
+          },
           "endpoint": {
             "anyOf": [
               {

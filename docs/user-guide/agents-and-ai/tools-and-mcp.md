@@ -35,6 +35,8 @@ A new agent starts with *Read web pages* and *Check the date and time* on. Agent
 
 A web page or search result can carry text written to mislead an agent. So once an agent has read one, every later call to a tool that changes something waits for a person to approve it, even in a test chat. The approval card says the agent read content from the web. A tool you allowed to run without asking still runs.
 
+Reading the page can also be used to leak data without changing anything, by asking the agent to fetch an address with your data in it. So after a web read, a tool that sends data out of the workspace (a web fetch, or any tool on an MCP server) also waits for approval when the agent chose the address itself. Following a link that appeared in a page or in your message runs without asking. When a run starts from outside the workspace, such as a webhook or a form, this applies from the first message, because that message is someone else's text.
+
 On a production Tamtree, built-in tools cannot reach private network addresses, the same rule MCP servers follow.
 
 ### Run code

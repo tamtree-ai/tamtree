@@ -95,6 +95,17 @@ sudo systemctl enable --now tamtree
 
 `ExecStart` uses `up -d --wait`, so a failed migration makes `systemctl start` fail, instead of reporting success over a half-started setup. After editing `.env` or a compose file, run `sudo systemctl reload tamtree`.
 
+### Give webhooks their own address (recommended)
+
+A webhook's reply is written by whoever built the flow. Tamtree already stops a reply from running script in the studio, but serving webhooks from a separate address, such as `hooks.example.com`, means a reply never shares the studio's address at all.
+
+1. Point a DNS record for the new name at the server.
+2. Copy `deploy/docker/caddy-sites/webhook-origin.caddy.example` to `webhook-origin.caddy` in the same folder.
+3. In `deploy/docker/.env`, set `WEBHOOK_DOMAIN=hooks.example.com` and `TAMTREE_WEBHOOK_PUBLIC_URL=https://hooks.example.com`.
+4. Restart: `docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.prod.yml up -d`.
+
+Senders that still use `https://your-domain/webhook/...` keep working. When they have all moved to the new address, delete the `handle /webhook/*` block from `deploy/docker/Caddyfile`.
+
 ## Upgrade
 
 Follow these steps in order. Two of them are recent enough that an operator working from memory tends to skip them.

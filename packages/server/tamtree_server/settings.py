@@ -177,6 +177,17 @@ class Settings(BaseSettings):
     # decryptable until they are re-wrapped.
     root_key_previous: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY_PREVIOUS")
     public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
+    # SEC9 (security sweep S1, decision D4): the origin webhook links are minted
+    # on (resume and test-capture URLs), when webhooks are served from their own
+    # host, e.g. `https://hooks.example.com`. Then an authored webhook reply can
+    # never run on the studio's origin, whatever its headers. Empty: the studio's
+    # own `public_url`, as before.
+    webhook_public_url: str = Field(default="", validation_alias="TAMTREE_WEBHOOK_PUBLIC_URL")
+
+    def webhook_url(self) -> str:
+        """The base for public webhook links (SEC9)."""
+        return self.webhook_public_url or self.public_url
+
     # sheet-records 3b: the Google Cloud project where Tamtree makes one bot
     # (service account) per workspace. Empty ⇒ no "Google (Tamtree bot)"
     # connections; the key of the identity that makes and acts as them is the

@@ -175,6 +175,9 @@
         "instanceOperators": {
           "type": "string"
         },
+        "webhookPublicUrl": {
+          "type": "string"
+        },
         "binaryGcTtlDays": {
           "type": "integer",
           "minimum": 0
@@ -577,6 +580,9 @@
           "type": "string"
         },
         "webhookPath": {
+          "type": "string"
+        },
+        "webhookHost": {
           "type": "string"
         },
         "tls": {

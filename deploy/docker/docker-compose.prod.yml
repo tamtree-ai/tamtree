@@ -61,12 +61,15 @@ services:
         condition: service_healthy
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in deploy/docker/.env — the public hostname Caddy serves}
+      # SEC9: the hooks hostname, used only by caddy-sites/webhook-origin.caddy.
+      WEBHOOK_DOMAIN: ${WEBHOOK_DOMAIN:-}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp" # HTTP/3
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-sites:/etc/caddy/sites:ro
       # Certificates and OCSP staples live here. Losing this volume means
       # re-issuing on next boot, which Let's Encrypt rate-limits — keep it.
       - caddy-data:/data

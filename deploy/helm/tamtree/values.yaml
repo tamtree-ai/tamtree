@@ -99,6 +99,9 @@ config:
   # SEC7: sign-up without an invite is open only for the instance's first
   # account. true lets anyone who can reach the instance make a workspace.
   allowOpenSignup: false
+  # SEC9: base URL for resume and test-capture links when webhooks have their
+  # own host (ingress.webhookHost). Empty: publicUrl.
+  webhookPublicUrl: ""
   # Comma-separated emails that may declare the plugin set, besides owners
   # of the first workspace.
   instanceOperators: ""
@@ -449,6 +452,12 @@ ingress:
   # Path routing: `/` + SPA → api; `/webhook` → webhook role.
   apiPath: /
   webhookPath: /webhook
+  # SEC9 (recommended): serve webhooks from their own host, e.g.
+  # hooks.example.com. Then `/webhook` is routed only there, never on `host`,
+  # and the TLS secret must cover both names. Also set
+  # config.webhookPublicUrl to https://<that host> so resume and test links
+  # point at it. Empty: webhooks stay on `host` under webhookPath.
+  webhookHost: ""
 
 # -- Bundled infra (demo / kind smoke only — turn OFF for production) ---------
 # Measured idle for reference: Postgres 139 MiB, Temporal 124 MiB, Redis 9 MiB.

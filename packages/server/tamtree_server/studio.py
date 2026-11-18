@@ -4252,7 +4252,7 @@ async def arm_webhook_capture(
         row = await arm_capture(
             conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
         )
-    return _capture_out(row, Settings().public_url)
+    return _capture_out(row, Settings().webhook_url())
 
 
 @studio_flows_router.get("/flows/{flow_id}/steps/{node_id}/webhook-capture")
@@ -4267,7 +4267,7 @@ async def get_webhook_capture(
         row = await read_capture(
             conn, workspace_id=ctx.workspace_id, flow_id=flow_id, node_id=node_id
         )
-    return _capture_out(row, Settings().public_url)
+    return _capture_out(row, Settings().webhook_url())
 
 
 @studio_flows_router.delete("/flows/{flow_id}/steps/{node_id}/webhook-capture", status_code=204)

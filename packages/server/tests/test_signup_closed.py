@@ -80,3 +80,18 @@ def test_the_default_is_closed() -> None:
 
 
 __all__ = ["owner", "ws_app"]  # fixtures shared with test_workspace_api
+
+
+def test_webhook_links_use_their_own_origin_when_set() -> None:
+    """SEC9: resume and test-capture links follow TAMTREE_WEBHOOK_PUBLIC_URL."""
+    from tamtree_server.settings import Settings
+
+    same = Settings.model_validate({"TAMTREE_PUBLIC_URL": "https://studio.example"})
+    assert same.webhook_url() == "https://studio.example"
+    split = Settings.model_validate(
+        {
+            "TAMTREE_PUBLIC_URL": "https://studio.example",
+            "TAMTREE_WEBHOOK_PUBLIC_URL": "https://hooks.example",
+        }
+    )
+    assert split.webhook_url() == "https://hooks.example"

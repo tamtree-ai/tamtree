@@ -140,6 +140,10 @@ All three are off by default, and the presets turn them on:
 - `topologySpread.enabled`: spreads pods across zones, with `ScheduleAnyway`. Do not change that to `DoNotSchedule` on a cluster with one zone or one node, or pods stay Pending instead of just being unevenly placed.
 - `networkPolicy.enabled`: blocks all traffic by default and allows only what is needed. See below.
 
+### A separate webhook address (recommended)
+
+Set `ingress.webhookHost` (for example `hooks.example.com`) and `config.webhookPublicUrl` to `https://hooks.example.com`. Webhooks are then routed only on that host, never on the studio's, so a webhook reply written by a flow author never shares the studio's address. The TLS secret must cover both names.
+
 ### NetworkPolicy
 
 The rules are short because Tamtree's services never call each other over HTTP. They coordinate through Postgres, Redis and Temporal, so no rule lets one Tamtree pod reach another.

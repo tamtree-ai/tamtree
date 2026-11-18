@@ -2,6 +2,7 @@
 {{- if not .Values.ingress.tls.enabled -}}
 {{- fail "SEC-H3: ingress.tls.enabled must be true — plaintext ingress is not allowed" -}}
 {{- end -}}
+{{- $webhookHost := .Values.ingress.webhookHost | default "" -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -19,9 +20,15 @@ spec:
   tls:
     - hosts:
         - {{ .Values.ingress.host | quote }}
+        {{- if $webhookHost }}
+        - {{ $webhookHost | quote }}
+        {{- end }}
       secretName: {{ .Values.ingress.tls.secretName }}
   rules:
-    - host: {{ .Values.ingress.host | quote }}
+    {{- /* SEC9: with webhookHost set, webhooks live only on their own origin,
+          so an authored webhook reply never runs on the studio's. */}}
+    {{- if $webhookHost }}
+    - host: {{ $webhookHost | quote }}
       http:
         paths:
           - path: {{ .Values.ingress.webhookPath }}
@@ -31,6 +38,19 @@ spec:
                 name: {{ include "tamtree.fullname" . }}-webhook
                 port:
                   number: {{ .Values.webhook.service.port }}
+    {{- end }}
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- if not $webhookHost }}
+          - path: {{ .Values.ingress.webhookPath }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "tamtree.fullname" . }}-webhook
+                port:
+                  number: {{ .Values.webhook.service.port }}
+          {{- end }}
           - path: {{ .Values.ingress.apiPath }}
             pathType: Prefix
             backend:

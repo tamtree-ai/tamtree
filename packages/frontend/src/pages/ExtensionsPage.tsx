@@ -1008,7 +1008,7 @@ export function ExtensionsPage() {
 
         <TabsContent value="installed" className="mt-6">
           <div className="flex flex-col gap-6">
-            <label className="flex items-center gap-2 text-sm text-ink-2">
+            <Label variant="row" className="flex items-center gap-2">
               <Switch
                 checked={showBuiltIn}
                 onCheckedChange={setShowBuiltIn}
@@ -1018,7 +1018,7 @@ export function ExtensionsPage() {
               <span className="text-xs text-ink-3">
                 Ships with Tamtree. Hidden unless you want to check what is available.
               </span>
-            </label>
+            </Label>
             <NodesSection plugins={plugins} toggle={toggle} />
 
             {extensions.isLoading && (

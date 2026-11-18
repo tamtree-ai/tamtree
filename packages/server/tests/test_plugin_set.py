@@ -37,6 +37,7 @@ from tamtree_server.plugin_set import (
     DeclaredPluginSet,
     PluginSetError,
     installed_plugin_set,
+    normalize_distribution,
     normalize_requirements,
     parse_requirement_line,
     plugin_set_hash,
@@ -169,7 +170,11 @@ def test_real_registry_reports_distributions_for_installed_plugins() -> None:
     nodes = plugins["tamtree-nodes"]
     assert nodes.distribution == "tamtree-nodes"
     assert nodes.distribution_version
-    assert installed_plugin_set(plugins) == []
+    # A developer's box may also have third-party plugins installed (the
+    # `tamtree-plugins` repo, editable), and those belong in the set. What must
+    # never appear is one of this repo's own distributions.
+    declared = {line.split("==", 1)[0] for line in installed_plugin_set(plugins)}
+    assert not declared & {normalize_distribution(name) for name in FIRST_PARTY_DISTRIBUTIONS}
 
 
 # --- the API ----------------------------------------------------------------

@@ -385,6 +385,14 @@ class Settings(BaseSettings):
     register_max_per_ip_per_hour: int = Field(
         default=10, ge=0, validation_alias="TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR"
     )
+    # R12 (architecture review F12): login attempts per client IP per minute,
+    # whatever the email, checked before any password is hashed. The per-email
+    # throttle alone let a client that varied the email make the server hash
+    # (64 MiB, three passes) as fast as it could send. Counted in Redis across
+    # replicas, and in this process when Redis is down (never no limit). 0 off.
+    login_max_per_ip_per_minute: int = Field(
+        default=30, ge=0, validation_alias="TAMTREE_LOGIN_MAX_PER_IP_PER_MINUTE"
+    )
     # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
     # source checkout it resolves relative to the package; the production image
     # ships the corpus and sets this so a `--no-editable` install (where the

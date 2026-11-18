@@ -21,12 +21,14 @@ and replace the OSS `NullAuthProvider` / `DefaultWorkspaceResolver`
 registrations at boot (last registration wins).
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
 import secrets
 import time
 import uuid
+import weakref
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -325,11 +327,41 @@ def _validate_password(password: str) -> None:
         )
 
 
-def _verify_password(password_hash: str, password: str) -> bool:
+def _verify_password_sync(password_hash: str, password: str) -> bool:
     try:
         return _HASHER.verify(password_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
+
+
+# R12 (architecture review F12): Argon2id at 64 MiB and three passes is a
+# deliberate cost, and it was paid on the event loop: while one password was
+# checked, no other request, stream or health check on the process moved. Now
+# each hash runs in a worker thread, and at most this many at once, so a burst
+# waits its turn (holding 64 MiB each only while it runs) instead of stalling
+# everything else. One semaphore per event loop: tests run several.
+_HASH_CONCURRENCY = 4
+_hash_slots: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _slots() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    slots = _hash_slots.get(loop)
+    if slots is None:
+        slots = _hash_slots[loop] = asyncio.Semaphore(_HASH_CONCURRENCY)
+    return slots
+
+
+async def _verify_password(password_hash: str, password: str) -> bool:
+    async with _slots():
+        return await asyncio.to_thread(_verify_password_sync, password_hash, password)
+
+
+async def _hash_password(password: str) -> str:
+    async with _slots():
+        return await asyncio.to_thread(_HASHER.hash, password)
 
 
 def resolve_jwt_secret(settings: Settings) -> str:
@@ -515,6 +547,7 @@ class LoginThrottle:
         self._max_failures = max_failures
         self._window_s = window_s
         self._failures: dict[tuple[str, str], deque[float]] = {}
+        self._ip_attempts: dict[str, deque[float]] = {}  # R12's local fallback
         self._redis: Any | None = None
 
     def attach(self, redis: Any) -> None:
@@ -569,6 +602,23 @@ class LoginThrottle:
                 await self._redis.delete(self._key(email, ip))
             except Exception:
                 logger.warning("login throttle: Redis unavailable, local window cleared")
+
+    async def login_admitted(self, ip: str, *, per_minute: int) -> bool:
+        """R12: count one login attempt from `ip`, whatever the email; False
+        once it is over `per_minute`. Unlike `register_admitted` this does not
+        fail open: without Redis it counts in this process."""
+        if per_minute <= 0:
+            return True
+        key = "li:" + hashlib.sha256(ip.encode()).hexdigest()[:32]
+        count = await self._redis_count(key, 60, add=True)
+        if count is None:
+            window = self._ip_attempts.setdefault(ip, deque())
+            now = time.monotonic()
+            while window and window[0] < now - 60:
+                window.popleft()
+            window.append(now)
+            count = len(window)
+        return count <= per_minute
 
     async def register_admitted(self, ip: str, *, per_hour: int) -> bool:
         """M4: count one registration from `ip`; False once it is over
@@ -958,7 +1008,7 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
         # Checked before the INSERT so a refused signup leaves no user behind.
         raise ApiError(403, "forbidden", "Sign-up on this instance is by invitation only")
     _validate_password(body.password)
-    password_hash = _HASHER.hash(body.password)
+    password_hash = await _hash_password(body.password)
     role = "owner"
     try:
         async with deps.db.begin() as conn:
@@ -1064,6 +1114,10 @@ async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> No
 async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
     ip = _client_ip(request)
+    settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+    # R12: before anything is hashed, and whatever the email.
+    if not await deps.throttle.login_admitted(ip, per_minute=settings.login_max_per_ip_per_minute):
+        raise ApiError(429, "rate_limited", "Too many sign-in attempts — try again in a minute")
     if await deps.throttle.throttled(body.email, ip):
         raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
 
@@ -1081,7 +1135,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     # Unknown email and wrong password take the same code path: one Argon2id
     # verification, identical error body (SEC-A2 enumeration resistance).
     stored_hash = user.password_hash if user is not None and user.password_hash else _DUMMY_HASH
-    if not _verify_password(stored_hash, body.password) or user is None:
+    if not await _verify_password(stored_hash, body.password) or user is None:
         await deps.throttle.record_failure(body.email, ip)
         if user is not None:
             # SEC-H1: a failed login for a *known* account is auditable in
@@ -1090,11 +1144,17 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             await _audit_login_denied(deps, user_id=str(user.id), email=str(user.email))
         raise ApiError(*_INVALID_CREDENTIALS)
 
+    # SEC-A1 parameter upgrade, hashed before the transaction opens (R12).
+    rehashed = (
+        await _hash_password(body.password)
+        if _HASHER.check_needs_rehash(user.password_hash)
+        else None
+    )
     async with deps.db.begin() as conn:
-        if _HASHER.check_needs_rehash(user.password_hash):  # SEC-A1 parameter upgrade
+        if rehashed is not None:
             await conn.execute(
                 text("UPDATE users SET password_hash = :hash WHERE id = :id"),
-                {"hash": _HASHER.hash(body.password), "id": str(user.id)},
+                {"hash": rehashed, "id": str(user.id)},
             )
         if body.invite_token is not None:
             # P9.3: an existing account joins the inviting workspace. Redeem
@@ -1238,7 +1298,7 @@ async def change_password(
     ip = _client_ip(request)
     if await deps.throttle.throttled(str(user.email), ip):
         raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
-    if not _verify_password(str(user.password_hash), body.current_password):
+    if not await _verify_password(str(user.password_hash), body.current_password):
         await deps.throttle.record_failure(str(user.email), ip)
         try:
             async with deps.db.begin() as conn:
@@ -1258,6 +1318,7 @@ async def change_password(
         except Exception:
             logger.warning("auth.password_change denied-audit write failed", exc_info=True)
         raise ApiError(403, "forbidden", "Current password is incorrect")
+    new_hash = await _hash_password(body.new_password)  # R12: before the transaction
     async with deps.db.begin() as conn:
         row = (
             await conn.execute(
@@ -1266,7 +1327,7 @@ async def change_password(
                     " token_version = token_version + 1"
                     " WHERE id = :id RETURNING token_version"
                 ),
-                {"hash": _HASHER.hash(body.new_password), "id": user_id},
+                {"hash": new_hash, "id": user_id},
             )
         ).one()
         await conn.execute(

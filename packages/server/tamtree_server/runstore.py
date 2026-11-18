@@ -28,7 +28,7 @@ from tamtree_engine import (
     validate_transition,
 )
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
-from tamtree_engine.models import ClaimedReply, HumanMessage
+from tamtree_engine.models import ClaimedReply, HumanMessage, RunOrigin
 from tamtree_kernel.ids import uuid7
 from temporalio.client import Client
 
@@ -609,6 +609,27 @@ class PostgresRunStore:
                 )
             ).scalar_one_or_none()
         return bool(allowed)
+
+    async def run_origin(self, workspace_id: str, run_id: str) -> RunOrigin | None:
+        """SEC5: what started the run, for a crew step deciding whether its
+        trigger data is someone else's text."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT trigger_type, end_user_id FROM runs"
+                        " WHERE id = :id AND workspace_id = :ws"
+                    ),
+                    {"id": run_id, "ws": workspace_id},
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        return RunOrigin(
+            trigger_type=row.trigger_type,
+            end_user_id=None if row.end_user_id is None else str(row.end_user_id),
+        )
 
     async def largest_output_tokens(
         self, workspace_id: str, run_id: str, *, member: str | None

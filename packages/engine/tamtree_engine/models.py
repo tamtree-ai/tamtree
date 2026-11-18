@@ -1008,6 +1008,39 @@ class StageCrewInput(BaseModel):
     node_id: str
 
 
+class CrewStage(BaseModel):
+    """What `stage_crew_input` hands back to the workflow (SEC5). Before SEC5
+    the activity returned nothing, so a replayed pre-SEC5 history yields None
+    here; the workflow reads this only under its patch marker."""
+
+    untrusted_channel: bool = True
+
+
+class RunOrigin(BaseModel):
+    """What started a run, as the run row records it (SEC5)."""
+
+    trigger_type: str | None = None
+    end_user_id: str | None = None
+
+
+# SEC5 (security sweep S2): the triggers whose input an operator or a workspace
+# member chose. Everything else (a webhook, a polled inbox or feed, a digest of
+# trigger events, a chat, an error run carrying another run's data, and any
+# type added later) is someone else's text. An allow-list, so a new trigger
+# type is untrusted until someone says otherwise here.
+TRUSTED_TRIGGER_TYPES: frozenset[str] = frozenset({"schedule", "eval", "api"})
+
+
+def untrusted_trigger(origin: RunOrigin | None) -> bool:
+    """True when the run came in on an external channel, so its agents gate
+    side-effecting tools on approval (`CrewRunInput.untrusted_channel`). An
+    `api` run made for an end user (`/v1` with an end-user id) is external too.
+    Unknown fails closed."""
+    if origin is None or origin.trigger_type not in TRUSTED_TRIGGER_TYPES:
+        return True
+    return origin.end_user_id is not None
+
+
 class StageSubflowInput(BaseModel):
     """P9.2: validate + stage one Execute Sub-workflow step. The activity
     assembles the node's input items, checks them against the child trigger's

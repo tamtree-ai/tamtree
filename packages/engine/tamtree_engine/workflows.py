@@ -355,6 +355,10 @@ _STEP_HEARTBEAT = timedelta(seconds=60)
 # queued turn (`advance_conversation`) instead of only clearing the pointer
 # (`finalize_conversation`). Runs already in flight replay the old activity.
 _CREW_ADVANCE_PATCH = "crew-advance-conversation"
+# SEC5 (security sweep S2): a crew step's child carries `untrusted_channel` from
+# the run's trigger, which `stage_crew_input` now reports. A pipeline already
+# past that activity when the release lands replays without reading it.
+_CREW_NODE_TRUST_PATCH = "crew-node-trigger-trust"
 # O9 (design §4.1): how long a turn started by Update-with-Start waits for the
 # Update carrying its message before reading it from Postgres instead.
 _FIRST_INPUT_WAIT = timedelta(seconds=30)
@@ -1516,7 +1520,7 @@ class PipelineWorkflow:
         # an empty conversation and has to invent its own input — see
         # `stage_crew_input`. Mirrors the `stage_subflow_input` call below.
         try:
-            await workflow.execute_activity_method(
+            stage = await workflow.execute_activity_method(
                 PipelineActivities.stage_crew_input,
                 StageCrewInput(run=inp, node_id=node.id),
                 start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
@@ -1524,6 +1528,14 @@ class PipelineWorkflow:
             )
         except ActivityError as error:
             return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
+        # SEC5: trigger data reaches the crew as its opening message, so a run
+        # that came in on an external channel gates its agents' side-effecting
+        # tools. A pre-SEC5 history recorded no result here (None).
+        untrusted = (
+            workflow.patched(_CREW_NODE_TRUST_PATCH)
+            and stage is not None
+            and stage.untrusted_channel
+        )
         try:
             return await workflow.execute_child_workflow(
                 CrewWorkflow.run,
@@ -1539,6 +1551,7 @@ class PipelineWorkflow:
                     conversation_id=f"{inp.run_id}:{prefix}",
                     max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
                     output_schema=node.crew_output_schema,  # CE14: so does its shape
+                    untrusted_channel=untrusted,
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,

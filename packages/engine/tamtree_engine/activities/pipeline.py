@@ -106,6 +106,7 @@ from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
+    CrewStage,
     DeliveryRequest,
     EmitOutputInput,
     ErrorRunInput,
@@ -161,6 +162,7 @@ from tamtree_engine.models import (
     capped_logs,
     capped_output_preview,
     capped_variables,
+    untrusted_trigger,
 )
 from tamtree_engine.polling import (
     PER_ITEM_RUN_CAP,
@@ -3280,7 +3282,7 @@ class PipelineActivities:
 
     @activity.defn
     @run_error_boundary
-    async def stage_crew_input(self, inp: StageCrewInput) -> None:
+    async def stage_crew_input(self, inp: StageCrewInput) -> CrewStage:
         """P4.10b: stage a crew node's upstream items as the child crew's
         trigger doc, so the crew opens on the data the pipeline computed for
         it instead of an empty conversation.
@@ -3295,6 +3297,11 @@ class PipelineActivities:
         Written under the node's step prefix, the same namespacing every other
         nested child uses, so at-least-once retries overwrite one doc and
         sibling crew nodes never collide.
+
+        SEC5: also reports whether the run came in on an external channel, so
+        the child crew gates side-effecting tools on approval. The trigger's
+        data is the crew's opening message; a webhook body is someone else's
+        text.
         """
         definition = await self._definition(inp.run)
         manifests = await self._manifests(inp.run.workspace_id)
@@ -3324,6 +3331,12 @@ class PipelineActivities:
                 items_in=len(items),
             )
         )
+        origin = (
+            None
+            if self._ctx.runs is None
+            else await self._ctx.runs.run_origin(inp.run.workspace_id, inp.run.run_id)
+        )
+        return CrewStage(untrusted_channel=untrusted_trigger(origin))
 
     @activity.defn
     @run_error_boundary

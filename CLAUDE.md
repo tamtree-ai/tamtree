@@ -115,6 +115,48 @@ task needs a click.
 4. If the user is unresponsive or the session must end, default to
    **Stop & hand over** — never start a new batch on an assumption.
 
+## Security invariants (do not skip)
+
+From the 2026-11-17 security sweep (planning repo,
+`changes/2026-11-17-architecture-risks/02-security-sweep.md`). Each defect it
+found sat at the **seam between two individually correct features**, and each
+feature had been reviewed only against its own spec.
+
+**Standing rule.** When a feature lets tenant data choose a **response header,
+a tool, or a destination**, its review must name the **origin** the result is
+served from and the **channel** the data came in on. Write both down in the
+PR or ADR. If you cannot name them, the review is not done.
+
+Invariants. Do not weaken these without a new decision:
+
+- **Webhook replies are sandboxed** (S1, enforced). `/webhook/*` shares the
+  studio origin, so every authored reply gets `Content-Security-Policy:
+  sandbox; default-src 'none'` + `nosniff`, and cookie/CSP/CORS/`Refresh`
+  headers are dropped (`webhook.py` `FORCED_RESPONSE_HEADERS`). Any *new*
+  route that returns tenant-chosen content types or headers on the studio
+  origin needs the same treatment and a test for it.
+- **Bundled data services are never published on every interface** (S6,
+  enforced). Compose binds Qdrant and Ollama to `127.0.0.1` only. Docker's
+  published ports bypass UFW. A new bundled service gets no `ports:`, or a
+  loopback one.
+- **Dependencies stay audited** (S4, enforced). `make deps-audit` (weekly
+  in `.github/workflows/deps-audit.yml`) fails on any known advisory not
+  accepted in `security/audit-ignore.toml`, and every acceptance carries a
+  reason and an expiry ≤ 90 days. Never accept on "probably unreachable".
+  Name the code path you checked. Bump within the major first. A major
+  bump of a transitive dependency is its own decision, not a lockfile
+  side effect (`uv lock -P 'pkg>=fix,<next-major'`).
+- **Externally triggered runs are an untrusted channel** (D1, decided;
+  SEC5 pending). An agent/crew step in a run started by a webhook, form or
+  email gates side-effecting tools by default. Per-tool `allow_autonomous`
+  is the opt-out.
+- **"Read-only" is not "sends nothing"** (D2, decided; SEC6 pending). After
+  an untrusted read, egress tools (`web_fetch`, `http_request`, `web_search`,
+  MCP/HTTP tools) are gated unless their URL came from earlier tool output
+  or trusted input (URL provenance).
+- **Self-host is single-tenant, so sign-up closes after first run** (D3,
+  decided; SEC7 pending), and `declare:plugins` requires an instance operator.
+
 ## Local development
 
 `make bootstrap` then `make dev` (see CONTRIBUTING.md). Infra runs in

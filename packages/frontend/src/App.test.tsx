@@ -152,15 +152,20 @@ describe('App', () => {
       }),
     );
     renderAt('/dashboard');
-    // Overview and Build are always expanded; Advanced, Quality and Connect
-    // fold, and start folded, so their destinations arrive when opened.
-    for (const label of ['Workflows', 'Agents', 'Skills', 'Knowledge', 'Trust', 'Runs', 'Settings']) {
+    // The core loop is always expanded; Library, Set up and Improve fold, and
+    // start folded (one open at a time), so their destinations arrive when opened.
+    for (const label of ['Workflows', 'Agents', 'Trust', 'Assets', 'Runs', 'Settings']) {
       expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-    for (const label of ['Evaluations', 'Personas', 'Widgets', 'Tools & MCP', 'Models']) {
-      expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
+    for (const [group, labels] of [
+      ['Library', ['Templates', 'Skills', 'Knowledge', 'Personas', 'Memory']],
+      ['Set up', ['Connections', 'Models', 'Extensions', 'Widgets']],
+      ['Improve', ['Feedback', 'Evaluations']],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: group }));
+      for (const label of labels) {
+        expect(await screen.findByRole('link', { name: label })).toBeInTheDocument();
+      }
     }
     expect(screen.getByText('Ada')).toBeInTheDocument();
     expect(screen.getByText("Ada's workspace")).toBeInTheDocument();
@@ -191,10 +196,9 @@ describe('App', () => {
       }),
     );
     renderAt('/plugins');
-    /* Extensions sits in Connect, which is folded by default and is *not*
-       unfolded by the route — a fold is the user's standing answer (see
-       `lib/nav-groups`). So open the group, then read the link. */
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    /* Extensions sits in Set up, which is folded by default but locked open
+       while you are on one of its pages (see `lib/nav-groups`). */
+    await screen.findByRole('link', { name: 'Settings' });
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Extensions' })).toHaveAttribute(
         'aria-current',

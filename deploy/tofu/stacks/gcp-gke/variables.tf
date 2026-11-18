@@ -309,7 +309,7 @@ variable "deploy_app" {
 variable "chart_repository" {
   description = "OCI registry holding the chart."
   type        = string
-  default     = "oci://ghcr.io/checkolo/tamtree/charts"
+  default     = "oci://ghcr.io/tamtree-ai/tamtree/charts"
 }
 
 variable "chart_version" {
@@ -321,7 +321,7 @@ variable "chart_version" {
 variable "image_repository" {
   description = "Image the chart runs."
   type        = string
-  default     = "ghcr.io/checkolo/tamtree"
+  default     = "ghcr.io/tamtree-ai/tamtree"
 }
 
 variable "image_tag" {

@@ -160,6 +160,28 @@ describe('ExtensionsPage', () => {
     });
   });
 
+  it('hides built-in extensions until "Show built-in" is switched on', async () => {
+    stubApi(
+      [],
+      [
+        extension(),
+        extension({
+          name: 'corevec',
+          manifest: manifest({
+            name: 'corevec',
+            display_name: 'CoreVector',
+            group_label: 'Built-in',
+          }),
+        }),
+      ],
+    );
+    mount();
+    expect(await screen.findByText('AcmeVector')).toBeInTheDocument();
+    expect(screen.queryByText('CoreVector')).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Show built-in' }));
+    expect(await screen.findByText('CoreVector')).toBeInTheDocument();
+  });
+
   it('groups other-family extensions into sections with tier badges and family detail', async () => {
     stubApi(
       [],

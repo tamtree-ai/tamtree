@@ -54,7 +54,14 @@ export interface CommandPaletteProps {
   /** Hands an unmatched query to the step picker. Without it, no-match is a
    *  dead end and Enter does nothing. */
   onSearchSteps?: (query: string) => void;
+  /** Hands the query to the app's global search (search-box O3: the canvas
+   *  keeps ⌘K, and this row is the way out to everything else). Shown as the
+   *  last row once something is typed; `⌘↵` takes it from anywhere. With no
+   *  matching command, plain Enter still goes to the step picker. */
+  onSearchEverywhere?: (query: string) => void;
 }
+
+const SEARCH_EVERYWHERE = 'search-everywhere';
 
 /** Case-insensitive substring over the label and its section — "lib" finds
  *  "Toggle node library", "step" finds everything under "Steps". Nothing
@@ -70,7 +77,13 @@ function matches(command: Command, query: string): boolean {
   );
 }
 
-export function CommandPalette({ open, onClose, commands, onSearchSteps }: CommandPaletteProps) {
+export function CommandPalette({
+  open,
+  onClose,
+  commands,
+  onSearchSteps,
+  onSearchEverywhere,
+}: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
@@ -100,9 +113,26 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
   useFocusTrap(open, panel);
   const depth = useDialogStack(open, onClose);
 
-  const visible = useMemo(
+  const matched = useMemo(
     () => commands.filter((command) => matches(command, query)),
     [commands, query],
+  );
+  const words = query.trim();
+  const visible = useMemo(
+    () =>
+      words && onSearchEverywhere
+        ? [
+            ...matched,
+            {
+              id: SEARCH_EVERYWHERE,
+              group: 'Search',
+              label: `Search everywhere for “${words}”`,
+              hint: '⌘⏎',
+              run: () => onSearchEverywhere(words),
+            },
+          ]
+        : matched,
+    [matched, words, onSearchEverywhere],
   );
 
   /** Section headings in the order their first command appears. */
@@ -131,7 +161,6 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
   function commit(command: Command | undefined) {
     if (!command) {
       // No match: hand the words over rather than swallowing them.
-      const words = query.trim();
       if (words && onSearchSteps) {
         onSearchSteps(words);
         onClose();
@@ -150,7 +179,14 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
       setCursor((current) => Math.min(visible.length - 1, Math.max(0, current + delta)));
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      commit(visible[cursor]);
+      if ((event.metaKey || event.ctrlKey) && words && onSearchEverywhere) {
+        commit(visible[visible.length - 1]);
+      } else if (matched.length === 0) {
+        // Nothing matched: Enter keeps its old meaning, the step picker.
+        commit(undefined);
+      } else {
+        commit(visible[cursor]);
+      }
     }
   }
 
@@ -190,8 +226,9 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
         </div>
 
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
-          {visible.length === 0 ? (
-            <p className="px-2 py-8 text-center text-sm text-ink-3">
+          {matched.length === 0 ? (
+            <div className="px-2 py-8 text-center text-sm text-ink-3">
+            <p>
               No command matches “{query.trim()}”.
               {onSearchSteps && (
                 <>
@@ -201,6 +238,16 @@ export function CommandPalette({ open, onClose, commands, onSearchSteps }: Comma
                 </>
               )}
             </p>
+            {words && onSearchEverywhere && (
+              <button
+                type="button"
+                className="mt-3 text-brand-ink underline-offset-2 hover:underline"
+                onClick={() => commit(visible[visible.length - 1])}
+              >
+                Search everywhere for “{words}” <span className="text-ink-3">⌘⏎</span>
+              </button>
+            )}
+            </div>
           ) : (
             sections.map(([name, items]) => (
               <section key={name} className="mb-1">

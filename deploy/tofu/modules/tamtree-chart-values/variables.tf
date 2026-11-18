@@ -8,7 +8,7 @@ variable "domain" {
 variable "image_repository" {
   description = "Image the chart runs."
   type        = string
-  default     = "ghcr.io/checkolo/tamtree"
+  default     = "ghcr.io/tamtree-ai/tamtree"
 }
 
 variable "image_tag" {

@@ -114,6 +114,8 @@ __all__ = [
     "RunStatus",
     "RunToolInput",
     "ScheduleFireInput",
+    "SearchReconcileInput",
+    "SearchReconcileResult",
     "SegmentKind",
     "SegmentResult",
     "SkillScanFail",
@@ -2320,6 +2322,22 @@ class PartitionMaintenanceResult(BaseModel):
     non-zero count is the month roll (or a restore) becoming visible."""
 
     created: int = 0
+
+
+class SearchReconcileInput(BaseModel):
+    """`SearchReconcileWorkflow` argument (tamtree-system, search-box S1): the
+    nightly pass that repairs the `search_documents` index. Triggers keep it
+    current in the write's own transaction; this inserts rows a trigger never
+    wrote and deletes rows whose entity is gone, workspace by workspace."""
+
+
+class SearchReconcileResult(BaseModel):
+    """What one reconcile fixed. Both counts are 0 on a healthy box, so a
+    non-zero one means some write path slipped past the triggers."""
+
+    workspaces: int = 0
+    inserted: int = 0
+    deleted: int = 0
 
 
 # -- D16 App Runtime reconciliation (tamtree-system) ---------------------------

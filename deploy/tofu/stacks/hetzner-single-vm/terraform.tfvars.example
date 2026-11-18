@@ -32,7 +32,7 @@ data_volume_size_gb = 40
 
 # Run a published image rather than building on the box (a 4 GB server will
 # struggle to build).
-# tamtree_image = "ghcr.io/checkolo/tamtree:v0.1.0"
+# tamtree_image = "ghcr.io/tamtree-ai/tamtree:v0.1.0"
 
 # -- Backups ------------------------------------------------------------------
 # Point restic OFF this machine. A Hetzner Storage Box over SFTP is the natural

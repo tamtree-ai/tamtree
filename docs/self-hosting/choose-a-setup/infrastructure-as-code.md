@@ -22,7 +22,7 @@ Choose by size, using the bands in [Sizing](../size-and-cost/sizing.md). One ser
 ??? note "Why OpenTofu and not Terraform"
     Terraform 1.6 and later is licensed BUSL-1.1, which Tamtree's licence policy forbids, and the licence audit fails on it. Terraform 1.5.7 and earlier is MPL-2.0 but no longer gets security patches. OpenTofu is MPL-2.0, maintained, and runs this HCL unchanged.
 
-    Every module declares `required_version >= 1.5`, so Terraform 1.5.x also runs these stacks if you already have it. The project tests with OpenTofu. [`deploy/tofu/README.md`](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md) gives the full reasoning, including why OpenTofu's own MPL-2.0 licence is acceptable: the policy covers libraries Tamtree links against, and OpenTofu is a separate tool an operator installs.
+    Every module declares `required_version >= 1.5`, so Terraform 1.5.x also runs these stacks if you already have it. The project tests with OpenTofu. [`deploy/tofu/README.md`](https://github.com/tamtree-ai/tamtree/blob/main/deploy/tofu/README.md) gives the full reasoning, including why OpenTofu's own MPL-2.0 licence is acceptable: the policy covers libraries Tamtree links against, and OpenTofu is a separate tool an operator installs.
 
 ## Keep the state file secret
 

@@ -39,14 +39,24 @@ import { TamtreeMark } from '../components/brand/TamtreeMark';
 import { UserAvatar } from '../components/UserAvatar';
 import { saveThemeChoice } from '../lib/account';
 import { ApiError } from '../lib/api';
-import { DOCS_BASE } from '../lib/docs';
+import { DOCS_BASE, docsUrl } from '../lib/docs';
 import { setDisplayPreferences } from '../lib/format';
 import { cn } from '../lib/utils';
 import { useSession, useSessionActions, useWorkspaceGuard, useWorkspaces, useCan } from '../lib/session';
 import { useCollapsedGroups } from '../lib/nav-groups';
 import { startPath } from '../lib/start-pages';
-import { isItemActive, matchesPath, navGroups, type NavGroup, type NavItem } from './nav-map';
+import {
+  activeGroupLabel,
+  isItemActive,
+  matchesPath,
+  navGroups,
+  visibleGroups,
+  type NavGroup,
+  type NavItem,
+} from './nav-map';
 import { adoptAccountTheme, useTheme } from '../lib/theme';
+import { GlobalSearch } from './GlobalSearch';
+import { OPEN_GLOBAL_SEARCH } from '../lib/search';
 import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -133,6 +143,8 @@ function crumbFor(pathname: string): string {
   if (pathname.startsWith('/settings')) return 'Settings';
   if (pathname.startsWith('/budgets')) return 'Budgets';
   if (pathname.startsWith('/credentials')) return 'Credentials';
+  if (pathname.startsWith('/model-collections')) return 'Model collections';
+  if (pathname.startsWith('/proposals')) return 'Suggested fixes';
   // The foundations pages carry their own in-page <h1> (they don't call
   // `usePageHeader`), so the bar shows where you are and nothing more.
   if (pathname.startsWith('/foundations')) return 'Foundations';
@@ -368,11 +380,14 @@ function NavGroupSection({
   open,
   onToggle,
   railCollapsed,
+  locked,
 }: {
   group: NavGroup;
   open: boolean;
   onToggle: () => void;
   railCollapsed?: boolean;
+  /** The current page is in this group: it stays open and its heading is inert. */
+  locked?: boolean;
 }) {
   const listId = `nav-group-${group.label.toLowerCase().replace(/[^a-z]+/g, '-')}`;
   const items = (
@@ -400,8 +415,8 @@ function NavGroupSection({
 
   if (!group.collapsible) {
     return (
-      <div className="mt-3.5">
-        <div className={GROUP_HEADING}>{group.label}</div>
+      <div className={group.headless ? undefined : 'mt-3.5'}>
+        {!group.headless && <div className={GROUP_HEADING}>{group.label}</div>}
         {items}
       </div>
     );
@@ -414,16 +429,31 @@ function NavGroupSection({
         onClick={onToggle}
         aria-expanded={open}
         aria-controls={listId}
+        aria-disabled={locked || undefined}
+        title={locked ? 'You are on a page in this group' : undefined}
         className={cn(
           GROUP_HEADING,
-          'flex w-full items-center gap-1.5 rounded-sm text-left transition-colors hover:text-ink-2',
+          'flex w-full items-center gap-1.5 rounded-sm text-left transition-colors',
+          locked ? 'cursor-default' : 'hover:text-ink-2',
         )}
       >
         <span className="min-w-0 flex-1 truncate">{group.label}</span>
-        <ChevronDown
-          aria-hidden
-          className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !open && '-rotate-90')}
-        />
+        {/* How much is inside, only while it is folded: open, the lines
+            themselves say it. Quiet on purpose — a hint, not a badge. */}
+        {!open && (
+          <span
+            aria-hidden
+            className="text-xs font-medium tabular-nums text-ink-3/80 normal-case tracking-normal"
+          >
+            {group.items.length}
+          </span>
+        )}
+        {!locked && (
+          <ChevronDown
+            aria-hidden
+            className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !open && '-rotate-90')}
+          />
+        )}
       </button>
       {open && items}
     </div>
@@ -649,6 +679,47 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
   );
 }
 
+/**
+ * Help is a small menu rather than one link to the docs root, so there is room
+ * for the next thing without another button in the bar. Only destinations that
+ * exist are listed — "Send feedback", "Keyboard shortcuts" and "What's new" have
+ * no page or form to point at yet (docs has no changelog page), and a dead menu
+ * line is worse than a missing one.
+ */
+function HelpMenu() {
+  const items = [
+    { label: 'Documentation', href: DOCS_BASE },
+    { label: 'Getting started', href: docsUrl('get-started') },
+  ];
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
+        >
+          <CircleHelp className="h-4 w-4" aria-hidden />
+          Help
+          <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[200px] p-1.5">
+        {items.map((item) => (
+          <a
+            key={item.label}
+            href={item.href}
+            target="_blank"
+            rel="noreferrer"
+            className="block rounded-sm px-2.5 py-2 text-sm text-ink hover:bg-surface-2"
+          >
+            {item.label}
+          </a>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function AppShell() {
   const { data: user } = useSession();
   const queryClient = useQueryClient();
@@ -673,7 +744,38 @@ export function AppShell() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   const [pageHeader, setPageHeader] = useState<PageHeaderState | null>(null);
   const [askOpen, setAskOpen] = useState(false);
-  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(defaultCollapsed());
+  const [searchOpen, setSearchOpen] = useState(false);
+  /* ⌘K / Ctrl-K opens global search everywhere but the canvas, which keeps
+     the key for its own command palette (search-box O3). */
+  useEffect(() => {
+    if (isEditorRoute(location.pathname)) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [location.pathname]);
+  /* Opened with words already typed — the editor's "Search everywhere" row. */
+  const [searchQuery, setSearchQuery] = useState('');
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const query = (event as CustomEvent<{ query?: string }>).detail?.query ?? '';
+      setSearchQuery(query);
+      setSearchOpen(true);
+    };
+    window.addEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+    return () => window.removeEventListener(OPEN_GLOBAL_SEARCH, onOpen);
+  }, []);
+  const activeGroup = activeGroupLabel(location.pathname);
+  const { collapsed, toggle: toggleGroup } = useCollapsedGroups(
+    defaultCollapsed(),
+    activeGroup,
+    location.pathname,
+  );
+  const shownGroups = visibleGroups(user?.permissions);
   const openAsk = useCallback(() => setAskOpen(true), []);
   const leaveGuardRef = useRef<((e: React.MouseEvent) => void) | null>(null);
   const setLeaveGuard = useCallback((guard: ((e: React.MouseEvent) => void) | null) => {
@@ -717,10 +819,11 @@ export function AppShell() {
       >
         <WorkspaceSwitcher collapsed={railCollapsed} />
         <nav className="flex-1" aria-label="Primary">
-          {navGroups().map((group) => (
+          {shownGroups.map((group) => (
             <NavGroupSection
               key={group.label}
               group={group}
+              locked={group.label === activeGroup}
               open={!group.collapsible || !collapsed.has(group.label)}
               onToggle={() => toggleGroup(group.label)}
               railCollapsed={railCollapsed}
@@ -823,20 +926,22 @@ export function AppShell() {
             <Breadcrumb crumbs={routeCrumbs(location.pathname)} current={crumbFor(location.pathname)} />
           )}
           <span className="flex-1" />
-          <span className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3 hover:border-line hover:text-ink-2"
+          >
             <Search className="h-4 w-4" aria-hidden />
             Search flows, agents, runs…
-            {/* The search behind this chip was never wired, so the ⌘K hint is
-                a label for a shortcut nothing handles. On the canvas the
-                editor *does* handle ⌘K — for its own command palette — so the
-                hint comes off there rather than pointing at the wrong thing.
-                It goes back the moment this search becomes real. */}
+            {/* On the canvas ⌘K is the editor's own command palette (O3), so
+                the hint comes off there rather than pointing at the wrong
+                thing; the chip still opens global search on a click. */}
             {!isEditorRoute(location.pathname) && (
               <kbd className="ml-auto rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs">
                 ⌘K
               </kbd>
             )}
-          </span>
+          </button>
           <button
             type="button"
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -852,15 +957,7 @@ export function AppShell() {
             <ThemeIcon className="h-4 w-4" aria-hidden />
             <span className="sr-only">Switch theme</span>
           </button>
-          <a
-            href={DOCS_BASE}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-[7px] rounded-btn border border-line-2 bg-surface px-2.5 py-[5px] text-sm font-semibold text-ink hover:bg-surface-2"
-          >
-            <CircleHelp className="h-4 w-4" aria-hidden />
-            Help
-          </a>
+          <HelpMenu />
         </header>
         )}
         <main
@@ -897,6 +994,15 @@ export function AppShell() {
       </div>
 
       <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
+      <GlobalSearch
+        open={searchOpen}
+        onClose={() => {
+          setSearchOpen(false);
+          setSearchQuery('');
+        }}
+        permissions={user?.permissions}
+        initialQuery={searchQuery}
+      />
     </div>
   );
 }

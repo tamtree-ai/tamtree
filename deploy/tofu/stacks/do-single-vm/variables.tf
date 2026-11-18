@@ -115,7 +115,7 @@ variable "tamtree_ref" {
 variable "tamtree_repo_url" {
   description = "Git remote to clone the deployment files from."
   type        = string
-  default     = "https://github.com/checkolo/tamtree.git"
+  default     = "https://github.com/tamtree-ai/tamtree.git"
 }
 
 variable "tamtree_image" {

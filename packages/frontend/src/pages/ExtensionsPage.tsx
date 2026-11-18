@@ -874,6 +874,9 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
 export function ExtensionsPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('installed');
+  // Built-ins ship with the product: nobody adds or removes them, so the list
+  // starts as "what you added" (nav-focus). One switch brings them back.
+  const [showBuiltIn, setShowBuiltIn] = useState(false);
 
   const plugins = useQuery({ queryKey: ['plugins'], queryFn: listPlugins });
   const toggle = useMutation({
@@ -956,6 +959,7 @@ export function ExtensionsPage() {
   const families = new Map<string, Extension[]>();
   for (const item of extensions.data?.items ?? []) {
     if (item.family === 'nodes' && item.tier === 'code') continue;
+    if (!showBuiltIn && item.manifest.group_label === 'Built-in') continue;
     const group = families.get(item.family) ?? [];
     group.push(item);
     families.set(item.family, group);
@@ -1004,6 +1008,17 @@ export function ExtensionsPage() {
 
         <TabsContent value="installed" className="mt-6">
           <div className="flex flex-col gap-6">
+            <label className="flex items-center gap-2 text-sm text-ink-2">
+              <Switch
+                checked={showBuiltIn}
+                onCheckedChange={setShowBuiltIn}
+                aria-label="Show built-in"
+              />
+              Show built-in
+              <span className="text-xs text-ink-3">
+                Ships with Tamtree. Hidden unless you want to check what is available.
+              </span>
+            </label>
             <NodesSection plugins={plugins} toggle={toggle} />
 
             {extensions.isLoading && (

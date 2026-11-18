@@ -41,8 +41,8 @@ describe('NewWorkflowDialog', () => {
     );
     // Each card carries a mini-canvas thumbnail (inline SVG, no images).
     expect(document.querySelectorAll('svg')).toHaveLength(2);
-    // The composition hint is present so the choice reads as non-final.
-    expect(screen.getByText(/combine them later/i)).toBeInTheDocument();
+    // The composition hint rides on the cards, so the choice reads as non-final.
+    expect(screen.getByRole('button', { name: /AI crew/ })).toHaveAttribute('title', expect.stringMatching(/combine both later/i));
   });
 
   it('keeps the journey.spec button names and drives the callbacks', () => {
@@ -51,6 +51,19 @@ describe('NewWorkflowDialog', () => {
     expect(props.onCreate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Step by step/ }));
     expect(props.onKindChange).toHaveBeenCalledWith('pipeline');
+  });
+
+  it('offers the Templates page only when the caller wires it', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: /start from a template/i })).toBeNull();
+    const onBrowseTemplates = vi.fn();
+    setup({ onBrowseTemplates });
+    // A card with its own thumbnail and an explanation, not a bare link.
+    const card = screen.getByRole('button', { name: /start from a template/i });
+    expect(card).toHaveTextContent(/ready-made/i);
+    expect(card.querySelector('svg')).not.toBeNull();
+    fireEvent.click(card);
+    expect(onBrowseTemplates).toHaveBeenCalledTimes(1);
   });
 
   // R2-F-006/R3-F-003: every workflow used to be created as "Untitled

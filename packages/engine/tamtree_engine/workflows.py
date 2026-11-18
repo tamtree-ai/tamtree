@@ -166,6 +166,8 @@ with workflow.unsafe.imports_passed_through():
         RuntimeSweepScan,
         RunToolInput,
         ScheduleFireInput,
+        SearchReconcileInput,
+        SearchReconcileResult,
         SegmentResult,
         SkillScanFail,
         SkillScanInput,
@@ -218,6 +220,7 @@ __all__ = [
     "PromotionWorkflow",
     "ResumeTokenSweepWorkflow",
     "ScheduleFireWorkflow",
+    "SearchReconcileWorkflow",
     "SkillScanWorkflow",
     "StepTestWorkflow",
     "TraceRetentionWorkflow",
@@ -3563,6 +3566,25 @@ class PartitionMaintenanceWorkflow:
     async def run(self, inp: PartitionMaintenanceInput) -> PartitionMaintenanceResult:
         return await workflow.execute_activity_method(
             PipelineActivities.ensure_partitions,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class SearchReconcileWorkflow:
+    """search-box S1 (tamtree-system): the nightly repair of the global
+    search index. Triggers keep `search_documents` current in each write's own
+    transaction; this tick inserts what they missed and deletes orphans.
+
+    Idempotent and fail-soft: the unit of work is "this row exists, that one
+    does not", so a retried or skipped tick converges on the next one."""
+
+    @workflow.run
+    async def run(self, inp: SearchReconcileInput) -> SearchReconcileResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.reconcile_search_index,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

@@ -141,6 +141,8 @@ from tamtree_engine.models import (
     RunOptions,
     RunOutput,
     ScheduleFireInput,
+    SearchReconcileInput,
+    SearchReconcileResult,
     StageCrewInput,
     StageLoopIterationInput,
     StageSubflowInput,
@@ -1101,6 +1103,22 @@ class PipelineActivities:
             now=datetime.now(UTC), months_ahead=inp.months_ahead
         )
         return PartitionMaintenanceResult(created=created)
+
+    @activity.defn
+    @run_error_boundary
+    async def reconcile_search_index(self, inp: SearchReconcileInput) -> SearchReconcileResult:
+        """search-box S1: insert `search_documents` rows a trigger never wrote
+        and delete rows whose entity is gone, in every workspace. A worker
+        booted without the seam has no index to repair and reports zero. A
+        non-zero count is logged: it means some write path missed a trigger."""
+        if self._ctx.search_index is None:
+            return SearchReconcileResult()
+        workspaces, inserted, deleted = await self._ctx.search_index.reconcile_all()
+        if inserted or deleted:
+            activity.logger.warning(
+                "search reconcile fixed %d missing and %d orphaned rows", inserted, deleted
+            )
+        return SearchReconcileResult(workspaces=workspaces, inserted=inserted, deleted=deleted)
 
     def _flows(self) -> FlowProvider:
         if self._ctx.flows is None:

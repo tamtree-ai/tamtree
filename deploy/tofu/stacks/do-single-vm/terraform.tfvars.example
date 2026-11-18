@@ -25,7 +25,7 @@ region = "fra1"
 droplet_size = "s-4vcpu-8gb"
 
 # Run a published image rather than building on the droplet.
-# tamtree_image = "ghcr.io/checkolo/tamtree:v0.1.0"
+# tamtree_image = "ghcr.io/tamtree-ai/tamtree:v0.1.0"
 
 # -- Managed Postgres ---------------------------------------------------------
 # Moves the app AND Temporal's two databases onto a managed cluster, and drops

@@ -24,7 +24,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
@@ -1151,6 +1151,18 @@ export function FlowsPage() {
     setDialogOpen(true);
   };
 
+  /* `?new=1` opens the dialog on arrival: global search's "New workflow"
+     action lands here. The param is dropped so a refresh does not reopen it. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    setKind('pipeline');
+    setDialogOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   // D1: create stays a modal — the header action always reads "New workflow"
   // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
   const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
@@ -1689,6 +1701,10 @@ export function FlowsPage() {
             create.mutate({ kind, name, isDefault, folderId })
           }
           onClose={() => setDialogOpen(false)}
+          onBrowseTemplates={() => {
+            setDialogOpen(false);
+            void navigate('/templates');
+          }}
           creating={create.isPending}
           error={
             create.isError

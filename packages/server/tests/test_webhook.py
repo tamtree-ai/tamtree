@@ -1022,6 +1022,50 @@ async def test_authored_headers_reach_the_caller(api: httpx.AsyncClient) -> None
     assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
 
+async def test_an_authored_html_reply_is_sandboxed_on_the_studio_origin(
+    api: httpx.AsyncClient,
+) -> None:
+    """S1 (security sweep 2026-11-17): the reply is served on the studio's own
+    origin, so a Respond step answering `text/html` with a `<script>` would be
+    XSS against every member who opens the link, and `Set-Cookie` would let
+    a flow overwrite their session. The page still renders; its script cannot
+    reach the studio, and the flow cannot loosen or replace the sandbox."""
+    path = _path()
+    html = "<html><script>fetch('/api/me')</script></html>"
+    await _respond_flow(
+        api,
+        path,
+        source="text",
+        body=html,
+        headers={
+            "Content-Type": "text/html; charset=utf-8",
+            "Set-Cookie": "tamtree_session=attacker; Path=/",
+            "Content-Security-Policy": "script-src 'unsafe-inline'",
+            "Content-Security-Policy-Report-Only": "default-src *",
+            "Access-Control-Allow-Origin": "*",
+            "Refresh": "0; url=https://evil.example/",
+            "X-Content-Type-Options": "sniff-please",
+            "x-order-state": "shipped",
+        },
+    )
+
+    response = await api.post(f"/webhook/{path}", json={})
+    assert response.status_code == 200, response.text
+    assert response.text == html
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert response.headers["content-security-policy"] == "sandbox; default-src 'none'"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-order-state"] == "shipped"
+    for dropped in (
+        "set-cookie",
+        "content-security-policy-report-only",
+        "access-control-allow-origin",
+        "refresh",
+    ):
+        assert dropped not in response.headers, dropped
+    assert "tamtree_session" not in response.cookies
+
+
 async def test_an_empty_body_answers_204_with_no_content(api: httpx.AsyncClient) -> None:
     path = _path()
     await _respond_flow(api, path, source="none", status_code=204)
@@ -1175,6 +1219,41 @@ def test_a_bodyless_status_never_carries_content() -> None:
         response = _authored_response({"status_code": status, "body": {"ignored": True}}, "run-1")
         assert response.status_code == status
         assert response.body == b""
+        # S1: the sandbox rides every branch, bodyless ones included.
+        assert response.headers["content-security-policy"] == "sandbox; default-src 'none'"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Set-Cookie",
+        "set-cookie2",
+        "Clear-Site-Data",
+        "Content-Security-Policy",
+        "content-security-policy-report-only",
+        "Access-Control-Allow-Origin",
+        "access-control-allow-credentials",
+        "Refresh",
+        "Service-Worker-Allowed",
+        "X-Content-Type-Options",
+    ],
+)
+def test_headers_that_act_on_the_studio_origin_are_dropped(name: str) -> None:
+    """S1: the reply shares the studio's origin, so these are refused by name,
+    in any case, and the harmless ones beside them still go out."""
+    assert _authored_headers({name: "x", "x-keep": "1"}) == {"x-keep": "1"}
+
+
+def test_a_json_reply_body_is_unchanged_by_the_sandbox() -> None:
+    """S1 must not move an API integration: the body and content type of a
+    JSON reply are exactly what they were; only the two forced headers join."""
+    body = {"order": "A-9", "state": "accepted", "n": [1, 2]}
+    response = _authored_response({"status_code": 201, "body": body}, "run-1")
+    assert response.status_code == 201
+    assert response.body == json.dumps(body).encode("utf-8")
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-security-policy"] == "sandbox; default-src 'none'"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 # -- T3.7: listen for a test event ----------------------------------------------

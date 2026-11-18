@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -68,7 +68,9 @@ bootstrap worker worker-runs worker-system provision-roles: export TAMTREE_ENGIN
 bootstrap worker worker-runs worker-system provision-roles: export TAMTREE_THREADS_DATABASE_URL ?= postgresql+asyncpg://tamtree_threads:tamtree_threads@localhost:5432/tamtree
 
 bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
-	uv sync --all-extras
+	# --inexact keeps the out-of-lock TAMTREE_DEV_PLUGINS_DIR editables installed;
+	# an exact sync strips them and a running stack races to put them back.
+	uv sync --all-extras --inexact
 	pnpm install
 	$(MAKE) infra
 	uv run tamtree db upgrade
@@ -318,6 +320,9 @@ license-audit: ## licence allowlist + n8n package ban (§18.3, §19.4)
 	pnpm licenses list --json > /tmp/tamtree-js-licenses.json
 	uv run python scripts/audit_licenses.py /tmp/tamtree-py-licenses.json /tmp/tamtree-js-licenses.json
 	! grep -riE '"n8n|n8n-nodes|@n8n/' pyproject.toml uv.lock pnpm-lock.yaml package.json packages/*/pyproject.toml packages/*/package.json
+
+deps-audit: ## known-vulnerability gate: pip-audit on uv.lock + pnpm audit --prod (high+); accepted advisories in security/audit-ignore.toml (needs network)
+	uv run --no-project --python 3.12 python scripts/deps_audit.py
 
 ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, trivy if installed (run `make infra-down` first)
 	docker build -f deploy/docker/Dockerfile -t tamtree:ci .

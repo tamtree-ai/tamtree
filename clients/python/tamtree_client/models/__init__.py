@@ -606,6 +606,10 @@ from .put_budget_v1v1_budgets_put_response_put_budget_v1v1_budgets_put import (
     PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut,
 )
 from .quality_row import QualityRow
+from .recent_hit import RecentHit
+from .recent_hit_meta import RecentHitMeta
+from .recent_items import RecentItems
+from .recent_open import RecentOpen
 from .record_column import RecordColumn
 from .record_column_type import RecordColumnType
 from .register_body import RegisterBody
@@ -658,6 +662,10 @@ from .schema_gen_out_json_schema_type_0 import SchemaGenOutJsonSchemaType0
 from .schema_gen_out_usage import SchemaGenOutUsage
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
+from .search_group import SearchGroup
+from .search_hit import SearchHit
+from .search_hit_meta import SearchHitMeta
+from .search_results import SearchResults
 from .security_summary import SecuritySummary
 from .seed_from_run import SeedFromRun
 from .seed_from_run_keep_config_type_0 import SeedFromRunKeepConfigType0
@@ -1479,6 +1487,10 @@ __all__ = (
     "PurgedOut",
     "PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut",
     "QualityRow",
+    "RecentHit",
+    "RecentHitMeta",
+    "RecentItems",
+    "RecentOpen",
     "RecordColumn",
     "RecordColumnType",
     "RegisterBody",
@@ -1531,6 +1543,10 @@ __all__ = (
     "SchemaGenOutUsage",
     "SearchChunkOut",
     "SearchChunkOutMetadata",
+    "SearchGroup",
+    "SearchHit",
+    "SearchHitMeta",
+    "SearchResults",
     "SecuritySummary",
     "SeededCaseOut",
     "SeededEvalCaseOut",

@@ -382,6 +382,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_partition_maintenance_schedule,
                     ensure_resume_token_sweep_schedule,
                     ensure_search_reconcile_schedule,
+                    ensure_stranded_run_sweep_schedule,
                     ensure_trace_retention_schedule,
                     sync_app_build_schedule,
                     sync_app_runtime_schedule,
@@ -437,6 +438,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_conversation_queue_sweep_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("conversation-queue-sweep schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_stranded_run_sweep_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("stranded-run-sweep schedule bootstrap failed: %s", exc)
                 try:
                     # D16 batch 3. Where runtimes can exist (hosted, an endpoint,
                     # a chart) or a runtime row does, and removed otherwise

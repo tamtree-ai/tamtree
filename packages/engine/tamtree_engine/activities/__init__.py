@@ -15,6 +15,7 @@ from tamtree_engine.activities.pipeline import CREW_NODE_TYPES, WAIT_NODE_TYPES,
 from tamtree_engine.activities.promotions import PromotionActivities
 from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
 from tamtree_engine.activities.skillscan import SkillScanActivities
+from tamtree_engine.activities.stranded_runs import StrandedRunActivities
 
 __all__ = [
     "CREW_NODE_TYPES",
@@ -32,6 +33,7 @@ __all__ = [
     "PromotionActivities",
     "SkillScanActivities",
     "StepGuard",
+    "StrandedRunActivities",
     "WorkspaceHeavyLimiter",
     "WorkspaceRuntimeActivities",
     "build_step_guard",

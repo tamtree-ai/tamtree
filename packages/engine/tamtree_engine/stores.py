@@ -80,6 +80,7 @@ if TYPE_CHECKING:
         SkillScanResult,
         StepRecord,
         StrandedConversation,
+        StrandedRun,
         TriggeredRun,
         UsageTotals,
     )
@@ -119,6 +120,7 @@ __all__ = [
     "SegmentRunner",
     "SkillScanGateway",
     "SkillSource",
+    "StrandedRunScanner",
     "TraceStore",
     "WorkspaceObjectStore",
     "WorkspaceRuntimeReconciler",
@@ -1341,6 +1343,18 @@ class AppBuilder(Protocol):
         retried activity reports the version's current status rather than
         building it twice."""
         ...
+
+
+@runtime_checkable
+class StrandedRunScanner(Protocol):
+    """R1 (architecture review F1): the `queued` runs a request process
+    admitted but may have failed to start, read across workspaces for the
+    tamtree-system sweep. Only `api` and `webhook` runs with no conversation:
+    every other trigger is started by a durable workflow, which Temporal
+    always resumes, and chat turns wait behind each other on purpose (the
+    conversation-queue sweep owns those)."""
+
+    async def stranded_runs(self, *, older_than_s: int, limit: int) -> list["StrandedRun"]: ...
 
 
 @runtime_checkable

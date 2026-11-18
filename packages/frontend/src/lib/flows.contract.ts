@@ -19,40 +19,19 @@ import type {
   TriggerHealth,
   PromotionGate,
   AgentDrift,
-} from "./flows";
-import type { Conforms, StudioSchema } from "./studio-contract";
+} from './flows';
+import type { Conforms, StudioSchema } from './studio-contract';
 
 export const flowsContract: true[] = [
-  true satisfies Conforms<
-    StudioSchema<"StudioFlowOut">,
-    StudioFlow,
-    "definition"
-  >,
-  true satisfies Conforms<StudioSchema<"FlowRollup">, FlowRollup>,
-  true satisfies Conforms<StudioSchema<"FlowVersionPage">, FlowVersionPage>,
-  true satisfies Conforms<
-    StudioSchema<"FlowVersionDetailOut">,
-    FlowVersionDetail,
-    "definition"
-  >,
-  true satisfies Conforms<StudioSchema<"EditLockOut">, EditLock>,
-  true satisfies Conforms<StudioSchema<"PublishStatusOut">, PublishStatus>,
-  true satisfies Conforms<
-    StudioSchema<"TriggerHealthPage">["items"][number],
-    TriggerHealth
-  >,
-  true satisfies Conforms<StudioSchema<"DraftRevisionPage">, DraftRevisionPage>,
-  true satisfies Conforms<
-    StudioSchema<"RunDefinitionOut">,
-    RunDefinition,
-    "definition"
-  >,
-  true satisfies Conforms<
-    StudioSchema<"AgentDriftListOut">["items"][number],
-    AgentDrift
-  >,
-  true satisfies Conforms<
-    StudioSchema<"PromotionGatePage">["items"][number],
-    PromotionGate
-  >,
+  true satisfies Conforms<StudioSchema<'StudioFlowOut'>, StudioFlow, 'definition'>,
+  true satisfies Conforms<StudioSchema<'FlowRollup'>, FlowRollup>,
+  true satisfies Conforms<StudioSchema<'FlowVersionPage'>, FlowVersionPage>,
+  true satisfies Conforms<StudioSchema<'FlowVersionDetailOut'>, FlowVersionDetail, 'definition'>,
+  true satisfies Conforms<StudioSchema<'EditLockOut'>, EditLock>,
+  true satisfies Conforms<StudioSchema<'PublishStatusOut'>, PublishStatus>,
+  true satisfies Conforms<StudioSchema<'TriggerHealthPage'>['items'][number], TriggerHealth>,
+  true satisfies Conforms<StudioSchema<'DraftRevisionPage'>, DraftRevisionPage>,
+  true satisfies Conforms<StudioSchema<'RunDefinitionOut'>, RunDefinition, 'definition'>,
+  true satisfies Conforms<StudioSchema<'AgentDriftListOut'>['items'][number], AgentDrift>,
+  true satisfies Conforms<StudioSchema<'PromotionGatePage'>['items'][number], PromotionGate>,
 ];

@@ -39,6 +39,4 @@ pnpm --silent dlx "openapi-typescript@$TS_CLIENT_VERSION" "$SCHEMA" -o "$OUT" >/
     "// Do not edit. Run \`make studio-types\` after changing a Studio route or model."
   cat "$OUT"
 } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-# The repo's own (lockfile-pinned) Prettier, so `pnpm lint` and the check agree.
-(cd "$REPO_ROOT/packages/frontend" && npx --no-install prettier --log-level warn --write src/lib/studio-api.gen.ts)
 echo "gen_studio_types: wrote $(basename "$SCHEMA") and $(basename "$OUT")"

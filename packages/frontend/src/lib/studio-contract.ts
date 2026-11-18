@@ -21,21 +21,17 @@
  * agree on by hand; keep the list short and say why.
  */
 
-import type { components, paths } from "./studio-api.gen";
+import type { components, paths } from './studio-api.gen';
 
 /** A named schema from the generated `/api` contract. */
-export type StudioSchema<Name extends keyof components["schemas"]> =
-  components["schemas"][Name];
+export type StudioSchema<Name extends keyof components['schemas']> = components['schemas'][Name];
 
-type JsonOf<R> = R extends { content: { "application/json": infer T } }
-  ? T
-  : never;
+type JsonOf<R> = R extends { content: { 'application/json': infer T } } ? T : never;
 
 /** The JSON body of an operation's 200 or 201 response. */
-export type StudioResponse<
-  P extends keyof paths,
-  M extends keyof paths[P],
-> = paths[P][M] extends { responses: infer R }
+export type StudioResponse<P extends keyof paths, M extends keyof paths[P]> = paths[P][M] extends {
+  responses: infer R;
+}
   ? R extends { 200: infer Ok }
     ? JsonOf<Ok>
     : R extends { 201: infer Created }

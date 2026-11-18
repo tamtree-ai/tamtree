@@ -4,7 +4,7 @@ Releases are cut by **pushing a `vX.Y.Z` tag**. That tag triggers
 `.github/workflows/release.yml`, which publishes the production image and the
 Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
 
-## What the automation does (on a `vX.Y.Z` tag)
+## What the automation does (on a `vX.Y.Z` tag, not `vX.Y.Z-pre.N`)
 
 1. **Version gate** — `scripts/check_release_version.py --tag vX.Y.Z` asserts the
    tag, `pyproject.toml`, the Helm chart `version`/`appVersion`, and the top
@@ -51,6 +51,58 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
   smokes on every push; `release.yml` is only the publish-and-tag path.
 - `workflow_dispatch` is a **dry run**: it builds and packages but pushes
   nothing and creates no release — safe to run any time to validate the build.
+- `release.yml` ignores tags with a `-` suffix (`!v*.*.*-*`). `-pre.N` tags go
+  to `prerelease.yml` instead; see *Private pre-releases*.
+
+## Private pre-releases
+
+A pre-release is a **private, internal** build of the core. It exists so
+`tamtree-ee` can build and test against a fixed core version before the first
+public release. It is not a release: nothing about it is public, and the tag
+does not appear in the public repository.
+
+**Tag format:** `vX.Y.Z-pre.N`, where `X.Y.Z` is the next planned release
+(today `v0.1.0-pre.1`, `v0.1.0-pre.2`, …). `vX.Y.Z` itself is reserved for the
+public release; never use it for a pre-release.
+
+**What the tag does.** Pushing it triggers `.github/workflows/prerelease.yml`,
+which builds `deploy/docker/Dockerfile` and pushes:
+
+- `ghcr.io/tamtree-ai/tamtree-prerelease:vX.Y.Z-pre.N`
+- `ghcr.io/tamtree-ai/tamtree-prerelease:sha-<commit>`
+
+Each image carries `org.opencontainers.image.revision` (the commit) and
+`org.opencontainers.image.version` (the tag).
+
+**What it does not do.** No Helm chart, no GitHub Release, no version gate, no
+push to `ghcr.io/tamtree-ai/tamtree`. `release.yml` ignores tags with a `-`
+suffix, so a pre-release tag can never publish under the public name. Do not
+bump `pyproject.toml`, the chart or `CHANGELOG.md` for one.
+
+**Cutting one:**
+
+1. `make ci` green on `main`.
+2. Tag and push:
+   ```sh
+   git tag -a vX.Y.Z-pre.N -m "<why: e.g. M1 moved out>"
+   git push origin vX.Y.Z-pre.N
+   ```
+3. Check that only the **prerelease** workflow ran, and that the package
+   `tamtree-prerelease` is still **Private**.
+4. Re-pin `tamtree-ee`: set its `CORE_VERSION` file to the new tag.
+
+Cut one whenever `tamtree-ee` needs a core change to build against (for
+example after each enterprise-separation move), not on a schedule.
+
+**Rules:**
+
+- The `tamtree-prerelease` package stays private. Only `tamtree-ee` has read
+  access (Package settings → *Manage Actions access*).
+- Never give a pre-release image to anyone outside the team. It is internal
+  and may carry licence terms that predate the public release.
+- At the public switchover these tags and the package stay with the private
+  history (`tamtree-archive`), and `tamtree-ee` re-pins to the public
+  `vX.Y.Z`.
 
 ## Publishing the public wheels
 

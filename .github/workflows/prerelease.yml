@@ -1,0 +1,47 @@
+name: prerelease
+
+# R0 (ee-separation): private core pre-releases for tamtree-ee's CI to pin.
+# Tag vX.Y.Z-pre.N -> ghcr.io/tamtree-ai/tamtree-prerelease:vX.Y.Z-pre.N.
+# See RELEASING.md, "Private pre-releases".
+# Never the public package name, never a chart, never a GitHub Release.
+
+on:
+  push:
+    tags: ["v*.*.*-pre.*"]
+  workflow_dispatch: # dry run: build only
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/tamtree-ai/tamtree-prerelease
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: github.ref_type == 'tag'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref_type == 'tag' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

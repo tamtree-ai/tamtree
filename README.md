@@ -15,7 +15,8 @@ See [docs/architecture.md](docs/architecture.md) §12. In short:
 - `packages/` — Apache-2.0 monorepo (`uv` + `pnpm` workspaces). The **kernel**
   is `packages/engine` + `packages/kernel`; everything else is an extension
   loaded through the plugin registry (§17.8).
-- `ee/` — commercial license (see `ee/LICENSE`), control-plane extensions.
+- The enterprise edition is a separate, proprietary package, not part of this
+  repository. It is loaded at boot through the `tamtree.application` entry point.
 - `deploy/` — Docker Compose and Helm; `deploy/observability/` connects a trace
   backend.
 - `docs/architecture.md` — the authoritative spec (behavior).
@@ -62,4 +63,4 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 ## License
 
 - `packages/`, `deploy/`, `docs/`, `examples/`, `e2e/`: [Apache-2.0](LICENSE)
-- `ee/`: commercial — see [ee/LICENSE](ee/LICENSE)
+- The enterprise edition: proprietary, distributed separately

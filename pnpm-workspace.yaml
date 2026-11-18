@@ -2,5 +2,3 @@ packages:
   - packages/frontend
   - packages/widget
   - e2e
-  # An editor extension developed beside the core, when its folder is present.
-  - ee/editor

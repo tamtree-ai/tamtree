@@ -15,7 +15,7 @@ Everything here is read from `.github/workflows/ci.yml` and the `Makefile`. Sect
 | `migration-history` | `scripts/check_migrations_append_only.py`: a migration already on `main` keeps its `revision`, `down_revision` and file name (§10.1) |
 | `python-tests` | pytest for each package, with a coverage floor for each (below). Includes `test_migrations_linear.py`, which fails a branch that forks the migration history. |
 | `js-gates` | `pnpm lint`, `typecheck`, `test` and `build`, and the widget's gzipped size budget |
-| `license-audit` | the licence policy for Python and JavaScript dependencies, the `ee/` header check, and a ban on n8n packages |
+| `license-audit` | the licence policy for Python and JavaScript dependencies, and a ban on n8n packages |
 | `kernel-smoke` | starts the API and a worker with no plugin packages installed. The specification makes it release-blocking (§20.1): do not release while it fails. |
 | `public-wheels` | `make public-wheels-check`: the two published packages, `tamtree-plugin-sdk` and `tamtree-exec`, install in a fresh environment without the kernel, and the example plugin's contract tests pass against them |
 | `clients` | `make clients-check`: the generated client SDKs match the OpenAPI schema |
@@ -57,10 +57,9 @@ The matrix still lists `sdk`, which was renamed `kernel` on 2026-09-27. That leg
 
 ## Licences and boundaries
 
-`license-audit` runs three checks:
+`license-audit` runs two checks:
 
 - **Licence policy.** `scripts/audit_licenses.py` reads the output of `pip-licenses` and `pnpm licenses list`. It allows MIT, Apache-2.0, the BSD family, ISC, the Python licences, PostgreSQL, Zlib, Unlicense and CC0, and fails on GPL (including LGPL and AGPL), SSPL, BUSL, Elastic, Commons Clause and fair-code licences.
-- **`ee/` headers.** `scripts/check_ee_headers.py` checks the open-core boundary file by file, alongside import Rule 2.
 - **No n8n.** A search of every manifest and lockfile for `n8n`, `n8n-nodes` and `@n8n/` fails the job if any are found (§19.4).
 
 ## Generated files

@@ -81,7 +81,7 @@ jobs:
       - run: pnpm --filter @tamtree/widget size
 
   license-audit:
-    name: license audit + ee/ boundary + n8n ban (§18.3, §8, §19.4)
+    name: license audit + n8n ban (§18.3, §19.4)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +95,6 @@ jobs:
       - run: uv run pip-licenses --from=mixed --format=json --output-file=py-licenses.json
       - run: pnpm licenses list --json > js-licenses.json
       - run: uv run python scripts/audit_licenses.py py-licenses.json js-licenses.json
-      - run: uv run python scripts/check_ee_headers.py
       - name: n8n package ban (§19.4)
         run: |
           ! grep -riE '"n8n|n8n-nodes|@n8n/' \

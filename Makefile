@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check ee-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -265,21 +265,16 @@ lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 migrations-check: ## fail if this branch edits a migration already on origin/main (§10.1)
 	python3 scripts/check_migrations_append_only.py
 
-# The core is built so an application extension can live in another repository:
-# it never names one, and a commit touches the extension's folder or the rest,
-# never both. `community-check` proves the committed tree builds and passes with
-# that folder removed; `ee-check` runs the extension's own gates when it is here.
+# The application extension lives in another repository, checked out beside
+# this one, and the core never names it. `community-check` proves the committed
+# tree builds and passes on its own; the extension runs its own gates.
 EDITION_BASE ?= origin/main
-edition-check: ## the core names no extension, each commit touches one side, extension files carry their header
+edition-check: ## the core names no extension, and no commit touches an extension folder and the rest together
 	python3 scripts/check_edition_boundary.py
 	scripts/check_commit_sides.sh $(EDITION_BASE)
-	python3 scripts/check_ee_headers.py
 
 community-check: ## build and test the committed tree with the extension folder removed (COMMUNITY_FULL=1 for the whole suites)
 	scripts/community_check.sh
-
-ee-check: ## the extension's own gates, when its folder is present
-	@if [ -f ee/Makefile ]; then $(MAKE) --no-print-directory -C ee check; else echo "ee-check skipped: no extension folder."; fi
 
 test: ## pytest + the JS test suites
 	uv run pytest
@@ -308,7 +303,6 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory docs-lint
 	$(MAKE) --no-print-directory monitoring-sync-check
 	$(MAKE) --no-print-directory community-check
-	$(MAKE) --no-print-directory ee-check
 
 coverage: ## pytest per package with the §13 coverage floors (runs them all, then fails if any did)
 	@failed=""; for gate in $(COV_GATES); do \
@@ -319,11 +313,10 @@ coverage: ## pytest per package with the §13 coverage floors (runs them all, th
 	done; \
 	if [ -n "$$failed" ]; then echo "== coverage FAILED:$$failed"; exit 1; fi
 
-license-audit: ## licence allowlist + ee/ headers + n8n package ban (§18.3, §8, §19.4)
+license-audit: ## licence allowlist + n8n package ban (§18.3, §19.4)
 	uv run pip-licenses --from=mixed --format=json --output-file=/tmp/tamtree-py-licenses.json
 	pnpm licenses list --json > /tmp/tamtree-js-licenses.json
 	uv run python scripts/audit_licenses.py /tmp/tamtree-py-licenses.json /tmp/tamtree-js-licenses.json
-	uv run python scripts/check_ee_headers.py
 	! grep -riE '"n8n|n8n-nodes|@n8n/' pyproject.toml uv.lock pnpm-lock.yaml package.json packages/*/pyproject.toml packages/*/package.json
 
 ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, trivy if installed (run `make infra-down` first)

@@ -14,7 +14,6 @@ members = [
     "tamtree-ai",
     "tamtree-authoring",
     "tamtree-connector-minio",
-    "tamtree-ee",
     "tamtree-embeddings-fastembed",
     "tamtree-engine",
     "tamtree-evals",
@@ -4018,23 +4017,6 @@ requires-dist = [
     { name = "tamtree-plugin-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/plugin-sdk" },
 ]
 provides-extras = ["testing"]
-
-[[package]]
-name = "tamtree-ee"
-version = "0.1.0.dev0"
-source = { editable = "ee/server" }
-dependencies = [
-    { name = "tamtree-kernel" },
-    { name = "tamtree-plugin-sdk" },
-    { name = "tamtree-server" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "tamtree-kernel", editable = "packages/kernel" },
-    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
-    { name = "tamtree-server", editable = "packages/server" },
-]
 
 [[package]]
 name = "tamtree-embeddings-fastembed"

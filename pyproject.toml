@@ -50,10 +50,6 @@ members = [
     "plugins/tamtree-vectorstore-opensearch",
     "plugins/tamtree-connector-minio",
     "plugins/tamtree-social-publish",
-    # An application extension developed beside the core, when its folder is
-    # present. A glob so the workspace resolves the same with the folder absent
-    # (`make community-check`). Never in the default install.
-    "ee/server*",
 ]
 
 [tool.uv.sources]

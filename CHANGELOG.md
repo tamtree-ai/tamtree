@@ -14,6 +14,34 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Breaking
 
+- **Self-host sign-up is closed after the first account (SEC7).** Without an
+  invite, `POST /api/auth/register` now succeeds only while the instance has no
+  users. Set `TAMTREE_ALLOW_OPEN_SIGNUP=true` to let anyone who can reach the
+  instance make a workspace. Declaring the plugin set also needs an instance
+  operator: an owner of the first workspace, or an address in
+  `TAMTREE_INSTANCE_OPERATORS`.
+- **The prod Compose overlay requires `POSTGRES_PASSWORD`.** An install that
+  never set one was initialised with `tamtree`: set `POSTGRES_PASSWORD=tamtree`
+  in `deploy/docker/.env` to boot, then rotate it.
+- **Agents ask before sending data to an address they chose (SEC6).** After an
+  agent reads web content, and from the first message of a run that came in
+  from outside (a webhook, a form, a polled inbox), a call to `web_fetch`, an
+  MCP tool or another egress tool waits for approval unless its URL appeared in
+  content the agent did not write. `allow_autonomous` on the attachment opts a
+  tool out. `CONTRACTS_VERSION` 2.15.0 adds `ToolSpec.egress` (additive).
+- **A crew step in an externally triggered run gates side-effecting tools
+  (SEC5).** Its child crew is now an untrusted-channel run, as a chat with an
+  end user already was.
+
+### Security
+
+- Secure deployments name the session cookie `__Host-tamtree_session`; the old
+  name is still read for one release (SEC8).
+- A template package's decompressed size is capped at 20 MB in total (SEC8).
+- Webhooks can be served from their own host: `TAMTREE_WEBHOOK_PUBLIC_URL`,
+  `deploy/docker/caddy-sites/webhook-origin.caddy.example`, and Helm
+  `ingress.webhookHost` (SEC9).
+
 - **HTTP Request now fails the step on 4xx/5xx.** The step error gives the
   status, the first 300 characters of the response and the request ID when
   there is one, and in *Binary file* mode no attachment is stored. Before, an

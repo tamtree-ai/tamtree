@@ -119,6 +119,10 @@ export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 
 # 1. Back up first. Always. See backup-restore.md.
 
+# Since the security sweep, the prod overlay refuses to start without
+# POSTGRES_PASSWORD. An install that never set one was created with `tamtree`:
+# put POSTGRES_PASSWORD=tamtree in .env first, and rotate it afterwards.
+
 # 2. Take the new version
 git pull                       # or edit TAMTREE_IMAGE to a new pinned tag
 docker compose pull

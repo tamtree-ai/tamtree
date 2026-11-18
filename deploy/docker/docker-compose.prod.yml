@@ -144,6 +144,14 @@ services:
 
   postgres:
     restart: unless-stopped
+    # SEC2 follow-up (security sweep S6): production refuses the default owner
+    # password. Compose interpolates the whole file before starting anything,
+    # so an unset POSTGRES_PASSWORD stops `up` here, before any service runs.
+    # Upgrading an install that never set one: its volume was initialised with
+    # `tamtree`, so set POSTGRES_PASSWORD=tamtree in .env to boot, then rotate it
+    # (ALTER ROLE tamtree PASSWORD ...; update .env; up -d).
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/docker/.env (an existing install was initialised with tamtree; set that, then rotate)}
     # Measured 144 MiB idle; the rest is page cache, which is what makes a
     # database fast. Give it room rather than trimming to the idle figure.
     mem_limit: ${POSTGRES_MEM_LIMIT:-1g}

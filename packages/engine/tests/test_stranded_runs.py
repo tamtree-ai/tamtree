@@ -125,3 +125,23 @@ async def test_another_temporal_error_is_not_mistaken_for_a_missing_workflow() -
     with pytest.raises(Exception):  # noqa: B017 - the error boundary decides the type
         await ActivityEnvironment().run(activities.sweep_stranded_runs, StrandedRunSweepInput())
     assert runs.transitions == []  # never failed on a guess
+
+
+async def test_the_worker_takes_its_activity_limit_from_the_settings() -> None:
+    """R2: `create_worker` passes `EngineSettings.max_concurrent_activities`."""
+    from tamtree_engine import TQ_DEFAULT
+    from tamtree_engine.temporal import create_worker
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.testing import WorkflowEnvironment
+
+    env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        ctx = RuntimeContext(
+            registry=PluginRegistry(),
+            settings=EngineSettings(max_concurrent_activities=7),
+            object_store=InMemoryObjectStore(),
+        )
+        worker = create_worker(env.client, ctx, TQ_DEFAULT)
+        assert worker.config()["max_concurrent_activities"] == 7
+    finally:
+        await env.shutdown()

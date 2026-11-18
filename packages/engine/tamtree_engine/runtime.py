@@ -104,6 +104,10 @@ class EngineSettings(BaseModel):
     # `code_run` is built in and never depends on the App Runtime. Left False
     # (a context built without settings), a call fails closed.
     code_run_available: bool = False
+    # R2 (architecture review F2): activities each worker runs at once, per task
+    # queue. None keeps Temporal's default (100); the server derives it from its
+    # database pool (`Settings.worker_activity_concurrency`).
+    max_concurrent_activities: int | None = None
 
 
 @dataclass(frozen=True)

@@ -213,6 +213,24 @@ The three presets map the sizes onto chart values: `values-small.yaml` (hobby), 
 
 The limits are still judgements. No role's memory has been measured under load on its own; each limit is scaled from how the all-in-one container behaved (1107 to 1697 MiB as users rose eight times).
 
+## Database connections
+
+Every Tamtree process keeps its own pool of Postgres connections, so the total grows with the number of processes. Work out the total before you add API replicas or worker pools, and keep it under Postgres `max_connections` (100 by default), with room for backups, migrations and your own `psql` sessions.
+
+Each pool holds `TAMTREE_DB_POOL_SIZE` connections (default 5) and may open `TAMTREE_DB_MAX_OVERFLOW` more under load (default 10). A request that finds the pool full waits `TAMTREE_DB_POOL_TIMEOUT_S` seconds (default 30) and then fails.
+
+| Process | Connections at most |
+|---|---|
+| API or webhook replica | size + overflow, for requests (15 by default), plus a few for start-up |
+| Worker replica | size + overflow (15), plus 4 for crew conversation state, plus 1 or 2 for guardrails and error reports |
+| Temporal (Compose) | its own pool, against its own two databases on the same server |
+
+So the defaults on one server (one all-in-one container and Temporal) need about 45, and a Kubernetes install with two API replicas, two webhook replicas and three worker pools needs about 7 × 20 = 140, which is more than the default `max_connections`. Either raise `max_connections`, lower the pool size, or put PgBouncer in front of Postgres in transaction mode. Tamtree sets each request's workspace with a transaction-local setting, so transaction pooling is safe.
+
+### Activities per worker
+
+A worker runs at most `TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES` activities at once on each task queue. Left at 0, it is twice the pool (size + overflow), which is 30 by default. Before this was a setting, Temporal's own default of 100 per queue applied, and a worker serving five queues could start hundreds of activities against 15 connections; under a burst they waited out the pool timeout and failed. If you raise the pool, the activity limit follows. Set it on its own only when your workers spend most of their time waiting on models rather than the database.
+
 ## What is not measured
 
 1. **The six-container `scale` overlay under load.** Its idle memory per role is measured, and the chart's requests come from it. How each role behaves under sustained load is not, so every per-role limit is still a judgement. `--shape scale` is ready to run.

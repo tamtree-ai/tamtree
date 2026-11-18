@@ -102,6 +102,14 @@ config:
   # SEC9: base URL for resume and test-capture links when webhooks have their
   # own host (ingress.webhookHost). Empty: publicUrl.
   webhookPublicUrl: ""
+  # R2: each process's Postgres pool, and the activities a worker runs at once
+  # per task queue (0 = twice the pool). Budget the total against Postgres
+  # max_connections: docs/self-hosting/size-and-cost/sizing.md.
+  db:
+    poolSize: 5
+    maxOverflow: 10
+    poolTimeoutS: 30
+  workerMaxConcurrentActivities: 0
   # Comma-separated emails that may declare the plugin set, besides owners
   # of the first workspace.
   instanceOperators: ""

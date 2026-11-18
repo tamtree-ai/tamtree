@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from pydantic import AliasChoices, Field
 from pydantic.fields import FieldInfo
@@ -69,6 +69,14 @@ class _FileBackedEnvSource(PydanticBaseSettingsSource):
                     ) from exc
                 break
         return values
+
+
+class PoolSizing(TypedDict):
+    """R2: `db.create_engine`'s pool keywords, from `Settings.db_pool`."""
+
+    pool_size: int
+    max_overflow: int
+    pool_timeout_s: float
 
 
 class Settings(BaseSettings):
@@ -176,6 +184,36 @@ class Settings(BaseSettings):
     # sets the previous root key here so DEKs still wrapped under it stay
     # decryptable until they are re-wrapped.
     root_key_previous: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY_PREVIOUS")
+    # R2 (architecture review F2): each engine's connection pool, per process.
+    # The API holds two engines (owner and runtime) and the worker one, so a
+    # process can open up to 2 x (size + overflow) connections. The budget for a
+    # whole deployment is in docs/self-hosting/size-and-cost/sizing.md.
+    db_pool_size: int = Field(default=5, ge=1, validation_alias="TAMTREE_DB_POOL_SIZE")
+    db_max_overflow: int = Field(default=10, ge=0, validation_alias="TAMTREE_DB_MAX_OVERFLOW")
+    db_pool_timeout_s: float = Field(default=30, gt=0, validation_alias="TAMTREE_DB_POOL_TIMEOUT_S")
+    # R2: activities one worker runs at once, per task queue. 0 (the default)
+    # derives it from the pool: twice its size plus overflow, since an activity
+    # holds a connection only while a query runs and spends most of its time on
+    # model calls and HTTP. Temporal's own default (100 per queue, with a worker
+    # serving up to five queues) could put hundreds of activities on 15
+    # connections, which then wait out the pool timeout and fail.
+    worker_max_concurrent_activities: int = Field(
+        default=0, ge=0, validation_alias="TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES"
+    )
+
+    def worker_activity_concurrency(self) -> int:
+        return self.worker_max_concurrent_activities or 2 * (
+            self.db_pool_size + self.db_max_overflow
+        )
+
+    def db_pool(self) -> "PoolSizing":
+        """The pool keywords for `db.create_engine`."""
+        return {
+            "pool_size": self.db_pool_size,
+            "max_overflow": self.db_max_overflow,
+            "pool_timeout_s": self.db_pool_timeout_s,
+        }
+
     public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
     # SEC9 (security sweep S1, decision D4): the origin webhook links are minted
     # on (resume and test-capture URLs), when webhooks are served from their own

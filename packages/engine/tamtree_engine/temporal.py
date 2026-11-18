@@ -608,6 +608,7 @@ def create_worker(
         ],
         workflow_runner=_WORKFLOW_RUNNER,
         max_heartbeat_throttle_interval=_HEARTBEAT_THROTTLE,
+        max_concurrent_activities=ctx.settings.max_concurrent_activities,  # R2
     )
 
 

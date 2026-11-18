@@ -178,6 +178,19 @@
         "webhookPublicUrl": {
           "type": "string"
         },
+        "db": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "poolSize": { "type": "integer", "minimum": 1 },
+            "maxOverflow": { "type": "integer", "minimum": 0 },
+            "poolTimeoutS": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "workerMaxConcurrentActivities": {
+          "type": "integer",
+          "minimum": 0
+        },
         "binaryGcTtlDays": {
           "type": "integer",
           "minimum": 0

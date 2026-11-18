@@ -52,6 +52,18 @@ groups:
           summary: "More than 10% of span-export batches are failing"
           runbook: "docs/user-guide/runs/watching-runs.md — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
 
+      # R8 (architecture review F9): failures the code swallows on purpose
+      # (an audit or cost row not written, a rate limit failing open). Each one
+      # is fine alone; a steady rate means a sink or a limiter has been down
+      # for a while. `site` says which.
+      - alert: TamtreeSoftFailuresSustained
+        expr: sum by (site) (rate(tamtree_soft_failures_total[15m])) > 0.05
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Swallowed failures at {{ $labels.site }} for 15 minutes"
+          runbook: "docs/self-hosting/keep-it-running/monitoring.md — audit.* and money.* mean rows are missing; limits.* mean Redis is unreachable and limits are per process."
+
       # REMOVED, deliberately: TamtreePartitionRunwayShort.
       #
       # The rule was written and the SQL behind it works (verified live: 35.0

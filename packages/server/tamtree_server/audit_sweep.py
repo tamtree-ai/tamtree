@@ -36,6 +36,7 @@ from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.authz import ROUTE_TABLE
+from tamtree_server.telemetry import record_soft_failure
 
 __all__ = [
     "ACTION_OVERRIDES",
@@ -234,6 +235,7 @@ async def audit_sweep_middleware(
         await _record(request, response)
     except Exception:
         logger.warning("audit sweep write failed", exc_info=True)
+        record_soft_failure("audit.sweep")  # R8
     return response
 
 

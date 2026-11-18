@@ -85,6 +85,7 @@ from tamtree_server.knowledge_providers import (
     pick_reranker,
 )
 from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
+from tamtree_server.telemetry import record_soft_failure
 
 __all__ = [
     "MAX_FEDERATED_KBS",
@@ -656,6 +657,7 @@ class RetrievalPipeline:
                 )
         except Exception:
             logger.warning("could not ledger query-transform spend for kb %s", kb_id, exc_info=True)
+            record_soft_failure("money.query_transform_spend")  # R8
 
     # -- one base, one query ---------------------------------------------------------
 

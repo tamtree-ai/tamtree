@@ -20,6 +20,7 @@ from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 from tamtree_server.retrieval_budget import RetrievalBudget
 from tamtree_server.settings import Settings
+from tamtree_server.telemetry import record_soft_failure
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +153,7 @@ class ServerHostServices:
                 )
         except Exception as exc:  # never fail a caller over a ledger row
             logger.warning("host.ledger() write failed for run %s: %s", entry.run_id, exc)
+            record_soft_failure("money.host_ledger")  # R8
 
     # -- settings ----------------------------------------------------------
 

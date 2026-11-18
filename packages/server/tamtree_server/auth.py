@@ -49,6 +49,7 @@ from tamtree_server.audit import record_audit
 from tamtree_server.profile import PROFILE_COLUMNS, ProfileFields, profile_from_row
 from tamtree_server.ratelimit import KeyLimits
 from tamtree_server.settings import Settings
+from tamtree_server.telemetry import record_soft_failure
 from tamtree_server.v1 import ApiError
 
 __all__ = [
@@ -583,6 +584,7 @@ class LoginThrottle:
             return int(results[-1])
         except Exception:
             logger.warning("login throttle: Redis unavailable, using the local window")
+            record_soft_failure("limits.login_throttle")  # R8
             return None
 
     async def throttled(self, email: str, ip: str) -> bool:

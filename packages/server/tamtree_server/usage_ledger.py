@@ -43,6 +43,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_kernel.pricing import CostSource, PriceRow, resolve_cost
 
+from tamtree_server.telemetry import record_soft_failure
+
 logger = logging.getLogger(__name__)
 
 # Node-id namespaces (§10.2). Each must be stable across an at-least-once
@@ -156,6 +158,7 @@ async def record_usage(
             )
     except Exception as exc:  # never fail a caller over a cost row
         logger.warning("usage_ledger write failed for %s: %s", node_id, exc)
+        record_soft_failure("money.usage_ledger")  # R8
 
 
 async def _price(

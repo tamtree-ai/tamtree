@@ -51,6 +51,8 @@ class BuiltinTool:
     input_schema: dict[str, Any]
     side_effecting: bool = False
     untrusted_source: bool = False
+    # Contracts 2.15.0 (SEC6): its arguments leave the workspace.
+    egress: bool = False
     # Contracts 2.13.0: a read-only built-in is safe to call again (S3).
     retry: Literal["idempotent", "side_effect"] = "side_effect"
 
@@ -73,6 +75,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
                 "required": ["url"],
             },
             untrusted_source=True,
+            egress=True,
             retry="idempotent",
         ),
         BuiltinTool(
@@ -99,6 +102,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
             },
             side_effecting=True,
             untrusted_source=True,
+            egress=True,
         ),
         BuiltinTool(
             id="web_search",
@@ -116,6 +120,7 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
                 "required": ["query"],
             },
             untrusted_source=True,
+            egress=True,
             retry="idempotent",
         ),
         BuiltinTool(
@@ -193,6 +198,7 @@ def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:
                 entrypoint=tool.entrypoint,
                 side_effecting=tool.side_effecting,
                 untrusted_source=tool.untrusted_source,
+                egress=tool.egress,
                 retry=tool.retry,
                 allow_autonomous=allow_autonomous,
                 description=tool.description,

@@ -10923,6 +10923,11 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Egress
+             * @default false
+             */
+            egress: boolean;
             /** Endpoint */
             endpoint?: string | null;
             /** Entrypoint */

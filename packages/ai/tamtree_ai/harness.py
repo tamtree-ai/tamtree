@@ -168,7 +168,12 @@ from tamtree_ai.structured_answer import (
 from tamtree_ai.tool_arguments import ToolArgumentsMiddleware
 from tamtree_ai.tool_failures import ToolFailureMiddleware
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
-from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
+from tamtree_ai.untrusted import (
+    UntrustedContentMiddleware,
+    UntrustedLedger,
+    egress_gate,
+    untrusted_gate,
+)
 from tamtree_ai.usage_middleware import (
     CostReservationMiddleware,
     MemberUsageMiddleware,
@@ -2349,6 +2354,11 @@ class CrewSegmentRunner:
             lead_gate = self._approval_gate(lead_specs)
             if lead_gate is not None:
                 middleware.append(lead_gate)
+            # SEC6: someone else's text from the first message, so an egress
+            # call to an address the model chose parks too.
+            lead_egress = egress_gate(lead_specs)
+            if lead_egress is not None:
+                middleware.append(lead_egress)
         else:
             # CE15: `code_run` set to `always` asks every time, so the taint
             # gate below leaves it out rather than asking twice.
@@ -2463,6 +2473,9 @@ class CrewSegmentRunner:
             member_gate = self._approval_gate(member_specs)
             if member_gate is not None:
                 member_middleware.append(member_gate)
+            member_egress = egress_gate(member_specs)  # SEC6, as the lead's
+            if member_egress is not None:
+                member_middleware.append(member_egress)
         elif member_always is not None:
             member_middleware.append(member_always)
         if any(spec.untrusted_source for spec in member_specs):

@@ -803,4 +803,13 @@ from typing import Final
 # Also in 2.14.0 (E3): `extensions.TextRecallable`, an optional Protocol for a
 # `MemoryStore` that owns extraction and embedding (`recall_text`,
 # `write_text`). Asked for with `isinstance`; `MemoryStore` is unchanged.
-CONTRACTS_VERSION: Final = "2.14.0"
+#
+# 2.15.0 (security sweep SEC6, S3): additive — `ToolSpec.egress` (default
+# `False`) marks a tool whose arguments leave the workspace (a fetch, a search
+# query). It is separate from `side_effecting` ("changes state"): a read-only
+# tool can still carry data out. After an untrusted read, or on an untrusted
+# channel, an egress call parks on approval unless its URL appeared verbatim in
+# content the model did not write (URL provenance, decision D2). The first-party
+# `web_fetch`, `web_search` and `http_request` set it; every `mcp_external` tool
+# is treated as egress whatever it says. `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.15.0"

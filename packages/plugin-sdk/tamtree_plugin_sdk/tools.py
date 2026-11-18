@@ -57,6 +57,14 @@ class ToolSpec(BaseModel):
     # approval even on a trusted channel, unless `allow_autonomous` (OWASP
     # ASI01). Defaults off, so every existing tool behaves as before.
     untrusted_source: bool = False
+    # Contracts 2.15.0 (security sweep SEC6): this tool's arguments leave the
+    # workspace (a fetch, a search query, a third-party API). Not the same as
+    # `side_effecting`: a read-only tool can still carry data out. After an
+    # untrusted read (or on an untrusted channel) an egress call parks on
+    # approval unless its URL was seen verbatim in content the model did not
+    # write, unless `allow_autonomous`. `mcp_external` tools count as egress
+    # whatever this says (`sends_data_out`).
+    egress: bool = False
     # Contracts 2.13.0 (crew step mode S3, O14): whether a call that failed may
     # simply be made again. `idempotent` (a read, a lookup): the `run_tool`
     # activity retries it with backoff. `side_effect` (the default): one
@@ -93,6 +101,11 @@ class ToolSpec(BaseModel):
     # MCP server would be both nondeterministic and a per-turn round trip.
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
+
+    def sends_data_out(self) -> bool:
+        """SEC6: whether a call's arguments leave the workspace. An MCP server
+        is someone else's endpoint, so its tools count whatever they declare."""
+        return self.egress or self.kind == "mcp_external"
 
     def advertised_description(self) -> str:
         """What the model reads as this tool's description.

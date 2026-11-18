@@ -21,7 +21,7 @@ engine-fired surfaces skip the fire and leave a denied
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from tamtree_server.settings import Settings
+from tamtree_server.settings import current_settings
 
 __all__ = ["CONCURRENCY_LIMIT_CODE", "CONCURRENCY_LIMIT_MESSAGE", "concurrency_exceeded"]
 
@@ -51,7 +51,7 @@ async def concurrency_exceeded(conn: AsyncConnection, workspace_id: str) -> bool
     if row is not None and row.max_concurrent_runs is not None:
         cap = int(row.max_concurrent_runs) or None  # explicit 0 = unlimited
     else:
-        cap = Settings().default_max_concurrent_runs_effective()
+        cap = current_settings().default_max_concurrent_runs_effective()  # R14: per admission
     if cap is None:
         return False
     await conn.execute(

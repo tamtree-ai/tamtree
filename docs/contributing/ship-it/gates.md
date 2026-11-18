@@ -55,6 +55,8 @@ The matrix still lists `sdk`, which was renamed `kernel` on 2026-09-27. That leg
 
 [Repository map](../find-your-way/repo-map.md) draws the same layers as a diagram.
 
+One more rule lives in a test rather than a contract: **no new module imports `studio` or `v1`**. Those two are route modules, and shared logic belongs in a module that imports neither. `test_studio_v1_importers.py` lists today's importers. A new one fails the test, and so does a listed one that stopped importing them, so the list can only get shorter.
+
 ## Licences and boundaries
 
 `license-audit` runs two checks:

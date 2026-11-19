@@ -12,6 +12,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -31,13 +32,13 @@ audit = _load()
 TODAY = dt.date(2026, 11, 18)
 
 
-def _finding(package: str = "pillow", version: str = "12.3.0", id: str = "CVE-1", **kw):
+def _finding(package: str = "pillow", version: str = "12.3.0", id: str = "CVE-1", **kw: Any) -> Any:
     return audit.Finding(
         ecosystem=kw.pop("ecosystem", "python"), package=package, version=version, id=id, **kw
     )
 
 
-def _entry(**kw):
+def _entry(**kw: Any) -> Any:
     base = {
         "ecosystem": "python",
         "package": "pillow",

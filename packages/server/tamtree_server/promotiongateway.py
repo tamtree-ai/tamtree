@@ -24,6 +24,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import PromotionGateItem, PromotionGateResult, PromotionOutcome
 from tamtree_kernel import FlowDefinition
+from tamtree_kernel.hooks import PromotionReview
+from tamtree_kernel.registry import PluginRegistry
 from temporalio.client import Client
 
 from tamtree_server.triggers import rearm_published_triggers
@@ -35,9 +37,14 @@ RunsClientFactory = Callable[[], Awaitable[Client]]
 
 class PgPromotionGateway:
     def __init__(
-        self, engine: AsyncEngine, *, runs_client_factory: RunsClientFactory | None = None
+        self,
+        engine: AsyncEngine,
+        *,
+        runs_client_factory: RunsClientFactory | None = None,
+        registry: PluginRegistry | None = None,
     ) -> None:
         self._engine = engine
+        self._registry = registry
         self._runs_client_factory = runs_client_factory
         self._runs_client: Client | None = None
         self._client_lock = asyncio.Lock()
@@ -98,7 +105,18 @@ class PgPromotionGateway:
                 )
             eval_score = min(scores) if scores else None
 
-            if all_passed:
+            held = all_passed and not await self._approved(
+                PromotionReview(
+                    workspace_id=workspace_id,
+                    flow_id=flow_id,
+                    version_id=version_id,
+                    candidate_version=candidate_version,
+                    eval_score=eval_score,
+                )
+            )
+            # Licensing S6: a held candidate gets no write at all — it stays
+            # `pending_gate` and the active version does not move.
+            if all_passed and not held:
                 await self._activate(
                     conn,
                     workspace_id=workspace_id,
@@ -106,7 +124,7 @@ class PgPromotionGateway:
                     version_id=version_id,
                     eval_score=eval_score,
                 )
-            else:
+            elif not all_passed:
                 await conn.execute(
                     text(
                         "UPDATE flow_versions SET status = 'blocked', eval_score = :score,"
@@ -114,7 +132,13 @@ class PgPromotionGateway:
                     ),
                     {"score": eval_score, "id": version_id},
                 )
-        return PromotionOutcome(published=all_passed, eval_score=eval_score, results=results)
+        return PromotionOutcome(
+            published=all_passed and not held, eval_score=eval_score, results=results, held=held
+        )
+
+    async def _approved(self, review: PromotionReview) -> bool:
+        approver = self._registry.promotion_approver() if self._registry is not None else None
+        return True if approver is None else await approver.review(review)
 
     async def _activate(
         self,

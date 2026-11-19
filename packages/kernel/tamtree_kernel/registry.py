@@ -81,6 +81,7 @@ from tamtree_kernel.hooks import (
     AuthorizationPolicy,
     AuthProvider,
     EntitlementGate,
+    PromotionApprover,
     WorkspaceResolver,
 )
 from tamtree_kernel.semver import satisfies
@@ -94,6 +95,7 @@ HookName = Literal[
     "entitlement_gate",
     "audit_sink",
     "authorization_policy",
+    "promotion_approver",
 ]
 
 _HOOK_PROTOCOLS: dict[str, type] = {
@@ -102,6 +104,7 @@ _HOOK_PROTOCOLS: dict[str, type] = {
     "entitlement_gate": EntitlementGate,
     "audit_sink": AuditSink,
     "authorization_policy": AuthorizationPolicy,
+    "promotion_approver": PromotionApprover,
 }
 
 _FAMILY_PROTOCOLS: dict[str, type] = {
@@ -848,6 +851,11 @@ class PluginRegistry:
         fixed-role table. Unlike the other hooks the kernel has no default,
         because the role table is the server's (authz-framework 3.1)."""
         return cast(AuthorizationPolicy | None, self._hooks.get("authorization_policy"))
+
+    def promotion_approver(self) -> PromotionApprover | None:
+        """The registered approver, or `None` on a registry the kernel defaults
+        never ran on (a bare test registry): callers read that as "approve"."""
+        return cast(PromotionApprover | None, self._hooks.get("promotion_approver"))
 
 
 class _Registrar:

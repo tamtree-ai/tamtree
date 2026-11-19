@@ -18,7 +18,6 @@ docs/self-hosting/advanced/saas-reference.md:folder
 packages/ai/tests/test_catalog_snapshot_guard.py:folder
 packages/kernel/README.md:folder
 packages/kernel/tamtree_kernel/defaults.py:folder
-packages/kernel/tamtree_kernel/hooks.py:folder
 packages/kernel/tests/contracts/test_hooks_contract.py:folder
 packages/plugin-sdk/tamtree_plugin_sdk/groups.py:folder
 packages/plugin-sdk/tamtree_plugin_sdk/tiers.py:folder

@@ -2242,6 +2242,9 @@ class PromotionOutcome(BaseModel):
     published: bool
     eval_score: float | None = None
     results: list[PromotionGateResult] = Field(default_factory=list)
+    # Every gate passed but the promotion approver (licensing S6) held it: the
+    # version stays `pending_gate`. Always False in the community edition.
+    held: bool = False
 
 
 # -- P14 T9.2 orphan-binary GC (tamtree-system) ----------------------------------

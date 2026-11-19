@@ -1,4 +1,4 @@
-"""§17.7 `ee/` hook interfaces.
+"""§17.7 application hook interfaces (the seams of architecture §8.3).
 
 Plugins register implementations via entry-point group `tamtree.plugins`;
 core resolves at startup through the §17.8 registry (last registration wins;
@@ -85,3 +85,26 @@ class AuthorizationPolicy(Protocol):
     resource_scoped: bool
 
     async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Grants: ...
+
+
+class PromotionReview(BaseModel):
+    """What a `PromotionApprover` is shown: a candidate whose evaluation gates
+    have all passed."""
+
+    workspace_id: str
+    flow_id: str
+    version_id: str
+    candidate_version: int
+    eval_score: float | None = None
+
+
+@runtime_checkable
+class PromotionApprover(Protocol):
+    """Decides whether a gate-passing candidate goes live now (licensing S6).
+
+    Asked only after every evaluation gate has passed, so it can hold a
+    publish but never publish one a gate refused. `True` publishes; `False`
+    holds it: the version stays `pending_gate` and the flow's active version
+    does not move. Community default: always `True`."""
+
+    async def review(self, review: PromotionReview) -> bool: ...

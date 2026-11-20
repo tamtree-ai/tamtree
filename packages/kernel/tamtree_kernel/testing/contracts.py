@@ -22,6 +22,7 @@ from tamtree_kernel.hooks import (
     PromotionReview,
     WorkspaceContext,
     WorkspaceResolver,
+    WorkspaceSpanRouter,
 )
 
 
@@ -154,6 +155,22 @@ class PromotionApproverContract:
             )
         )
         assert verdict in (True, False)
+
+
+class WorkspaceSpanRouterContract:
+    """§17.7 `WorkspaceSpanRouter` conformance: processors as a list, content
+    as a bool, both answered synchronously (S10)."""
+
+    def make_router(self) -> WorkspaceSpanRouter:
+        raise NotImplementedError("override make_router()")
+
+    def test_span_processors_is_a_list(self) -> None:
+        router = self.make_router()
+        assert isinstance(router, WorkspaceSpanRouter)
+        assert isinstance(router.span_processors(), list)
+
+    def test_wants_content_answers_a_bool(self) -> None:
+        assert self.make_router().wants_content("ws_a") in (True, False)
 
 
 class AssetStoreContract:

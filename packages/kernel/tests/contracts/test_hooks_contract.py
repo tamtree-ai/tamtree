@@ -2,13 +2,14 @@
 
 from fastapi import APIRouter, Request
 from tamtree_kernel import AuditEntry, WorkspaceContext
-from tamtree_kernel.defaults import AutoPromotionApprover
+from tamtree_kernel.defaults import AutoPromotionApprover, NoWorkspaceSpanRouter
 from tamtree_kernel.testing import (
     AuditSinkContract,
     AuthProviderContract,
     EntitlementGateContract,
     PromotionApproverContract,
     WorkspaceResolverContract,
+    WorkspaceSpanRouterContract,
 )
 
 
@@ -63,3 +64,14 @@ class TestAuditSinkContract(AuditSinkContract):
 class TestPromotionApproverContract(PromotionApproverContract):
     def make_approver(self) -> AutoPromotionApprover:
         return AutoPromotionApprover()
+
+
+class TestWorkspaceSpanRouterContract(WorkspaceSpanRouterContract):
+    def make_router(self) -> NoWorkspaceSpanRouter:
+        return NoWorkspaceSpanRouter()
+
+
+def test_the_default_router_adds_nothing_and_never_wants_content() -> None:
+    router = NoWorkspaceSpanRouter()
+    assert router.span_processors() == []
+    assert router.wants_content("ws_a") is False

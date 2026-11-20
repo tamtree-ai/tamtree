@@ -21,6 +21,8 @@ class EmailSettingsOut:
         from_name (Union[Unset, str]):  Default: ''.
         has_password (Union[Unset, bool]):  Default: False.
         host (Union[Unset, str]):  Default: ''.
+        instance_fallback (Union[Unset, bool]):  Default: False.
+        instance_from_address (Union[Unset, str]):  Default: ''.
         port (Union[Unset, int]):  Default: 587.
         security (Union[Unset, str]):  Default: 'starttls'.
         updated_at (Union[None, Unset, datetime.datetime]):
@@ -33,6 +35,8 @@ class EmailSettingsOut:
     from_name: Union[Unset, str] = ""
     has_password: Union[Unset, bool] = False
     host: Union[Unset, str] = ""
+    instance_fallback: Union[Unset, bool] = False
+    instance_from_address: Union[Unset, str] = ""
     port: Union[Unset, int] = 587
     security: Union[Unset, str] = "starttls"
     updated_at: Union[None, Unset, datetime.datetime] = UNSET
@@ -53,6 +57,10 @@ class EmailSettingsOut:
         has_password = self.has_password
 
         host = self.host
+
+        instance_fallback = self.instance_fallback
+
+        instance_from_address = self.instance_from_address
 
         port = self.port
 
@@ -85,6 +93,10 @@ class EmailSettingsOut:
             field_dict["has_password"] = has_password
         if host is not UNSET:
             field_dict["host"] = host
+        if instance_fallback is not UNSET:
+            field_dict["instance_fallback"] = instance_fallback
+        if instance_from_address is not UNSET:
+            field_dict["instance_from_address"] = instance_from_address
         if port is not UNSET:
             field_dict["port"] = port
         if security is not UNSET:
@@ -110,6 +122,10 @@ class EmailSettingsOut:
         has_password = d.pop("has_password", UNSET)
 
         host = d.pop("host", UNSET)
+
+        instance_fallback = d.pop("instance_fallback", UNSET)
+
+        instance_from_address = d.pop("instance_from_address", UNSET)
 
         port = d.pop("port", UNSET)
 
@@ -141,6 +157,8 @@ class EmailSettingsOut:
             from_name=from_name,
             has_password=has_password,
             host=host,
+            instance_fallback=instance_fallback,
+            instance_from_address=instance_from_address,
             port=port,
             security=security,
             updated_at=updated_at,

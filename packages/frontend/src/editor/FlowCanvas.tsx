@@ -128,6 +128,7 @@ import {
   type EdgeInsertTarget,
 } from './edge-insert';
 import { bridgeEdges } from './delete-heal';
+import { dropEdge, dropEligibility, portDrop, type ConnectEndState, type PortDrop } from './drop-connect';
 import { replaceEligibility, replaceNode } from './replace-node';
 import { edgePortLabel } from './edge-run-state';
 import {
@@ -3009,6 +3010,9 @@ function FlowCanvasInner({
   /* "Replace step…": the step the picker is choosing a stand-in for. Same
      dialog as every other add (T4.3), titled for the question it is asking. */
   const [replaceId, setReplaceId] = useState<string | null>(null);
+  /* An output port's drag let go over empty canvas: the picker opens to
+     choose what it connects to (`drop-connect.ts`). */
+  const [portDropTarget, setPortDropTarget] = useState<PortDrop | null>(null);
   /* Search text the picker opens with — ⌘K hands over a query that matched no
      command rather than dead-ending on it. Cleared with the picker. */
   const [pickerQuery, setPickerQuery] = useState<string | undefined>(undefined);
@@ -3040,7 +3044,11 @@ function FlowCanvasInner({
      rather than stacking a second search on top of the first, and none of them
      needs to know which flow type it is on. */
   const catalogueOpen =
-    pickerOpen || memberPickerOpen || insertTarget !== null || replaceId !== null;
+    pickerOpen ||
+    memberPickerOpen ||
+    insertTarget !== null ||
+    replaceId !== null ||
+    portDropTarget !== null;
   /* "This step has more than one output — connect one to continue." Set by a
      splice that could only wire its upstream half; cleared as soon as the step
      has an outgoing connection, by any route. */
@@ -4160,18 +4168,31 @@ function FlowCanvasInner({
    * a next move, where one told "not allowed" has none.
    */
   const onConnectEnd = useCallback(
-    (_event: MouseEvent | TouchEvent, state: { isValid?: boolean | null; fromHandle?: { nodeId?: string } | null; toHandle?: { nodeId?: string } | null }) => {
+    (event: MouseEvent | TouchEvent, state: ConnectEndState) => {
       if (state.isValid) return;
       const from = state.fromHandle?.nodeId;
       const to = state.toHandle?.nodeId;
-      if (!from || !to) return; // dropped on blank canvas, not on a handle
+      if (from && !to) {
+        /* Let go over blank canvas: offer the picker, wired from that port
+           (canvas-replace-step item 4). Not on a crew canvas, whose tiles are
+           members, and not inside a frame, whose steps live in the child. */
+        if (frozen || isCrew || parseSubflowNodeId(from)) return;
+        const pointer = 'changedTouches' in event ? event.changedTouches[0] : event;
+        if (!pointer) return;
+        const point = screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY });
+        const sourceManifest = nodes.find((node) => node.id === from)?.data.manifest;
+        const drop = portDrop(state, point, sourceManifest);
+        if (drop) setPortDropTarget(drop);
+        return;
+      }
+      if (!from || !to) return;
       if (parseSubflowNodeId(from)?.stepId === parseSubflowNodeId(to)?.stepId) return;
       toast(
         'Steps in different workflows connect through the sub-workflow step’s own inputs and outputs.',
         'error',
       );
     },
-    [toast],
+    [toast, frozen, isCrew, nodes, screenToFlowPosition],
   );
 
   const onConnect = useCallback(
@@ -4341,6 +4362,45 @@ function FlowCanvasInner({
       pendingCommit.current = true;
     },
     [nodes, setNodes, setEdges],
+  );
+
+  /* The picked step for a port dropped on empty canvas: placed where the drag
+     ended, connected from that port, one undo entry (`drop-connect.ts`). */
+  const dropStep = useCallback(
+    (drop: PortDrop, manifest: NodeManifest) => {
+      setPortDropTarget(null);
+      if (frozen) return; // soft freeze (§20.3)
+      const instance = newNodeInstance(manifest, drop.position, new Set(nodes.map((node) => node.id)));
+      inheritMembership(frameMembers.current, drop.source, instance.id);
+      setNodes((current) => [
+        ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        {
+          id: instance.id,
+          type: 'tamtree' as const,
+          position: drop.position,
+          selected: true,
+          data: { instance, manifest, runStatus: 'idle' as const },
+        },
+      ]);
+      if (!dropEligibility(manifest)) {
+        const edge = dropEdge(drop, instance.id);
+        setEdges((current) => [
+          ...current,
+          {
+            ...edge,
+            id: edgeId({
+              from_node: drop.source,
+              from_port: drop.sourcePort,
+              to_node: instance.id,
+              to_port: 'main',
+            }),
+            type: 'data' as const,
+          },
+        ]);
+      }
+      pendingCommit.current = true;
+    },
+    [frozen, nodes, setNodes, setEdges],
   );
 
   /* Splice a step into an existing connection, as **one** undo entry.
@@ -7830,13 +7890,20 @@ function FlowCanvasInner({
           second browsing UI for the second question is how you end up with two
           things to learn and two places for a bug to live. */}
       <AddStepDialog
-        open={pickerOpen || insertTarget !== null || addAfterId !== null || replaceId !== null}
+        open={
+          pickerOpen ||
+          insertTarget !== null ||
+          addAfterId !== null ||
+          replaceId !== null ||
+          portDropTarget !== null
+        }
         onClose={() => {
           setPickerOpen(false);
           setPickerQuery(undefined);
           setInsertTarget(null);
           setAddAfterId(null);
           setReplaceId(null);
+          setPortDropTarget(null);
         }}
         manifests={manifests}
         excludeTypes={CREW_LEAD_TYPES}
@@ -7844,16 +7911,26 @@ function FlowCanvasInner({
         title={
           replaceId
             ? `Replace ${replaceId} with…`
-            : insertTarget
+            : portDropTarget
+              ? `Connect a step to ${portDropTarget.source}`
+              : insertTarget
               ? `Insert a step between ${insertTarget.source} and ${insertTarget.target}`
               : undefined
         }
         eligibility={
-          replaceId ? replaceEligibility(edges, replaceId) : insertTarget ? insertEligibility : undefined
+          replaceId
+            ? replaceEligibility(edges, replaceId)
+            : portDropTarget
+              ? dropEligibility
+              : insertTarget
+                ? insertEligibility
+                : undefined
         }
         onPick={
           replaceId
             ? (manifest) => replaceStep(replaceId, manifest)
+            : portDropTarget
+            ? (manifest) => dropStep(portDropTarget, manifest)
             : insertTarget
             ? (manifest) => insertIntoEdge(insertTarget, manifest)
             : addAfterId

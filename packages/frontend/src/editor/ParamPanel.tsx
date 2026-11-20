@@ -151,11 +151,13 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
+import { OVERRIDE_BASE_VERSIONS, withoutBaseVersions } from './member-capabilities';
 import {
   AGENT_PIN_PARAM,
   LEAD_OVERRIDES_PARAM,
   MEMBERS_PARAM,
   NEW_AGENT_PARAM,
+  type MemberRecord,
 } from './members-projection';
 import { groupParams, orderSetup } from './param-groups';
 import type { NodeRunState } from './run';
@@ -2534,7 +2536,15 @@ export function ParamPanel({
               <CrewLeadAgentField
                 key={`${instance.id}:${field.name}`}
                 value={values.agent_id ?? null}
-                onChange={(next) => onChange('agent_id', next)}
+                onChange={(next) => {
+                  onChange('agent_id', next);
+                  /* The overrides' CE24 stamps are the old agent's version
+                     numbers; another agent's mean nothing (setAgentPatch). */
+                  const overrides = values[LEAD_OVERRIDES_PARAM];
+                  if (overrides && typeof overrides === 'object' && OVERRIDE_BASE_VERSIONS in overrides) {
+                    onChange(LEAD_OVERRIDES_PARAM, withoutBaseVersions(overrides as MemberRecord));
+                  }
+                }}
                 description={shortFieldHint(field)}
               />
             ) : isCrewLead && field.name === 'output_schema' ? (

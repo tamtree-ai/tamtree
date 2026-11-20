@@ -226,7 +226,15 @@ export function clearPersonaPatch(): Partial<MemberRecord> {
 
 /** Set or clear the member's agent reference (same blanking rule). */
 export function setAgentPatch(agentId: string | null): Partial<MemberRecord> {
-  return { agent_id: agentId ?? '' };
+  /* The CE24 stamps are version numbers of the agent the overrides started
+     from. Another agent's versions are another sequence, so they go with it. */
+  return { agent_id: agentId ?? '', [OVERRIDE_BASE_VERSIONS]: undefined };
+}
+
+/** The lead's counterpart (its `agent_id` is a param of its own): its
+ *  `overrides` record without the old agent's CE24 stamps. */
+export function withoutBaseVersions(record: MemberRecord): MemberRecord {
+  return patchRecord(record, { [OVERRIDE_BASE_VERSIONS]: undefined });
 }
 
 // -- CF6: what comes from the base agent, and what this crew overrides --------

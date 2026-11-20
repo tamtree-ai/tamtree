@@ -268,6 +268,10 @@ describe('agent reference', () => {
   it('clears by writing a blank rather than dropping the key', () => {
     expect(setAgentPatch(null)).toEqual({ agent_id: '' });
     expect(setAgentPatch('ag-1')).toEqual({ agent_id: 'ag-1' });
+    // Another agent's versions are another sequence: the CE24 stamps go.
+    expect('override_base_versions' in setAgentPatch('ag-2')).toBe(true);
+    const member: MemberRecord = { agent_id: 'ag-1', instructions: 'x', override_base_versions: { instructions: 3 } };
+    expect({ ...member, ...setAgentPatch('ag-2') }.override_base_versions).toBeUndefined();
   });
 });
 

@@ -91,7 +91,7 @@ import { AgentFacetCards, FacetCard, Note } from './AgentFacetCards';
 import { StepCard } from './steppanel/StepCard';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
-import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
+import { flashAnchor, focusMemberFacet, MEMBER_AGENT_ANCHOR, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import { FLOAT_INSET_CLASS } from './inspector-layout';
 import type { MemberFacet } from './member-readthrough';
 import { memberAgentId, setAgentPatch } from './member-capabilities';
@@ -226,6 +226,15 @@ export function MemberInspector({
               <PanelMenu
                 noun="member"
                 copy={{ label: 'Copy member name', text: name }}
+                /* Change agent…: swap the agent in place, so the member keeps
+                   its place in the crew, its name and its brief to the lead.
+                   The picker is *Based on*; this brings it into view. */
+                onReplace={() => {
+                  const field = flashAnchor(MEMBER_AGENT_ANCHOR);
+                  field?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+                }}
+                replaceLabel="Change agent…"
+                replaceTakesFocus
                 onDelete={() => setConfirming(true)}
                 deleteLabel="Remove member"
                 readOnly={readOnly}
@@ -286,22 +295,24 @@ export function MemberInspector({
           {/* The agent card, the same as the lead's: Based on, then how this
               crew uses it, then its six sections, one line each. */}
           <StepCard title="Agent" icon={Bot}>
-            <Field label="Based on">
-              <AgentReferenceControl
-                value={basedOnId ?? ''}
-                label="Based on agent"
-                onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
-                newAgentName={str(record.name) || 'New agent'}
-                defaultInstructions={NEUTRAL_AGENT_INSTRUCTIONS}
-              />
-              {/* With a base agent, the switch below says how it is used
-                  (Use base or Override, CE23). Without one — only a
-                  hand-edited flow can get here since LA1 — there is nothing
-                  to configure until an agent is picked (LA4). */}
-              {!basedOnId && (
-                <Note>Every member is based on an agent. Pick one, or create one.</Note>
-              )}
-            </Field>
+            <div id={MEMBER_AGENT_ANCHOR}>
+              <Field label="Based on">
+                <AgentReferenceControl
+                  value={basedOnId ?? ''}
+                  label="Based on agent"
+                  onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
+                  newAgentName={str(record.name) || 'New agent'}
+                  defaultInstructions={NEUTRAL_AGENT_INSTRUCTIONS}
+                />
+                {/* With a base agent, the switch below says how it is used
+                    (Use base or Override, CE23). Without one — only a
+                    hand-edited flow can get here since LA1 — there is nothing
+                    to configure until an agent is picked (LA4). */}
+                {!basedOnId && (
+                  <Note>Every member is based on an agent. Pick one, or create one.</Note>
+                )}
+              </Field>
+            </div>
 
             {basedOnId && (
               <AgentFacetCards

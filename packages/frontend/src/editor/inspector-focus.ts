@@ -80,7 +80,20 @@ export function focusMemberFacet(
   facet: MemberFacet,
   root: ParentNode | null = typeof document === 'undefined' ? null : document,
 ): HTMLElement | null {
-  const element = root?.querySelector<HTMLElement>(`#${MEMBER_FACET_ANCHORS[facet]}`) ?? null;
+  return flashAnchor(MEMBER_FACET_ANCHORS[facet], root);
+}
+
+/** The member panel's *Based on* field, which ⋯ → Change agent… brings into
+ *  view (canvas-replace-step item 1, crews). */
+export const MEMBER_AGENT_ANCHOR = 'member-agent';
+
+/** Scroll the inspector to the element with DOM id `anchor` and flash it.
+ *  `focusMemberFacet` for any anchor. */
+export function flashAnchor(
+  anchor: string,
+  root: ParentNode | null = typeof document === 'undefined' ? null : document,
+): HTMLElement | null {
+  const element = root?.querySelector<HTMLElement>(`#${anchor}`) ?? null;
   if (!element) return null;
   /* The inspector's own scroll container, never the element's ancestors at
      large — `scrollWithin` above says why. No container (the control is not

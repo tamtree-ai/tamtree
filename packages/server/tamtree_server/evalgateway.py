@@ -60,6 +60,7 @@ from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_server.case_issues import case_issues, incompatible_message
 from tamtree_server.case_seeding import replayed_in_evals
 from tamtree_server.concurrency import concurrency_exceeded
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.usage_ledger import NS_EVAL, node_id, record_usage
 
 __all__ = ["PgEvalGateway"]
@@ -142,10 +143,7 @@ class PgEvalGateway:
 
     @staticmethod
     async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     # -- plan -------------------------------------------------------------
 

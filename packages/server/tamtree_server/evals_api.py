@@ -15,8 +15,7 @@ for a default `judge` assertion.
 """
 
 import json
-from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -58,6 +57,7 @@ from tamtree_server.case_seeding import (
 )
 from tamtree_server.case_template import case_template, template_filename
 from tamtree_server.crew_turns import crew_turn_input
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
 __all__ = ["ensure_flow_suite", "evals_router", "flow_tests_router"]
@@ -67,16 +67,6 @@ evals_router = APIRouter(prefix="/api/eval-suites", dependencies=[Depends(requir
 _JUDGE_SETTING = "eval_judge_model_profile"
 ONLINE_SAMPLE_PCT_SETTING = "online_eval_sample_pct"
 ONLINE_DRIFT_DELTA_SETTING = "online_eval_drift_delta"
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ----------------------------------------------------------------

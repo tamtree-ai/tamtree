@@ -42,8 +42,6 @@ with the existing `ws/{ws}/runs/{run_id}/` sweep.
 """
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -52,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_plugin_sdk.knowledge_provider import Deletable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.run_cascade import delete_runs, reclaim_run_objects
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -62,16 +61,6 @@ __all__ = ["privacy_router"]
 _log = logging.getLogger(__name__)
 
 privacy_router = APIRouter(prefix="/api/privacy", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class PrivacyEraseRequest(BaseModel):

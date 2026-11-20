@@ -45,6 +45,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from tamtree_server.audit import KEY_AUDIT_EXTRAS, record_audit
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import CONCURRENCY_LIMIT_MESSAGE, concurrency_exceeded
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.mcp.registry import Invocation, McpTool, all_tools
 
 if TYPE_CHECKING:
@@ -396,10 +397,7 @@ mcp_http_endpoint = _McpAsgiApp()
 
 async def _published_flows(deps: V1Deps, workspace_id: str) -> list[Any]:
     async with deps.db.connect() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
         rows = (
             (
                 await conn.execute(
@@ -435,10 +433,7 @@ async def _execute_flow(
         return json.dumps({"error": "object store unavailable"})
 
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
         flow = (
             await conn.execute(
                 text(
@@ -456,10 +451,7 @@ async def _execute_flow(
     input_ref = trigger_input_key(workspace_id, run_id)
     await deps.object_store.put_json(input_ref, {"main": [{"json": trigger_input}]})
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
         # P4.9 budget kill-switch, then the P9.7 concurrent-run quota — both
         # in the INSERT's own transaction, same order as the other admission
         # surfaces. MCP tool calls surface refusals as protocol error payloads

@@ -36,6 +36,7 @@ from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.plugin_boot import parse_allowlist
 from tamtree_server.plugin_set import (
     EMPTY_SET_HASH,
@@ -58,7 +59,7 @@ _HISTORY_LIMIT = 20
 
 
 @asynccontextmanager
-async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
+async def _instance_tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
     """A plain transaction with **no** `app.workspace_id` set, unlike every other
     studio router's: these tables are instance-scoped and carry no RLS policy to
     satisfy (migration 0055). Setting a workspace here would suggest the desired
@@ -172,7 +173,7 @@ _SELECT_HISTORY = text(
 @plugin_set_router.get("/plugin-set")
 async def get_plugin_set(ctx: WorkspaceDep, deps: DepsDep) -> PluginSetOut:
     _refuse_on_hosted()
-    async with _tx(deps) as conn:
+    async with _instance_tx(deps) as conn:
         rows = (await conn.execute(_SELECT_HISTORY, {"limit": _HISTORY_LIMIT})).mappings().all()
     revisions = [_revision_out(row) for row in rows]
     current = revisions[0] if revisions else None
@@ -202,7 +203,7 @@ async def append_plugin_set(
         raise ApiError(422, "invalid_plugin_set", str(exc)) from exc
 
     set_hash = plugin_set_hash(requirements)
-    async with _tx(deps) as conn:
+    async with _instance_tx(deps) as conn:
         await _require_instance_operator(conn, ctx, settings)
         row = (
             await conn.execute(
@@ -228,10 +229,7 @@ async def append_plugin_set(
         # `audit_log` is the one RLS-protected table this handler touches, so the
         # workspace is set here rather than in `_tx`: it scopes the audit row and
         # nothing else, which is exactly the claim being made.
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,
@@ -256,7 +254,7 @@ async def get_plugin_set_rollout(ctx: WorkspaceDep, deps: DepsDep) -> RolloutOut
     after it booted, and refusing would deadlock the very rollout that fixes it.
     """
     _refuse_on_hosted()
-    async with _tx(deps) as conn:
+    async with _instance_tx(deps) as conn:
         revision_rows = (await conn.execute(_SELECT_HISTORY, {"limit": 1})).mappings().all()
         component_rows = (
             (

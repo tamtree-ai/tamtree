@@ -20,8 +20,6 @@ Two surfaces share the `feedback` table:
 """
 
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal
 
@@ -32,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.evals_api import _case_input_from_doc, _normalize_assertions
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, scope
 
@@ -45,16 +44,6 @@ _FEEDBACK_SUITE_NAME = "User feedback"
 _FEEDBACK_SUITE_DESC = "Cases auto-seeded from negative user feedback (P7.6)"
 _NEGATIVE_RATING = 2  # rating <= this seeds a regression case
 _COMMENT_RUBRIC_CAP = 2000  # clip a long comment before it lands in a rubric
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ----------------------------------------------------------------

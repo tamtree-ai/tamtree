@@ -39,6 +39,7 @@ from tamtree_server.admission import check_budget, check_concurrency
 from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
 from tamtree_server.callback_delivery import verify as verify_signature
+from tamtree_server.db.tenant import set_app_setting
 from tamtree_server.deps import IngressDepsDep, V1Deps, workspace_tx
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
@@ -517,9 +518,7 @@ async def receive_webhook(path: str, request: Request, deps: IngressDepsDep) -> 
 
     not_found = ApiError(404, "not_found", "no webhook is registered at this path")
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.webhook_path', :path, true)"), {"path": path}
-        )
+        await set_app_setting(conn, "webhook_path", path)
         hook = (
             await conn.execute(
                 text("SELECT workspace_id, flow_id FROM webhooks WHERE path = :path"),
@@ -751,10 +750,7 @@ async def receive_test_capture(token: str, request: Request, deps: IngressDepsDe
         # The 0090 escape hatch, mirroring 0004's for the live ingress: this
         # setting makes exactly the one requested row readable before any
         # workspace context exists.
-        await conn.execute(
-            text("SELECT set_config('app.webhook_capture_token', :token, true)"),
-            {"token": token},
-        )
+        await set_app_setting(conn, "webhook_capture_token", token)
         row = (
             await conn.execute(
                 text("SELECT workspace_id FROM webhook_captures WHERE token = :token"),

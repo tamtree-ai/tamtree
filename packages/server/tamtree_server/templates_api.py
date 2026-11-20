@@ -22,8 +22,7 @@ import io
 import json
 import logging
 import zipfile
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +43,7 @@ from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.seed import default_examples_dir
 from tamtree_server.settings import Settings
 from tamtree_server.skills_api import _dispatch_skill_scan
@@ -104,17 +104,6 @@ __all__ = ["gallery_dir", "templates_router"]
 logger = logging.getLogger(__name__)
 
 templates_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 def _api_error(error: TemplateError) -> ApiError:

@@ -77,6 +77,7 @@ from tamtree_server.app_runtime_egress import (
     gateway_host,
 )
 from tamtree_server.audit import record_audit
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
 
 __all__ = [
@@ -703,9 +704,7 @@ class PgWorkspaceRuntimeReconciler:
         actionable: list[tuple[datetime, str]] = []
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 row = (
                     await conn.execute(
                         text(
@@ -1055,9 +1054,7 @@ class PgWorkspaceRuntimeReconciler:
         canary_rows = 0
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 row = (
                     await conn.execute(
                         text(
@@ -1353,9 +1350,7 @@ class PgWorkspaceRuntimeReconciler:
         """One workspace-scoped transaction. RLS — not a WHERE clause someone
         could forget — is what keeps another tenant's row out of reach."""
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             yield conn
 
 

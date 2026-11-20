@@ -13,19 +13,17 @@ table (§10.1, migration 0046); the engine role only reads it, so a worker
 enforces the same bound the editor enforced at save time.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.egress_hosts import non_public_host_reason
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["code_egress_router"]
 
@@ -35,16 +33,6 @@ code_egress_router = APIRouter(prefix="/api", dependencies=[Depends(require_work
 #: is short; the caps stop an oversized payload becoming a stored policy.
 _MAX_HOST_LEN = 253
 _MAX_HOSTS = 100
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": workspace_id},
-        )
-        yield conn
 
 
 def _principal_user_id(principal: str) -> str | None:

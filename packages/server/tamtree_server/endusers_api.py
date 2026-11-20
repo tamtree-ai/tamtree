@@ -14,8 +14,6 @@ memory subject.
 """
 
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
@@ -26,21 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["endusers_router", "resolve_end_user"]
 
 endusers_router = APIRouter(prefix="/api/end-users", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class IdentityOut(BaseModel):

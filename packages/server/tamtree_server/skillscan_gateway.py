@@ -31,6 +31,8 @@ from tamtree_engine import SkillScanResult
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.extensions import GuardrailContext
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PgSkillScanGateway"]
 
 # The registry name of the P7.1 inline injection heuristics detector.
@@ -57,10 +59,7 @@ class PgSkillScanGateway:
 
     @staticmethod
     async def _begin(conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     async def _injection_findings(self, workspace_id: str, body: str) -> list[ScanFinding]:
         """Run the `injection` detector over the skill body. A terminal (block)

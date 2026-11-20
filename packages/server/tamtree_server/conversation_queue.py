@@ -47,6 +47,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.api_errors import ApiError
+from tamtree_server.db.tenant import set_tenant
 
 logger = logging.getLogger("tamtree.conversation_queue")
 
@@ -379,9 +380,7 @@ class PgConversationQueueSweeper:
         return [str(row.id) for row in rows]
 
     async def _scoped(self, conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
 
     async def expire_waiting(self, *, older_than_s: int, limit: int) -> list[ExpiredMessage]:
         expired: list[ExpiredMessage] = []

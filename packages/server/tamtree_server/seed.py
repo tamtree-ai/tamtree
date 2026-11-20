@@ -37,6 +37,7 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import generate_api_key
 from tamtree_server.crew_member_agents import materialize_blank_members
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT
 from tamtree_server.v1 import _validate_definition
 
@@ -899,9 +900,7 @@ async def seed_dev(
         workspace_id = await _ensure_workspace(conn)
         # RLS context for every workspace-scoped row below (memberships,
         # model_profiles, flows) — same order the register handler uses.
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         await conn.execute(
             text(
                 "INSERT INTO workspace_memberships (workspace_id, user_id, role)"

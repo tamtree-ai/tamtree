@@ -43,6 +43,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_kernel.pricing import CostSource, PriceRow, resolve_cost
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_soft_failure
 
 logger = logging.getLogger(__name__)
@@ -126,9 +127,7 @@ async def record_usage(
         cost_source = "billed"
     try:
         async with engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"

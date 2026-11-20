@@ -18,6 +18,7 @@ from sqlalchemy import text
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep
 from tamtree_server.credentials import EnvelopeEncryptionProvider
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.mailer import MailError, allowed_ports, config_from, send_with
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -89,9 +90,7 @@ def _validate(body: EmailSettingsBody, ports: list[int]) -> None:
 
 async def _row(deps: V1Deps, workspace_id: str):  # type: ignore[no-untyped-def]
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         return (
             await conn.execute(
                 text(
@@ -158,9 +157,7 @@ async def put_email_settings(
     if existing is not None:
         await provider.put(ctx.workspace_id, str(existing.credential_id), data)
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         if existing is None:
             credential_id = await provider.create(
                 conn, ctx.workspace_id, name=_CREDENTIAL_NAME, type_="smtp", data=data
@@ -199,9 +196,7 @@ async def delete_email_settings(deps: DepsDep, ctx: WorkspaceDep) -> None:
     if existing is None:
         return
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         # The settings row goes with the credential (ON DELETE CASCADE).
         await conn.execute(
             text("DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"),

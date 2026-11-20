@@ -12,8 +12,6 @@ enforcement path. Because a switched-off mandatory policy stops pinning
 """
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -28,6 +26,7 @@ from tamtree_plugin_sdk import GuardrailContext
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 logger = logging.getLogger(__name__)
@@ -41,16 +40,6 @@ PolicyEnforcement = Literal["advisory", "mandatory"]
 # P7.2 governance: touching a mandatory policy needs `enforce:policies`
 # (admin and owner by default); the route rows need only `write:policies`.
 _ENFORCE = "enforce:policies"
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 async def _rescan_workspace_skills(deps: V1Deps, workspace_id: str) -> None:

@@ -41,6 +41,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_kernel.hooks import EntitlementGate
 from tamtree_kernel.workspace_runtime import CONTRACT_MAJOR, RuntimeEndpoint
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = [
     "APP_RUNTIME_FEATURE",
     "STATUS_DEPROVISIONING",
@@ -242,9 +244,7 @@ async def any_workspace_runtime(engine: AsyncEngine) -> bool:
     async with engine.begin() as conn:
         workspaces = (await conn.execute(text("SELECT id FROM workspaces"))).scalars().all()
         for workspace_id in workspaces:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(workspace_id)}
-            )
+            await set_tenant(conn, str(workspace_id))
             found = (
                 await conn.execute(
                     text("SELECT 1 FROM workspace_runtimes WHERE workspace_id = :ws"),
@@ -385,9 +385,7 @@ async def evaluate_lift(
             lifted=False, reason="this workspace's plan does not include the App Runtime"
         )
     async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         runtime = await load_runtime(conn, workspace_id)
     # `wakeable=True`: admission asks whether this workspace *may* run code, and
     # a scaled-to-zero runtime may. Whether anything is listening this instant is
@@ -457,9 +455,7 @@ class PostgresEndpointResolver:
 
     async def resolve(self, workspace_id: str, *, kind: str = "code") -> RuntimeEndpoint | None:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             runtime = await load_runtime(conn, workspace_id)
             if runtime is not None:
                 await self._stamp_use(conn, runtime)
@@ -513,10 +509,7 @@ class PostgresEndpointResolver:
         assert self._waker is not None  # guarded by the `wakeable` check above
         if runtime.status != STATUS_WAKING:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": runtime.workspace_id},
-                )
+                await set_tenant(conn, runtime.workspace_id)
                 await conn.execute(
                     text(
                         "UPDATE workspace_runtimes SET status = :status, status_since = now(),"

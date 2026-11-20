@@ -2,8 +2,7 @@
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, cast
 
@@ -22,6 +21,7 @@ from tamtree_kernel.git_auth import (
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
 from tamtree_server.skill_provenance import (
     CLIENT_SOURCE_KINDS,
@@ -50,16 +50,6 @@ from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 __all__ = ["skills_router"]
 
 skills_router = APIRouter(prefix="/api/skills", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class ScanFindingOut(BaseModel):

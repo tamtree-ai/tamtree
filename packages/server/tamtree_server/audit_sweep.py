@@ -36,6 +36,7 @@ from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.authz import ROUTE_TABLE
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_soft_failure
 
 __all__ = [
@@ -277,10 +278,7 @@ async def _record(request: Request, response: Response) -> None:
     if denied and permission:
         metadata["permission"] = permission  # beside the role, in its own column
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": ctx.workspace_id},
-        )
+        await set_tenant(conn, ctx.workspace_id)
         await conn.execute(
             text(
                 "INSERT INTO audit_log (workspace_id, actor_user_id, actor_role, action,"

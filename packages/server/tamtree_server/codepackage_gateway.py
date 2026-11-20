@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import CodePackageResolveResult
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PgCodePackageGateway", "ResolutionError"]
 
 PYPI_HOST = "pypi.org"
@@ -198,9 +200,7 @@ class PgCodePackageGateway:
 async def _scope(conn: Any, workspace_id: str) -> None:
     """RLS scope for the worker's own connection — the set belongs to a tenant
     even though the worker is not acting as one."""
-    await conn.execute(
-        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-    )
+    await set_tenant(conn, workspace_id)
 
 
 async def _run_uv_compile(source: Path) -> str:

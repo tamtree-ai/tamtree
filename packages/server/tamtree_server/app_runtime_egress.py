@@ -61,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import EgressGatewayResult
 from tamtree_kernel.egress_hosts import non_public_host_reason
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
 
 __all__ = [
@@ -244,9 +245,7 @@ class PgEgressGatewayReconciler:
         workspaces: list[EgressWorkspace] = []
         async with self._engine.begin() as conn:
             for workspace_id in await _workspace_ids(conn):
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 row = (
                     await conn.execute(
                         text("SELECT egress_port FROM workspace_runtimes WHERE workspace_id = :ws"),

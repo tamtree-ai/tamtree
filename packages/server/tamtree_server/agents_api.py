@@ -12,8 +12,7 @@ exist in-workspace) is validated through `attach_checks` before any write.
 
 import json
 import re
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -46,8 +45,9 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.builtin_tools import code_run_hint, resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["agents_router"]
 
@@ -91,16 +91,6 @@ _VERSION_FIELDS = frozenset(
         "knowledge_base_ids",
     }
 )
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 class ToolAttachOptions(BaseModel):

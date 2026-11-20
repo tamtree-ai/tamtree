@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
 
 __all__ = [
@@ -326,10 +327,7 @@ class EnvelopeCrypto:
         rewrapped = 0
         for workspace_id in workspace_ids:
             async with engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": str(workspace_id)},
-                )
+                await set_tenant(conn, str(workspace_id))
                 rows = (
                     await conn.execute(
                         text("SELECT id, dek_wrapped FROM workspace_keys WHERE workspace_id = :ws"),
@@ -366,9 +364,7 @@ class EnvelopeCrypto:
         double-encrypting none. Returns the number of credentials re-encrypted."""
         new_dek = secrets.token_bytes(32)
         async with engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             version = (
                 await conn.execute(
                     text(
@@ -405,9 +401,7 @@ class EnvelopeCrypto:
         cursor: Any = None
         while True:
             async with engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 where = " AND id > :cursor" if cursor is not None else ""
                 params = {"ws": workspace_id} | ({"cursor": cursor} if cursor is not None else {})
                 rows = (

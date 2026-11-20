@@ -12,6 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import StrandedRun
 
+from tamtree_server.db.tenant import set_tenant
+
 #: Only runs a request process starts. Every other trigger type is started by
 #: a durable workflow (a schedule, poll or digest fire, an error run, an eval
 #: case), which Temporal always resumes: failing one of those could race a
@@ -32,9 +34,7 @@ class PgStrandedRunScanner:
         found: list[tuple[object, StrandedRun]] = []
         for workspace_id in workspaces:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 rows = (
                     await conn.execute(
                         text(

@@ -32,15 +32,12 @@ import base64
 import binascii
 import logging
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
@@ -58,6 +55,7 @@ from tamtree_server.apps_git import GitSyncError, fetch_app_source
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.code_packages import dispatch_resolution
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1AuthDep, V1Deps, _audit_ctx, scope
 
@@ -90,16 +88,6 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 MAX_FILES = 200
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": workspace_id},
-        )
-        yield conn
 
 
 def _principal_user_id(principal: str) -> str | None:

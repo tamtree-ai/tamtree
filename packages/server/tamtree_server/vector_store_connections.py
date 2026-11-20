@@ -36,6 +36,7 @@ from tamtree_plugin_sdk.manifest import ParamField
 from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.store_health import (
     StoreHealthOut,
     check_store_health,
@@ -226,9 +227,7 @@ def validate_connection(
 @connections_router.get("")
 async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
     items = [_out(row) for row in rows]
     for item in items:
@@ -243,9 +242,7 @@ async def create_connection(
     params = validate_connection(deps, body.provider, body.params, body.credential_id)
     connection_id = str(uuid7())
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         try:
             await conn.execute(
                 text(
@@ -277,9 +274,7 @@ async def update_connection(
     connection_id: str, body: ConnectionUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ConnectionOut:
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         existing = (
             await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})
         ).first()
@@ -330,9 +325,7 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
     reporting success.
     """
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         in_use = (
             await conn.execute(
                 text(
@@ -372,9 +365,7 @@ async def connection_health_check(
     one is reachable now.
     """
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
-        )
+        await set_tenant(conn, ctx.workspace_id)
         row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
         if row is None:
             raise ApiError(404, "not_found", f"connection {connection_id} not found")

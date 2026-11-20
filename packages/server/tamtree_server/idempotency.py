@@ -6,6 +6,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PostgresIdempotencyStore"]
 
 
@@ -18,10 +20,7 @@ class PostgresIdempotencyStore:
 
     async def get(self, key: str) -> dict[str, Any] | None:
         async with self._engine.connect() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": self._workspace_id},
-            )
+            await set_tenant(conn, self._workspace_id)
             row = (
                 (
                     await conn.execute(
@@ -44,10 +43,7 @@ class PostgresIdempotencyStore:
     async def put(self, key: str, result: dict[str, Any], ttl_s: int) -> None:
         expires_at = datetime.now(UTC) + timedelta(seconds=ttl_s)
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": self._workspace_id},
-            )
+            await set_tenant(conn, self._workspace_id)
             await conn.execute(
                 text(
                     "INSERT INTO idempotency_keys (workspace_id, key, result_json, expires_at)"

@@ -34,19 +34,18 @@ import html
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import Authz, AuthzDep, ListScope
+from tamtree_server.db.tenant import tenant_tx as _tx
 from tamtree_server.search_index import SEARCH_KINDS
 from tamtree_server.v1 import ApiError, DepsDep
 
@@ -481,15 +480,6 @@ async def run_search(
     order = {kind: i for i, kind in enumerate(_GROUP_ORDER)}
     groups.sort(key=lambda g: order.get(g.kind, len(order)))
     return groups
-
-
-@asynccontextmanager
-async def _tx(engine: AsyncEngine, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
-        yield conn
 
 
 @search_router.get("")

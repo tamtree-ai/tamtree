@@ -25,6 +25,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.profile import Preferences
 
 __all__ = [
@@ -206,9 +207,7 @@ def set_transport(transport: Transport | None) -> None:
 
 
 async def email_configured(conn: AsyncConnection, workspace_id: str) -> bool:
-    await conn.execute(
-        text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-    )
+    await set_tenant(conn, workspace_id)
     return bool(
         (
             await conn.execute(
@@ -238,9 +237,7 @@ def config_from(data: dict[str, str], *, from_name: str | None, from_address: st
 async def load_smtp(deps: Any, provider: Any, workspace_id: str) -> SmtpConfig | None:
     """The workspace's mail server with its password decrypted, or None."""
     async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         row = (
             await conn.execute(
                 text(

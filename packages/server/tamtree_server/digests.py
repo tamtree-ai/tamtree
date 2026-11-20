@@ -15,8 +15,7 @@ because the engine role is NOBYPASSRLS.
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -49,6 +48,7 @@ from temporalio.client import Client as TemporalClient
 from temporalio.service import RPCError
 
 from tamtree_server.concurrency import concurrency_exceeded
+from tamtree_server.db.tenant import tenant_tx as _tenant
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, PostgresRunStore, write_trigger_state
 
 __all__ = [
@@ -82,15 +82,6 @@ _AUDIT_INSERT = text(
     " target_id, outcome, metadata)"
     " VALUES (:ws, 'system', 'run.trigger', 'flow', :flow, 'success', CAST(:metadata AS jsonb))"
 )
-
-
-@asynccontextmanager
-async def _tenant(db: AsyncEngine, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
-        yield conn
 
 
 async def _settings(conn: AsyncConnection, digest_name: str) -> DigestSettings | None:

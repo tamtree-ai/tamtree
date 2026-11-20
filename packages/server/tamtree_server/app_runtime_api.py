@@ -25,15 +25,12 @@ the connectors surface set the precedent (host only, never credential material).
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.app_runtime import (
     APP_RUNTIME_FEATURE,
@@ -50,6 +47,7 @@ from tamtree_server.app_runtime import (
 from tamtree_server.app_runtime_egress import load_workspace_allowlist
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -58,16 +56,6 @@ logger = logging.getLogger(__name__)
 __all__ = ["app_runtime_router"]
 
 app_runtime_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": workspace_id},
-        )
-        yield conn
 
 
 class AppRuntimeOut(BaseModel):

@@ -25,6 +25,7 @@ from tamtree_server.credential_types import (
     oauth_type_spec,
 )
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+from tamtree_server.db.tenant import set_tenant
 
 if TYPE_CHECKING:
     from tamtree_kernel.registry import PluginRegistry
@@ -120,10 +121,7 @@ class EnvelopeEncryptionProvider:
         purpose: str | None = None,
     ) -> tuple[str, dict[str, str]]:
         """Decrypt one credential inside `conn`'s transaction, auditing the access."""
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
         row = (
             await conn.execute(
                 text(
@@ -272,10 +270,7 @@ class EnvelopeEncryptionProvider:
     ) -> None:
         """Encrypt and store `data` inside `conn`'s transaction."""
         blob = json.dumps(data, separators=(",", ":"))
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
         data_enc = await self._crypto.encrypt(
             conn, workspace_id, blob, aad=credential_aad(workspace_id, credential_id)
         )
@@ -291,10 +286,7 @@ class EnvelopeEncryptionProvider:
 
     async def delete(self, workspace_id: str, credential_id: str) -> None:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
-            )
+            await set_tenant(conn, workspace_id)
             result = await conn.execute(
                 text("DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"),
                 {"id": credential_id, "ws": workspace_id},

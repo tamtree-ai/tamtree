@@ -36,6 +36,7 @@ from tamtree_server import telemetry
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.conversation_queue import advance_conversation
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_soft_failure
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
@@ -184,10 +185,7 @@ class PostgresRunStore:
         self._engine = engine
 
     async def _begin(self, conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     async def _audit_fire_skip(
         self, workspace_id: str, flow_id: str, *, trigger: str, action: str
@@ -1306,10 +1304,7 @@ class PostgresPluginGate:
 
     async def disabled_plugins(self, workspace_id: str) -> frozenset[str]:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(
                     text(

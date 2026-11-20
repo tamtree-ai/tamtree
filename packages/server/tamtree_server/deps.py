@@ -6,13 +6,11 @@ the MCP server and uvicorn). `v1` and `studio` re-export what used to live in
 them (D7): `V1Deps`, and `studio._tx` as `workspace_tx`.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import ObjectStore
 from tamtree_kernel import PluginRegistry
@@ -20,6 +18,7 @@ from temporalio.client import Client as TemporalClient
 
 from tamtree_server.api_errors import ApiError
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.db.tenant import tenant_tx
 from tamtree_server.events import RunEventStream
 
 __all__ = ["IngressDepsDep", "V1Deps", "base_deps", "workspace_tx"]
@@ -63,12 +62,8 @@ def base_deps(request: Request) -> V1Deps:
 IngressDepsDep = Annotated[V1Deps, Depends(base_deps)]
 
 
-@asynccontextmanager
-async def workspace_tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
+def workspace_tx(deps: V1Deps, workspace_id: str) -> AbstractAsyncContextManager[AsyncConnection]:
+    """One transaction carrying the session workspace's RLS context. Each API
+    module imports this as its `_tx` (R4); the statement itself lives in
+    `db.tenant`."""
+    return tenant_tx(deps.db, workspace_id)

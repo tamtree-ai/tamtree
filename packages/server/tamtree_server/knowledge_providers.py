@@ -50,6 +50,7 @@ from tamtree_plugin_sdk.vectorstore import (
     VectorStoreAdapter,
 )
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
@@ -465,9 +466,7 @@ class VectorStoreProvider:
         """The KB's store, through its connection (P8.1, D-K12; ADR D1)."""
         config = self._config
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             return await resolve_kb_adapter(
                 conn,
                 self._registry,
@@ -615,9 +614,7 @@ class VectorStoreProvider:
         if not document_ids:
             return {}
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(
                     text(
@@ -670,9 +667,7 @@ async def ledger_rerank(
         return
     try:
         async with engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             await conn.execute(
                 text(
                     "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"

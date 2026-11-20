@@ -18,8 +18,6 @@ and nulls `flows.folder_id`; deleting a project nulls `folders.project_id`;
 deleting a tag detaches it from every flow.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -32,24 +30,14 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import Authz, AuthzDep, ResourceRef, project_filter
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["organization_router"]
 
 organization_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
 
 _MAX_FOLDER_DEPTH = 100  # cycle guard bound; also the practical nesting cap
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # -- schemas ------------------------------------------------------------------

@@ -11,8 +11,6 @@ import binascii
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal
 
@@ -38,6 +36,7 @@ from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_MET
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
+from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
@@ -294,16 +293,6 @@ async def _best_effort_purge(
 knowledge_router = APIRouter(
     prefix="/api/knowledge-bases", dependencies=[Depends(require_workspace)]
 )
-
-
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
 
 
 # Retriever-filter values are metadata equality matches. Only string / integer /

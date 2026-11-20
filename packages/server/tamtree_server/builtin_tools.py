@@ -38,6 +38,8 @@ from tamtree_plugin_sdk.http_client import (
 from tamtree_plugin_sdk.search import SearchProvider, SearchProviderError
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = [
     "CURRENT_DATETIME",
     "HTTP_REQUEST",
@@ -363,9 +365,7 @@ class WebSearchRuntime(_HttpBuiltin):
 
     async def _setup(self, workspace_id: str) -> SearchSetup | None:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             return await resolve_search_setup(conn, workspace_id, self._registry.search_providers())
 
     async def unavailable(self, workspace_id: str) -> str | None:
@@ -453,7 +453,5 @@ class CodeRunAvailability:
         if not self._runtime:
             return CODE_RUN_NO_RUNTIME
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             return await code_run_hint(conn, workspace_id, runtime=True)

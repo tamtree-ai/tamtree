@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import KbSyncDueKb
 from tamtree_kernel import PluginRegistry
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 
 __all__ = [
@@ -174,10 +175,7 @@ class PgKbSyncScanner:
         stamped = 0
         for kb in kbs:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"),
-                    {"ws": kb.workspace_id},
-                )
+                await set_tenant(conn, kb.workspace_id)
                 result = await conn.execute(
                     text(
                         "UPDATE knowledge_bases SET last_synced_at = :now, updated_at = now()"
@@ -198,9 +196,7 @@ class PgKbSyncScanner:
 
     async def _due_kbs(self, workspace_id: str, now: datetime) -> list[tuple[str, datetime | None]]:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (await conn.execute(text(_DUE_KBS), {"ws": workspace_id, "now": now})).all()
         return [(str(row.id), row.last_synced_at) for row in rows]
 
@@ -208,9 +204,7 @@ class PgKbSyncScanner:
         self, workspace_id: str, kb_id: str, syncable: dict[str, bool]
     ) -> list[str]:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(text(_SYNCABLE_DOCS), {"kb": kb_id, "ws": workspace_id})
             ).all()

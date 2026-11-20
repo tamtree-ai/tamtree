@@ -49,6 +49,7 @@ from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
 from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, Chunk
 
 from tamtree_server.context_packing import PackOrder
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_pipeline import StageRef, parse_query_pipeline
 from tamtree_server.knowledge_providers import (
     MAX_NEIGHBOR_RADIUS,
@@ -319,9 +320,7 @@ class KnowledgeRetrievalService:
 
     async def _load_config(self, workspace_id: str, kb_id: str) -> KbRetrievalConfig:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             row = (
                 await conn.execute(
                     text(

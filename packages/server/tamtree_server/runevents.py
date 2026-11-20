@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ObjectStore
 from tamtree_kernel.events import RunEvent, TokenEvent
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 from tamtree_server.telemetry import content_wanted, record_llm_call, record_tool_call
 
@@ -251,10 +252,7 @@ class PersistentRunEventSink:
                 for workspace_id, rows in by_workspace.items():
                     # RLS: the policy column is checked on INSERT too, so the
                     # setting is set inside the writing transaction (§7).
-                    await conn.execute(
-                        text("SELECT set_config('app.workspace_id', :ws, true)"),
-                        {"ws": workspace_id},
-                    )
+                    await set_tenant(conn, workspace_id)
                     await conn.execute(text(_INSERT), rows)
         except Exception:
             logger.warning(
@@ -282,10 +280,7 @@ class PersistentRunEventSink:
                 for workspace_id, run_ids in ended.items():
                     if not run_ids:
                         continue
-                    await conn.execute(
-                        text("SELECT set_config('app.workspace_id', :ws, true)"),
-                        {"ws": workspace_id},
-                    )
+                    await set_tenant(conn, workspace_id)
                     for run_id in run_ids:
                         await conn.execute(text(_CREW_STEP_COUNT), {"run_id": run_id})
         except Exception:
@@ -508,9 +503,7 @@ class PgTraceStore:
             cutoff = now - timedelta(days=retention_days)
             payload_refs: list[str] = []
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
+                await set_tenant(conn, workspace_id)
                 # OB-T2: the bodies live in the object store; collect their keys
                 # before the referencing rows go away. A no-op until capture
                 # writes its first `llm_call` row. Conversation debugging T6b:

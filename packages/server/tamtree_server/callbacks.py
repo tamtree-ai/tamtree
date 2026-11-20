@@ -21,8 +21,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -41,11 +40,11 @@ from tamtree_server.callback_delivery import (
     SIGNATURE_TOLERANCE_S,
     HttpOutputDeliverer,
     _aad,
-    _tenant,
     sign,
     verify,
 )
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.db.tenant import tenant_tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import (
     ApiError,
@@ -147,10 +146,8 @@ def _new_secret() -> str:
 _CALLBACK_COLUMNS = "flow_id, url, enabled, created_at, updated_at"
 
 
-@asynccontextmanager
-async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
-    async with _tenant(deps.db, deps.workspace_id) as conn:
-        yield conn
+def _tx(deps: V1Deps) -> AbstractAsyncContextManager[AsyncConnection]:
+    return tenant_tx(deps.db, deps.workspace_id)
 
 
 @callbacks_v1_router.put("/flows/{flow_id}/callback", dependencies=[scope("write:flows")])

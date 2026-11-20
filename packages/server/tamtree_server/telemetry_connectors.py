@@ -52,6 +52,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk.http_client import EgressPolicyError, check_egress_host
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.observability_presets import PRESETS, build_headers
 
 # The span filter lives in `telemetry.py`: the operator's pipeline needs it in
@@ -413,9 +414,7 @@ async def load_workspace_connectors(
     a hostname's answer can change), a credential that has been deleted.
     """
     async with engine.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-        )
+        await set_tenant(conn, workspace_id)
         rows = (await conn.execute(_CONNECTOR_QUERY, {"ws": workspace_id})).fetchall()
 
     configs: list[ConnectorConfig] = []

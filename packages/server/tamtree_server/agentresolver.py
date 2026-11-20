@@ -17,6 +17,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PostgresAgentResolver"]
 
 _HEAD_COLUMNS = (
@@ -318,9 +320,7 @@ class PostgresAgentResolver:
         if not wanted:
             return []
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             rows = (
                 await conn.execute(_TOOLS_BY_ID_SQL, {"tool_ids": wanted, "ws": workspace_id})
             ).all()
@@ -346,9 +346,7 @@ class PostgresAgentResolver:
         personas = _canonical_ids(persona_ids)
         policies = _canonical_ids(policy_ids)
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             persona_map: dict[str, str] = {}
             if personas:
                 persona_map = {
@@ -385,9 +383,7 @@ class PostgresAgentResolver:
         or at its active version. A pin that is not this agent's version —
         an expression-picked agent on a pinned step — falls back to active."""
         async with self._db.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-            )
+            await set_tenant(conn, workspace_id)
             head = None
             if version_id and _canonical_ids([version_id]):
                 head = (

@@ -23,6 +23,8 @@ from tamtree_plugin_sdk import PluginRegistrar
 from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.groups import GROUP_MEMORY_STORES
 
+from tamtree_server.db.tenant import set_tenant
+
 __all__ = ["PgVectorMemoryStore", "configure", "register"]
 
 _engine: AsyncEngine | None = None
@@ -58,10 +60,7 @@ class PgVectorMemoryStore:
         self._engine = engine
 
     async def _scoped(self, conn: AsyncConnection, workspace_id: str) -> None:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :ws, true)"),
-            {"ws": workspace_id},
-        )
+        await set_tenant(conn, workspace_id)
 
     async def write(self, workspace_id: str, record: MemoryRecord) -> None:
         """Upsert one memory. RLS + the id filter scope the write to the

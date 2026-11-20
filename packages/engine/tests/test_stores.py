@@ -534,6 +534,9 @@ class _Maintainer:
         self.calls.append(months_ahead)
         return 5
 
+    async def reconcile_usage_month_totals(self) -> int:
+        return 2
+
 
 async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None:
     maintainer = _Maintainer()
@@ -542,6 +545,7 @@ async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None
     )
     result = await activities.ensure_partitions(PartitionMaintenanceInput(months_ahead=3))
     assert result.created == 5
+    assert result.month_totals_corrected == 2
     assert maintainer.calls == [3]
 
 

@@ -1104,7 +1104,14 @@ class PipelineActivities:
         created = await self._ctx.partitions.ensure_partitions(
             now=datetime.now(UTC), months_ahead=inp.months_ahead
         )
-        return PartitionMaintenanceResult(created=created)
+        # R5: the same daily tick checks the budget gate's month-to-date totals
+        # against the ledger they summarise, and corrects any that drifted.
+        corrected = await self._ctx.partitions.reconcile_usage_month_totals()
+        if corrected:
+            activity.logger.warning(
+                "corrected %d month-to-date spend totals from the ledger", corrected
+            )
+        return PartitionMaintenanceResult(created=created, month_totals_corrected=corrected)
 
     @activity.defn
     @run_error_boundary

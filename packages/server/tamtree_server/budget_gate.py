@@ -22,7 +22,8 @@ standing in the one place where it spends real money. Above
 so. The allowance defaults to 0 — off — because the gate is retroactive; see
 migration 0097.
 
-The count uses `cost_bands.UNPRICED_PREDICATE`, so the number in the refusal is
+The count uses `cost_bands.UNPRICED_PREDICATE` (frozen into the R5 totals trigger;
+`test_usage_month_totals` checks they agree), so the number in the refusal is
 the same number the Budgets page, the dashboard and `/settings/pricing` show. A
 gate that counts differently from the screen sending you to fix it is worse than
 no gate.
@@ -36,8 +37,6 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-
-from tamtree_server.cost_bands import UNPRICED_PREDICATE
 
 __all__ = [
     "BUDGET_EXCEEDED_CODE",
@@ -70,24 +69,24 @@ def unpriced_blocked_message(calls: int) -> str:
     )
 
 
-#: One row for the workspace's enabled budget, or none at all. The month window
-#: is the same one `usage_summary` reports on, so the refusal and the page agree.
+#: One row for the workspace's enabled budget, or none at all.
 #:
-#: The unpriced count sits behind a CASE rather than beside the sum: the
-#: allowance is 0 for almost every workspace, and this query is on the admission
-#: path of every run. When the gate is off, Postgres never scans for it.
+#: R5 (architecture review F3): spend and the unpriced count come from
+#: `usage_month_totals`, which a trigger on `usage_ledger` keeps in the
+#: inserting transaction (migration 1795400000). This used to sum the month's
+#: ledger rows, on every admission and every step boundary, so a busy workspace
+#: scanned more rows each day of the month. The month is the UTC calendar month,
+#: the ledger partitions' grain; on a UTC server (the default) it is the same
+#: window `usage_summary` reports. A workspace with no ledger rows this month
+#: has no totals row, hence the outer join.
 _STATUS_SQL = (
     "SELECT b.monthly_limit_usd, b.unpriced_block_count,"
-    " (SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
-    "  WHERE l.workspace_id = b.workspace_id"
-    "  AND l.created_at >= date_trunc('month', now())) AS spend,"
-    " CASE WHEN b.unpriced_block_count > 0 THEN ("
-    "  SELECT COUNT(*) FROM usage_ledger l"
-    "  WHERE l.workspace_id = b.workspace_id"
-    "  AND l.created_at >= date_trunc('month', now())"
-    f"  AND ({UNPRICED_PREDICATE.format(p='l.')})"
-    " ) ELSE 0 END AS unpriced_calls"
-    " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
+    " COALESCE(t.spend_usd, 0) AS spend,"
+    " COALESCE(t.unpriced_calls, 0) AS unpriced_calls"
+    " FROM budgets b"
+    " LEFT JOIN usage_month_totals t ON t.workspace_id = b.workspace_id"
+    "  AND t.month = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date"
+    " WHERE b.workspace_id = :ws AND b.enabled"
 )
 
 

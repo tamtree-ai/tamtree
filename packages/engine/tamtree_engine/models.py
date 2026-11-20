@@ -2382,6 +2382,9 @@ class PartitionMaintenanceResult(BaseModel):
     non-zero count is the month roll (or a restore) becoming visible."""
 
     created: int = 0
+    # R5: month spend totals the daily tick found wrong and corrected. Non-zero
+    # means some ledger write bypassed the trigger (or a hand edit).
+    month_totals_corrected: int = 0
 
 
 class SearchReconcileInput(BaseModel):

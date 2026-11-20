@@ -28,9 +28,8 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { RunStatusBadge } from '../components/runs/RunStatusBadge';
-import { Button } from '../components/ui';
+import { Button, Timestamp } from '../components/ui';
 import { getNodeOutput, listRuns, type StudioRun } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import { cn } from '../lib/utils';
 import type { PinnedItem } from './types';
 
@@ -139,7 +138,7 @@ export function PreviousRunPicker({ flowId, nodeId, onUse, onCancel }: PreviousR
                 >
                   <RunStatusBadge status={run.status} />
                   <span className="shrink-0 text-xs text-ink-3">
-                    {relativeTime(run.created_at)}
+                    <Timestamp iso={run.created_at} format="relative" />
                   </span>
                   <code className="shrink-0 font-mono text-xs text-ink-3">
                     #{run.id.slice(-6)}

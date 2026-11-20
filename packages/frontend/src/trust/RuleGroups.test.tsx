@@ -8,6 +8,17 @@ import type { Policy } from '../lib/policies';
 import { RuleGroups, firedCopy, groupStatus, voiceGroupStatus } from './RuleGroups';
 import { withPermissions } from '../test/permissions';
 
+/** Matches the innermost element whose whole text (across the `<time>` it
+ *  holds) matches `pattern`. */
+function fullText(pattern: RegExp | string) {
+  const test = (text: string) =>
+    typeof pattern === 'string' ? text === pattern : pattern.test(text);
+  return (_: string, element: Element | null) =>
+    element !== null &&
+    test(element.textContent ?? '') &&
+    !Array.from(element.children).some((child) => test(child.textContent ?? ''));
+}
+
 const rule = (overrides: Partial<GuardrailRule> & { detector: string }): GuardrailRule => ({
   tier: 'inline',
   passes: ['in', 'out'],
@@ -413,7 +424,7 @@ describe('RuleGroups', () => {
       expect(screen.getByText('Tone of voice')).toBeTruthy();
       expect(screen.getByText('Guidance')).toBeTruthy();
       expect(
-        screen.getByText('v4 · ' + new Date(longAgo).toLocaleDateString()),
+        screen.getByText(fullText('v4 · ' + new Date(longAgo).toLocaleDateString())),
       ).toBeTruthy();
 
       const link = screen.getByText('Refund promises').closest('a');

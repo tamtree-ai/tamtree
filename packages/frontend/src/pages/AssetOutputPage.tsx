@@ -42,7 +42,6 @@ import { usePageHeader } from '../layouts/AppShell';
 import { contentsSummary, fileBadge, outputTitle, primaryAsset } from '../lib/asset-groups';
 import { assetContentUrl, assetKindLabel, formatBytes, listAssets } from '../lib/assets';
 import { getRun } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import { useCan } from '../lib/session';
 
 export function AssetOutputPage() {
@@ -109,7 +108,7 @@ export function AssetOutputPage() {
                 ...(flowName ? [flowName] : []),
                 `${items.length} files`,
                 formatBytes(totalBytes),
-                relativeTime(newest),
+                <Timestamp key="newest" iso={newest} format="relative" />,
               ]}
             />
           }

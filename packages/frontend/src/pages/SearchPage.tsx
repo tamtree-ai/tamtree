@@ -33,8 +33,8 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
+  Timestamp,
 } from '../components/ui';
-import { relativeTime } from '../lib/format';
 import { pageCountOf } from '../lib/pagination';
 import {
   SEARCH_KINDS,
@@ -80,7 +80,11 @@ function HitRow({ hit }: { hit: SearchHit }) {
         <span className="flex shrink-0 items-center gap-3 text-xs text-ink-3">
           {pill && <span className="rounded-full border border-line-2 px-2 py-[1px] text-ink-2">{pill}</span>}
           {spark && <Sparkline counts={spark} />}
-          <span>{typeof lastRun?.at === 'string' ? relativeTime(lastRun.at) : info.label}</span>
+          <span>{typeof lastRun?.at === 'string' ? (
+              <Timestamp iso={lastRun.at} format="relative" />
+            ) : (
+              info.label
+            )}</span>
         </span>
       }
     />

@@ -17,7 +17,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import { Button, Input, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, Input, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Timestamp, Tr } from '../components/ui';
 import { useCan, useSession } from '../lib/session';
 import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
@@ -27,7 +27,6 @@ import {
   sendTestTrace,
   type TestTraceResult,
 } from '../lib/observability';
-import { formatDateTime } from '../lib/format';
 
 /** User guide §8 — docs, not connectors (OB-D3): one mechanism, four endpoints. */
 const RECIPES: Array<{ platform: string; endpoint: string; headers: string }> = [
@@ -218,7 +217,7 @@ export function ObservabilityPage() {
                   <dt className="text-xs uppercase tracking-wide text-ink-3">Last export</dt>
                   <dd className="text-ink-2">
                     {traces?.last_export_at
-                      ? formatDateTime(traces.last_export_at * 1000)
+                      ? <Timestamp iso={traces.last_export_at * 1000} format="datetime" />
                       : 'Nothing exported yet'}
                     {traces?.last_ok === false && (
                       <span className="ml-1.5 text-danger-ink">— failed</span>

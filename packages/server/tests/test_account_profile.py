@@ -113,6 +113,8 @@ async def test_new_account_has_default_profile(api: httpx.AsyncClient) -> None:
         "time_format": "auto",
         "start_page": "dashboard",
         "notifications_enabled": True,
+        "notify_approvals": True,
+        "notify_run_failures": True,
     }
 
 
@@ -173,12 +175,15 @@ async def test_patch_rejects_bad_input(api: httpx.AsyncClient, body: dict[str, A
 async def test_preferences_merge_key_by_key(api: httpx.AsyncClient) -> None:
     await _register(api)
     await _patch(api, {"preferences": {"theme": "dark", "start_page": "runs"}})
+    await _patch(api, {"preferences": {"notify_run_failures": False}})
     merged = (await _patch(api, {"preferences": {"notifications_enabled": False}})).json()
     assert merged["preferences"] == {
         "theme": "dark",
         "time_format": "auto",
         "start_page": "runs",
         "notifications_enabled": False,
+        "notify_approvals": True,
+        "notify_run_failures": False,
     }
 
 

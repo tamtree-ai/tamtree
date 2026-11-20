@@ -27,7 +27,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
-import { CountChip, Label, LabelDefaultVariant, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
+import { CountChip, Label, LabelDefaultVariant, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox, Timestamp } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
@@ -169,7 +169,6 @@ import type {
   PinnedItem,
   VariableSpec,
 } from './types';
-import { formatDateTime } from '../lib/format';
 
 
 export { isFieldVisible, parseJsonParam };
@@ -1750,7 +1749,7 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
         {health.next_fire_at && (
           <>
             <dt className="text-ink-3">Next check</dt>
-            <dd className="text-ink-2">{formatDateTime(health.next_fire_at)}</dd>
+            <dd className="text-ink-2"><Timestamp iso={health.next_fire_at} format="datetime" /></dd>
           </>
         )}
       </dl>

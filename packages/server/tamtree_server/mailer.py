@@ -3,9 +3,11 @@
 Tamtree ships no mail service. A workspace admin enters an SMTP server in
 Settings → Email; it is stored as an `smtp` credential (envelope-encrypted like
 every other) and `workspace_email_settings` names it plus the From identity.
+An operator may also set one instance-wide (`TAMTREE_SMTP_*`,
+`configure_instance_mail`): a workspace without its own server uses that one.
 
 `send_email` is the one sending path. Today it carries the email-change link
-and notice; notifications will use it too, gated by `wants_notifications`.
+and notice, and the notification mail `notifications.py` sends.
 
 Standard library only (`smtplib` in a worker thread): no new dependency.
 """
@@ -33,14 +35,19 @@ __all__ = [
     "DEV_PORTS",
     "MailError",
     "MailNotConfigured",
+    "NotificationKind",
     "SmtpConfig",
     "allowed_ports",
     "build_message",
+    "configure_instance_mail",
     "email_configured",
+    "instance_mail",
     "load_smtp",
     "send_email",
+    "set_instance_mail",
     "set_transport",
     "vet_address",
+    "wants_notification",
     "wants_notifications",
 ]
 
@@ -82,9 +89,21 @@ class SmtpConfig:
 
 
 def wants_notifications(preferences: Preferences) -> bool:
-    """Whether to send this account a notification. Account-security mail (the
-    email-change link and notice) is not a notification and ignores it."""
+    """Whether to send this account any notification. Account-security mail
+    (the email-change link and notice) is not a notification and ignores it."""
     return preferences.notifications_enabled
+
+
+NotificationKind = Literal["approval", "run_failed"]
+
+
+def wants_notification(preferences: Preferences, kind: NotificationKind) -> bool:
+    """The master switch, then the switch for this kind."""
+    if not preferences.notifications_enabled:
+        return False
+    if kind == "approval":
+        return preferences.notify_approvals
+    return preferences.notify_run_failures
 
 
 def build_message(config: SmtpConfig, *, to: str, subject: str, body: str) -> EmailMessage:
@@ -203,10 +222,57 @@ def set_transport(transport: Transport | None) -> None:
     _transport = transport if transport is not None else _smtp_transport
 
 
+# -- the instance-wide fallback --------------------------------------------------
+
+_instance: SmtpConfig | None = None
+
+
+def configure_instance_mail(settings: Any) -> SmtpConfig | None:
+    """Read `TAMTREE_SMTP_*` from `settings` (at boot). A host with no From
+    address is ignored, loudly: mail with no sender would be refused anyway."""
+    global _instance
+    host = (getattr(settings, "smtp_host", "") or "").strip()
+    from_address = (getattr(settings, "smtp_from_address", "") or "").strip()
+    if not host:
+        _instance = None
+        return None
+    if not from_address:
+        logger.warning("TAMTREE_SMTP_HOST is set without TAMTREE_SMTP_FROM_ADDRESS; ignored")
+        _instance = None
+        return None
+    security: Security = "starttls"
+    if settings.smtp_security in ("starttls", "ssl", "none"):
+        security = settings.smtp_security
+    _instance = SmtpConfig(
+        host=host,
+        port=int(settings.smtp_port),
+        security=security,
+        username=settings.smtp_username or "",
+        password=settings.smtp_password or "",
+        from_name=settings.smtp_from_name or "",
+        from_address=from_address,
+    )
+    return _instance
+
+
+def set_instance_mail(config: SmtpConfig | None) -> None:
+    """Set or clear the fallback directly (tests)."""
+    global _instance
+    _instance = config
+
+
+def instance_mail() -> SmtpConfig | None:
+    return _instance
+
+
 # -- the workspace's settings --------------------------------------------------
 
 
 async def email_configured(conn: AsyncConnection, workspace_id: str) -> bool:
+    """Whether mail can be sent for this workspace: its own server, or the
+    instance's."""
+    if _instance is not None:
+        return True
     await set_tenant(conn, workspace_id)
     return bool(
         (
@@ -235,7 +301,8 @@ def config_from(data: dict[str, str], *, from_name: str | None, from_address: st
 
 
 async def load_smtp(deps: Any, provider: Any, workspace_id: str) -> SmtpConfig | None:
-    """The workspace's mail server with its password decrypted, or None."""
+    """The workspace's mail server with its password decrypted, else the
+    instance's, else None."""
     async with deps.db.begin() as conn:
         await set_tenant(conn, workspace_id)
         row = (
@@ -248,7 +315,7 @@ async def load_smtp(deps: Any, provider: Any, workspace_id: str) -> SmtpConfig |
             )
         ).one_or_none()
     if row is None:
-        return None
+        return _instance
     data = await provider.get(workspace_id, str(row.credential_id))
     return config_from(data, from_name=row.from_name, from_address=str(row.from_address))
 
@@ -266,4 +333,4 @@ async def send_email(
     if config is None:
         raise MailNotConfigured("This workspace has no mail server set up")
     await send_with(config, to=to, subject=subject, body=body)
-    logger.info("email sent via workspace %s smtp (subject=%r)", workspace_id, subject)
+    logger.info("email sent for workspace %s (subject=%r)", workspace_id, subject)

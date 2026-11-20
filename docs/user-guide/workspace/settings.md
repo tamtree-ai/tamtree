@@ -18,6 +18,7 @@ Find and change your workspace's settings: its name, members, API keys, model pr
 | Code security | Which websites Code steps may reach, and whether agents may run code. |
 | Community catalog | Whether this workspace sees templates from vendors and the community. |
 | Audit log | Every important change: what, who and when. |
+| Email | The mail server Tamtree sends this workspace's email through. |
 | Budgets | The monthly spending cap. See [Budgets](../runs/budgets.md). |
 | Observability | What the workspace records about runs, and where it goes. See [Watching your workflows run](../runs/watching-runs.md#what-the-workspace-records). |
 
@@ -58,6 +59,21 @@ Under *Agents running code*, *Agents may run code* lets agents use the *Run code
 ## Community catalog
 
 Turn on *Community catalog* to see templates published by vendors and the community on the **Templates** page, as well as Tamtree's own and your workspace's. Turning it on sends nothing about your workspace anywhere. *Registry URL (advanced)* points at a different catalog, such as your company's own copy.
+
+## Email
+
+Tamtree sends email through an SMTP server you choose: the link that confirms a new email address, and the [notification emails](#notification-emails) members ask for. Enter the *Server*, *Port*, *Security*, *Username*, *Password* and the *From* name and address from your email provider, click **Save changes**, then **Send test email** to send yourself a test. The password is never shown again; leave it empty when you change something else to keep it.
+
+If the person who runs your Tamtree installation has set a mail server for the whole installation, the section says *Using this installation's mail server* and shows its From address. Enter your own server to send from your own domain instead. Without either, nobody in the workspace can change their email address, and no notification emails are sent.
+
+### Notification emails
+
+Each member chooses on their account page (click your name at the bottom of the left menu) which emails they get:
+
+- *A run is waiting for approval*: a run of a published workflow stopped for a person to review it.
+- *A run fails*: a run of a published workflow failed. At most one email per workflow each hour.
+
+Both are on until turned off, and *Send me notifications* turns them all off. Only members who can run the workflow get them, so viewers do not. Test runs from the editor never send one, and nothing older than an hour is sent.
 
 ## Audit log
 

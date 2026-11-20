@@ -25,10 +25,9 @@ import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-re
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
-import { formatTimestamp } from '../lib/format';
 import {
   type KnowledgeBase,
   deleteKnowledgeBase,
@@ -461,7 +460,7 @@ export function KnowledgePage() {
                   </Td>
                   <Td className="text-ink-2">{kbEmbeddingLabel(kb) ?? '—'}</Td>
                   <Td className="text-ink-2">
-                    {kb.last_synced_at ? formatTimestamp(kb.last_synced_at) : '—'}
+                    {kb.last_synced_at ? <Timestamp iso={kb.last_synced_at} /> : '—'}
                   </Td>
                   <Td numeric onClick={(event) => event.stopPropagation()}>
                     <KbActionsMenu
@@ -540,7 +539,7 @@ function CardFooter({ kb }: { kb: KnowledgeBase }) {
       <span className="truncate">{embedding ?? 'Not indexed yet'}</span>
       <span className="shrink-0 text-ink-3">{kb.vector_store}</span>
       <span className="shrink-0 tabular-nums">
-        {kb.last_synced_at ? formatTimestamp(kb.last_synced_at) : 'Never synced'}
+        {kb.last_synced_at ? <Timestamp iso={kb.last_synced_at} /> : 'Never synced'}
       </span>
     </>
   );

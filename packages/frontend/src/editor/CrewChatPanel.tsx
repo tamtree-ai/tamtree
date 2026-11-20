@@ -23,11 +23,11 @@ import {
   PopoverTrigger,
   Skeleton,
   Switch,
+  Timestamp,
 } from '../components/ui';
 import { useRunStream } from '../hooks/useRunStream';
 import { runTriggerErrorMessage } from '../lib/api';
 import { getConversation, listRunsGrouped } from '../lib/flows';
-import { compactAge } from '../lib/format';
 import { cn } from '../lib/utils';
 import {
   createConversation,
@@ -425,7 +425,7 @@ export function CrewChatPanel({
                     >
                       <span className="min-w-0 flex-1 truncate">{conversationName(chat)}</span>
                       <span className="shrink-0 text-xs tabular-nums text-ink-3">
-                        {compactAge(chat.last_active_at)}
+                        <Timestamp iso={chat.last_active_at} format="compact" />
                       </span>
                     </button>
                   </li>

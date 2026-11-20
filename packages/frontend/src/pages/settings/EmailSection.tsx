@@ -141,6 +141,7 @@ export function EmailSection() {
     setForm((current) => (current ? { ...current, [key]: value } : current));
 
   const configured = settings.data.configured;
+  const fallback = settings.data.instance_fallback === true;
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const hostError = /\s/.test(form.host.trim()) ? 'A server name cannot contain spaces.' : null;
   const fromError =
@@ -153,7 +154,11 @@ export function EmailSection() {
   return (
     <Section
       title="Mail server"
-      description="Tamtree sends email through your own SMTP server. Until one is set, nobody in this workspace can change their email address."
+      description={
+        fallback
+          ? 'Tamtree sends email through your own SMTP server, or through this installation’s mail server while you have none.'
+          : 'Tamtree sends email through your own SMTP server. Until one is set, nobody in this workspace can change their email address.'
+      }
     >
       <form
         className="flex max-w-xl flex-col gap-4 p-5"
@@ -162,7 +167,14 @@ export function EmailSection() {
           if (canSave) save.mutate();
         }}
       >
-        {!configured && (
+        {!configured && fallback && (
+          <Notice tone="info" title="Using this installation’s mail server">
+            Email for this workspace is sent from{' '}
+            {settings.data.instance_from_address || 'the installation’s address'}. Enter your own
+            SMTP details to send from your own domain instead.
+          </Notice>
+        )}
+        {!configured && !fallback && (
           <Notice tone="info" title="Not set up">
             Enter the SMTP details from your email provider. Most providers list them under
             “SMTP” or “sending settings”.
@@ -288,7 +300,7 @@ export function EmailSection() {
               type="button"
               variant="secondary"
               icon={<Send className="h-4 w-4" aria-hidden />}
-              disabled={!configured || dirty || test.isPending}
+              disabled={(!configured && !fallback) || dirty || test.isPending}
               title={dirty ? 'Save your changes first' : undefined}
               onClick={() => test.mutate()}
             >

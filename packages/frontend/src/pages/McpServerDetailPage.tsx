@@ -15,11 +15,10 @@ import { Info, KeyRound, Settings2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, Identifier, IdentityTile, MetaBar, Notice, PageHeader, Section, Skeleton, StatusDot, StickyActionBar, type StatusTone, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, Identifier, IdentityTile, MetaBar, Notice, PageHeader, Section, Skeleton, StatusDot, StickyActionBar, type StatusTone, Timestamp, useToast } from '../components/ui';
 import { CredentialControl } from '../components/fields/paramFields';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { oauthAuthorizeUrl } from '../lib/credentials';
-import { relativeTime } from '../lib/format';
 import { getMcpServersRollup } from '../lib/mcp-rollup';
 import { authTypeLabel, serverStatusLabel } from '../lib/mcp-server-card';
 import { useCan } from '../lib/session';
@@ -309,7 +308,13 @@ export function McpServerDetailPage() {
                 <StatusDot key="status" tone={statusTone(server.status)} label={serverStatusLabel(server.status)} />,
                 authTypeLabel(server.auth_type),
                 `${server.tool_count} tool${server.tool_count === 1 ? '' : 's'}`,
-                server.last_sync_at ? `synced ${relativeTime(server.last_sync_at)}` : 'never synced',
+                server.last_sync_at ? (
+                  <span key="synced">
+                    synced <Timestamp iso={server.last_sync_at} format="relative" />
+                  </span>
+                ) : (
+                  'never synced'
+                ),
               ]}
             />
           }
@@ -418,7 +423,13 @@ export function McpServerDetailPage() {
                 />
                 <Fact
                   label="Last synced"
-                  value={server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never synced'}
+                  value={
+                    server.last_sync_at ? (
+                      <Timestamp iso={server.last_sync_at} format="relative" />
+                    ) : (
+                      'Never synced'
+                    )
+                  }
                 />
                 {server.last_error && (
                   <Fact label="Last error" value={<span className="text-danger-ink">{server.last_error}</span>} />

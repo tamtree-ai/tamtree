@@ -108,6 +108,23 @@ describe('AccountPage', () => {
     );
   });
 
+  it('sends a per-kind choice, and greys the kinds out under the master switch', async () => {
+    const calls = stubApi();
+    renderPage();
+    const failures = await screen.findByRole('switch', { name: 'A run fails' });
+    expect(screen.getByText(/no mail server yet/)).toBeInTheDocument();
+    fireEvent.click(failures);
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls.some((call) => call.method === 'PATCH')).toBe(true));
+    expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+      preferences: { notify_run_failures: false },
+    });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Send me notifications' }));
+    expect(screen.getByRole('switch', { name: 'A run is waiting for approval' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'A run fails' })).toBeDisabled();
+  });
+
   it('blocks saving an empty name or a malformed phone', async () => {
     stubApi();
     renderPage();

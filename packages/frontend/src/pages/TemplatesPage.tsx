@@ -34,12 +34,12 @@ import {
   TabsList,
   TabsTrigger,
   TableSkeleton,
+  Timestamp,
 } from '../components/ui';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
 import { TemplateCard } from '../components/templates/TemplateCard';
 import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
-import { relativeTime } from '../lib/format';
 import { useSession, useCan } from '../lib/session';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
 import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
@@ -324,7 +324,7 @@ function InstallRow({
           {sourceBadgeLabel(install.source_kind)}
         </span>
         <span className="w-20 shrink-0 text-right text-xs text-ink-3">
-          {relativeTime(install.created_at)}
+          <Timestamp iso={install.created_at} format="relative" />
         </span>
         <span className="w-28 shrink-0 truncate text-right text-xs text-ink-3">
           {install.imported_by_name ?? 'Unknown'}

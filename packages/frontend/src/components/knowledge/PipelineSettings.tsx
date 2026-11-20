@@ -34,8 +34,8 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Timestamp,
 } from '../ui';
-import { formatDateTime } from '../../lib/format';
 
 export interface PipelineDraft {
   pipeline: KnowledgePipeline;
@@ -403,7 +403,11 @@ export function PipelineSettings({
           <p className="mt-1 text-xs text-ink-3">
             The provider parses, splits and stores this knowledge itself
             {does.length > 0 ? `, and ${does.join(', ')}` : ''}.
-            {kb.last_synced_at && ` Last synced ${formatDateTime(kb.last_synced_at)}.`}
+            {kb.last_synced_at && (
+              <>
+                {' '}Last synced <Timestamp iso={kb.last_synced_at} format="datetime" />.
+              </>
+            )}
           </p>
         </div>
         {queryStages}

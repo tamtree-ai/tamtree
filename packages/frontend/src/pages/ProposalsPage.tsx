@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, LIST_PAGE_FRAME, PageHeader, TableSkeleton, Tabs, TabsList, TabsTrigger } from '../components/ui';
+import { Button, LIST_PAGE_FRAME, PageHeader, TableSkeleton, Tabs, TabsList, TabsTrigger, Timestamp } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   applyProposal,
@@ -18,7 +18,6 @@ import {
   listProposals,
   type ChangeProposal,
 } from '../lib/proposals';
-import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
 
 const TABS = [
@@ -89,7 +88,7 @@ function ProposalCard({ proposal }: { proposal: ChangeProposal }) {
         <div className="min-w-0">
           <p className="text-sm font-semibold text-ink">Rewrite {targetLabel(proposal)}</p>
           <p className="mt-0.5 text-sm text-ink-3">
-            Suggested {formatTimestamp(proposal.created_at)}
+            Suggested <Timestamp iso={proposal.created_at} />
             {proposal.run_id && (
               <>
                 {' · '}

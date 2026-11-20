@@ -41,12 +41,12 @@ import {
   Skeleton,
   StatusDot,
   StickyActionBar,
+  Timestamp,
   useToast,
   Tooltip,
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listFlows } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import { deleteWidget, getWidget, updateWidget, type Widget } from '../lib/widgets';
 import {
   WidgetConfigSections,
@@ -242,7 +242,9 @@ export function WidgetDetailPage() {
                 />,
                 form.config.mode ?? 'bubble',
                 <Identifier key="id">{widget.id}</Identifier>,
-                `Updated ${relativeTime(widget.updated_at)}`,
+                <span key="updated">
+                  Updated <Timestamp iso={widget.updated_at} format="relative" />
+                </span>,
               ]}
             />
           }

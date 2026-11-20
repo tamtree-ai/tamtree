@@ -11,7 +11,7 @@
 
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
-import { Disclosure, Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui';
+import { Disclosure, Field, Input, RailEmpty, RailStat, RailWidget, Timestamp } from '../components/ui';
 import { oauthStatusLabel } from '../lib/credential-card';
 import {
   probeDetail,
@@ -22,7 +22,6 @@ import {
   type StoredField,
   type TestConnectionResult,
 } from '../lib/credentials';
-import { relativeTime } from '../lib/format';
 
 /**
  * A credential's secret is stored and validated as **one payload**: `PUT
@@ -139,7 +138,7 @@ export function CredentialRail({
         {isOAuth && (
           <RailStat label="Sign-in" value={oauthStatusLabel(credential.oauth_status)} />
         )}
-        <RailStat label="Updated" value={relativeTime(credential.updated_at)} />
+        <RailStat label="Updated" value={<Timestamp iso={credential.updated_at} format="relative" />} />
       </RailWidget>
 
       <RailWidget icon={ShieldCheck} label="Last test">

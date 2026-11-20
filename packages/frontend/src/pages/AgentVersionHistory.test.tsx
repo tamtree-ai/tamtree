@@ -7,6 +7,17 @@ import type { AgentUpdate, AgentVersionDetail, AgentVersionSummary } from '../li
 import { updateAgent } from '../lib/agents';
 import { AgentVersionHistoryWidget } from './AgentVersionHistory';
 
+/** Matches the innermost element whose whole text (across the `<time>` it
+ *  holds) matches `pattern`. */
+function fullText(pattern: RegExp | string) {
+  const test = (text: string) =>
+    typeof pattern === 'string' ? text === pattern : pattern.test(text);
+  return (_: string, element: Element | null) =>
+    element !== null &&
+    test(element.textContent ?? '') &&
+    !Array.from(element.children).some((child) => test(child.textContent ?? ''));
+}
+
 function summary(overrides: Partial<AgentVersionSummary>): AgentVersionSummary {
   return {
     version: 1,
@@ -95,8 +106,8 @@ describe('AgentVersionHistoryWidget', () => {
   it('shows the last versions with a derived change summary', async () => {
     stubApi();
     mount();
-    expect(await screen.findByText(/v2 · .* · model changed/)).toBeTruthy();
-    expect(screen.getByText(/v1 · .* · Initial version/)).toBeTruthy();
+    expect(await screen.findByText(fullText(/v2 · .* · model changed/))).toBeTruthy();
+    expect(screen.getByText(fullText(/v1 · .* · Initial version/))).toBeTruthy();
   });
 
   it('opens the full list in a drawer via "Show all"', async () => {

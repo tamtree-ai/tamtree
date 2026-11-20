@@ -76,6 +76,7 @@ import {
   StatStrip,
   StatTile,
   Textarea,
+  Timestamp,
   Tooltip,
   buttonClass,
   fieldClass,
@@ -108,7 +109,7 @@ import {
   getRunSteps,
   type StepOut,
 } from '../lib/flows';
-import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
+import { formatDuration, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
 import { conversationCrumb, useConversationTurns } from '../lib/run-grouping';
@@ -1234,7 +1235,7 @@ export function RunDetailPage() {
                   turn={run.turn ?? null}
                 />
               ) : null,
-              formatTimestamp(run.created_at),
+              <Timestamp key="at" iso={run.created_at} />,
               /* One unit, so the short id never wraps away from its copy
                  control. The control copies the full id: the short one is for
                  reading, and nothing can be looked up by it. Icon only: a

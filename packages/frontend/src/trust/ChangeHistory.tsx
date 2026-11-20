@@ -27,8 +27,7 @@ import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Badge, Card, Pager, Skeleton, type BadgeTone } from '../components/ui';
-import { relativeTime } from '../lib/format';
+import { Badge, Card, Pager, Skeleton, type BadgeTone, Timestamp } from '../components/ui';
 import { detectorCopy } from '../lib/guardrails';
 import { useSession, useCan } from '../lib/session';
 import { useCursorPager } from '../lib/use-cursor-pager';
@@ -161,7 +160,7 @@ export function ChangeHistory() {
                     </Badge>
                     <span className="text-ink">{targetName(entry)}</span>
                     <span className="ml-auto shrink-0 text-xs text-ink-3">
-                      {relativeTime(entry.created_at)}
+                      <Timestamp iso={entry.created_at} format="relative" />
                     </span>
                   </li>
                 ))}

@@ -23,10 +23,9 @@ import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, P
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
-import { relativeTime } from '../lib/format';
 import {
   authTypeLabel,
   serverAttentionItem,
@@ -367,7 +366,13 @@ function ServerCard({
       footer={
         <span className="truncate">
           {agentsUsing} agent{agentsUsing === 1 ? '' : 's'} · {serverStatusLabel(server.status)} ·{' '}
-          {server.last_sync_at ? `synced ${relativeTime(server.last_sync_at)}` : 'never synced'}
+          {server.last_sync_at ? (
+            <>
+              synced <Timestamp iso={server.last_sync_at} format="relative" />
+            </>
+          ) : (
+            'never synced'
+          )}
         </span>
       }
       pin={<ServerPinToggle server={server} pinned={pinned} onToggle={onTogglePin} />}
@@ -443,7 +448,7 @@ function ServersTable({
                 <Td className="text-ink-2 tabular-nums">{server.tool_count}</Td>
                 <Td className="text-ink-2">{serverStatusLabel(server.status)}</Td>
                 <Td className="text-ink-2">
-                  {server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never'}
+                  {server.last_sync_at ? <Timestamp iso={server.last_sync_at} format="relative" /> : 'Never'}
                 </Td>
                 <Td numeric onClick={(event) => event.stopPropagation()}>
                   <ServerActionsMenu

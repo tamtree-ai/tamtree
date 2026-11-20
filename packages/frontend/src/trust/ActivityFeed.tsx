@@ -35,8 +35,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Card, EmptyState, IconChip, Pager, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton } from '../components/ui';
-import { relativeTime } from '../lib/format';
+import { Card, EmptyState, IconChip, Pager, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Timestamp } from '../components/ui';
 import { detectorIcon } from '../lib/icons';
 import {
   ACTION_DEFAULT,
@@ -300,7 +299,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
           </div>
           <p className="mt-0.5 break-words text-sm text-ink-3">{groupDetail(first)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-            <span>{relativeTime(first.created_at)}</span>
+            <span><Timestamp iso={first.created_at} format="relative" /></span>
             <button type="button" className="text-brand hover:underline" onClick={() => setExpanded((v) => !v)}>
               {expanded ? 'Hide each one' : 'Show each one'}
             </button>
@@ -322,7 +321,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
                 event.detail && <p className="break-words text-sm text-ink-3">{event.detail}</p>
               )}
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-                <span>{relativeTime(event.created_at)}</span>
+                <span><Timestamp iso={event.created_at} format="relative" /></span>
                 {event.run_id && (
                   <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
                     View run
@@ -391,7 +390,7 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
           event.detail && <p className="mt-0.5 break-words text-sm text-ink-3">{event.detail}</p>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-          <span>{relativeTime(event.created_at)}</span>
+          <span><Timestamp iso={event.created_at} format="relative" /></span>
           {event.run_id && (
             <>
               <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">

@@ -38,7 +38,6 @@ import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { DeletesIn } from '../components/assets/DeletesIn';
 import { AssetTrash } from './AssetTrash';
 import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
-import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
 import { useCan } from '../lib/session';
@@ -888,9 +887,8 @@ function OutputCard({ group }: { group: AssetGroup }) {
           <DeletesIn at={soonestDeletesAt(group.items)} className="ml-auto shrink-0" />
           <span
             className={cn('shrink-0', !soonestDeletesAt(group.items) && 'ml-auto')}
-            title={formatTimestamp(group.created_at)}
           >
-            {relativeTime(group.created_at)}
+            <Timestamp iso={group.created_at} format="relative" />
           </span>
         </>
       }
@@ -958,8 +956,8 @@ function OutputTable({
                         .join(', ')}
                 </Td>
                 <Td numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
-                <Td className="text-ink-2" title={formatTimestamp(group.created_at)}>
-                  {relativeTime(group.created_at)}
+                <Td className="text-ink-2">
+                  <Timestamp iso={group.created_at} format="relative" />
                 </Td>
                 <Td>
                   {soonestDeletesAt(group.items) ? (

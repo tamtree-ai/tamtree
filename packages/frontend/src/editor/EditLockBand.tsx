@@ -8,9 +8,8 @@
  */
 import { Lock } from 'lucide-react';
 
-import { Button } from '../components/ui';
+import { Button, Timestamp } from '../components/ui';
 import type { EditLock } from '../lib/flows';
-import { formatTimestamp } from '../lib/format';
 
 export function EditLockBand({
   lock,
@@ -37,7 +36,7 @@ export function EditLockBand({
         <span className="font-semibold text-ink">{name} is editing</span>
         <span className="text-ink-3"> · read-only</span>
         {lock.stale && lock.renewed_at && (
-          <span className="text-ink-3"> · last active {formatTimestamp(lock.renewed_at)}</span>
+          <span className="text-ink-3"> · last active <Timestamp iso={lock.renewed_at} /></span>
         )}
       </span>
       {error && <span className="shrink-0 text-xs text-danger-ink">{error}</span>}

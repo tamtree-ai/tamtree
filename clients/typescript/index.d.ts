@@ -4228,6 +4228,16 @@ export interface components {
              */
             host: string;
             /**
+             * Instance Fallback
+             * @default false
+             */
+            instance_fallback: boolean;
+            /**
+             * Instance From Address
+             * @default
+             */
+            instance_from_address: string;
+            /**
              * Port
              * @default 587
              */
@@ -6779,6 +6789,8 @@ export interface components {
             phone?: string | null;
             /** @default {
              *       "notifications_enabled": true,
+             *       "notify_approvals": true,
+             *       "notify_run_failures": true,
              *       "start_page": "dashboard",
              *       "time_format": "auto"
              *     } */
@@ -8048,6 +8060,16 @@ export interface components {
              * @default true
              */
             notifications_enabled: boolean;
+            /**
+             * Notify Approvals
+             * @default true
+             */
+            notify_approvals: boolean;
+            /**
+             * Notify Run Failures
+             * @default true
+             */
+            notify_run_failures: boolean;
             /**
              * Start Page
              * @default dashboard

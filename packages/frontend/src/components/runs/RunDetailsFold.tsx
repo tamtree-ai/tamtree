@@ -42,7 +42,6 @@ import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import {
   costSourceNote,
-  formatTimestamp,
   formatTokens,
   formatRunCost,
   formatUsd,
@@ -55,6 +54,7 @@ import { TrustStatusBadge, trustStatusLabel } from '../../trust/TrustStatusBadge
 import type { RunEventOut, StepOut, StudioRun } from '../../lib/flows';
 import type { RunTraceLink } from '../../lib/observability';
 import type { RunUsage } from './run-usage';
+import { Timestamp } from '../ui/timestamp';
 
 /**
  * What each guardrail verdict *did*, in a sentence.
@@ -288,7 +288,7 @@ export function RunDetailsFold({
 
         <Widget icon={Clock} label="What started it">
           <Row k="Trigger" v={startedByLabel(run)} />
-          <Row k="At" v={formatTimestamp(run.created_at)} />
+          <Row k="At" v={<Timestamp iso={run.created_at} />} />
         </Widget>
 
         <Widget icon={Hourglass} label="Time on the clock" note="wall clock">

@@ -3,7 +3,9 @@
  * workspace mail server against the dev stack's Mailpit, an email change end
  * to end, and the start page. Drives the running dev stack at :5173.
  *
- * Registers its own account per run, so it never touches the dev login.
+ * Makes its own account per run, invited by the dev owner (open sign-up is
+ * off, SEC7), and moves it into a workspace of its own, so nothing it changes
+ * lands in the dev workspace.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -17,6 +19,8 @@ const USER = {
 const NEW_EMAIL = `profile-new-${STAMP}@example.com`;
 const SHOTS = process.env.SHOT_DIR ?? '/tmp/user-profile-shots';
 const MAILPIT = 'http://localhost:8025';
+const STUDIO = { 'X-Tamtree-Client': 'studio' };
+const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 
 async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
@@ -38,13 +42,30 @@ async function latestMail(page: Page, to: string): Promise<string> {
 test('account page, mail server, email change and start page', async ({ page }) => {
   test.setTimeout(120_000);
 
-  // -- register: a new workspace, this user its owner --------------------------
-  await page.goto('/register');
+  // -- register through an invite, then a workspace of its own -----------------
+  const devLogin = await page.request.post('/api/auth/login', { headers: STUDIO, data: DEV });
+  expect(devLogin.status(), await devLogin.text()).toBe(200);
+  const invite = await page.request.post('/api/workspaces/invites', {
+    headers: STUDIO,
+    data: { email: USER.email, role: 'viewer', expires_in_hours: 1 },
+  });
+  expect(invite.status(), await invite.text()).toBe(201);
+  const token = (await invite.json()).token as string;
+  await page.request.post('/api/auth/logout', { headers: STUDIO });
+  await page.context().clearCookies();
+
+  await page.goto(`/register?invite=${encodeURIComponent(token)}`);
   await page.getByLabel('Name').fill(USER.name);
   await page.getByLabel('Email').fill(USER.email);
   await page.getByLabel('Password').fill(USER.password);
-  await page.getByRole('button', { name: /create|sign up|register/i }).click();
+  await page.getByRole('button', { name: /create|sign up|register|join/i }).click();
   await page.waitForURL('**/dashboard');
+  const own = await page.request.post('/api/workspaces', {
+    headers: STUDIO,
+    data: { name: `Profile test ${STAMP}` },
+  });
+  expect(own.status(), await own.text()).toBe(201);
+  await page.goto('/dashboard');
 
   // -- the sidebar user block opens the account page ---------------------------
   await page.getByRole('link', { name: /Profile Tester/ }).click();
@@ -61,10 +82,12 @@ test('account page, mail server, email change and start page', async ({ page }) 
   await page.getByLabel('Job title').fill('Support lead');
   await page.getByLabel('Phone').fill('+94 77 123 4567');
   await page.getByRole('radio', { name: 'fern avatar' }).click();
-  await page.getByRole('switch', { name: /Follow this device/ }).click();
   await page.getByRole('radio', { name: /24-hour/ }).click();
   await page.getByRole('radio', { name: /Light/ }).click();
+  // Each kind has its own switch; the master switch greys them out.
+  await page.getByRole('switch', { name: 'A run is waiting for approval' }).click();
   await page.getByRole('switch', { name: 'Send me notifications' }).click();
+  await expect(page.getByRole('switch', { name: 'A run fails' })).toBeDisabled();
   await page.getByLabel('Start page').click();
   await page.getByRole('option', { name: 'Runs' }).click();
   await expect(page.getByText('You have unsaved changes.')).toBeVisible();
@@ -81,6 +104,11 @@ test('account page, mail server, email change and start page', async ({ page }) 
   await expect(page.getByLabel('Job title')).toHaveValue('Support lead');
   await expect(page.getByRole('radio', { name: 'fern avatar' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Send me notifications' })).not.toBeChecked();
+  await page.getByRole('switch', { name: 'Send me notifications' }).click();
+  await expect(page.getByRole('switch', { name: 'A run is waiting for approval' })).not.toBeChecked();
+  await expect(page.getByRole('switch', { name: 'A run fails' })).toBeChecked();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
   // -- photo: upload, then remove and fall back to the picked avatar -----------
@@ -125,7 +153,7 @@ test('account page, mail server, email change and start page', async ({ page }) 
   await page.getByRole('button', { name: 'Send test email' }).click();
   await expect(page.getByText('Test email sent')).toBeVisible();
   await shot(page, '05-settings-email');
-  expect(await latestMail(page, USER.email)).toContain('mail server is working');
+  expect(await latestMail(page, USER.email)).toContain('is working');
 
   // -- members list shows the avatar and job title -----------------------------
   await page.goto('/settings/members');
@@ -177,4 +205,5 @@ test('account page, mail server, email change and start page', async ({ page }) 
   await page.goto('/');
   await page.waitForURL('**/runs');
   await shot(page, '09-start-page-runs');
+  console.log(`PROFILE_E2E_ACCOUNT ${NEW_EMAIL}`);
 });

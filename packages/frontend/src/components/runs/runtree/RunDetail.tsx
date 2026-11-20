@@ -63,7 +63,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, CopyButton, Tooltip } from '../../ui';
+import { Button, CopyButton, Timestamp, Tooltip } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput, type RunEventOut } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
@@ -76,7 +76,7 @@ import { ItemRecords } from './ItemRecords';
 import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
 import { RunStatusBadge } from '../RunStatusBadge';
 import { InspectorFacts, InspectorRaw, InspectorShell, stepLink } from '../InspectorShell';
-import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../../lib/format';
+import { formatDuration, formatTokens, formatUsd } from '../../../lib/format';
 import {
   DETAIL_VIEW_LABEL,
   detailSentence,
@@ -492,8 +492,8 @@ function StepMetadata({ node, context }: { node: RunNode; context: DetailContext
         ['Step', <span className="font-mono">{node.label}</span>],
         ['Type', node.nodeType ? <span className="font-mono">{node.nodeType}</span> : null],
         ['Status', statusWord(status, context.runFinished)],
-        ['Started', node.startedAt ? formatTimestamp(node.startedAt) : null],
-        ['Finished', node.finishedAt ? formatTimestamp(node.finishedAt) : null],
+        ['Started', node.startedAt ? <Timestamp iso={node.startedAt} /> : null],
+        ['Finished', node.finishedAt ? <Timestamp iso={node.finishedAt} /> : null],
         ['Took', node.durationMs !== undefined ? formatDuration(node.durationMs) : null],
         [
           'Items',

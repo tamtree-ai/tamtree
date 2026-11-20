@@ -30,7 +30,7 @@ import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -51,7 +51,6 @@ import {
   type FlowRollupTotals,
   type StudioFlowSummary,
 } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import {
   createFolder,
   createTag,
@@ -981,7 +980,7 @@ function FlowsTable({
                 <Td>
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </Td>
-                <Td className="text-ink-2">{relativeTime(flow.updated_at, now)}</Td>
+                <Td className="text-ink-2"><Timestamp iso={flow.updated_at} format="relative" now={now} /></Td>
                 <Td numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}
@@ -1032,7 +1031,7 @@ function FlowsTable({
                     <Td>
                       <Badge tone={childStatus.tone}>{childStatus.label}</Badge>
                     </Td>
-                    <Td className="text-ink-2">{relativeTime(child.flow.updated_at, now)}</Td>
+                    <Td className="text-ink-2"><Timestamp iso={child.flow.updated_at} format="relative" now={now} /></Td>
                     <Td numeric onClick={(event) => event.stopPropagation()}>
                       <FlowActionsMenu
                         flow={child.flow}

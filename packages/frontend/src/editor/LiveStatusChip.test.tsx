@@ -3,6 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { LiveStatusChip, type LiveStatusChipProps } from './LiveStatusChip';
 
+/** Matches the innermost element whose whole text (across the `<time>` it
+ *  holds) matches `pattern`. */
+function fullText(pattern: RegExp | string) {
+  const test = (text: string) =>
+    typeof pattern === 'string' ? text === pattern : pattern.test(text);
+  return (_: string, element: Element | null) =>
+    element !== null &&
+    test(element.textContent ?? '') &&
+    !Array.from(element.children).some((child) => test(child.textContent ?? ''));
+}
+
 function mount(overrides: Partial<LiveStatusChipProps> = {}) {
   const props: LiveStatusChipProps = {
     publishedVersion: 3,
@@ -108,7 +119,9 @@ describe('LiveStatusChip', () => {
   it('heads the menu with what is live and how far the draft has moved', () => {
     mount({ changeCount: 2, publishedAt: '2026-10-30T09:00:00Z' });
     openMenu();
-    expect(screen.getByText(/^Published .* · the draft has 2 changes since$/)).toBeInTheDocument();
+    expect(
+      screen.getByText(fullText(/^Published .* · the draft has 2 changes since$/)),
+    ).toBeInTheDocument();
   });
 
   it('offers Version history, and Discard draft only while the draft differs', () => {

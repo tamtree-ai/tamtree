@@ -28,7 +28,6 @@ import { useNavigate } from 'react-router';
 import { useBodyScrollLock } from '../lib/scroll-lock';
 import { useDialogStack } from '../lib/dialog-stack';
 import { useFocusTrap } from '../lib/focus-trap';
-import { relativeTime } from '../lib/format';
 import {
   SEARCH_KINDS,
   hitLink,
@@ -47,6 +46,7 @@ import { cn } from '../lib/utils';
 import { visibleGroups } from './nav-map';
 import { SearchPreview, Sparkline, runs7d } from './SearchPreview';
 import { Snippet, metaPill } from './search-hit';
+import { Timestamp } from '../components/ui';
 
 export const SEARCH_DEBOUNCE_MS = 120;
 
@@ -445,7 +445,13 @@ function HitRow({ hit }: { hit: SearchHit | RecentHit }) {
       )}
       {spark && <Sparkline counts={spark} className="shrink-0" />}
       <span className="shrink-0 text-xs text-ink-3">
-        {'opened_at' in hit ? relativeTime(hit.opened_at) : lastRunAt ? relativeTime(lastRunAt) : info.label}
+        {'opened_at' in hit ? (
+          <Timestamp iso={hit.opened_at} format="relative" />
+        ) : lastRunAt ? (
+          <Timestamp iso={lastRunAt} format="relative" />
+        ) : (
+          info.label
+        )}
       </span>
     </>
   );

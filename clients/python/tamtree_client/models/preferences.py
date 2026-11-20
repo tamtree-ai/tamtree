@@ -18,18 +18,26 @@ class Preferences:
 
         Attributes:
             notifications_enabled (Union[Unset, bool]):  Default: True.
+            notify_approvals (Union[Unset, bool]):  Default: True.
+            notify_run_failures (Union[Unset, bool]):  Default: True.
             start_page (Union[Unset, PreferencesStartPage]):  Default: PreferencesStartPage.DASHBOARD.
             theme (Union[None, PreferencesThemeType0, Unset]):
             time_format (Union[Unset, PreferencesTimeFormat]):  Default: PreferencesTimeFormat.AUTO.
     """
 
     notifications_enabled: Union[Unset, bool] = True
+    notify_approvals: Union[Unset, bool] = True
+    notify_run_failures: Union[Unset, bool] = True
     start_page: Union[Unset, PreferencesStartPage] = PreferencesStartPage.DASHBOARD
     theme: Union[None, PreferencesThemeType0, Unset] = UNSET
     time_format: Union[Unset, PreferencesTimeFormat] = PreferencesTimeFormat.AUTO
 
     def to_dict(self) -> dict[str, Any]:
         notifications_enabled = self.notifications_enabled
+
+        notify_approvals = self.notify_approvals
+
+        notify_run_failures = self.notify_run_failures
 
         start_page: Union[Unset, str] = UNSET
         if not isinstance(self.start_page, Unset):
@@ -52,6 +60,10 @@ class Preferences:
         field_dict.update({})
         if notifications_enabled is not UNSET:
             field_dict["notifications_enabled"] = notifications_enabled
+        if notify_approvals is not UNSET:
+            field_dict["notify_approvals"] = notify_approvals
+        if notify_run_failures is not UNSET:
+            field_dict["notify_run_failures"] = notify_run_failures
         if start_page is not UNSET:
             field_dict["start_page"] = start_page
         if theme is not UNSET:
@@ -65,6 +77,10 @@ class Preferences:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         notifications_enabled = d.pop("notifications_enabled", UNSET)
+
+        notify_approvals = d.pop("notify_approvals", UNSET)
+
+        notify_run_failures = d.pop("notify_run_failures", UNSET)
 
         _start_page = d.pop("start_page", UNSET)
         start_page: Union[Unset, PreferencesStartPage]
@@ -99,6 +115,8 @@ class Preferences:
 
         preferences = cls(
             notifications_enabled=notifications_enabled,
+            notify_approvals=notify_approvals,
+            notify_run_failures=notify_run_failures,
             start_page=start_page,
             theme=theme,
             time_format=time_format,

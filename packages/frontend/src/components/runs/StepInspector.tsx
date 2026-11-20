@@ -23,7 +23,7 @@ import { LogBlock } from '../ui/log-block';
 import { AssistantBubble } from '../../editor/chat/ChatBubbles';
 import { isRunInFlight } from '../../editor/use-editor-run';
 import { getRunEventPayload, type RunEventOut, type RunEventPayload } from '../../lib/flows';
-import { formatDuration, formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
+import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import {
   argumentsOf,
@@ -55,6 +55,7 @@ import { KIND_ICON } from './CrewTranscript';
 import { InspectorFacts, InspectorRaw, InspectorShell, stepLink } from './InspectorShell';
 import { toolCallsOf } from './trace-shape';
 import { TryOnDraft } from './TryOnDraft';
+import { Timestamp } from '../ui/timestamp';
 
 export { findRanges, stepLink } from './InspectorShell';
 
@@ -176,7 +177,7 @@ function CallInspector({
             `${formatTokens(payload.tokens_in ?? 0)} in · ${formatTokens(payload.tokens_out ?? 0)} out`,
           ],
           ['Cost', payload.cost_usd ? formatUsd(payload.cost_usd) : null],
-          ['Started', formatTimestamp(eventTime(event))],
+          ['Started', <Timestamp iso={eventTime(event)} />],
           ['Took', payload.duration_ms != null ? formatDuration(payload.duration_ms) : null],
         ]}
       />
@@ -291,7 +292,7 @@ function ToolInspector({ tab, runId, node }: { tab: Tab; runId: string; node: St
         ['Tool', <span className="font-mono text-xs">{String(call.act.payload.target ?? '')}</span>],
         ['Called by', call.act.member ?? 'lead'],
         ['Outcome', call.result ? (outcome.label ?? 'Done') : 'No result'],
-        ['Started', formatTimestamp(eventTime(call.act))],
+        ['Started', <Timestamp iso={eventTime(call.act)} />],
         ['Took', took !== null ? formatDuration(took) : null],
       ]}
     />
@@ -334,7 +335,7 @@ function DelegationInspector({
       rows={[
         ['Member', member],
         ['Steps', String(delegation.stepCount)],
-        ['Started', formatTimestamp(eventTime(delegation.act))],
+        ['Started', <Timestamp iso={eventTime(delegation.act)} />],
         ['Took', took !== null ? formatDuration(took) : null],
       ]}
     />
@@ -403,7 +404,7 @@ function TurnInspector({
         rows={[
           ['Run', <span className="font-mono text-xs">{runId}</span>],
           ['Status', runStatus],
-          ['Started', tree.asked ? formatTimestamp(eventTime(tree.asked)) : null],
+          ['Started', tree.asked ? <Timestamp iso={eventTime(tree.asked)} /> : null],
           ['Members asked', members.join(', ') || 'none'],
           ['Tools used', tools.join(', ') || 'none'],
           ['Model calls', calls.length > 0 ? String(calls.length) : null],
@@ -558,7 +559,7 @@ export function StepInspector({
       <Facts
         rows={[
           ['Agent', node.member ?? 'lead'],
-          ['At', node.event ? formatTimestamp(eventTime(node.event)) : null],
+          ['At', node.event ? <Timestamp iso={eventTime(node.event)} /> : null],
         ]}
       />
     );

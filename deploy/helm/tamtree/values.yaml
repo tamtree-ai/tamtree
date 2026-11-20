@@ -345,8 +345,7 @@ api:
   affinity: {}
   # Scheduling priority under contention. Empty uses the cluster default.
   # A multi-tenant deployment wants the control path (api/webhook) above
-  # tenant workers, or a full cluster evicts arbitrarily — see
-  # docs/self-hosting/advanced/saas-reference.md.
+  # tenant workers, or a full cluster evicts arbitrarily.
   priorityClassName: ""
 
 # -- Roles: webhook ----------------------------------------------------------
@@ -368,8 +367,7 @@ webhook:
   affinity: {}
   # Scheduling priority under contention. Empty uses the cluster default.
   # A multi-tenant deployment wants the control path (api/webhook) above
-  # tenant workers, or a full cluster evicts arbitrarily — see
-  # docs/self-hosting/advanced/saas-reference.md.
+  # tenant workers, or a full cluster evicts arbitrarily.
   priorityClassName: ""
 
 # -- Roles: worker pools -----------------------------------------------------

@@ -13,7 +13,7 @@ Where to go from here:
 
 - [Running on one server](choose-a-setup/one-server.md) is the setup most self-hosters want.
 - [Sizing](size-and-cost/sizing.md) says what machine to get, and [What it costs](size-and-cost/costs.md) what it costs: a working install for a team is about €13 a month.
-- [Infrastructure as code](choose-a-setup/infrastructure-as-code.md) builds any of it with one `tofu apply`, if you would rather not click through a console.
+- [Infrastructure as code](choose-a-setup/infrastructure-as-code.md) builds the one-server setup on Hetzner or DigitalOcean with one `tofu apply`, if you would rather not click through a console.
 
 ```mermaid
 flowchart TD

@@ -34,7 +34,7 @@ Every gap has a disposition, so each one has an owner.
 | 8 | Bundled k8s infra is hand-rolled, with a default MinIO password | password **fixed in P5.4**; sub-chart migration **declined** (D-DI15 retracted, see §8) |
 | 9 | No infrastructure-as-code | fixed in P6/P7 |
 | 10 | No cost documentation anywhere | fixed in P8 |
-| 11 | No SaaS reference architecture | fixed in P9 |
+| 11 | Hosted architecture | out of scope for this repository |
 | 12 | Spec contradiction: "six slim per-service images" vs one multi-role image | **closed — D-DI9 measured and confirmed** (§12); spec amendment pending |
 | 13 | Spec contradiction: `scale` profile "requires S3" vs shipped `file://` | resolved by decision, spec amendment pending |
 | 14 | No upgrade or rollback runbook for any shape | fixed in P2 (Compose) + P5 (Helm) |
@@ -54,7 +54,7 @@ Every gap has a disposition, so each one has an owner.
 | 28 | **The API never recovers from a failed DB authentication** — every fresh `helm install` hits it; `/api/health` stays 200 throughout | mitigated in **P5.2**, root cause **referred** |
 | 29 | **The published image was amd64-only** — the multi-arch defaults of P7 would have made every pod unschedulable | **fixed in P7** |
 | 30 | **The chart made keyless S3 access impossible** — it emitted a placeholder `AWS_ACCESS_KEY_ID` that shadowed IRSA | **fixed in P7.1** |
-| 31 | GKE cannot use Workload Identity for the object store — the app speaks S3 and GCS's S3 API needs HMAC keys | **design constraint, documented in P7.2** |
+| 31 | GCS cannot be reached with Workload Identity — the app speaks S3 and GCS's S3 API needs HMAC keys | **design constraint, documented in P7.2** |
 | 32 | The chart had no `priorityClassName`, so a multi-tenant cluster could not rank the control path above tenant workers | **fixed in P9.3** |
 
 ---
@@ -263,8 +263,8 @@ three**, and for a reason no amount of values-plumbing gets around.
 OpenTofu, Pulumi or CloudFormation anywhere, and the architecture spec defers Terraform to
 post-v0.1.
 
-**Disposition: fixed in P6 and P7**, overriding that deferral: an OpenTofu module set covering
-single-VM (Hetzner, DigitalOcean), managed Kubernetes (EKS, GKE), and a plan-only SaaS reference.
+**Disposition: fixed in P6 and P7**, overriding that deferral: an OpenTofu module set for the
+single-VM tier (Hetzner, DigitalOcean).
 OpenTofu rather than Terraform because Terraform ≥ 1.6 is BUSL-licensed and 1.5.x is end-of-life.
 
 ## 10. No cost documentation
@@ -285,39 +285,19 @@ Three things the exercise turned up that were not part of the gap as written:
   third of the x86 price for identical vCPU and RAM, and §29's multi-arch work is what makes it
   usable. The single-VM stack's `cpx31` default predates both facts.
 - **GKE's free tier is zonal-only**, which makes a regional cluster ≈$73/month more expensive than
-  §7.2's own note claimed. Corrected in the stack, its README and terraform.md.
+  §7.2's own note claimed.
 - **Nothing purges the object store.** Temporal plateaus at the chart's 72h namespace retention;
   run artefacts do not, accumulating ~70 GB/year at a million runs a month. It is a housekeeping
   problem well before it is a cost one, but nothing in the product addresses it.
 
 The Temporal Cloud crossover is published with its formula and three worked points, and carries the
 caveat that it is **currently academic** — §31's sibling finding is that the application cannot
-authenticate to Temporal Cloud at all, so both stacks refuse the mode.
+authenticate to Temporal Cloud at all.
 
-## 11. No SaaS reference architecture
+## 11. Hosted architecture
 
-`ee/` is a licensing boundary with nothing behind it. There is no tenancy topology, no per-tenant
-cost model, and no answer for hosted Code-node execution.
-
-**Disposition: fixed in P9 — [saas-reference.md](../../self-hosting/advanced/saas-reference.md)** plus a validate-only stack,
-as a reference architecture and not a supported product.
-
-The load-bearing constraint it adopts is that **the hosted posture must not fork the chart**:
-everything it needs is a toggle the chart already has, or it is an upstream chart issue. A forked
-chart would mean the hosted deployment stops being a test of the OSS one.
-
-Two things the design had to state plainly rather than assume:
-
-- **Pooled tenancy is four parts software fairness to one part enforcement.** RLS with a non-owner
-  `NOBYPASSRLS` role is a real boundary; the run quotas, rate limits and queue caps are fairness.
-  Every pooled tenant still shares a process, its memory and its connection slots.
-- **A dedicated worker pool is not a security boundary.** It isolates execution, not what code may
-  run — the same image with the same grants. DP-T commits to publishing exactly that, and no tier
-  table here may imply otherwise. DP-T itself is **planned and unstarted**, so the dedicated tier
-  is described in the future tense throughout.
-
-Also recorded: **Postgres contention is reachable by no worker-level control**, which is what makes
-schema-per-tenant the second scaling seam rather than a distant one.
+**Disposition: out of scope for this repository.** How a hosted, multi-tenant service is run is not
+part of the self-hosted product and is not documented here.
 
 ## 12. Spec contradiction: image strategy
 
@@ -741,13 +721,12 @@ reachability so a pod that cannot serve is not reported as able to.
 
 ## 29. The published image was amd64-only — **fixed**
 
-Found while starting P7, whose managed-Kubernetes stacks default to arm64 nodes (Graviton on EKS,
-Tau on GKE) because they are meaningfully cheaper per GB of RAM, and RAM is what sizes this
-product.
+Found while starting P7. arm64 nodes (Graviton on AWS, Tau on GCP) are meaningfully cheaper per GB
+of RAM, and RAM is what sizes this product.
 
 `release.yml` set no `platforms:`, so `docker/build-push-action` built for the runner — amd64, and
 only amd64. Every published tag since the workflow landed is a single-arch image. An operator who
-followed the stack defaults would have had **every pod fail to schedule**, with an error
+ran on arm64 nodes would have had **every pod fail to schedule**, with an error
 (`no match for platform in manifest`) that points at the node rather than at the registry.
 
 What makes this a small fix rather than a project is that the image was already written for arm64
@@ -784,8 +763,7 @@ first tagged release after the billing block clears should be watched, not assum
 
 ## 30. The chart made keyless S3 access impossible — **fixed**
 
-Found while writing the EKS stack, whose whole point on this axis is that the app reaches its
-bucket through **IRSA** — a role assumed via a projected service-account token — with no access key
+Found while checking that the app can reach its bucket on EKS through **IRSA** — a role assumed via a projected service-account token — with no access key
 stored anywhere.
 
 The application never passes credentials to boto3; it constructs the client bare and lets the
@@ -805,7 +783,7 @@ was not a harmless placeholder that IRSA would override — it shadowed the real
 object write would have failed with `InvalidAccessKeyId` against a key that never existed. The
 keyless posture was unreachable through this chart.
 
-**Disposition: fixed in the chart, not worked around in the stack.** The two keys are now emitted
+**Disposition: fixed in the chart.** The two keys are now emitted
 only when there is a real credential to emit: explicit values win, bundled MinIO supplies them
 otherwise, and when neither applies the keys are left out of the Secret entirely. Each falls back
 independently, so setting only the access key id still leaves bundled MinIO a root password to boot
@@ -816,14 +794,9 @@ Five render tests cover the four paths and the ServiceAccount annotation that ca
 the chart no longer emits a shadowing credential, which is the defect. They cannot prove IRSA works
 end to end — that needs a cluster, and §20 still applies.
 
-## 31. GKE cannot use Workload Identity for the object store — **design constraint, documented**
+## 31. GCS cannot be reached with Workload Identity — **design constraint, documented**
 
-Not a defect, but it falsified a plan assumption and it changes the security posture of a whole
-tier, so it belongs here.
-
-P7.2's spec called for "GCS bucket + **Workload Identity** binding for the app's object-store
-access (no static keys)" — the GCP mirror of what EKS gets from IRSA. That is not achievable with
-this application, and the reason is in the application rather than in GCP.
+Not a defect, but it changes the security posture on GCP, so it belongs here.
 
 Tamtree's object store speaks **S3**. `boto3` is the only client in the tree; there is no
 `google-cloud-storage` dependency anywhere. GCS *is* reachable that way, over its S3-compatible XML
@@ -831,36 +804,21 @@ API — but that API authenticates with **HMAC keys**: an access key id and a se
 Workload Identity issues OAuth tokens for Google APIs. boto3 cannot present one, and the XML API
 would not accept it.
 
-So the two managed-Kubernetes stacks have genuinely different postures, and it is worth being
-precise about why rather than letting it look like inconsistency:
+So on GKE the object-store credential is **one HMAC key**, ideally scoped to one bucket, passed to
+the chart as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, where on EKS there is none (IRSA, §30).
+It is a static credential living in a Kubernetes Secret, and rotating it is manual. Anyone whose
+policy forbids long-lived object storage credentials cannot satisfy it on GCS today. The two ways
+out are pointing `config.objectStore` at real S3, or adding a GCS client to the application — a
+product change.
 
-| | EKS | GKE |
-|---|---|---|
-| Object-store credential | **None.** IRSA, via a projected service-account token | **One HMAC key**, scoped to one bucket |
-| What binds it | `eks.amazonaws.com/role-arn` on the ServiceAccount | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
-| Workload Identity | n/a | Enabled and bound, but grants nothing today |
-
-The GKE stack still enables and binds Workload Identity, because anything else an operator adds
-(Secret Manager, Cloud SQL proxy, their own workloads) will want it, and turning it on afterwards
-means recreating node pools.
-
-**Consequences worth stating plainly.** The GKE tier has a static credential that the EKS tier does
-not, living in Terraform state and in a Kubernetes Secret, and rotating it is a three-step manual
-operation (taint the key, apply, roll the release). Anyone whose policy forbids long-lived object
-storage credentials cannot satisfy it on GKE today. The two ways out are pointing
-`config.objectStore` at real S3, or adding a GCS client to the application — the second is a
-product change and is not in this subproject.
-
-**This is what §30's chart fix was for.** The chart now emits the `AWS_*` keys only when there is a
-real credential, which is exactly what lets these two postures coexist: EKS renders no keys and
-reaches its role, GKE renders the HMAC key it genuinely needs. `scripts/check_tofu_chart_values.py`
-asserts **both** directions, because each is the other's inverse — the EKS render must contain no
-`AWS_*` keys and the GKE render must contain them. Fault-injected both ways.
+**This is what §30's chart fix was for.** The chart emits the `AWS_*` keys only when there is a
+real credential, which is exactly what lets the two postures coexist: no keys on EKS, the HMAC key
+on GKE.
 
 
 ## 32. The chart could not rank the control path above tenant workers — **fixed**
 
-Found while building the SaaS reference stack, which needs exactly this to be expressible.
+Found while designing for multi-tenant clusters, which need exactly this to be expressible.
 
 The chart supported `nodeSelector`, `tolerations` and `affinity` per role, and no
 `priorityClassName`. On a single-tenant cluster that is a reasonable omission — everything in the
@@ -868,16 +826,15 @@ release matters equally. On a multi-tenant one it is not: when the cluster is fu
 evicts whatever is convenient, and if that is the `api` pod then **every tenant is down rather than
 one**.
 
-**Disposition: fixed in the chart, not worked around in the stack.** `priorityClassName` is now a
+**Disposition: fixed in the chart.** `priorityClassName` is now a
 values key on `api`, `webhook` and each worker pool, rendered next to the scheduling controls that
 were already there. Two tests: it must stay **absent by default** — naming a PriorityClass that
 does not exist makes a pod unschedulable, so an empty default is the only safe one — and a worker
 pool that was not given a class must not inherit another pool's.
 
-Adding it upstream rather than patching it downstream is what keeps the SaaS reference honest. That
-design's central rule is that the hosted posture must not fork the chart; a fork would mean the
-hosted deployment stops being a test of the OSS one. This was the single thing the hosted posture
-needed that the chart could not express, so it became a chart feature.
+Adding it to the chart rather than patching it downstream keeps one chart for every deployment: a
+fork would mean a multi-tenant deployment stops being a test of the self-hosted one. So it became a
+chart feature.
 
 ---
 
@@ -926,6 +883,6 @@ still true at the end:
 - **CI has been billing-blocked since 2026-07-05.** Every gate in this subproject was run locally
   in its place. The kind smoke, and the emulated arm64 build in the direction CI runs it, remain
   unexercised.
-- **No stack in this repository has been applied.** There is no AWS account and no GCP project, so
-  `plan` has never run against a live API for `aws-eks`, `gcp-gke` or `saas-reference`. Validation
+- **No stack in this repository has been applied.** `plan` has never run against a live API for
+  the OpenTofu stacks. Validation
   proves internal consistency; it cannot prove an instance class exists in your region.

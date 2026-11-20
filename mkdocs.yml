@@ -111,7 +111,6 @@ plugins:
         ops/monitoring.md: self-hosting/keep-it-running/monitoring.md
         ops/sizing.md: self-hosting/size-and-cost/sizing.md
         ops/costs.md: self-hosting/size-and-cost/costs.md
-        ops/saas-reference.md: self-hosting/advanced/saas-reference.md
         internals/repo-map.md: contributing/find-your-way/repo-map.md
         internals/change-surfaces.md: contributing/find-your-way/where-a-change-goes.md
         internals/engine.md: contributing/deep-dives/engine.md
@@ -276,7 +275,6 @@ nav:
           - What it costs: self-hosting/size-and-cost/costs.md
       - Advanced:
           - self-hosting/advanced/index.md
-          - SaaS reference architecture: self-hosting/advanced/saas-reference.md
           - "Cloud Functions: Tamtree's AWS identity": self-hosting/advanced/cloud-functions-setup.md
           - "Google Sheets: Tamtree's Google bots": self-hosting/advanced/google-bots.md
   - Contributing:

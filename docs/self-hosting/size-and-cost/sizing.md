@@ -5,7 +5,7 @@ Choose how much CPU, memory and disk a Tamtree server needs, from measurements, 
 !!! info "Before you start"
     For operators choosing a server or setting Kubernetes resource values. Know roughly how many runs you expect at once and per month. About 10 minutes to read.
 
-Every number on this page was produced by `deploy/load/sizing.py` against a real Compose stack, and the command for each is given. Where a number was not measured, the page says so.
+Every number on this page was measured against a real Compose stack. Where a number was not measured, the page says so.
 
 !!! warning "These sizes are provisional"
     The measurements come from **one arm64 laptop**, and two planned measurements were not taken (see [What is not measured](#what-is-not-measured)). They are good enough to size a hobby or team server and to set the chart's defaults. They are not good enough to buy hardware for the organisation size. Re-run them on an x86 cloud machine before treating any row as final.
@@ -61,18 +61,6 @@ Choose Arm where it is offered. The published image is built for `linux/arm64` a
 | Other load | **5 other containers** (a separate `tamtree-dev` stack) shared the VM throughout |
 
 The sizes map an **arm64** measurement onto **x86** cloud machines, so treat the machine suggestions as a starting point. The VM was shared, so every throughput number is a minimum: a quiet machine does better.
-
-## Run the measurements yourself
-
-```sh
-# flagship 4-container shape
-uv run --with locust --with httpx python deploy/load/sizing.py --shape all-in-one
-
-# six-service split on one Docker host
-uv run --with locust --with httpx python deploy/load/sizing.py --shape scale
-```
-
-Each run writes `deploy/load/results/sizing-<shape>-<timestamp>.json` and saves after every phase, so an interrupted run keeps what it already measured. The load comes from `deploy/load/locustfile.py`, the same file the acceptance test uses, with `TAMTREE_LOAD_SIZING_OUT` set. The acceptance test's limits and exit code are unchanged.
 
 ## Measured: start-up and idle memory
 

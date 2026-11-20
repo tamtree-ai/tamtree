@@ -819,8 +819,7 @@ def test_no_priority_class_is_rendered_by_default() -> None:
 def test_priority_class_reaches_every_role_that_takes_one() -> None:
     """The multi-tenant posture needs the control path to outrank tenant
     workers, or a full cluster evicts whatever is convenient — and if that is
-    the api, every tenant is down rather than one
-    (docs/self-hosting/advanced/saas-reference.md).
+    the api, every tenant is down rather than one.
     """
     by_component = {
         d["metadata"]["labels"]["app.kubernetes.io/component"]: d

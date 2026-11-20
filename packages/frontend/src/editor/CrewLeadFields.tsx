@@ -99,6 +99,8 @@ export function CrewLeadFacetCards({
   onChange,
   onCommit,
   readOnly,
+  onSavedAsAgent,
+  crewName,
 }: {
   agentId: unknown;
   value: unknown;
@@ -106,6 +108,9 @@ export function CrewLeadFacetCards({
   onChange: (value: unknown) => void;
   onCommit: () => void;
   readOnly?: boolean;
+  /** LA5: repoint the lead at the saved agent and clear `overrides`. */
+  onSavedAsAgent?: (agentId: string) => void;
+  crewName?: string;
 }) {
   const latest = useRef<MemberRecord>(leadOverrides(value));
   latest.current = leadOverrides(value);
@@ -128,6 +133,8 @@ export function CrewLeadFacetCards({
          the lead's canvas strip is the member strip (CE17). */
       anchors={MEMBER_FACET_ANCHORS}
       readOnly={readOnly}
+      onSavedAsAgent={onSavedAsAgent}
+      crewName={crewName}
     />
   );
 }

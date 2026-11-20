@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  savedAsAgentPatch,
   agentFacetValue,
   clearBaseVersionPatch,
   stampBaseVersionPatch,
@@ -468,5 +469,27 @@ describe('override starting versions (CE24)', () => {
     expect(agentFacetValue(agent, 'instructions')).not.toBe(
       agentFacetValue({ ...agent, instructions: 'y' }, 'instructions'),
     );
+  });
+});
+
+describe('Save as new agent (LA5)', () => {
+  it('points the member at the new agent and deletes every override key in one patch', () => {
+    const member: MemberRecord = {
+      name: 'Researcher',
+      description: 'Finds sources',
+      agent_id: 'ag-base',
+      instructions: 'Only launches.',
+      model_profile: 'fast',
+      tool_ids: ['t1'],
+      tools: [],
+      skills: ['sv-1'],
+      persona_id: 'pe-1',
+      policy_ids: ['po-1'],
+      builtin_tools: [],
+      override_base_versions: { instructions: 2 },
+    };
+    const next = { ...member, ...savedAsAgentPatch('ag-new') };
+    const kept = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
+    expect(kept).toEqual({ name: 'Researcher', description: 'Finds sources', agent_id: 'ag-new' });
   });
 });

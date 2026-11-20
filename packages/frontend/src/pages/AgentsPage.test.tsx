@@ -360,6 +360,27 @@ describe('AgentsPage', () => {
     expect(screen.queryByText('Bare')).toBeNull();
   });
 
+  it('filters to agents no workflow uses ("Used by: none", LA6)', async () => {
+    stubApi({
+      items: [agent({ name: 'In a crew' }), agent({ id: '2', name: 'Left behind' })],
+      rollup30: rollup(
+        [
+          rollupEntry({ agent_id: '01980000-0000-7000-8000-000000000001', referenced_by_flows: 2 }),
+          rollupEntry({ agent_id: '2', referenced_by_flows: 0 }),
+        ],
+        30,
+      ),
+    });
+    mount();
+    await screen.findByText('In a crew');
+
+    openMenu(screen.getByRole('button', { name: /Usage/ }));
+    fireEvent.click(await screen.findByText('Used by: none'));
+
+    expect(screen.getByText('Left behind')).toBeTruthy();
+    expect(screen.queryByText('In a crew')).toBeNull();
+  });
+
   it('filters by model', async () => {
     stubApi({
       items: [

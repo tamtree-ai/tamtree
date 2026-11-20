@@ -94,7 +94,7 @@ import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import { FLOAT_INSET_CLASS } from './inspector-layout';
 import type { MemberFacet } from './member-readthrough';
-import { memberAgentId, setAgentPatch } from './member-capabilities';
+import { memberAgentId, savedAsAgentPatch, setAgentPatch } from './member-capabilities';
 import type { MemberRecord, SyntheticMemberNode } from './members-projection';
 import { MemberIcon } from './node-icons';
 import { PanelIdentityBand } from './panel-identity';
@@ -142,6 +142,8 @@ export interface MemberInspectorProps {
    *  member focuses the chat pane beside the form rather than the dock. It
    *  also draws the cards at the workbench scale, as the lead's are. */
   inWorkbench?: boolean;
+  /** The crew's name, for Save as new agent's default "<agent> (<crew>)". */
+  crewName?: string;
 }
 
 function str(value: unknown): string {
@@ -177,6 +179,7 @@ export function MemberInspector({
   focusFacet,
   readOnly,
   inWorkbench = false,
+  crewName,
 }: MemberInspectorProps) {
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
@@ -314,6 +317,8 @@ export function MemberInspector({
                 onModelChange={onChange}
                 anchors={MEMBER_FACET_ANCHORS}
                 readOnly={readOnly}
+                onSavedAsAgent={onCommitPatch ? (agentId) => commit(savedAsAgentPatch(agentId)) : undefined}
+                crewName={crewName}
               />
             )}
           </StepCard>

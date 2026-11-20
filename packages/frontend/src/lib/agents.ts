@@ -308,11 +308,23 @@ export const getAgentVersion = (id: string, version: number) =>
  * the delete-confirm copy. Active flow version only; a flow whose *draft*
  * references this agent does not count (stated in the endpoint docstring).
  */
+/**
+ * LA6: one place a workflow names the agent — as a crew's lead, one of its
+ * members, or another step (a pipeline's Agent step) — and the sections it
+ * changes there (`override-sections.json` ids).
+ */
+export interface AgentUsageReference {
+  role: 'lead' | 'member' | 'step';
+  member_name?: string | null;
+  overridden?: string[];
+}
+
 export interface AgentUsageFlow {
   flow_id: string;
   name: string;
   flow_type: string;
   updated_at: string;
+  references?: AgentUsageReference[];
 }
 
 export interface AgentUsagePage {
@@ -320,3 +332,13 @@ export interface AgentUsagePage {
 }
 
 export const getAgentUsage = (id: string) => api<AgentUsagePage>(`/api/agents/${id}/usage`);
+
+/** LA5 Save as new agent: `overrides` is the crew's record (the lead's
+ *  `overrides` param, or a member entry). */
+export interface AgentDerive {
+  name: string;
+  overrides?: Record<string, unknown>;
+}
+
+export const deriveAgent = (baseId: string, body: AgentDerive) =>
+  api<Agent>(`/api/agents/${baseId}/derive`, { method: 'POST', body });

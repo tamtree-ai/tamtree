@@ -23,6 +23,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_ai.agent_overrides import (
+    AgentVersionIds,
+    OverrideNotSavable,
+    merge_override_ids,
+    overridden_sections,
+)
 from tamtree_kernel.builtin_tools import (
     BUILTIN_TOOL_IDS,
     DEFAULT_BUILTIN_TOOLS,
@@ -346,11 +352,36 @@ class AgentVersionDetail(BaseModel):
     knowledge: list[AgentKnowledgeSummary] = Field(default_factory=list)
 
 
+class AgentDerive(BaseModel):
+    """LA5 Save as new agent: a crew's changes to this agent, kept as an agent
+    of its own. `overrides` is the member-shaped record: the lead's
+    `overrides` param, or a member entry's override keys."""
+
+    name: str = Field(min_length=1, max_length=200)
+    overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+#: How a workflow uses an agent: a crew's lead, one of its members, or any
+#: other node that names it (a pipeline's Agent step).
+_ReferenceRole = Literal["lead", "member", "step"]
+
+
+class AgentUsageReference(BaseModel):
+    """LA6: one place a workflow names the agent, and the sections it changes
+    there (`tamtree_ai.agent_overrides.OVERRIDE_SECTIONS` ids)."""
+
+    role: _ReferenceRole
+    member_name: str | None = None
+    overridden: list[str] = Field(default_factory=list)
+
+
 class AgentUsageFlow(BaseModel):
     flow_id: str
     name: str
     flow_type: str
     updated_at: datetime
+    # LA6, additive: older clients ignore it.
+    references: list[AgentUsageReference] = Field(default_factory=list)
 
 
 class AgentUsagePage(BaseModel):
@@ -1129,16 +1160,73 @@ def _version_detail(row: object) -> AgentVersionDetail:
 # (`flow_type` to label the link, `updated_at` for "edits apply everywhere
 # after you save" recency). Active version only, drafts excluded -- stated in
 # the endpoint docstring and the frontend copy per the spec.
+#
+# LA6: the active graph's nodes come back too, so the endpoint can say where
+# each flow names the agent and what it changes there (`_usage_references`).
 _USAGE_FLOWS_SELECT = (
-    "SELECT DISTINCT f.id AS flow_id, f.name, f.flow_type::text AS flow_type, f.updated_at"
+    "SELECT f.id AS flow_id, f.name, f.flow_type::text AS flow_type, f.updated_at,"
+    "  fv.definition -> 'nodes' AS nodes"
     " FROM flows f"
     " JOIN flow_versions fv ON fv.id = f.active_version_id"
-    " CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
-    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
     " WHERE f.workspace_id = :ws AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
-    "   AND ref.agent_id = :agent_id"
+    "   AND EXISTS ("
+    "     SELECT 1 FROM jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    f"    CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    "     WHERE ref.agent_id = :agent_id"
+    "   )"
     " ORDER BY f.name"
 )
+
+# The delete guard's scan: the active graph *and* the draft, because deleting
+# an agent a draft names breaks the next publish as surely as a live run.
+_REFERENCING_FLOW_NAMES = (
+    "SELECT DISTINCT f.name"
+    " FROM flows f"
+    " LEFT JOIN flow_versions fv ON fv.id = f.active_version_id"
+    " CROSS JOIN LATERAL (SELECT fv.definition AS d UNION ALL SELECT f.draft_definition) AS defs"
+    " CROSS JOIN LATERAL jsonb_array_elements("
+    "   CASE WHEN jsonb_typeof(defs.d -> 'nodes') = 'array' THEN defs.d -> 'nodes'"
+    "   ELSE '[]'::jsonb END"
+    " ) AS node"
+    f" CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    " WHERE f.workspace_id = :ws AND ref.agent_id = :agent_id"
+    " ORDER BY f.name"
+)
+
+#: The crew lead's node type (`crew_member_agents.CREW_LEAD_TYPE`).
+_CREW_LEAD_TYPE = "tamtree.agent"
+
+
+def _usage_references(nodes: object, agent_id: str) -> list[AgentUsageReference]:
+    """Where one active graph names `agent_id`, and the sections each place
+    changes: the lead's `overrides` record, a member's own override keys.
+    Read defensively, because flow JSON is editable."""
+    refs: list[AgentUsageReference] = []
+    for node in nodes if isinstance(nodes, list) else []:
+        params = node.get("params") if isinstance(node, dict) else None
+        if not isinstance(params, dict):
+            continue
+        if params.get("agent_id") == agent_id:
+            if node.get("type") == _CREW_LEAD_TYPE:
+                overrides = params.get("overrides")
+                record = overrides if isinstance(overrides, dict) else {}
+                refs.append(
+                    AgentUsageReference(role="lead", overridden=overridden_sections(record))
+                )
+            else:
+                refs.append(AgentUsageReference(role="step"))
+        members = params.get("members")
+        for member in members if isinstance(members, list) else []:
+            if isinstance(member, dict) and member.get("agent_id") == agent_id:
+                name = member.get("name")
+                refs.append(
+                    AgentUsageReference(
+                        role="member",
+                        member_name=str(name) if name else None,
+                        overridden=overridden_sections(member),
+                    )
+                )
+    return refs
 
 
 async def _require_agent(conn: AsyncConnection, agent_id: str) -> None:
@@ -1512,7 +1600,10 @@ async def get_agent_usage(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Ag
     excluded (an unpublished draft is not a live usage, and the header copy
     says so). "Uses" means the flow's current graph names this agent as a
     crew root or a crew member's `agent_id`, the same reference shape
-    `_REFERENCED_BY_FLOWS`/rollup scan (§ task 6.5)."""
+    `_REFERENCED_BY_FLOWS`/rollup scan (§ task 6.5).
+
+    LA6: each flow lists its `references`, where it names the agent and which
+    sections it changes there."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _require_agent(conn, agent_id)
         rows = (
@@ -1527,6 +1618,7 @@ async def get_agent_usage(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Ag
                 name=str(row.name),
                 flow_type=str(row.flow_type),
                 updated_at=row.updated_at,
+                references=_usage_references(row.nodes, agent_id),
             )
             for row in rows
         ]
@@ -1770,9 +1862,152 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
     )
 
 
+def _version_ids(base: object) -> AgentVersionIds:
+    """An `_SELECT` row's version, as the fields a crew record can change."""
+    return AgentVersionIds(
+        instructions=str(base.instructions or ""),  # type: ignore[attr-defined]
+        model_profile=str(base.model_profile_id) if base.model_profile_id else None,  # type: ignore[attr-defined]
+        model_tier=str(base.model_tier) if base.model_tier else None,  # type: ignore[attr-defined]
+        persona_id=str(base.persona_id) if base.persona_id else None,  # type: ignore[attr-defined]
+        policy_ids=tuple(_ids(base.policy_ids)),  # type: ignore[attr-defined]
+        skill_version_ids=tuple(_ids(base.skill_version_ids)),  # type: ignore[attr-defined]
+        tool_ids=tuple(_ids(base.tool_ids)),  # type: ignore[attr-defined]
+        tool_allow_autonomous=frozenset(
+            _tool_flag_map(base.tool_ids, base.tool_allow_autonomous)  # type: ignore[attr-defined]
+        ),
+        builtin_tools=tuple(
+            entry.model_dump()
+            for entry in _builtin_entries(base.builtin_tools)  # type: ignore[attr-defined]
+        ),
+    )
+
+
+@agents_router.post("/{agent_id}/derive", status_code=201)
+async def derive_agent(
+    agent_id: str, body: AgentDerive, ctx: WorkspaceDep, deps: DepsDep
+) -> AgentOut:
+    """LA5 Save as new agent: a new agent whose first version is this agent's
+    **active** version with a crew's override record applied, by the rules the
+    harness runs the crew with (`merge_override_ids`). Memory, sub-agents and
+    knowledge come from the base as they are; a crew record can't change them.
+
+    The new agent keeps no link to its base: later changes to the base don't
+    reach it. A 422 means the record holds inline content an agent version
+    has no field for (`OverrideNotSavable`), or names a model profile this
+    workspace doesn't have."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        base = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
+        if base is None:
+            raise ApiError(404, "not_found", f"agent {agent_id} not found")
+
+        # The record names a profile by *name* (what the harness reads); the
+        # version stores its id.
+        record = dict(body.overrides)
+        if record.get("model_profile"):
+            profile_id = (
+                await conn.execute(
+                    text("SELECT id FROM model_profiles WHERE workspace_id = :ws AND name = :name"),
+                    {"ws": ctx.workspace_id, "name": str(record["model_profile"])},
+                )
+            ).scalar()
+            if profile_id is None:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    f"no model profile named {record['model_profile']!r} in this workspace",
+                )
+            record["model_profile"] = str(profile_id)
+        try:
+            merged = merge_override_ids(_version_ids(base), record)
+        except OverrideNotSavable as error:
+            raise ApiError(
+                422, "validation_error", f"these changes can't be saved as an agent: {error}"
+            ) from error
+
+        fields = _VersionFields(
+            instructions=merged.instructions,
+            model_profile_id=merged.model_profile,
+            persona_id=merged.persona_id,
+            policy_ids=list(merged.policy_ids),
+            allow_general_subagents=bool(base.allow_general_subagents),
+            memory_mode=str(base.memory_mode or _DEFAULT_MEMORY_MODE),
+            model_tier=merged.model_tier,
+            skill_version_ids=list(merged.skill_version_ids),
+            tool_ids=list(merged.tool_ids),
+            tool_allow_autonomous={tid: True for tid in merged.tool_allow_autonomous},
+            knowledge_base_ids=_ids(base.knowledge_base_ids),
+            builtin_tools=_builtin_entries(list(merged.builtin_tools)),
+        )
+        await _validate_attachments(conn, fields)
+        await _check_builtin_setup(conn, deps.registry, ctx.workspace_id, fields)
+
+        new_id = str(uuid7())
+        try:
+            await conn.execute(
+                text(
+                    "INSERT INTO agents (id, workspace_id, name, description)"
+                    " VALUES (:id, :ws, :name, :description)"
+                ),
+                {
+                    "id": new_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "description": base.description,
+                },
+            )
+        except IntegrityError as error:
+            raise ApiError(
+                409, "conflict", f"an agent named {body.name!r} already exists"
+            ) from error
+        version_id = await _insert_version(
+            conn, workspace_id=ctx.workspace_id, agent_id=new_id, version=1, fields=fields
+        )
+        await _audit_tool_autonomy_changes(
+            conn, ctx, agent_id=new_id, previous={}, current=fields.tool_allow_autonomous
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="agent.derive",
+            target_type="agent",
+            target_id=new_id,
+            metadata={"base_agent_id": agent_id, "base_version": int(base.version or 0)},
+        )
+        await conn.execute(
+            text("UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"),
+            {"vid": version_id, "id": new_id},
+        )
+        return await _load(conn, new_id)
+
+
+#: How many referencing workflows the delete refusal names before "and N more".
+_DELETE_NAMES_SHOWN = 3
+
+
 @agents_router.delete("/{agent_id}", status_code=204, response_class=Response)
 async def delete_agent(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """409 while any workflow's active version or draft names the agent, as a
+    crew lead, a member or an Agent step: deleting it would fail those runs
+    (`resource.agent_unresolvable`) or block the next publish. The message
+    names the workflows so the person can repoint them first."""
     async with _tx(deps, ctx.workspace_id) as conn:
+        names = [
+            str(row.name)
+            for row in (
+                await conn.execute(
+                    text(_REFERENCING_FLOW_NAMES), {"ws": ctx.workspace_id, "agent_id": agent_id}
+                )
+            ).all()
+        ]
+        if names:
+            shown = ", ".join(repr(name) for name in names[:_DELETE_NAMES_SHOWN])
+            more = len(names) - _DELETE_NAMES_SHOWN
+            listed = f"{shown} and {more} more" if more > 0 else shown
+            raise ApiError(
+                409,
+                "conflict",
+                f"this agent is used by {listed}. Pick another agent there, then delete it.",
+            )
         result = await conn.execute(
             text("DELETE FROM agents WHERE id = :id RETURNING id"), {"id": agent_id}
         )

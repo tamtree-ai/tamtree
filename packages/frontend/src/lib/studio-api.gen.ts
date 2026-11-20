@@ -120,12 +120,46 @@ export interface paths {
         get: operations["get_agent_api_agents__agent_id__get"];
         put?: never;
         post?: never;
-        /** Delete Agent */
+        /**
+         * Delete Agent
+         * @description 409 while any workflow's active version or draft names the agent, as a
+         *     crew lead, a member or an Agent step: deleting it would fail those runs
+         *     (`resource.agent_unresolvable`) or block the next publish. The message
+         *     names the workflows so the person can repoint them first.
+         */
         delete: operations["delete_agent_api_agents__agent_id__delete"];
         options?: never;
         head?: never;
         /** Update Agent */
         patch: operations["update_agent_api_agents__agent_id__patch"];
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/derive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Derive Agent
+         * @description LA5 Save as new agent: a new agent whose first version is this agent's
+         *     **active** version with a crew's override record applied, by the rules the
+         *     harness runs the crew with (`merge_override_ids`). Memory, sub-agents and
+         *     knowledge come from the base as they are; a crew record can't change them.
+         *
+         *     The new agent keeps no link to its base: later changes to the base don't
+         *     reach it. A 422 means the record holds inline content an agent version
+         *     has no field for (`OverrideNotSavable`), or names a model profile this
+         *     workspace doesn't have.
+         */
+        post: operations["derive_agent_api_agents__agent_id__derive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/agents/{agent_id}/insights": {
@@ -159,6 +193,9 @@ export interface paths {
          *     says so). "Uses" means the flow's current graph names this agent as a
          *     crew root or a crew member's `agent_id`, the same reference shape
          *     `_REFERENCED_BY_FLOWS`/rollup scan (§ task 6.5).
+         *
+         *     LA6: each flow lists its `references`, where it names the agent and which
+         *     sections it changes there.
          */
         get: operations["get_agent_usage_api_agents__agent_id__usage_get"];
         put?: never;
@@ -6324,6 +6361,20 @@ export interface components {
             /** Verdict */
             verdict: string;
         };
+        /**
+         * AgentDerive
+         * @description LA5 Save as new agent: a crew's changes to this agent, kept as an agent
+         *     of its own. `overrides` is the member-shaped record: the lead's
+         *     `overrides` param, or a member entry's override keys.
+         */
+        AgentDerive: {
+            /** Name */
+            name: string;
+            /** Overrides */
+            overrides?: {
+                [key: string]: unknown;
+            };
+        };
         /** AgentDriftListOut */
         AgentDriftListOut: {
             /** Items */
@@ -6586,6 +6637,8 @@ export interface components {
             flow_type: string;
             /** Name */
             name: string;
+            /** References */
+            references?: components["schemas"]["AgentUsageReference"][];
             /**
              * Updated At
              * Format: date-time
@@ -6596,6 +6649,22 @@ export interface components {
         AgentUsagePage: {
             /** Items */
             items: components["schemas"]["AgentUsageFlow"][];
+        };
+        /**
+         * AgentUsageReference
+         * @description LA6: one place a workflow names the agent, and the sections it changes
+         *     there (`tamtree_ai.agent_overrides.OVERRIDE_SECTIONS` ids).
+         */
+        AgentUsageReference: {
+            /** Member Name */
+            member_name?: string | null;
+            /** Overridden */
+            overridden?: string[];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "member" | "step";
         };
         /** AgentUsedByFlow */
         AgentUsedByFlow: {
@@ -16995,6 +17064,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    derive_agent_api_agents__agent_id__derive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentDerive"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

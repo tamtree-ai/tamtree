@@ -165,6 +165,27 @@
         "title": "AgentDeltaOut",
         "type": "object"
       },
+      "AgentDerive": {
+        "description": "LA5 Save as new agent: a crew's changes to this agent, kept as an agent\nof its own. `overrides` is the member-shaped record: the lead's\n`overrides` param, or a member entry's override keys.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "title": "Overrides",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AgentDerive",
+        "type": "object"
+      },
       "AgentDriftListOut": {
         "properties": {
           "items": {
@@ -1060,6 +1081,13 @@
             "title": "Name",
             "type": "string"
           },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsageReference"
+            },
+            "title": "References",
+            "type": "array"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1089,6 +1117,43 @@
           "items"
         ],
         "title": "AgentUsagePage",
+        "type": "object"
+      },
+      "AgentUsageReference": {
+        "description": "LA6: one place a workflow names the agent, and the sections it changes\nthere (`tamtree_ai.agent_overrides.OVERRIDE_SECTIONS` ids).",
+        "properties": {
+          "member_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Name"
+          },
+          "overridden": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overridden",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "member",
+              "step"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "AgentUsageReference",
         "type": "object"
       },
       "AgentUsedByFlow": {
@@ -27083,6 +27148,7 @@
     },
     "/api/agents/{agent_id}": {
       "delete": {
+        "description": "409 while any workflow's active version or draft names the agent, as a\ncrew lead, a member or an Agent step: deleting it would fail those runs\n(`resource.agent_unresolvable`) or block the next publish. The message\nnames the workflows so the person can repoint them first.",
         "operationId": "delete_agent_api_agents__agent_id__delete",
         "parameters": [
           {
@@ -27197,6 +27263,56 @@
         "summary": "Update Agent"
       }
     },
+    "/api/agents/{agent_id}/derive": {
+      "post": {
+        "description": "LA5 Save as new agent: a new agent whose first version is this agent's\n**active** version with a crew's override record applied, by the rules the\nharness runs the crew with (`merge_override_ids`). Memory, sub-agents and\nknowledge come from the base as they are; a crew record can't change them.\n\nThe new agent keeps no link to its base: later changes to the base don't\nreach it. A 422 means the record holds inline content an agent version\nhas no field for (`OverrideNotSavable`), or names a model profile this\nworkspace doesn't have.",
+        "operationId": "derive_agent_api_agents__agent_id__derive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDerive"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Derive Agent"
+      }
+    },
     "/api/agents/{agent_id}/insights": {
       "get": {
         "operationId": "get_agent_insights_api_agents__agent_id__insights_get",
@@ -27250,7 +27366,7 @@
     },
     "/api/agents/{agent_id}/usage": {
       "get": {
-        "description": "Flows whose **active** version references this agent -- drafts are\nexcluded (an unpublished draft is not a live usage, and the header copy\nsays so). \"Uses\" means the flow's current graph names this agent as a\ncrew root or a crew member's `agent_id`, the same reference shape\n`_REFERENCED_BY_FLOWS`/rollup scan (\u00a7 task 6.5).",
+        "description": "Flows whose **active** version references this agent -- drafts are\nexcluded (an unpublished draft is not a live usage, and the header copy\nsays so). \"Uses\" means the flow's current graph names this agent as a\ncrew root or a crew member's `agent_id`, the same reference shape\n`_REFERENCED_BY_FLOWS`/rollup scan (\u00a7 task 6.5).\n\nLA6: each flow lists its `references`, where it names the agent and which\nsections it changes there.",
         "operationId": "get_agent_usage_api_agents__agent_id__usage_get",
         "parameters": [
           {

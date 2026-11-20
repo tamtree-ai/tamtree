@@ -1,0 +1,13 @@
+{
+  "_comment": "LA6: each agent-card section and the crew override keys that belong to it. The server's copy is OVERRIDE_SECTIONS in packages/ai/tamtree_ai/agent_overrides.py; test_agent_overrides_sections.py compares the two. id_keys count only when non-empty.",
+  "sections": [
+    { "id": "instructions", "label": "Instructions", "keys": ["instructions"] },
+    { "id": "model", "label": "Model", "keys": ["model_profile", "model_tier"] },
+    { "id": "persona", "label": "Persona", "keys": ["persona", "persona_id"] },
+    { "id": "policies", "label": "Policies", "keys": ["policies", "policy_ids"] },
+    { "id": "skills", "label": "Skills", "keys": ["skills"] },
+    { "id": "tools", "label": "Tools", "keys": ["tools", "tool_ids"] },
+    { "id": "builtin_tools", "label": "Built-ins", "keys": ["builtin_tools"] }
+  ],
+  "id_keys": ["tool_ids", "persona_id", "policy_ids"]
+}

@@ -18,6 +18,9 @@ import { ToastProvider } from '../components/ui';
 import { HeaderHarness } from '../test/header-harness';
 import { KnowledgeNewPage } from './KnowledgeNewPage';
 
+/** Waits for a multi-request flow that a loaded test run can slow down. */
+const SLOW_FLOW_MS = 5000;
+
 /** Deliberately fictional. The tiles must come from the inventory, so a test
  *  naming a real connector would pass for the wrong reason. */
 const SOURCES = [
@@ -392,7 +395,7 @@ describe('KnowledgeNewPage', () => {
     });
   });
 
-  it('finishes by publishing, then queues each uploaded file by its asset', async () => {
+  it('finishes by publishing, then queues each uploaded file by its asset', { timeout: 15_000 }, async () => {
     const fetchMock = stubApi();
     mount();
     await reachContentStep();
@@ -400,11 +403,16 @@ describe('KnowledgeNewPage', () => {
     fireEvent.change(screen.getByLabelText('Choose documents'), {
       target: { files: [new File(['# Leave'], 'handbook.md', { type: 'text/markdown' })] },
     });
-    await screen.findByText('In Assets');
-    await vi.waitFor(() => expect(finishButton()).toBeEnabled());
+    // Upload, publish, queue and navigate are several async hops; under a
+    // loaded full-suite run they overran the 1 s default waits.
+    await screen.findByText('In Assets', undefined, { timeout: SLOW_FLOW_MS });
+    await vi.waitFor(() => expect(finishButton()).toBeEnabled(), { timeout: SLOW_FLOW_MS });
     fireEvent.click(finishButton());
 
-    await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/knowledge/kb-created'));
+    await vi.waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent('/knowledge/kb-created'),
+      { timeout: SLOW_FLOW_MS },
+    );
     const publish = calls(fetchMock, 'POST', (u) => u.endsWith('/publish'));
     const documents = calls(fetchMock, 'POST', (u) => u.includes('/documents'));
     expect(publish).toHaveLength(1);

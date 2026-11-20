@@ -12,7 +12,7 @@ import { formatDuration, formatUsd, relativeTime } from '../lib/format';
 import { formatBytes } from '../lib/assets';
 import { kindInfo, secondaryAction, type RecentHit, type SearchHit } from '../lib/search';
 import { cn } from '../lib/utils';
-import { Timestamp } from '../components/ui/timestamp';
+import { Timestamp } from '../components/ui';
 
 type Hit = SearchHit | RecentHit;
 

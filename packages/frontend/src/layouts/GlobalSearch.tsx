@@ -46,7 +46,7 @@ import { cn } from '../lib/utils';
 import { visibleGroups } from './nav-map';
 import { SearchPreview, Sparkline, runs7d } from './SearchPreview';
 import { Snippet, metaPill } from './search-hit';
-import { Timestamp } from '../components/ui/timestamp';
+import { Timestamp } from '../components/ui';
 
 export const SEARCH_DEBOUNCE_MS = 120;
 

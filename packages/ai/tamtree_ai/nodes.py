@@ -47,6 +47,7 @@ from tamtree_ai.model_types import (
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
+from tamtree_ai.tool_envelope import ENVELOPE, normalize_envelope
 
 if TYPE_CHECKING:
     from litellm.router import Router
@@ -598,16 +599,17 @@ def _advertise(spec: ToolSpec) -> dict[str, Any]:
     }
 
 
-def _tool_arguments(raw: str) -> dict[str, Any]:
+def _tool_arguments(raw: str, spec: ToolSpec) -> dict[str, Any]:
     """The `input` dict out of a streamed `arguments` payload. Unwraps the
-    advertised envelope, and accepts a flat object from a provider that ignored
-    it — either way the runtime gets the open dict its shim expects. Raises on
-    malformed JSON, which the loop feeds back as a tool error rather than
-    failing the step."""
+    advertised envelope, and repairs the same mistakes the crew does
+    (`tool_envelope.normalize_envelope`): a flat object, an envelope run into a
+    field name, a bare string for a one-field tool. Either way the runtime gets
+    the open dict its shim expects. Raises on malformed JSON, which the loop
+    feeds back as a tool error rather than failing the step."""
     parsed = json.loads(raw or "{}")
     if not isinstance(parsed, dict):
         raise ValueError(f"tool arguments must be an object, got {type(parsed).__name__}")
-    inner = parsed.get("input")
+    inner = normalize_envelope(parsed, spec).get(ENVELOPE)
     return inner if isinstance(inner, dict) else parsed
 
 
@@ -1023,7 +1025,7 @@ async def _call_tool(
         payload = json.dumps({"error": f"no tool {call['name']!r} is attached to this agent"})
     else:
         try:
-            arguments = _tool_arguments(call["args"])
+            arguments = _tool_arguments(call["args"], spec)
         except ValueError as error:  # includes JSONDecodeError
             payload = json.dumps({"error": f"could not read the tool arguments: {error}"})
         else:

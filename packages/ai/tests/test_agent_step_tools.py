@@ -478,6 +478,41 @@ async def test_flat_arguments_are_accepted_when_a_provider_ignores_the_envelope(
     assert runtime.calls[0][1] == {"q": "invoices"}
 
 
+async def test_a_bare_string_for_a_one_field_tool_is_repaired_like_the_crew(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tool-call arguments O1: the step path shares the crew's repair
+    (`tool_envelope.normalize_envelope`). A bare string for a one-field tool is
+    wrapped into that field, a leaked `url>` prefix stripped, rather than
+    reaching the runtime as `{"input": "…"}`."""
+    fetch = {
+        "id": "tool-fetch",
+        "kind": "native",
+        "side_effecting": False,
+        "input_schema": {
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        },
+    }
+    Script(
+        [
+            [
+                _call_fragment(
+                    call_id="c1", name="tool-fetch", args='{"input": "url> https://example.com"}'
+                )
+            ],
+            [_content("ok")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[fetch], tool_runtime=runtime)
+
+    await AgentStepNode().execute(ctx)
+
+    assert runtime.calls[0][1] == {"url": "https://example.com"}
+
+
 async def test_tools_attached_but_unused_exits_on_the_first_turn() -> None:
     """The real Router with the fake provider's `mock_response` — no seam
     scripting. The model answers directly, so the loop never runs a tool."""

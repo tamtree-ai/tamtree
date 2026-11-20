@@ -79,7 +79,7 @@ The recovery point (RPO) is how much recent work a restore can lose. The recover
 |---|---|---|---|---|
 | One server | this sidecar, nightly | 24 hours | about 1 hour | restic encrypts; the repository must be off the server |
 | One server with managed Postgres | provider point-in-time recovery for both databases, restic for files | 5 minutes or less for the databases; 24 hours for files in a `file://` store; for `s3://`, only what bucket versioning keeps | depends on the provider, usually minutes | keep the sidecar running |
-| Kubernetes with managed services | RDS or Cloud SQL point-in-time recovery across zones, S3 versioning and lifecycle rules, Temporal on its own Postgres with the same recovery | minutes | minutes to hours | the [OpenTofu stacks](../choose-a-setup/infrastructure-as-code.md) set this up |
+| Kubernetes with managed services | RDS or Cloud SQL point-in-time recovery across zones, S3 versioning and lifecycle rules, Temporal on its own Postgres with the same recovery | minutes | minutes to hours | your cloud provider's settings |
 
 !!! warning "The restore times are estimates"
     The restore has been tested end to end, but on a small dataset. Your restore time depends mostly on the size of the dumps and how fast you can download from the repository. Measure it with a [restore drill](#practise-restoring) on your own data, and use that number instead.

@@ -2385,6 +2385,9 @@ class PartitionMaintenanceResult(BaseModel):
     # R5: month spend totals the daily tick found wrong and corrected. Non-zero
     # means some ledger write bypassed the trigger (or a hand edit).
     month_totals_corrected: int = 0
+    # R13: `flow_run_days` rows (the listings' run statistics) the tick found
+    # wrong and corrected. Non-zero means a runs write bypassed the triggers.
+    flow_run_days_corrected: int = 0
 
 
 class SearchReconcileInput(BaseModel):

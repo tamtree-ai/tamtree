@@ -537,6 +537,10 @@ class _Maintainer:
     async def reconcile_usage_month_totals(self) -> int:
         return 2
 
+    async def reconcile_flow_run_days(self, *, days: int) -> int:
+        self.calls.append(-days)
+        return 4
+
 
 async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None:
     maintainer = _Maintainer()
@@ -546,7 +550,8 @@ async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None
     result = await activities.ensure_partitions(PartitionMaintenanceInput(months_ahead=3))
     assert result.created == 5
     assert result.month_totals_corrected == 2
-    assert maintainer.calls == [3]
+    assert result.flow_run_days_corrected == 4
+    assert maintainer.calls == [3, -2]  # lookahead, then the rollup's 2 days
 
 
 async def test_ensure_partitions_activity_is_a_no_op_without_the_seam() -> None:

@@ -1327,6 +1327,18 @@ async def list_flows(
 # definition's JSON nodes, because that machinery exists only to dig agent
 # references out of a *different* flow's definition, not to find a run's own
 # flow.
+#
+# R13: run counts, failures, last run, per-flow spend and the sparkline read
+# `flow_run_days` (migration 1795500000), a trigger-kept rollup per flow
+# version and UTC day, instead of grouping raw `runs`/`usage_ledger` rows on
+# every load. Windows are therefore whole UTC days, today included, as the
+# sparkline's always were. Two figures stay on the raw tables: the median run
+# time (a median does not roll up) and the headline spend, which for a
+# workspace-wide reader includes spend no run owns (knowledge ingestion).
+
+#: The first UTC day of a `:days`-day window that ends today.
+_WINDOW_START = "((now() AT TIME ZONE 'UTC')::date - (:days - 1))"
+_PREV_START = "((now() AT TIME ZONE 'UTC')::date - (:days2 - 1))"
 
 _ROLLUP_FLOWS_TOTALS = (
     "SELECT count(*) AS flows_total,"
@@ -1334,9 +1346,14 @@ _ROLLUP_FLOWS_TOTALS = (
     " FROM flows f WHERE f.workspace_id = :ws AND {flow_scope}"
 )
 
-# `:days2` (`2 * days`, bound by the caller) both drives `runs_prev` and
-# bounds the outer `WHERE` so the planner can prune.
-#
+_ROLLUP_FLOW_RUN_COUNTS = (
+    "SELECT"
+    f" COALESCE(sum(d.runs) filter (where d.day >= {_WINDOW_START}), 0) AS runs,"
+    f" COALESCE(sum(d.runs) filter (where d.day < {_WINDOW_START}), 0) AS runs_prev"
+    " FROM flow_run_days d"
+    f" WHERE d.workspace_id = :ws AND d.day >= {_PREV_START} AND {{day_scope}}"
+)
+
 # R2-F-009/R3-F-006: `avg_ms` used to be a plain mean over *every* terminal
 # run in the window — failed, cancelled, and any run that sat parked in a
 # Wait step or on human-in-the-loop approval, whose wall-clock duration has
@@ -1344,20 +1361,20 @@ _ROLLUP_FLOWS_TOTALS = (
 # open over lunch could single-handedly produce a 40-minute "average". Median
 # of succeeded runs only: a small number of pathological outliers can't drag
 # the figure, and a run that never finished can't count at all.
-_ROLLUP_FLOW_RUN_WINDOW_TOTALS = (
+_ROLLUP_FLOW_MEDIAN_RUN = (
     "SELECT"
-    " count(*) filter (where created_at >= now() - make_interval(days => :days)) AS runs,"
-    " count(*) filter (where created_at >= now() - make_interval(days => :days2)"
-    "   and created_at < now() - make_interval(days => :days)) AS runs_prev,"
     " percentile_cont(0.5) within group ("
     "   order by extract(epoch from (completed_at - started_at)) * 1000"
-    " ) filter (where status = 'succeeded' and completed_at is not null and started_at is not null"
-    "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
+    " ) filter (where status = 'succeeded' and completed_at is not null"
+    "     and started_at is not null) AS avg_ms"
     " FROM runs"
-    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    " WHERE workspace_id = :ws"
+    f" AND created_at >= ({_WINDOW_START}::timestamp AT TIME ZONE 'UTC')"
     " AND {run_scope}"
 )
 
+# `:days2` (`2 * days`, bound by the caller) both drives `spend_prev` and
+# bounds the outer `WHERE` so the planner can prune.
 _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
     "SELECT"
     " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days)), 0)"
@@ -1372,24 +1389,13 @@ _ROLLUP_FLOW_SPEND_WINDOW_TOTALS = (
 # One row per flow (LEFT JOIN from the full `flows` set) — a flow with no
 # runs in the window still gets a row of zeros/nulls, never gets dropped.
 _ROLLUP_FLOW_RUN_TOTALS = (
-    "WITH run_totals AS ("
-    "  SELECT flow_id, count(*) AS runs, max(created_at) AS last_run_at,"
-    "    count(*) filter (where status = 'failed') AS failed_runs"
-    "  FROM runs"
-    "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
-    "  GROUP BY flow_id"
-    "), spend_totals AS ("
-    "  SELECT r.flow_id, COALESCE(SUM(u.cost_usd), 0) AS spend_usd"
-    "  FROM runs r JOIN usage_ledger u ON u.run_id = r.id"
-    "  WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
-    "  GROUP BY r.flow_id"
-    ")"
-    " SELECT f.id AS flow_id, COALESCE(rt.runs, 0) AS runs, rt.last_run_at,"
-    " COALESCE(rt.failed_runs, 0) AS failed_runs, COALESCE(st.spend_usd, 0) AS spend_usd"
+    "SELECT f.id AS flow_id, COALESCE(sum(d.runs), 0) AS runs, max(d.last_run_at) AS last_run_at,"
+    " COALESCE(sum(d.failed_runs), 0) AS failed_runs, COALESCE(sum(d.spend_usd), 0) AS spend_usd"
     " FROM flows f"
-    " LEFT JOIN run_totals rt ON rt.flow_id = f.id"
-    " LEFT JOIN spend_totals st ON st.flow_id = f.id"
+    " LEFT JOIN flow_run_days d ON d.workspace_id = f.workspace_id AND d.flow_id = f.id"
+    f"   AND d.day >= {_WINDOW_START}"
     " WHERE f.workspace_id = :ws AND {flow_scope}"
+    " GROUP BY f.id"
     " ORDER BY f.id"
 )
 
@@ -1397,15 +1403,11 @@ _ROLLUP_FLOW_RUN_TOTALS = (
 # silently shift the client's sparkline.
 _ROLLUP_FLOW_RUNS_BY_DAY = (
     "WITH day_series AS ("
-    "  SELECT generate_series("
-    "    (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
-    "    (now() AT TIME ZONE 'UTC')::date,"
-    "    interval '1 day'"
-    "  )::date AS day"
+    f"  SELECT generate_series({_WINDOW_START}, (now() AT TIME ZONE 'UTC')::date,"
+    "    interval '1 day')::date AS day"
     "), run_days AS ("
-    "  SELECT flow_id, (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs"
-    "  FROM runs"
-    "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
+    "  SELECT flow_id, day, sum(runs) AS runs FROM flow_run_days"
+    f"  WHERE workspace_id = :ws AND day >= {_WINDOW_START}"
     "  GROUP BY flow_id, day"
     ")"
     " SELECT f.id AS flow_id, d.day, COALESCE(rd.runs, 0) AS runs"
@@ -1430,12 +1432,18 @@ async def get_flows_rollup(
     spend only."""
     flow_scope, scope_params = flow_filter(authz, "read:workspace", "f.id")
     run_scope, _ = flow_filter(authz, "read:workspace", "flow_id")
+    day_scope, _ = flow_filter(authz, "read:workspace", "d.flow_id")
     if run_scope == "TRUE":
         spend_scope = "TRUE"
     else:
         inner, _ = flow_filter(authz, "read:workspace", "authz_r.flow_id")
         spend_scope = f"run_id IN (SELECT authz_r.id FROM runs authz_r WHERE {inner})"
-    scopes = {"flow_scope": flow_scope, "run_scope": run_scope, "spend_scope": spend_scope}
+    scopes = {
+        "flow_scope": flow_scope,
+        "run_scope": run_scope,
+        "day_scope": day_scope,
+        "spend_scope": spend_scope,
+    }
 
     def sql(template: str) -> Any:
         return text(template.format(**scopes))
@@ -1443,7 +1451,8 @@ async def get_flows_rollup(
     params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2, **scope_params}
     async with _tx(deps, ctx.workspace_id) as conn:
         flows_totals = (await conn.execute(sql(_ROLLUP_FLOWS_TOTALS), params)).one()
-        run_window = (await conn.execute(sql(_ROLLUP_FLOW_RUN_WINDOW_TOTALS), params)).one()
+        run_counts = (await conn.execute(sql(_ROLLUP_FLOW_RUN_COUNTS), params)).one()
+        median = (await conn.execute(sql(_ROLLUP_FLOW_MEDIAN_RUN), params)).one()
         spend_window = (await conn.execute(sql(_ROLLUP_FLOW_SPEND_WINDOW_TOTALS), params)).one()
         run_totals = (await conn.execute(sql(_ROLLUP_FLOW_RUN_TOTALS), params)).all()
         day_rows = (await conn.execute(sql(_ROLLUP_FLOW_RUNS_BY_DAY), params)).all()
@@ -1457,9 +1466,9 @@ async def get_flows_rollup(
         totals=FlowRollupTotals(
             flows_total=int(flows_totals.flows_total),
             added_this_month=int(flows_totals.added_this_month),
-            runs=int(run_window.runs),
-            runs_prev=int(run_window.runs_prev),
-            avg_run_ms=None if run_window.avg_ms is None else float(run_window.avg_ms),
+            runs=int(run_counts.runs),
+            runs_prev=int(run_counts.runs_prev),
+            avg_run_ms=None if median.avg_ms is None else float(median.avg_ms),
             spend_usd=float(spend_window.spend_usd),
             spend_prev=float(spend_window.spend_prev),
         ),

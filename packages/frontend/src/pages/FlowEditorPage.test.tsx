@@ -62,6 +62,7 @@ function flow(flowType: 'pipeline' | 'crew'): StudioFlow {
     id: 'flow-1',
     name: flowType === 'crew' ? 'Support crew' : 'Nightly sync',
     flow_type: flowType,
+    step_count: 0,
     definition: {
       api_version: 'tamtree.dev/v1',
       flow_type: flowType,

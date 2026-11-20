@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from '../components/ui';
 import { NO_PROJECT, projectSizes, rootFolders, sizeLabel, workflowsPerRoot } from '../lib/flow-projects';
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import {
   createProject,
   deleteProject,
@@ -49,7 +49,7 @@ export function ProjectsDialog({
 }: {
   projects: readonly Project[];
   folders: readonly Folder[];
-  flows: readonly StudioFlow[];
+  flows: readonly StudioFlowSummary[];
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();

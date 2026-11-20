@@ -1,13 +1,13 @@
 /** Shared fixtures for the three widget page suites, so a field added to the
  *  API shape is one edit rather than three that drift. */
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import type { Widget } from '../lib/widgets';
 
-export const flow = (overrides: Partial<StudioFlow> = {}): StudioFlow => ({
+export const flow = (overrides: Partial<StudioFlowSummary> = {}): StudioFlowSummary => ({
   id: 'flow-crew',
   name: 'Support crew',
   flow_type: 'crew',
-  definition: null,
+  step_count: 0,
   published_version: 1,
   is_active: true,
   publish_status: 'idle',

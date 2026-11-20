@@ -50,7 +50,7 @@ import {
   type EvalSuite,
   type EvalTarget,
 } from '../lib/evals';
-import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '../lib/flows';
+import { listFlows, listGates, removeGate, upsertGate, type StudioFlowSummary } from '../lib/flows';
 import { formatRunVersion } from '../lib/format';
 import { RunTargetSelect } from '../components/evals/RunTargetSelect';
 import { ProfileSelect } from '../components/models/ProfileSelect';
@@ -469,7 +469,7 @@ function RunsSection({
               <SelectValue placeholder="Choose a workflow…" />
             </SelectTrigger>
             <SelectContent>
-              {published.map((flow: StudioFlow) => (
+              {published.map((flow: StudioFlowSummary) => (
                 <SelectItem key={flow.id} value={flow.id}>
                   {flow.name}
                 </SelectItem>
@@ -604,7 +604,7 @@ function GatesSection({ suite }: { suite: EvalSuite }) {
   const queryClient = useQueryClient();
   const [flowId, setFlowId] = useState('');
   const [threshold, setThreshold] = useState('90');
-  const [confirming, setConfirming] = useState<StudioFlow | null>(null);
+  const [confirming, setConfirming] = useState<StudioFlowSummary | null>(null);
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const gated = useQuery({

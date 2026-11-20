@@ -9,12 +9,12 @@ beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
-import type { StudioFlow } from '../lib/flows';
+import type { StudioFlowSummary } from '../lib/flows';
 import { CrewReferenceControl, isRunnableCrew } from './CrewReferenceControl';
 
-const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): StudioFlow => ({
+const flow = (overrides: Partial<StudioFlowSummary> & { id: string; name: string }): StudioFlowSummary => ({
   flow_type: 'crew',
-  definition: null,
+  step_count: 0,
   published_version: 1,
   is_active: true,
   publish_status: 'idle',
@@ -29,13 +29,13 @@ const flow = (overrides: Partial<StudioFlow> & { id: string; name: string }): St
   ...overrides,
 });
 
-const FLOWS: StudioFlow[] = [
+const FLOWS: StudioFlowSummary[] = [
   flow({ id: 'crew-live', name: 'Support Assistant' }),
   flow({ id: 'crew-draft', name: 'Refunds', published_version: 0 }),
   flow({ id: 'pipe-1', name: 'Nightly digest', flow_type: 'pipeline' }),
 ];
 
-function setup(options: { value?: unknown; flows?: StudioFlow[] } = {}) {
+function setup(options: { value?: unknown; flows?: StudioFlowSummary[] } = {}) {
   const onChange = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal(

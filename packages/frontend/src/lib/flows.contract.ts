@@ -16,6 +16,7 @@ import type {
   PublishStatus,
   RunDefinition,
   StudioFlow,
+  StudioFlowPage,
   TriggerHealth,
   PromotionGate,
   AgentDrift,
@@ -23,6 +24,7 @@ import type {
 import type { Conforms, StudioSchema } from './studio-contract';
 
 export const flowsContract: true[] = [
+  true satisfies Conforms<StudioSchema<'StudioFlowPage'>, StudioFlowPage>,
   true satisfies Conforms<StudioSchema<'StudioFlowOut'>, StudioFlow, 'definition'>,
   true satisfies Conforms<StudioSchema<'FlowRollup'>, FlowRollup>,
   true satisfies Conforms<StudioSchema<'FlowVersionPage'>, FlowVersionPage>,

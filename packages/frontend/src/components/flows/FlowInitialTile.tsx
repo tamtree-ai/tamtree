@@ -8,7 +8,7 @@
  */
 
 import { flowAttentionTone } from '../../lib/flow-card';
-import type { StudioFlow } from '../../lib/flows';
+import type { StudioFlowSummary } from '../../lib/flows';
 import { IdentityTile } from '../ui';
 
 export function FlowInitialTile({
@@ -16,7 +16,7 @@ export function FlowInitialTile({
   size,
   className,
 }: {
-  flow: StudioFlow;
+  flow: StudioFlowSummary;
   size?: 'md' | 'sm';
   className?: string;
 }) {

@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildFlowHierarchy } from './flow-hierarchy';
-import type { StudioFlow } from './flows';
+import type { StudioFlowSummary } from './flows';
 
-function makeFlow(overrides: Partial<StudioFlow> = {}): StudioFlow {
+function makeFlow(overrides: Partial<StudioFlowSummary> = {}): StudioFlowSummary {
   return {
     id: 'f1',
     name: 'Support triage',
     flow_type: 'pipeline',
-    definition: null,
+    step_count: 0,
     published_version: 0,
     is_active: false,
     publish_status: 'idle',
@@ -170,14 +170,13 @@ describe('buildFlowHierarchy (T2.3)', () => {
        `updated_at`, and publishing bumps it — so publishing the helper but not
        the main flow listed the helper first, and it became the head with the
        real parent tucked underneath it. */
-    const step = (id: string) => ({ id, type: 'tamtree.set', position: [0, 0] });
     const shared = { template_install_id: 'inst-v', template_package_name: 'short-video' };
     const main = makeFlow({
       ...shared,
       id: 'main',
       name: 'Short-form video',
       sub_workflow_ids: ['beat'],
-      definition: { nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map(step) } as StudioFlow['definition'],
+      step_count: 6,
       published_version: 0,
       updated_at: '2026-09-24T10:13:55Z',
     });
@@ -186,7 +185,7 @@ describe('buildFlowHierarchy (T2.3)', () => {
       id: 'helper',
       name: 'Beats to clips',
       sub_workflow_ids: ['beat'],
-      definition: { nodes: ['a', 'b', 'c'].map(step) } as StudioFlow['definition'],
+      step_count: 3,
       published_version: 1,
       updated_at: '2026-09-24T10:55:13Z',
     });

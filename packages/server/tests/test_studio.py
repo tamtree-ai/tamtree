@@ -186,6 +186,31 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert (await api.get(f"/api/flows/{flow['id']}")).status_code == 404
 
 
+async def test_flow_list_sends_summaries_and_pages_by_keyset(api: httpx.AsyncClient) -> None:
+    """R13: the list carries no draft definition (only its step count), and
+    `limit` + `cursor` page it newest-edited first without gaps or repeats."""
+    made = [await _create_flow(api, name=f"page-{i}") for i in range(3)]
+    listed = (await api.get("/api/flows")).json()
+    assert listed["next_cursor"] is None
+    mine = [item for item in listed["items"] if item["id"] in {f["id"] for f in made}]
+    assert len(mine) == 3
+    assert all("definition" not in item for item in mine)
+    assert {item["step_count"] for item in mine} == {len(DRAFT_DEFINITION["nodes"])}
+
+    every = [item["id"] for item in listed["items"]]
+    paged: list[str] = []
+    cursor: str | None = None
+    while True:
+        query = "/api/flows?limit=2" + (f"&cursor={cursor}" if cursor else "")
+        page = (await api.get(query)).json()
+        paged += [item["id"] for item in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert paged == every
+    assert (await api.get("/api/flows?cursor=not-a-cursor")).status_code == 422
+
+
 async def test_flow_reports_the_children_it_runs(api: httpx.AsyncClient) -> None:
     """Workflow-v3 T2.2: `sub_workflow_ids` is what lets `/flows` nest a loop
     body under the flow that owns it. Derived from the definition on every

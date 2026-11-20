@@ -9,11 +9,15 @@ import { api } from './api';
 import { EDIT_SESSION_ID, editSessionHeaders } from './edit-session';
 import type { CostSource } from './format';
 
-export interface StudioFlow {
+/** A flow as a list shows it (server `StudioFlowSummary`): everything but the
+ *  draft definition, which lists never render and which can be large (R13).
+ *  `GET /api/flows/{id}` returns the full `StudioFlow`. */
+export interface StudioFlowSummary {
   id: string;
   name: string;
   flow_type: 'pipeline' | 'crew';
-  definition: FlowDefinition | null;
+  /** R13: the number of steps in the draft (0 before the first save). */
+  step_count: number;
   published_version: number;
   is_active: boolean;
   /** P7.5 promotion gate: `idle` (published/none), `pending_gate` (a publish
@@ -54,6 +58,12 @@ export interface StudioFlow {
   /** C3: the newest draft revision — what this editor's next save names as
    *  the revision it started from (`base_revision_id`). */
   draft_revision_id?: string | null;
+}
+
+/** A flow as the editor sees it (server `StudioFlowOut`): the summary plus the
+ *  mutable draft definition. */
+export interface StudioFlow extends StudioFlowSummary {
+  definition: FlowDefinition | null;
 }
 
 /** One suite's contribution to a publish gate (server `GateResultOut`). */
@@ -529,16 +539,33 @@ export interface FlowVersionDetail extends FlowVersion {
   definition: FlowDefinition;
 }
 
-/** List drafts, optionally filtered by organization (P9.3): folder, project, or tag. */
+/** One page of the flows list (server `StudioFlowPage`). */
+export interface StudioFlowPage {
+  items: StudioFlowSummary[];
+  /** R13: set when `limit` cut the page short; pass it back as `cursor`. */
+  next_cursor: string | null;
+}
+
+/** List flows, newest-edited first, optionally filtered by organization (P9.3):
+ *  folder, project, or tag. Summaries only (R13); without `limit` the whole
+ *  catalog comes back, which the pickers and the `/flows` hierarchy rely on. */
 export const listFlows = (
-  filters: { folderId?: string; projectId?: string; tagId?: string } = {},
+  filters: {
+    folderId?: string;
+    projectId?: string;
+    tagId?: string;
+    limit?: number;
+    cursor?: string;
+  } = {},
 ) => {
   const params = new URLSearchParams();
   if (filters.folderId) params.set('folder_id', filters.folderId);
   if (filters.projectId) params.set('project_id', filters.projectId);
   if (filters.tagId) params.set('tag_id', filters.tagId);
+  if (filters.limit) params.set('limit', String(filters.limit));
+  if (filters.cursor) params.set('cursor', filters.cursor);
   const query = params.toString();
-  return api<{ items: StudioFlow[] }>(`/api/flows${query ? `?${query}` : ''}`);
+  return api<StudioFlowPage>(`/api/flows${query ? `?${query}` : ''}`);
 };
 
 /** One flow's window figures (server `FlowRollupEntry`) — runs, sparkline,

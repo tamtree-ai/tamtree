@@ -203,7 +203,9 @@ async def test_printed_credentials_open_the_gallery(
     assert len(names) >= 5
     # seeded drafts are editable definitions, not empty shells
     seeded = next(f for f in gallery["items"] if f["name"] == "Set fields with expressions")
-    assert seeded["definition"]["nodes_in_order"][0] == "start"
+    assert seeded["step_count"] > 0  # R13: the list sends a count, not the definition
+    full = (await api.get(f"/api/flows/{seeded['id']}")).json()
+    assert full["definition"]["nodes_in_order"][0] == "start"
 
 
 async def test_seeded_key_carries_the_scopes_the_journey_needs(

@@ -153,6 +153,7 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.flow_refs import check_flow_references
+from tamtree_server.keyset import decode_cursor, encode_cursor
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
@@ -365,10 +366,10 @@ def _edit_lock_out(lock: EditLock | None, *, held: bool) -> EditLockOut:
 EditSessionDep = Annotated[str | None, Header(alias=SESSION_HEADER, max_length=100)]
 
 
-class StudioFlowOut(BaseModel):
-    """A flow as the editor sees it: the mutable draft, plus the published
-    version number (0 = never published) for the eval-gate status line and
-    the activation state for the Active toggle.
+class StudioFlowSummary(BaseModel):
+    """A flow as a list shows it: everything `StudioFlowOut` carries except the
+    draft definition, which can be large and which no list renders (R13). The
+    list's one use of it, the step count, is sent as `step_count`.
 
     `publish_status` reflects the latest version's promotion state (P7.5):
     `idle` (published/none), `pending_gate` (a publish is running its gate),
@@ -378,7 +379,8 @@ class StudioFlowOut(BaseModel):
     id: str
     name: str
     flow_type: Literal["pipeline", "crew"]  # the flow_kind enum
-    definition: dict[str, Any] | None
+    #: R13: nodes in the draft (0 before the first save).
+    step_count: int = 0
     published_version: int
     is_active: bool
     publish_status: Literal["idle", "pending_gate", "blocked"] = "idle"
@@ -410,6 +412,14 @@ class StudioFlowOut(BaseModel):
     #: C3: the newest draft revision — what an editor's next save names as its
     #: `base_revision_id`. `None` before the flow's first recorded write.
     draft_revision_id: str | None = None
+
+
+class StudioFlowOut(StudioFlowSummary):
+    """A flow as the editor sees it: the summary plus the mutable draft, the
+    published version number (0 = never published) for the eval-gate status
+    line and the activation state for the Active toggle."""
+
+    definition: dict[str, Any] | None
 
 
 class GateResultOut(BaseModel):
@@ -573,7 +583,9 @@ class DraftRestoreStepIn(DraftRestoreIn):
 
 
 class StudioFlowPage(BaseModel):
-    items: list[StudioFlowOut]
+    items: list[StudioFlowSummary]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 class FlowRollupEntry(BaseModel):
@@ -1028,8 +1040,16 @@ _SUB_WORKFLOW_IDS = (
     "    AND child.id IS NOT NULL) AS sub_workflow_ids,"
 )
 
+#: R13: the draft's node count, computed where the definition is, so a list
+#: need not ship the definition to count it.
+_STEP_COUNT = (
+    "(CASE WHEN jsonb_typeof(f.draft_definition->'nodes') = 'array'"
+    " THEN jsonb_array_length(f.draft_definition->'nodes') ELSE 0 END)"
+)
+
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.draft_definition, f.task_queue, f.is_active,"
+    f" {_STEP_COUNT} AS step_count,"
     " f.created_at, f.updated_at, f.folder_id, f.description,"
     " COALESCE(v.version, 0) AS published_version,"
     " (SELECT lv.status FROM flow_versions lv WHERE lv.flow_id = f.id"
@@ -1054,6 +1074,10 @@ _FLOW_SELECT = (
 )
 
 
+#: The list's select: the same columns minus the draft definition itself.
+_FLOW_LIST_SELECT = _FLOW_SELECT.replace(" f.draft_definition,", "", 1)
+
+
 def _publish_status(latest_status: str | None) -> Literal["idle", "pending_gate", "blocked"]:
     """Map the latest version's row status to the editor's publish banner."""
     if latest_status == "pending_gate":
@@ -1073,10 +1097,17 @@ def _flow_routing(definition: FlowDefinition) -> tuple[str, str]:
 def _flow_out(row: Any) -> StudioFlowOut:
     draft = row.draft_definition or None
     return StudioFlowOut(
+        **_flow_summary(row).model_dump(),
+        definition=draft if draft else None,  # '{}' seed reads as "no draft yet"
+    )
+
+
+def _flow_summary(row: Any) -> StudioFlowSummary:
+    return StudioFlowSummary(
         id=str(row.id),
         name=row.name,
         flow_type=row.flow_type,
-        definition=draft if draft else None,  # '{}' seed reads as "no draft yet"
+        step_count=int(row.step_count or 0),
         published_version=row.published_version,
         is_active=row.is_active,
         publish_status=_publish_status(getattr(row, "latest_status", None)),
@@ -1250,9 +1281,16 @@ async def list_flows(
     folder_id: str | None = None,
     project_id: str | None = None,
     tag_id: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    cursor: str | None = None,
 ) -> StudioFlowPage:
     """Optionally filtered by organization (P9.3): a folder, a project (any
-    folder in it), or a tag."""
+    folder in it), or a tag. Newest-edited first.
+
+    R13: rows are summaries (no draft definition; `GET /flows/{id}` has it).
+    Without `limit` every flow comes back, as the pickers and the `/flows`
+    hierarchy need the whole catalog. With it, a keyset page over
+    `(updated_at, id)`; `next_cursor` continues it."""
     scope, params = folder_filter(authz, "read:workspace", "f.folder_id")
     where = f" WHERE f.workspace_id = :ws AND {scope}"
     params["ws"] = ctx.workspace_id
@@ -1266,11 +1304,20 @@ async def list_flows(
         where += " AND EXISTS (SELECT 1 FROM flow_tags ft WHERE ft.flow_id = f.id"
         where += " AND ft.tag_id = :tag_id)"
         params["tag_id"] = tag_id
+    if cursor is not None:
+        params["cur_at"], params["cur_id"] = decode_cursor(cursor)
+        where += " AND (f.updated_at, f.id) < (:cur_at, CAST(:cur_id AS uuid))"
+    order = " ORDER BY f.updated_at DESC, f.id DESC"
+    if limit is not None:
+        order += " LIMIT :limit"
+        params["limit"] = limit + 1  # one extra row says whether there is more
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (
-            await conn.execute(text(f"{_FLOW_SELECT}{where} ORDER BY f.updated_at DESC"), params)
-        ).all()
-    return StudioFlowPage(items=[_flow_out(row) for row in rows])
+        rows = (await conn.execute(text(f"{_FLOW_LIST_SELECT}{where}{order}"), params)).all()
+    next_cursor = None
+    if limit is not None and len(rows) > limit:
+        rows = rows[:limit]
+        next_cursor = encode_cursor(rows[-1].updated_at, str(rows[-1].id))
+    return StudioFlowPage(items=[_flow_summary(row) for row in rows], next_cursor=next_cursor)
 
 
 # -- rollup (listing conformance) --------------------------------------------

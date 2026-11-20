@@ -21850,7 +21850,7 @@
         "type": "object"
       },
       "StudioFlowOut": {
-        "description": "A flow as the editor sees it: the mutable draft, plus the published\nversion number (0 = never published) for the eval-gate status line and\nthe activation state for the Active toggle.\n\n`publish_status` reflects the latest version's promotion state (P7.5):\n`idle` (published/none), `pending_gate` (a publish is running its gate),\nor `blocked` (the last publish attempt failed its gate). The per-suite\nbreakdown lives on `GET /flows/{id}/publish-status`.",
+        "description": "A flow as the editor sees it: the summary plus the mutable draft, the\npublished version number (0 = never published) for the eval-gate status\nline and the activation state for the Active toggle.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -21902,6 +21902,10 @@
             ]
           },
           "flow_type": {
+            "enum": [
+              "pipeline",
+              "crew"
+            ],
             "title": "Flow Type",
             "type": "string"
           },
@@ -21959,6 +21963,11 @@
             "title": "Published Version",
             "type": "integer"
           },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
+          },
           "sub_workflow_ids": {
             "default": [],
             "items": {
@@ -22007,11 +22016,11 @@
           "id",
           "name",
           "flow_type",
-          "definition",
           "published_version",
           "is_active",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "definition"
         ],
         "title": "StudioFlowOut",
         "type": "object"
@@ -22020,16 +22029,190 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/StudioFlowOut"
+              "$ref": "#/components/schemas/StudioFlowSummary"
             },
             "title": "Items",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
           "items"
         ],
         "title": "StudioFlowPage",
+        "type": "object"
+      },
+      "StudioFlowSummary": {
+        "description": "A flow as a list shows it: everything `StudioFlowOut` carries except the\ndraft definition, which can be large and which no list renders (R13). The\nlist's one use of it, the step count, is sent as `step_count`.\n\n`publish_status` reflects the latest version's promotion state (P7.5):\n`idle` (published/none), `pending_gate` (a publish is running its gate),\nor `blocked` (the last publish attempt failed its gate). The per-suite\nbreakdown lives on `GET /flows/{id}/publish-status`.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
+          "edit_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditLockOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_type": {
+            "enum": [
+              "pipeline",
+              "crew"
+            ],
+            "title": "Flow Type",
+            "type": "string"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "has_subworkflow_trigger": {
+            "default": false,
+            "title": "Has Subworkflow Trigger",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "managed_by": {
+            "anyOf": [
+              {
+                "const": "code",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed By"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "publish_status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "pending_gate",
+              "blocked"
+            ],
+            "title": "Publish Status",
+            "type": "string"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "step_count": {
+            "default": 0,
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "sub_workflow_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Workflow Ids",
+            "type": "array"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FlowTagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "template_install_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Install Id"
+          },
+          "template_package_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Package Name"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "flow_type",
+          "published_version",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StudioFlowSummary",
         "type": "object"
       },
       "StudioFlowUpdate": {

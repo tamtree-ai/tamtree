@@ -6,6 +6,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.studio_flow_out_flow_type import StudioFlowOutFlowType
 from ..models.studio_flow_out_publish_status import StudioFlowOutPublishStatus
 from ..types import UNSET, Unset
 
@@ -20,19 +21,14 @@ T = TypeVar("T", bound="StudioFlowOut")
 
 @_attrs_define
 class StudioFlowOut:
-    """A flow as the editor sees it: the mutable draft, plus the published
-    version number (0 = never published) for the eval-gate status line and
-    the activation state for the Active toggle.
-
-    `publish_status` reflects the latest version's promotion state (P7.5):
-    `idle` (published/none), `pending_gate` (a publish is running its gate),
-    or `blocked` (the last publish attempt failed its gate). The per-suite
-    breakdown lives on `GET /flows/{id}/publish-status`.
+    """A flow as the editor sees it: the summary plus the mutable draft, the
+    published version number (0 = never published) for the eval-gate status
+    line and the activation state for the Active toggle.
 
         Attributes:
             created_at (datetime.datetime):
             definition (Union['StudioFlowOutDefinitionType0', None]):
-            flow_type (str):
+            flow_type (StudioFlowOutFlowType):
             id (str):
             is_active (bool):
             name (str):
@@ -45,6 +41,7 @@ class StudioFlowOut:
             has_subworkflow_trigger (Union[Unset, bool]):  Default: False.
             managed_by (Union[Literal['code'], None, Unset]):
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
+            step_count (Union[Unset, int]):  Default: 0.
             sub_workflow_ids (Union[Unset, list[str]]):
             tags (Union[Unset, list['FlowTagOut']]):
             template_install_id (Union[None, Unset, str]):
@@ -53,7 +50,7 @@ class StudioFlowOut:
 
     created_at: datetime.datetime
     definition: Union["StudioFlowOutDefinitionType0", None]
-    flow_type: str
+    flow_type: StudioFlowOutFlowType
     id: str
     is_active: bool
     name: str
@@ -66,6 +63,7 @@ class StudioFlowOut:
     has_subworkflow_trigger: Union[Unset, bool] = False
     managed_by: Union[Literal["code"], None, Unset] = UNSET
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
+    step_count: Union[Unset, int] = 0
     sub_workflow_ids: Union[Unset, list[str]] = UNSET
     tags: Union[Unset, list["FlowTagOut"]] = UNSET
     template_install_id: Union[None, Unset, str] = UNSET
@@ -84,7 +82,7 @@ class StudioFlowOut:
         else:
             definition = self.definition
 
-        flow_type = self.flow_type
+        flow_type = self.flow_type.value
 
         id = self.id
 
@@ -133,6 +131,8 @@ class StudioFlowOut:
         publish_status: Union[Unset, str] = UNSET
         if not isinstance(self.publish_status, Unset):
             publish_status = self.publish_status.value
+
+        step_count = self.step_count
 
         sub_workflow_ids: Union[Unset, list[str]] = UNSET
         if not isinstance(self.sub_workflow_ids, Unset):
@@ -185,6 +185,8 @@ class StudioFlowOut:
             field_dict["managed_by"] = managed_by
         if publish_status is not UNSET:
             field_dict["publish_status"] = publish_status
+        if step_count is not UNSET:
+            field_dict["step_count"] = step_count
         if sub_workflow_ids is not UNSET:
             field_dict["sub_workflow_ids"] = sub_workflow_ids
         if tags is not UNSET:
@@ -220,7 +222,7 @@ class StudioFlowOut:
 
         definition = _parse_definition(d.pop("definition"))
 
-        flow_type = d.pop("flow_type")
+        flow_type = StudioFlowOutFlowType(d.pop("flow_type"))
 
         id = d.pop("id")
 
@@ -298,6 +300,8 @@ class StudioFlowOut:
         else:
             publish_status = StudioFlowOutPublishStatus(_publish_status)
 
+        step_count = d.pop("step_count", UNSET)
+
         sub_workflow_ids = cast(list[str], d.pop("sub_workflow_ids", UNSET))
 
         tags = []
@@ -341,6 +345,7 @@ class StudioFlowOut:
             has_subworkflow_trigger=has_subworkflow_trigger,
             managed_by=managed_by,
             publish_status=publish_status,
+            step_count=step_count,
             sub_workflow_ids=sub_workflow_ids,
             tags=tags,
             template_install_id=template_install_id,

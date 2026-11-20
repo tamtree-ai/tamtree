@@ -14,6 +14,11 @@ this module is where they are answered, once, for every surface that asks:
   Code steps and `code_run` are built-in code execution, run in the app's own
   sandbox, and never wait on this answer.
 
+**Reading the older notes below.** Where they say a workspace "loses
+`code_node`", read "the admin screen shows its App Runtime as not lifted".
+They predate ADR 0026, when the Code node ran on the App Runtime and this
+lift gated it. The rules are unchanged; only what depends on them is.
+
 **Nothing is cached.** SEC-D3 says the lift is re-evaluated at admission and
 never held per deployment, and the reason is the failure it prevents: a
 workspace whose runtime went unhealthy an hour ago must lose `code_node` on its

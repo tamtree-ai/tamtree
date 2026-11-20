@@ -233,6 +233,26 @@ class Settings(BaseSettings):
         """The base for public webhook links (SEC9)."""
         return self.webhook_public_url or self.public_url
 
+    # The instance-wide mail server's host: used by any workspace whose admin
+    # has not set one in Settings -> Email. Empty: none, and a workspace without
+    # its own server sends no mail. Needs `TAMTREE_SMTP_FROM_ADDRESS` too.
+    smtp_host: str = Field(default="", validation_alias="TAMTREE_SMTP_HOST")
+    # The instance mail server's port: 25, 465, 587 or 2525 (and 1025 outside prod).
+    smtp_port: int = Field(default=587, validation_alias="TAMTREE_SMTP_PORT")
+    # `starttls`, `ssl` or `none`.
+    smtp_security: str = Field(default="starttls", validation_alias="TAMTREE_SMTP_SECURITY")
+    # Leave empty for a relay that takes mail without signing in.
+    smtp_username: str = Field(default="", validation_alias="TAMTREE_SMTP_USERNAME")
+    smtp_password: str = Field(default="", validation_alias="TAMTREE_SMTP_PASSWORD")
+    # The From address of mail sent through the instance mail server.
+    smtp_from_address: str = Field(default="", validation_alias="TAMTREE_SMTP_FROM_ADDRESS")
+    smtp_from_name: str = Field(default="Tamtree", validation_alias="TAMTREE_SMTP_FROM_NAME")
+    # How often the API looks for approvals and failed runs to email people
+    # about (`notifications.py`). 0 turns notification mail off.
+    notification_sweep_seconds: float = Field(
+        default=30.0, validation_alias="TAMTREE_NOTIFICATION_SWEEP_SECONDS"
+    )
+
     # sheet-records 3b: the Google Cloud project where Tamtree makes one bot
     # (service account) per workspace. Empty ⇒ no "Google (Tamtree bot)"
     # connections; the key of the identity that makes and acts as them is the

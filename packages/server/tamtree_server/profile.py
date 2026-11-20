@@ -63,8 +63,11 @@ class Preferences(BaseModel):
     theme: Literal["light", "dark", "system"] | None = None
     time_format: Literal["auto", "12h", "24h"] = "auto"
     start_page: StartPage = "dashboard"
-    # Stored ahead of the feature: nothing sends notifications yet.
+    # The master switch for notification mail (`notifications.py`). Each kind
+    # has its own switch under it; all default on.
     notifications_enabled: bool = True
+    notify_approvals: bool = True
+    notify_run_failures: bool = True
 
 
 class AvatarOut(BaseModel):

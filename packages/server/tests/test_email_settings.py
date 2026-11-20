@@ -179,6 +179,32 @@ async def test_test_send_reports_the_servers_error(api: httpx.AsyncClient, outbo
     assert tested == {"ok": False, "message": outbox.fail}
 
 
+async def test_the_instance_mail_server_stands_in_for_a_missing_one(
+    api: httpx.AsyncClient, outbox: Outbox
+) -> None:
+    account = await _register(api)
+    instance = SmtpConfig("relay.internal", 587, "starttls", "", "", "Ops", "ops@example.com")
+    mailer.set_instance_mail(instance)
+    try:
+        shown = (await api.get("/api/settings/email")).json()
+        assert (shown["configured"], shown["instance_fallback"]) == (False, True)
+        assert shown["instance_from_address"] == "ops@example.com"
+        assert "relay.internal" not in str(shown)
+        assert (await api.get("/api/auth/me")).json()["capabilities"]["can_change_email"] is True
+
+        tested = (await api.post("/api/settings/email/test", headers=CSRF)).json()
+        assert tested["ok"] is True
+        assert outbox.sent[-1][0] == instance
+
+        # The workspace's own server wins once it has one.
+        await api.put("/api/settings/email", json=SMTP, headers=CSRF)
+        await api.post("/api/settings/email/test", headers=CSRF)
+        assert outbox.sent[-1][0].host == "smtp.example.com"
+        assert outbox.sent[-1][1]["To"] == account["email"]
+    finally:
+        mailer.set_instance_mail(None)
+
+
 @pytest.mark.parametrize(
     "patch",
     [

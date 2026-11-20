@@ -13,11 +13,13 @@ origin do the rest); CORS allows only the `TAMTREE_PUBLIC_URL` origin.
 `/v1` is header-auth-only and never reads cookies.
 """
 
+import asyncio
 import html
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -254,6 +256,32 @@ async def _kernel_mcp_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+def _start_notification_sweep(
+    app: FastAPI, engine: Any, registry: Any, settings: Settings
+) -> asyncio.Task[None] | None:
+    """user-profile follow-up: the approval / failed-run mail sweep. Off when
+    `TAMTREE_NOTIFICATION_SWEEP_SECONDS` is 0 or `/v1` has no deps."""
+    deps = getattr(app.state, "v1", None)
+    if settings.notification_sweep_seconds <= 0 or deps is None:
+        return None
+    from tamtree_server.email_settings_api import smtp_provider
+    from tamtree_server.notifications import start_notification_sweep
+
+    try:
+        provider = smtp_provider(deps)
+    except Exception as exc:
+        logger.warning("notification mail is off: %s", exc)
+        return None
+    return start_notification_sweep(
+        engine,
+        deps=deps,
+        provider=provider,
+        registry=registry,
+        public_url=settings.public_url,
+        every_s=settings.notification_sweep_seconds,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
@@ -280,6 +308,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("runtime-role boot guard skipped (database unavailable): %s", exc)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
+    # user-profile follow-up: the operator's fallback mail server, if any.
+    from tamtree_server.mailer import configure_instance_mail
+
+    configure_instance_mail(settings)
     # pgvector backs agent memory only (ADR D1); knowledge lives in the KB's own store.
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
 
@@ -529,7 +561,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             auth_deps = getattr(app.state, "auth", None)
             if isinstance(auth_deps, AuthDeps):
                 auth_deps.throttle.attach(Redis.from_url(settings.redis_url))
-        yield
+        notification_sweep = _start_notification_sweep(app, engine, registry, settings)
+        try:
+            yield
+        finally:
+            if notification_sweep is not None:
+                notification_sweep.cancel()
     await engine.dispose()
     if owner_engine is not None:
         await owner_engine.dispose()

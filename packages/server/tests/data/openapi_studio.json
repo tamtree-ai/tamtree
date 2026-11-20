@@ -7428,6 +7428,16 @@
             "title": "Host",
             "type": "string"
           },
+          "instance_fallback": {
+            "default": false,
+            "title": "Instance Fallback",
+            "type": "boolean"
+          },
+          "instance_from_address": {
+            "default": "",
+            "title": "Instance From Address",
+            "type": "string"
+          },
           "port": {
             "default": 587,
             "title": "Port",
@@ -14268,6 +14278,8 @@
             "$ref": "#/components/schemas/Preferences",
             "default": {
               "notifications_enabled": true,
+              "notify_approvals": true,
+              "notify_run_failures": true,
               "start_page": "dashboard",
               "time_format": "auto"
             }
@@ -17276,6 +17288,16 @@
           "notifications_enabled": {
             "default": true,
             "title": "Notifications Enabled",
+            "type": "boolean"
+          },
+          "notify_approvals": {
+            "default": true,
+            "title": "Notify Approvals",
+            "type": "boolean"
+          },
+          "notify_run_failures": {
+            "default": true,
+            "title": "Notify Run Failures",
             "type": "boolean"
           },
           "start_page": {
@@ -40104,7 +40126,7 @@
     },
     "/api/settings/email/test": {
       "post": {
-        "description": "Send a test message to the calling admin's own address.",
+        "description": "Send a test message to the calling admin's own address, through the\nworkspace's server or, while it has none, the instance's.",
         "operationId": "test_email_settings_api_settings_email_test_post",
         "responses": {
           "200": {

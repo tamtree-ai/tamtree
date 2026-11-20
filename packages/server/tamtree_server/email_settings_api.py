@@ -19,7 +19,7 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep
 from tamtree_server.credentials import EnvelopeEncryptionProvider
 from tamtree_server.db.tenant import set_tenant
-from tamtree_server.mailer import MailError, allowed_ports, config_from, send_with
+from tamtree_server.mailer import MailError, allowed_ports, config_from, instance_mail, send_with
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -64,6 +64,10 @@ class EmailSettingsOut(BaseModel):
     updated_at: datetime | None = None
     #: The ports this deployment accepts, for the form's picker.
     allowed_ports: list[int] = []
+    #: The operator's instance-wide server, used while this workspace has none
+    #: of its own. Only its From address is shown, never where it connects.
+    instance_fallback: bool = False
+    instance_from_address: str = ""
 
 
 class EmailTestOut(BaseModel):
@@ -104,8 +108,16 @@ async def _row(deps: V1Deps, workspace_id: str):  # type: ignore[no-untyped-def]
 
 async def _out(deps: V1Deps, workspace_id: str, ports: list[int]) -> EmailSettingsOut:
     row = await _row(deps, workspace_id)
+    fallback = instance_mail()
+    has_fallback = fallback is not None
+    fallback_from = fallback.from_address if fallback is not None else ""
     if row is None:
-        return EmailSettingsOut(configured=False, allowed_ports=ports)
+        return EmailSettingsOut(
+            configured=False,
+            allowed_ports=ports,
+            instance_fallback=has_fallback,
+            instance_from_address=fallback_from,
+        )
     data = await smtp_provider(deps).get(workspace_id, str(row.credential_id))
     return EmailSettingsOut(
         configured=True,
@@ -118,6 +130,8 @@ async def _out(deps: V1Deps, workspace_id: str, ports: list[int]) -> EmailSettin
         from_address=str(row.from_address),
         updated_at=row.updated_at,
         allowed_ports=ports,
+        instance_fallback=has_fallback,
+        instance_from_address=fallback_from,
     )
 
 
@@ -213,12 +227,15 @@ async def delete_email_settings(deps: DepsDep, ctx: WorkspaceDep) -> None:
 
 @email_settings_router.post("/settings/email/test")
 async def test_email_settings(deps: DepsDep, ctx: WorkspaceDep) -> EmailTestOut:
-    """Send a test message to the calling admin's own address."""
+    """Send a test message to the calling admin's own address, through the
+    workspace's server or, while it has none, the instance's."""
     row = await _row(deps, ctx.workspace_id)
-    if row is None:
+    config = instance_mail()
+    if row is not None:
+        data = await smtp_provider(deps).get(ctx.workspace_id, str(row.credential_id))
+        config = config_from(data, from_name=row.from_name, from_address=str(row.from_address))
+    if config is None:
         raise ApiError(409, "mail_not_configured", "Save a mail server first")
-    data = await smtp_provider(deps).get(ctx.workspace_id, str(row.credential_id))
-    config = config_from(data, from_name=row.from_name, from_address=str(row.from_address))
     async with deps.db.begin() as conn:
         to = (
             await conn.execute(
@@ -231,7 +248,7 @@ async def test_email_settings(deps: DepsDep, ctx: WorkspaceDep) -> EmailTestOut:
             config,
             to=str(to),
             subject="Tamtree test email",
-            body="This is a test from Tamtree. Your workspace's mail server is working.",
+            body="This is a test from Tamtree. The mail server this workspace uses is working.",
         )
     except MailError as error:
         return EmailTestOut(ok=False, message=str(error))

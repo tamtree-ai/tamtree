@@ -96,8 +96,8 @@ async def test_session_cookie_flags(api: httpx.AsyncClient) -> None:
 async def test_a_secure_deployment_uses_the_host_prefixed_cookie(
     app_engine: AsyncEngine,
 ) -> None:
-    """SEC8: `__Host-` so a subdomain cannot shadow the session; the old name
-    is still accepted for one release, so an upgrade logs nobody out."""
+    """SEC8: `__Host-` so a subdomain cannot shadow the session. The old name
+    was accepted for one release (v0.1.0-pre.2) and no longer is."""
     app = create_app(auth=AuthDeps(db=app_engine, jwt_secret=JWT_SECRET, secure_cookies=True))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
@@ -110,8 +110,8 @@ async def test_a_secure_deployment_uses_the_host_prefixed_cookie(
         assert (await client.get("/api/auth/me")).status_code == 200
 
         client.cookies.clear()
-        client.cookies.set("tamtree_session", token)  # a browser from before the upgrade
-        assert (await client.get("/api/auth/me")).status_code == 200
+        client.cookies.set("tamtree_session", token)  # what a subdomain could set
+        assert (await client.get("/api/auth/me")).status_code == 401
 
 
 async def test_duplicate_email_conflict(api: httpx.AsyncClient) -> None:

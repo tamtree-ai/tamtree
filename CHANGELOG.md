@@ -41,6 +41,9 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   To use `TAMTREE_SHOW_ERROR_DETAILS`, give the API the owner URL again.
 - Secure deployments name the session cookie `__Host-tamtree_session`; the old
   name is still read for one release (SEC8).
+- After that release (v0.1.0-pre.2), a secure deployment no longer reads the
+  old `tamtree_session` name, so a cookie a subdomain sets under it is ignored.
+  A browser still holding only the old cookie signs in again once.
 - A template package's decompressed size is capped at 20 MB in total (SEC8).
 - Webhooks can be served from their own host: `TAMTREE_WEBHOOK_PUBLIC_URL`,
   `deploy/docker/caddy-sites/webhook-origin.caddy.example`, and Helm

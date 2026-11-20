@@ -81,8 +81,9 @@ SESSION_COOKIE = "tamtree_session"
 # the `__Host-` prefix, so a page on a subdomain (an App endpoint, a webhook
 # origin) cannot set a domain cookie that shadows it. Browsers accept the
 # prefix only with `Secure`, `Path=/` and no `Domain`, so plain-http dev keeps
-# the old name. The old name is still read for one release, so signed-in users
-# are not logged out by the upgrade; remove the fallback after that.
+# the old name. A secure deployment read the old name too for one release
+# (v0.1.0-pre.2), so the upgrade logged nobody out; it reads only the prefixed
+# name now, as a shadowing domain cookie would carry the old one.
 SECURE_SESSION_COOKIE = "__Host-tamtree_session"
 SESSION_TTL_S = 24 * 3600
 JWT_ALG = "HS256"  # pinned (SEC-A3); decode rejects everything else incl. "none"
@@ -703,9 +704,9 @@ async def session_context(request: Request) -> WorkspaceContext | None:
     """Cookie → verified claims → `tv` check against `users.token_version`
     (SEC-A3 single-column revocation) → WorkspaceContext."""
     deps = _auth_deps(request)
-    # SEC8: the prefixed name wins; the old one is read for one release.
-    token = request.cookies.get(SECURE_SESSION_COOKIE) if deps.secure_cookies else None
-    token = token or request.cookies.get(SESSION_COOKIE)
+    # SEC8: one name per deployment. The old-name fallback shipped for one
+    # release and is gone, so a subdomain-set `tamtree_session` is ignored.
+    token = request.cookies.get(session_cookie_name(deps))
     if not token:
         return None
     claims = _decode_session(deps, token)

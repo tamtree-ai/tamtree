@@ -19,7 +19,6 @@ output. Live integrations depend on that, so it is not negotiable.
 """
 
 import asyncio
-import contextlib
 import hmac
 import json
 import logging
@@ -33,15 +32,14 @@ from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigge
 from tamtree_engine.filtering import FilterOutcome, evaluate_item_filter
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.admission import check_budget, check_concurrency
 from tamtree_server.api_errors import ApiError
-from tamtree_server.audit import record_audit
 from tamtree_server.callback_delivery import verify as verify_signature
 from tamtree_server.db.tenant import set_app_setting
 from tamtree_server.deps import IngressDepsDep, V1Deps, workspace_tx
 from tamtree_server.events import TERMINAL_EVENTS
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
 from tamtree_server.settings import Settings
 from tamtree_server.webhook_capture import parse_body, record_delivery
@@ -461,37 +459,29 @@ async def _admit_run(
         await check_concurrency(conn, workspace_id)  # P9.7: 429, same transaction as the INSERT
         try:
             async with conn.begin_nested():  # keep the outer tx usable on conflict
-                await conn.execute(
-                    text(
-                        "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                        " trigger_type, input_ref, idempotency_key)"
-                        " VALUES (:id, :ws, :flow_id, :version, 'queued', 'webhook',"
-                        " :input_ref, :key)"
-                    ),
-                    {
-                        "id": run_id,
-                        "ws": workspace_id,
-                        "flow_id": flow_id,
-                        "version": int(flow.version),
-                        "input_ref": input_ref,
-                        "key": idempotency_key,
-                    },
-                )
                 # SEC-H1 run trigger, atomic with the run row (inside the nested
                 # block so a racing duplicate rolls it back too). The caller is
                 # anonymous by design — the webhook path itself is the principal.
-                await record_audit(
+                await admit_run(
                     conn,
-                    WorkspaceContext(
+                    NewRun(
+                        id=run_id,
                         workspace_id=workspace_id,
-                        principal=f"webhook:{path}",
-                        role=None,
-                        scopes=[],
+                        flow_id=flow_id,
+                        flow_version=int(flow.version),
+                        trigger_type="webhook",
+                        input_ref=input_ref,
+                        idempotency_key=idempotency_key,
                     ),
-                    action="run.trigger",
-                    target_type="flow",
-                    target_id=flow_id,
-                    metadata={"run_id": run_id, "trigger": "webhook", "path": path},
+                    audit=RunAudit(
+                        ctx=WorkspaceContext(
+                            workspace_id=workspace_id,
+                            principal=f"webhook:{path}",
+                            role=None,
+                            scopes=[],
+                        ),
+                        metadata={"path": path},
+                    ),
                 )
         except IntegrityError:  # concurrent redelivery raced us: hand back the original
             original = (
@@ -644,18 +634,18 @@ async def receive_webhook(path: str, request: Request, deps: IngressDepsDep) -> 
         raise
     if duplicate is not None:
         return _accepted(*duplicate)
-    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
-        await deps.temporal.start_workflow(
-            PipelineWorkflow.run,
-            RunInput(
-                run_id=run_id,
-                flow_id=flow_id,
-                flow_version=int(flow.version),
-                workspace_id=workspace_id,
-            ),
-            id=f"run-{run_id}",
-            task_queue=str(flow.task_queue),
-        )
+    await start_run(
+        deps.temporal,
+        PipelineWorkflow.run,
+        RunInput(
+            run_id=run_id,
+            flow_id=flow_id,
+            flow_version=int(flow.version),
+            workspace_id=workspace_id,
+        ),
+        run_id=run_id,
+        task_queue=str(flow.task_queue),
+    )
     # The fire is committed and started: record it before answering, on both
     # respond modes (`when_finished` blocks for the run below, and health is
     # about the *fire*, not the run's outcome — runs have their own surface).

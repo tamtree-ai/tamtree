@@ -133,6 +133,9 @@ SOFT_FAILURE_SITES: frozenset[str] = frozenset(
         "money.embedding_spend",
         "money.rerank_spend",
         "money.query_transform_spend",
+        # R6: a run was admitted but its workflow did not start. Re-raised, not
+        # swallowed; counted because the row waits for the stranded-run sweep.
+        "runs.start_failed",
     }
 )
 

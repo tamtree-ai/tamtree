@@ -43,6 +43,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.deps import workspace_tx as _scoped_tx
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 from tamtree_server.settings import Settings
 from tamtree_server.usage_ledger import NS_SKILLGEN, node_id, record_usage
 from tamtree_server.v1 import ApiError, V1Deps, check_budget
@@ -455,23 +456,24 @@ class SkillGenerator:
                     "rate_limited",
                     "This workspace is at its concurrent-run limit. Try again in a moment.",
                 )
-            await conn.execute(
-                text(
-                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                    " trigger_type, input_ref)"
-                    " VALUES (:id, :ws, :flow_id, :version, 'queued', 'api', :input_ref)"
+            # R6 (D-R6a): audited like every other admission (it was not
+            # before). No person is in hand here, so it is a system row.
+            await admit_run(
+                cast(AsyncConnection, conn),
+                NewRun(
+                    id=run_id,
+                    workspace_id=workspace_id,
+                    flow_id=str(flow.id),
+                    flow_version=int(flow.version),
+                    trigger_type="api",
+                    input_ref=input_ref,
                 ),
-                {
-                    "id": run_id,
-                    "ws": workspace_id,
-                    "flow_id": str(flow.id),
-                    "version": int(flow.version),
-                    "input_ref": input_ref,
-                },
+                audit=RunAudit(metadata={"surface": "skillgen"}),
             )
         temporal = self._deps.temporal
         assert temporal is not None  # checked by the caller
-        await temporal.start_workflow(
+        await start_run(
+            temporal,
             PipelineWorkflow.run,
             RunInput(
                 run_id=run_id,
@@ -479,7 +481,7 @@ class SkillGenerator:
                 flow_version=int(flow.version),
                 workspace_id=workspace_id,
             ),
-            id=f"run-{run_id}",
+            run_id=run_id,
             task_queue=str(flow.task_queue),
         )
         return run_id

@@ -85,7 +85,6 @@ from tamtree_kernel.contract import answer_text, output_schema
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.agent_pins import agent_pins, strip_agent_pins
 from tamtree_server.assets_api import _content_disposition
@@ -156,6 +155,7 @@ from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.flow_refs import check_flow_references
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
 from tamtree_server.run_plan import (
     PlanGateOut,
@@ -3418,37 +3418,37 @@ async def test_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
         await check_concurrency(conn, ctx.workspace_id)
-        await conn.execute(
-            text(
-                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref, replay_of_run_id, replay_scope, replay_step)"
-                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref,"
-                " :replay_of, :replay_scope, :replay_step)"
-            ),
-            {
-                "id": run_id,
-                "ws": ctx.workspace_id,
-                "flow_id": flow_id,
-                "input_ref": snapshot_key,
-                "replay_of": options.source_run_id if replaying else None,
-                "replay_scope": options.resolved_scope if replaying else None,
-                "replay_step": start_node_id if replaying else None,
-            },
-        )
-
-    with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
-        await deps.temporal.start_workflow(
-            PipelineWorkflow.run,
-            RunInput(
-                run_id=run_id,
+        # R6 (decision D-R6a): a draft test run executes, so it is a trigger
+        # and is audited like every other admission (it was not before).
+        await admit_run(
+            conn,
+            NewRun(
+                id=run_id,
+                workspace_id=ctx.workspace_id,
                 flow_id=flow_id,
                 flow_version=0,
-                workspace_id=ctx.workspace_id,
-                simulate=body.simulate if body is not None else False,
+                trigger_type="api",
+                input_ref=snapshot_key,
+                replay_of_run_id=options.source_run_id if replaying else None,
+                replay_scope=options.resolved_scope if replaying else None,
+                replay_step=start_node_id if replaying else None,
             ),
-            id=f"run-{run_id}",
-            task_queue=str(flow.task_queue),
+            audit=RunAudit(ctx=ctx, metadata={"surface": "studio", "draft": True}),
         )
+
+    await start_run(
+        deps.temporal,
+        PipelineWorkflow.run,
+        RunInput(
+            run_id=run_id,
+            flow_id=flow_id,
+            flow_version=0,
+            workspace_id=ctx.workspace_id,
+            simulate=body.simulate if body is not None else False,
+        ),
+        run_id=run_id,
+        task_queue=str(flow.task_queue),
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)

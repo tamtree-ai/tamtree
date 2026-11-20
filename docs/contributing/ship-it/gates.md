@@ -19,6 +19,7 @@ Everything here is read from `.github/workflows/ci.yml` and the `Makefile`. Sect
 | `kernel-smoke` | starts the API and a worker with no plugin packages installed. The specification makes it release-blocking (§20.1): do not release while it fails. |
 | `public-wheels` | `make public-wheels-check`: the two published packages, `tamtree-plugin-sdk` and `tamtree-exec`, install in a fresh environment without the kernel, and the example plugin's contract tests pass against them |
 | `clients` | `make clients-check`: the generated client SDKs match the OpenAPI schema |
+| `studio-types` | `make studio-types-check`: the Studio API (`/api`) schema snapshot and the frontend's generated types (`lib/studio-api.gen.ts`) are current. A `lib/*.contract.ts` file then holds each hand-written type to them in `pnpm typecheck` |
 | `schemas` | `make schemas-check`: the generated JSON Schemas match the models |
 | `docs-reference` | `make docs-check`: the six generated reference pages (CLI, environment variables, expression scope, node types, run events, schemas) match the code |
 | `docs-build` | `mkdocs build --strict` (no broken links) and `make docs-lint` |
@@ -71,6 +72,7 @@ Each of these has a target that regenerates it and a check that fails when the c
 | What | Regenerate | Check |
 |---|---|---|
 | Typed client SDKs (`clients/`) | `make clients` | `make clients-check` |
+| Studio API types (`openapi_studio.json`, `lib/studio-api.gen.ts`) | `make studio-types` | `make studio-types-check` |
 | Resource JSON Schemas (`schemas/`) | `make schemas` | `make schemas-check` |
 | `docs/reference/` (six pages) | `make docs-reference` | `make docs-check` |
 | The declared plugin requirements | `tamtree plugin export-requirements` | `make plugins-requirements-check` (needs a database, so it runs inside `compose-smoke`) |

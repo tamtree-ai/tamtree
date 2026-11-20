@@ -66,6 +66,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 uv run lint-imports                                      # §20.2 rules
 pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 make schemas-check && make clients-check                 # when contracts move
+make studio-types-check                                  # when a Studio (/api) route or model moves
 ```
 
 **GitHub Actions runs nothing on push or PR (since 2026-10-31, to save

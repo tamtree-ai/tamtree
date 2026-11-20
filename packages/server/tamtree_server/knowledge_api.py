@@ -39,6 +39,7 @@ from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
+from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
 from tamtree_server.knowledge_pipeline import (
     KbPipeline,
@@ -1439,6 +1440,8 @@ class DocumentOut(BaseModel):
 
 class DocumentPage(BaseModel):
     items: list[DocumentOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 def _document_out(row: object) -> DocumentOut:
@@ -1589,15 +1592,25 @@ async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> 
 
 
 @knowledge_router.get("/{kb_id}/documents")
-async def list_documents(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
+async def list_documents(
+    kb_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: PageLimit = None,
+    cursor: str | None = None,
+) -> DocumentPage:
+    """Newest first. R13: `limit` pages it (keyset on created_at, id)."""
+    ks = keyset(cursor, limit, key="created_at", row_id="id", descending=True)
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
         rows = (
             await conn.execute(
-                text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
+                text(f"{_DOC_SELECT} WHERE kb_id = :kb{ks.where}{ks.order}"),
+                {"kb": kb_id, **ks.params},
             )
         ).all()
-    return DocumentPage(items=[_document_out(row) for row in rows])
+    rows, next_cursor = ks.page(rows, "created_at")
+    return DocumentPage(items=[_document_out(row) for row in rows], next_cursor=next_cursor)
 
 
 async def _validate_source_config(

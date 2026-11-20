@@ -25,6 +25,7 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.v1 import ApiError, DepsDep
 
 __all__ = ["endusers_router", "resolve_end_user"]
@@ -48,6 +49,8 @@ class EndUserOut(BaseModel):
 
 class EndUserPage(BaseModel):
     items: list[EndUserOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 class EndUserResolve(BaseModel):
@@ -170,10 +173,17 @@ async def _insert_identity(
 
 
 @endusers_router.get("")
-async def list_end_users(ctx: WorkspaceDep, deps: DepsDep) -> EndUserPage:
+async def list_end_users(
+    ctx: WorkspaceDep, deps: DepsDep, limit: PageLimit = None, cursor: str | None = None
+) -> EndUserPage:
+    """Newest first. R13: `limit` pages it (keyset on created_at, id)."""
+    ks = keyset(cursor, limit, key="u.created_at", row_id="u.id", descending=True)
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (await conn.execute(text(f"{_SELECT} ORDER BY u.created_at DESC"))).all()
-    return EndUserPage(items=[_end_user_out(row) for row in rows])
+        rows = (
+            await conn.execute(text(f"{_SELECT} WHERE TRUE{ks.where}{ks.order}"), ks.params)
+        ).all()
+    rows, next_cursor = ks.page(rows, "created_at")
+    return EndUserPage(items=[_end_user_out(row) for row in rows], next_cursor=next_cursor)
 
 
 @endusers_router.post("", status_code=201)

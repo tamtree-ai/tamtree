@@ -46,6 +46,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.builtin_tools import code_run_hint, resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
 
@@ -213,6 +214,8 @@ class AgentOut(BaseModel):
 
 class AgentPage(BaseModel):
     items: list[AgentOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 class AgentUsedByFlow(BaseModel):
@@ -1252,13 +1255,20 @@ async def _insert_join(
 
 
 @agents_router.get("")
-async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
+async def list_agents(
+    ctx: WorkspaceDep, deps: DepsDep, limit: PageLimit = None, cursor: str | None = None
+) -> AgentPage:
+    """By name. R13: `limit` pages it (keyset on name, id); without it, all."""
+    ks = keyset(cursor, limit, key="a.name", row_id="a.id", descending=False, text_key=True)
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
+        rows = (
+            await conn.execute(text(f"{_SELECT} WHERE TRUE{ks.where}{ks.order}"), ks.params)
+        ).all()
+        rows, next_cursor = ks.page(rows, "name")
         items = [_agent_out(row) for row in rows]
         flags = [_tool_flag_map(row.tool_ids, row.tool_allow_autonomous) for row in rows]
         await _hydrate(conn, items, tool_flags=flags)
-    return AgentPage(items=items)
+    return AgentPage(items=items, next_cursor=next_cursor)
 
 
 def _own_spend_usd(row: Any) -> Decimal:

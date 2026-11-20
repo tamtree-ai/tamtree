@@ -58,6 +58,7 @@ from tamtree_server.case_seeding import (
 from tamtree_server.case_template import case_template, template_filename
 from tamtree_server.crew_turns import crew_turn_input
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
 __all__ = ["ensure_flow_suite", "evals_router", "flow_tests_router"]
@@ -130,6 +131,8 @@ class EvalCaseOut(BaseModel):
 
 class EvalCasePage(BaseModel):
     items: list[EvalCaseOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 class EvalCaseCreate(BaseModel):
@@ -242,6 +245,8 @@ class EvalRunDetail(EvalRunOut):
 
 class EvalRunPage(BaseModel):
     items: list[EvalRunOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 # -- helpers ----------------------------------------------------------------
@@ -677,20 +682,29 @@ async def delete_suite(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respo
 
 
 @evals_router.get("/{suite_id}/cases")
-async def list_cases(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalCasePage:
+async def list_cases(
+    suite_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: PageLimit = None,
+    cursor: str | None = None,
+) -> EvalCasePage:
+    """Oldest first. R13: `limit` pages it (keyset on created_at, id)."""
+    ks = keyset(cursor, limit, key="created_at", row_id="id", descending=False)
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
         rows = (
             await conn.execute(
                 text(
-                    f"SELECT {_CASE_COLUMNS} FROM eval_cases"
-                    " WHERE suite_id = :suite_id ORDER BY created_at"
+                    f"SELECT {_CASE_COLUMNS}, created_at FROM eval_cases"
+                    f" WHERE suite_id = :suite_id{ks.where}{ks.order}"
                 ),
-                {"suite_id": suite_id},
+                {"suite_id": suite_id, **ks.params},
             )
         ).all()
+        rows, next_cursor = ks.page(rows, "created_at")
         draft = await _flow_draft(conn, suite.flow_id, _manifests(deps))
-    return EvalCasePage(items=[_case_out(row, draft) for row in rows])
+    return EvalCasePage(items=[_case_out(row, draft) for row in rows], next_cursor=next_cursor)
 
 
 @evals_router.post("/{suite_id}/cases", status_code=201)
@@ -1421,19 +1435,29 @@ async def trigger_eval_run(
 
 
 @evals_router.get("/{suite_id}/runs")
-async def list_eval_runs(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalRunPage:
+async def list_eval_runs(
+    suite_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: PageLimit = None,
+    cursor: str | None = None,
+) -> EvalRunPage:
+    """Newest first. R13: `limit` pages it (keyset on created_at, id). The
+    order used to be `id DESC`, which over random UUIDs is no order at all."""
+    ks = keyset(cursor, limit, key="created_at", row_id="id", descending=True)
     async with _tx(deps, ctx.workspace_id) as conn:
         await _require_suite(conn, suite_id)
         rows = (
             await conn.execute(
                 text(
                     f"SELECT {_EVAL_RUN_COLUMNS} FROM eval_runs"
-                    " WHERE suite_id = :id ORDER BY id DESC"
+                    f" WHERE suite_id = :id{ks.where}{ks.order}"
                 ),
-                {"id": suite_id},
+                {"id": suite_id, **ks.params},
             )
         ).all()
-    return EvalRunPage(items=[_eval_run_out(row) for row in rows])
+    rows, next_cursor = ks.page(rows, "created_at")
+    return EvalRunPage(items=[_eval_run_out(row) for row in rows], next_cursor=next_cursor)
 
 
 @evals_router.get("/{suite_id}/runs/{eval_run_id}")

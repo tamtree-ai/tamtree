@@ -18,6 +18,8 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
 
+from ._paging import walk_pages
+
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
@@ -203,3 +205,12 @@ async def test_cross_tenant_isolation(ws_app: FastAPI) -> None:
     finally:
         await client_a.aclose()
         await client_b.aclose()
+
+
+async def test_end_user_list_pages_newest_first(api: httpx.AsyncClient) -> None:
+    """R13: `limit` + `cursor` page the list in its unpaged order."""
+    for i in range(5):
+        await _resolve(api, "widget", f"paged-{i}")
+    every = [item["id"] for item in (await api.get("/api/end-users")).json()["items"]]
+    assert len(every) >= 5
+    assert await walk_pages(api, "/api/end-users") == every

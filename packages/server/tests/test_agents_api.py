@@ -16,6 +16,8 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
 
+from ._paging import walk_pages
+
 CSRF = {"X-Tamtree-Client": "studio"}
 SKILL_MD = "---\nname: refunds\ndescription: Refund rules.\n---\nRefunds within 30 days.\n"
 
@@ -865,3 +867,17 @@ async def test_a_draft_knowledge_base_cannot_be_attached(
         "/api/agents", json={"name": "In time", "knowledge_base_ids": [kb]}, headers=CSRF
     )
     assert attached.status_code == 201, attached.text
+
+
+async def test_agent_list_pages_by_name(api: tuple[httpx.AsyncClient, str]) -> None:
+    """R13: `limit` + `cursor` page the list in its unpaged order (by name)."""
+    client, _ = api
+    for name in ["Cedar", "alder", "Birch", "Birch 2", "Elm"]:
+        assert (
+            await client.post("/api/agents", json={"name": name}, headers=CSRF)
+        ).status_code == 201
+    listed = (await client.get("/api/agents")).json()
+    assert listed["next_cursor"] is None
+    every = [item["id"] for item in listed["items"]]
+    assert await walk_pages(client, "/api/agents") == every
+    assert (await client.get("/api/agents?cursor=nope")).status_code == 422

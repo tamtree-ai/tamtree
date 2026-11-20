@@ -278,8 +278,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # so it needs the same routing table the API has — loaded on its own loop.
     if settings.workspace_export_enabled:
         from tamtree_server.credentials import EnvelopeEncryptionProvider
-        from tamtree_server.telemetry_connectors import start_connector_refresh
+        from tamtree_server.telemetry_connectors import (
+            ConnectorSpanRouter,
+            start_connector_refresh,
+        )
 
+        # S10: registered before the extension boots, which may replace it.
+        registry.register_hook("workspace_span_router", ConnectorSpanRouter())
         start_connector_refresh(
             db_engine,
             credentials=EnvelopeEncryptionProvider(db_engine, crypto),
@@ -663,6 +668,10 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         if application_extension() is not None:
             extension_engine = create_engine(settings.worker_database_url())
             context = await attach_to_worker(context, extension_engine, settings)
+        # S10: after the extension's boot, which may have registered the router.
+        from tamtree_server.telemetry import install_workspace_span_router
+
+        install_workspace_span_router(context.registry.workspace_span_router())
         await run_worker(context)
 
     asyncio.run(_main())

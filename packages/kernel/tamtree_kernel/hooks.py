@@ -108,3 +108,19 @@ class PromotionApprover(Protocol):
     does not move. Community default: always `True`."""
 
     async def review(self, review: PromotionReview) -> bool: ...
+
+
+@runtime_checkable
+class WorkspaceSpanRouter(Protocol):
+    """Sends a workspace's spans to destinations the workspace chose (S10).
+
+    The core asks it once, after the application extension has booted, for
+    span processors to add beside the operator's own pipeline, and asks it on
+    every span whether that workspace's spans may carry prompt text. Both are
+    synchronous: they run while a span is being made. Processors are typed
+    `Any` because the kernel does not import OpenTelemetry. Community
+    default: no processors, never content."""
+
+    def span_processors(self) -> list[Any]: ...
+
+    def wants_content(self, workspace_id: str) -> bool: ...

@@ -55,6 +55,7 @@ import {
   Section,
   Skeleton,
   StatusDot,
+  Timestamp,
 } from '../components/ui';
 import {
   AssistantBubble,
@@ -74,7 +75,6 @@ import {
   type StudioRun,
   type TranscriptEntry,
 } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import { chatTurnsLabel, conversationCrumb, turnLabel } from '../lib/run-grouping';
 import { TrustStatusBadge, hasTrustBadge } from '../trust/TrustStatusBadge';
 
@@ -212,7 +212,9 @@ function ConversationView({
                   {chatTurnsLabel(head.turn_count)}
                 </Badge>,
                 who,
-                `Last active ${relativeTime(head.last_active_at)}`,
+                <span key="active">
+                  Last active <Timestamp iso={head.last_active_at} format="relative" />
+                </span>,
               ]}
             />
           }
@@ -562,7 +564,7 @@ function TurnList({ turns, onOpen }: { turns: StudioRun[]; onOpen: (run: StudioR
               className="font-medium text-ink hover:text-brand-ink hover:underline"
             >
               {turnLabel(run.turn) ?? 'Turn'}
-              <span className="font-normal text-ink-3"> · {relativeTime(run.created_at)}</span>
+              <span className="font-normal text-ink-3"> · <Timestamp iso={run.created_at} format="relative" /></span>
             </a>
           }
           value={<RunStatusBadge dense status={run.status} />}

@@ -22,7 +22,6 @@ import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, TableSkeleton, Textarea, Tooltip, Timestamp } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
-import { formatTimestamp } from '../lib/format';
 import { getJudgeProfile, listGuardrails, actionOutcome } from '../lib/guardrails';
 import {
   getPolicyVersion,
@@ -157,7 +156,9 @@ export function PolicyDetailPage() {
               <MetaBar
                 items={[
                   enforcementBadge(policy),
-                  `Updated ${formatTimestamp(policy.updated_at)}`,
+                  <span key="updated">
+                    Updated <Timestamp iso={policy.updated_at} />
+                  </span>,
                 ]}
               />
               <TemplateOriginChip kind="Policy" resourceId={policy.id} />

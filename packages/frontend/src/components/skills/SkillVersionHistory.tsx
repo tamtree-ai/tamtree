@@ -17,8 +17,7 @@ import { useState } from 'react';
 
 import { SkillStatusBadge } from './SkillStatusBadge';
 import type { SkillEditor } from './useSkillEditor';
-import { Badge, ConfirmDialog, RailEmpty, RailWidget, Skeleton, SlidePanel, useToast } from '../ui';
-import { relativeTime } from '../../lib/format';
+import { Badge, ConfirmDialog, RailEmpty, RailWidget, Skeleton, SlidePanel, Timestamp, useToast } from '../ui';
 import { getSkillVersion, listSkillVersions, type SkillVersionSummary } from '../../lib/skills';
 
 const RAIL_ROW_COUNT = 5;
@@ -31,7 +30,7 @@ function VersionRow({ item, onClick }: { item: SkillVersionSummary; onClick: () 
       className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
-        v{item.version} · {relativeTime(item.created_at)}
+        v{item.version} · <Timestamp iso={item.created_at} format="relative" />
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
         {item.is_active && <Badge tone="brand">Active</Badge>}

@@ -54,10 +54,10 @@ import {
   Skeleton,
   StatusDot,
   StickyActionBar,
+  Timestamp,
   useToast,
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
-import { relativeTime } from '../lib/format';
 import {
   getStoredFields,
   listCredentialTypes,
@@ -391,7 +391,9 @@ export function CredentialEditPage() {
                 spec?.display_name ?? credential.type,
                 ...(credential.oauth_status ? [oauthStatusLabel(credential.oauth_status)] : []),
                 <Identifier key="id">{credential.id}</Identifier>,
-                `updated ${relativeTime(credential.updated_at)}`,
+                <span key="updated">
+                  updated <Timestamp iso={credential.updated_at} format="relative" />
+                </span>,
               ]}
             />
           }

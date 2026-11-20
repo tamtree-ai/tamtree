@@ -15,10 +15,9 @@ import { useState } from 'react';
 
 import { versionToUpdate } from '../components/attachments/agent-form';
 import type { AgentEditor } from '../components/attachments/useAgentEditor';
-import { ConfirmDialog, Pager, RailEmpty, RailWidget, Skeleton, SlidePanel, useToast } from '../components/ui';
+import { ConfirmDialog, Pager, RailEmpty, RailWidget, Skeleton, SlidePanel, Timestamp, useToast } from '../components/ui';
 import { deriveChangeSummary } from '../lib/agent-version-summary';
 import { type AgentVersionSummary, getAgentVersion, getAgentVersions } from '../lib/agents';
-import { relativeTime } from '../lib/format';
 
 const RAIL_ROW_COUNT = 5;
 const PAGE_SIZE = 20;
@@ -39,7 +38,7 @@ function VersionRow({
       className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand"
     >
       <span className="min-w-0 truncate">
-        v{item.version} · {relativeTime(item.created_at)} · {changeSummary}
+        v{item.version} · <Timestamp iso={item.created_at} format="relative" /> · {changeSummary}
       </span>
     </button>
   );

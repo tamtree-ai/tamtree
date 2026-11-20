@@ -25,7 +25,7 @@ import {
   type DraftPublishMarker,
   type DraftRevision,
 } from '../lib/flows';
-import { daysAgo, formatTimestamp, formatWeekdayDate } from '../lib/format';
+import { daysAgo, formatWeekdayDate } from '../lib/format';
 import { cn } from '../lib/utils';
 import { diffDefinitions, isEmptyDiff } from './diff';
 import { DiffList } from './DiffList';
@@ -225,7 +225,7 @@ export function DraftHistory({ flowId, currentDraft, managedByCode, onRestore }:
           <>
             <div className="mb-3 flex items-center gap-2">
               <p className="grow text-sm font-semibold text-ink">
-                Restoring {formatTimestamp(selectedRevision.updated_at)} would change
+                Restoring <Timestamp iso={selectedRevision.updated_at} /> would change
               </p>
               {!confirming && (
                 <Button

@@ -12,6 +12,7 @@ import { formatDuration, formatUsd, relativeTime } from '../lib/format';
 import { formatBytes } from '../lib/assets';
 import { kindInfo, secondaryAction, type RecentHit, type SearchHit } from '../lib/search';
 import { cn } from '../lib/utils';
+import { Timestamp } from '../components/ui/timestamp';
 
 type Hit = SearchHit | RecentHit;
 
@@ -95,14 +96,23 @@ function Facts({ hit }: { hit: Hit }) {
       facts.push(['Status', m.live === true ? 'Live' : m.published === true ? 'Published' : 'Draft']);
       if (str(m.trigger)) facts.push(['Trigger', nodeLabel(str(m.trigger)!)]);
       const last = lastRuns(hit)[0];
-      if (last) facts.push(['Last run', `${last.status} · ${relativeTime(last.at)}`]);
+      if (last)
+        facts.push([
+          'Last run',
+          <>
+            {last.status} · <Timestamp iso={last.at} format="relative" />
+          </>,
+        ]);
       break;
     }
     case 'run':
       if (str(m.status)) facts.push(['Status', str(m.status)]);
       if (str(m.flow_name)) facts.push(['Workflow', str(m.flow_name)]);
       if (str(m.started_at) ?? str(m.created_at)) {
-        facts.push(['Started', relativeTime((str(m.started_at) ?? str(m.created_at))!)]);
+        facts.push([
+          'Started',
+          <Timestamp iso={(str(m.started_at) ?? str(m.created_at))!} format="relative" />,
+        ]);
       }
       if (num(m.duration_ms) !== null) facts.push(['Duration', formatDuration(num(m.duration_ms))]);
       if (num(m.cost_usd) !== null) facts.push(['Cost', formatUsd(num(m.cost_usd))]);
@@ -115,12 +125,12 @@ function Facts({ hit }: { hit: Hit }) {
     case 'knowledge':
       if (num(m.doc_count) !== null) facts.push(['Documents', num(m.doc_count)]);
       if (str(m.status)) facts.push(['Status', str(m.status)]);
-      if (str(m.last_synced_at)) facts.push(['Last sync', relativeTime(str(m.last_synced_at)!)]);
+      if (str(m.last_synced_at)) facts.push(['Last sync', <Timestamp iso={str(m.last_synced_at)!} format="relative" />]);
       if (m.restricted === true) facts.push(['Access', 'Restricted']);
       break;
     case 'eval':
       if (num(m.last_score) !== null) facts.push(['Last score', `${Math.round(num(m.last_score)! * 100)}%`]);
-      if (str(m.last_run_at)) facts.push(['Last run', relativeTime(str(m.last_run_at)!)]);
+      if (str(m.last_run_at)) facts.push(['Last run', <Timestamp iso={str(m.last_run_at)!} format="relative" />]);
       if (str(m.suite_kind)) facts.push(['Kind', str(m.suite_kind)]);
       break;
     case 'model':

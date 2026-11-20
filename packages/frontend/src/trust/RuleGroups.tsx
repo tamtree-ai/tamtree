@@ -21,8 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Badge, Button, Card, EmptyState, IconChip, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui';
-import { relativeTime } from '../lib/format';
+import { Badge, Button, Card, EmptyState, IconChip, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger, Timestamp } from '../components/ui';
 import { POLICY_ICON, detectorIcon } from '../lib/icons';
 import {
   ACTION_DEFAULT,
@@ -575,7 +574,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
               )}
             </span>
             <span className="mt-0.5 block text-sm text-ink-3">
-              v{policy.version} · {relativeTime(policy.updated_at)}
+              v{policy.version} · <Timestamp iso={policy.updated_at} format="relative" />
             </span>
           </Link>
           {/* The switch alone doesn't say what was lost: a policy is prose the

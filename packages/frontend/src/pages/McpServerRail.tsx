@@ -12,10 +12,9 @@
 import { Activity, Cable, Users, Wrench } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { RailEmpty, RailStat, RailWidget, Skeleton, Sparkline } from '../components/ui';
+import { RailEmpty, RailStat, RailWidget, Skeleton, Sparkline, Timestamp } from '../components/ui';
 import type { McpServerRollupItem } from '../lib/mcp-rollup';
 import { authTypeLabel } from '../lib/mcp-server-card';
-import { relativeTime } from '../lib/format';
 import type { McpServer, McpServerUsageAgent, Tool } from '../lib/tools';
 
 const nf = new Intl.NumberFormat('en-US');
@@ -57,7 +56,9 @@ export function McpServerRail({
         <RailStat label="Auth" value={authTypeLabel(server.auth_type)} />
         <RailStat
           label="Last synced"
-          value={server.last_sync_at ? relativeTime(server.last_sync_at) : 'Never'}
+          value={
+            server.last_sync_at ? <Timestamp iso={server.last_sync_at} format="relative" /> : 'Never'
+          }
         />
         {server.last_error && (
           <RailStat label="Last error" value={<span className="text-danger-ink">{server.last_error}</span>} />
@@ -120,7 +121,7 @@ export function McpServerRail({
               </div>
             )}
             {rollupItem.last_call_at && (
-              <RailStat label="Last call" value={relativeTime(rollupItem.last_call_at)} />
+              <RailStat label="Last call" value={<Timestamp iso={rollupItem.last_call_at} format="relative" />} />
             )}
           </>
         )}

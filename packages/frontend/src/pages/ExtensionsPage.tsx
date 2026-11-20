@@ -56,11 +56,11 @@ import {
   Td,
   Textarea,
   Th,
+  Timestamp,
   Tr,
 } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listExtensions, type Extension, type ExtensionTier } from '../lib/extensions';
-import { formatTimestamp } from '../lib/format';
 import { listPlugins, patchPlugin, type Plugin } from '../lib/plugins';
 import {
   declarePluginSet,
@@ -328,7 +328,7 @@ function RequirementList({ requirements }: { requirements: string[] }) {
 function RevisionMeta({ revision }: { revision: PluginSetRevision }) {
   return (
     <>
-      Revision {revision.revision} · {formatTimestamp(revision.created_at)} ·{' '}
+      Revision {revision.revision} · <Timestamp iso={revision.created_at} /> ·{' '}
       <span className="font-mono">{revision.created_by}</span>
     </>
   );
@@ -440,7 +440,7 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
                   <Td className="font-mono text-ink-3">
                     {component.set_hash ? shortHash(component.set_hash) : '—'}
                   </Td>
-                  <Td>{component.booted_at ? formatTimestamp(component.booted_at) : '—'}</Td>
+                  <Td>{component.booted_at ? <Timestamp iso={component.booted_at} /> : '—'}</Td>
                 </Tr>
               ))}
             </tbody>

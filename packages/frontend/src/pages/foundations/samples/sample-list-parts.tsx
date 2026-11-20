@@ -27,11 +27,11 @@ import {
   TagList,
   Td,
   TdTitle,
+  Timestamp,
   Tr,
   EntityCard,
   Tooltip,
 } from '../../../components/ui';
-import { relativeTime } from '../../../lib/format';
 import { SAMPLE_NOW, type SampleRecord } from './fixtures';
 
 /** Where a sample record "opens" — the other sample page, so the pair links up. */
@@ -155,7 +155,7 @@ export function SampleRow({ record }: { record: SampleRecord }) {
       <Td>{record.model ?? '—'}</Td>
       <Td numeric>{record.runs === 0 ? '—' : nf.format(record.runs)}</Td>
       <Td numeric>{record.successRate === null ? '—' : pct.format(record.successRate)}</Td>
-      <Td>{relativeTime(record.updatedAt, SAMPLE_NOW)}</Td>
+      <Td><Timestamp iso={record.updatedAt} format="relative" now={SAMPLE_NOW} /></Td>
       <Td numeric onClick={(event) => event.stopPropagation()}>
         <SampleActionsMenu record={record} />
       </Td>

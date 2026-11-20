@@ -40,6 +40,7 @@ import {
   Section,
   Skeleton,
   StickyActionBar,
+  Timestamp,
   Tooltip,
   useToast,
 } from '../components/ui';
@@ -50,7 +51,6 @@ import {
 } from '../components/create/PersonaFields';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listAgents } from '../lib/agents';
-import { formatTimestamp } from '../lib/format';
 import { deletePersona, listPersonas, updatePersona, type Persona } from '../lib/personas';
 import { PersonaRail } from './PersonaRail';
 
@@ -186,7 +186,12 @@ export function PersonaDetailPage() {
           back={{ to: '/personas', label: 'Personas', onClick: guardLeave ?? undefined }}
           eyebrow={
             <MetaBar
-              items={[`v${persona.version}`, `Updated ${formatTimestamp(persona.updated_at)}`]}
+              items={[
+                `v${persona.version}`,
+                <span key="updated">
+                  Updated <Timestamp iso={persona.updated_at} />
+                </span>,
+              ]}
             />
           }
           title={

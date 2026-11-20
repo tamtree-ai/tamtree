@@ -30,8 +30,7 @@
 
 import { AlertTriangle, ChevronDown, Hand, History, RotateCcw } from 'lucide-react';
 
-import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
-import { formatTimestamp } from '../lib/format';
+import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Timestamp, Tooltip } from '../components/ui';
 import { cn } from '../lib/utils';
 import { activeLine, pausedTriggersTitle } from './live-triggers';
 import { liveStatus } from './toolbar-layout';
@@ -141,7 +140,13 @@ export function LiveStatusChip({
             <div className="text-sm font-semibold text-ink">{live}</div>
             {(publishedAt || changes) && (
               <p className="mt-0.5 text-xs leading-snug text-ink-3">
-                {publishedAt ? `Published ${formatTimestamp(publishedAt)}` : 'Published'}
+                {publishedAt ? (
+                  <>
+                    Published <Timestamp iso={publishedAt} />
+                  </>
+                ) : (
+                  'Published'
+                )}
                 {changes}
               </p>
             )}

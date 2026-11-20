@@ -31,9 +31,10 @@ import {
   TableSkeleton,
   Td,
   Th,
+  Timestamp,
   Tr,
 } from '../ui';
-import { formatTokens, relativeTime } from '../../lib/format';
+import { formatTokens } from '../../lib/format';
 import {
   createModelPricing,
   deleteModelPricing,
@@ -142,7 +143,7 @@ function UnpricedModelsPanel({
                       <Td className="tabular-nums text-ink-2">
                         {formatTokens(item.tokens_in)} in · {formatTokens(item.tokens_out)} out
                       </Td>
-                      <Td className="text-ink-2">{relativeTime(item.last_seen_at)}</Td>
+                      <Td className="text-ink-2"><Timestamp iso={item.last_seen_at} format="relative" /></Td>
                       <Td className="text-right">
                         <Button
                           variant="secondary"
@@ -399,7 +400,7 @@ function PriceRow({ row }: { row: ModelPricing }) {
             Yours
           </span>
         )}
-        <span className="ml-1 text-ink-3">· {relativeTime(row.updated_at)}</span>
+        <span className="ml-1 text-ink-3">· <Timestamp iso={row.updated_at} format="relative" /></span>
       </Td>
       <RowActions>
         <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>

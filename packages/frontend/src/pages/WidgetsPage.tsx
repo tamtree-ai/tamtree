@@ -29,10 +29,10 @@ import {
   Td,
   TdTitle,
   Th,
+  Timestamp,
   Tr,
 } from '../components/ui';
 import { listFlows } from '../lib/flows';
-import { relativeTime } from '../lib/format';
 import { listWidgets, type Widget } from '../lib/widgets';
 
 export function WidgetsPage() {
@@ -130,7 +130,7 @@ function WidgetTable({ widgets }: { widgets: Widget[] }) {
                   {widget.is_active ? 'Active' : 'Paused'}
                 </Badge>
               </Td>
-              <Td className="text-ink-2">{relativeTime(widget.updated_at)}</Td>
+              <Td className="text-ink-2"><Timestamp iso={widget.updated_at} format="relative" /></Td>
               <RowActions>
                 <RowActionButton
                   label={`Edit & embed ${widget.name}`}

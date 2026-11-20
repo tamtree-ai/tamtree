@@ -31,7 +31,6 @@ import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadg
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
-import { relativeTime } from '../editor/trigger-health';
 import {
   listFlows,
   listRuns,
@@ -178,7 +177,11 @@ export function RunsPage() {
     meta: (
       <>
         {trigger.last_error ?? 'The last check failed.'}
-        {trigger.last_fire_at && ` · last checked ${relativeTime(trigger.last_fire_at)}`}
+        {trigger.last_fire_at && (
+          <>
+            {' '}· last checked <Timestamp iso={trigger.last_fire_at} format="relative" />
+          </>
+        )}
       </>
     ),
     action: { label: 'Fix', to: `/flows/${trigger.flow_id}/edit` },

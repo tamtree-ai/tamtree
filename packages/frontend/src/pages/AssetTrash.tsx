@@ -31,6 +31,7 @@ import {
   Td,
   TdTitle,
   Th,
+  Timestamp,
   Tr,
   useToast,
 } from '../components/ui';
@@ -46,7 +47,6 @@ import {
   type Asset,
 } from '../lib/assets';
 import { DeletesIn } from '../components/assets/DeletesIn';
-import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useCan } from '../lib/session';
 
@@ -242,11 +242,8 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
                 <Td numeric className="text-ink-2">
                   {formatBytes(asset.size_bytes)}
                 </Td>
-                <Td
-                  className="text-ink-2"
-                  title={asset.deleted_at ? formatTimestamp(asset.deleted_at) : undefined}
-                >
-                  {asset.deleted_at ? relativeTime(asset.deleted_at) : '—'}
+                <Td className="text-ink-2">
+                  {asset.deleted_at ? <Timestamp iso={asset.deleted_at} format="relative" /> : '—'}
                 </Td>
                 <Td>
                   <DeletesIn at={asset.deletes_at} />

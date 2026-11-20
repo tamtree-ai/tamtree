@@ -18,7 +18,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
@@ -85,7 +85,7 @@ import {
   type RetrieverMode,
   type SyncFrequency,
 } from '../lib/knowledge';
-import { formatDuration, formatTimestamp } from '../lib/format';
+import { formatDuration } from '../lib/format';
 import { cn } from '../lib/utils';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 
@@ -962,7 +962,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
         <h2 className="text-sm font-semibold text-ink">Fed by workflow</h2>
         {lastIndexed && (
           <span className="text-xs text-ink-3">
-            Last indexed {formatTimestamp(lastIndexed)}
+            Last indexed <Timestamp iso={lastIndexed} />
           </span>
         )}
       </div>
@@ -1009,7 +1009,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
               <Tr key={run.run_id}>
                 <Td className="pr-3">
                   <Link to={`/runs/${run.run_id}`} className="text-brand hover:underline">
-                    {run.started_at ? formatTimestamp(run.started_at) : 'not started'}
+                    {run.started_at ? <Timestamp iso={run.started_at} /> : 'not started'}
                   </Link>
                 </Td>
                 <Td className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>

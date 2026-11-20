@@ -19,7 +19,7 @@ import {
   getCodeEgressPolicy,
   setCodeEgressPolicy,
 } from '../lib/codeEgress';
-import { formatDate, formatTimestamp, relativeTime } from '../lib/format';
+import { formatTimestamp, relativeTime } from '../lib/format';
 import {
   DEFAULT_KEY_SCOPES,
   KEY_SCOPES,
@@ -578,7 +578,7 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                     <RoleBadge role={member.role} />
                   )}
                 </Td>
-                <Td>{relativeTime(member.created_at)}</Td>
+                <Td><Timestamp iso={member.created_at} format="relative" /></Td>
                 <RowActions>
                   {member.user_id === me?.id ? (
                     <RowActionButton
@@ -776,7 +776,7 @@ function InvitesPanel({ isOwner }: { isOwner: boolean }) {
                     <span className="text-sm font-medium text-ink">{invite.email}</span>
                     <span className="ml-2 text-sm text-ink-3">
                       {ROLE_LABELS[invite.role]} · {inviteStatus(invite)} · expires{' '}
-                      {formatDate(invite.expires_at)}
+                      <Timestamp iso={invite.expires_at} format="date" />
                     </span>
                   </div>
                   <Button

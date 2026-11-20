@@ -42,6 +42,7 @@ import {
   Modal,
   SegmentedTabs,
   fieldClass,
+  Timestamp,
 } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { TERMINAL_EVAL_RUN } from '../lib/eval-card';
@@ -54,7 +55,7 @@ import {
   type FlowVersion,
   type VersionFilter,
 } from '../lib/flows';
-import { formatDayMonth, formatTimestamp } from '../lib/format';
+import { formatDayMonth } from '../lib/format';
 import { cn } from '../lib/utils';
 import { diffDefinitions, isEmptyDiff } from './diff';
 import { DiffList } from './DiffList';
@@ -372,7 +373,7 @@ export function VersionHistoryDialog({
               )}
             </span>
             <span className="mt-0.5 block truncate text-xs text-ink-3">
-              {formatTimestamp(version.published_at)}
+              <Timestamp iso={version.published_at} />
               {version.published_by_name && <> · {version.published_by_name}</>}
             </span>
             {/* C1: why this version exists, in the publisher's words. */}
@@ -510,7 +511,7 @@ export function VersionHistoryDialog({
                     {currentChip && <StatusChip chip={currentChip} />}
                   </div>
                   <p className="mt-0.5 text-sm text-ink-3">
-                    {formatTimestamp(current.published_at)}
+                    <Timestamp iso={current.published_at} />
                     {current.published_by_name && <> · by {current.published_by_name}</>}
                   </p>
                 </div>

@@ -22,9 +22,9 @@ import {
   RailEmpty,
   RailStat,
   RailWidget,
+  Timestamp,
 } from '../components/ui';
 import { cn } from '../lib/utils';
-import { relativeTime } from '../lib/format';
 import {
   DEFAULT_ACCENT,
   embedSnippet,
@@ -41,8 +41,8 @@ export function WidgetRail({ form, widget }: { form: WidgetFormState; widget: Wi
       <WidgetPreview form={form} />
       <EmbedWidget widget={widget} form={form} />
       <RailWidget icon={Clock} label="History">
-        <RailStat label="Created" value={relativeTime(widget.created_at)} />
-        <RailStat label="Last changed" value={relativeTime(widget.updated_at)} />
+        <RailStat label="Created" value={<Timestamp iso={widget.created_at} format="relative" />} />
+        <RailStat label="Last changed" value={<Timestamp iso={widget.updated_at} format="relative" />} />
       </RailWidget>
     </>
   );

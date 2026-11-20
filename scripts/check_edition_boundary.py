@@ -4,7 +4,8 @@ The core offers hooks with open defaults. It may not import, name or point at
 the code that fills them, so that code can live in another repository and the
 core builds, tests and ships without it.
 
-This scans the published tree for the strings that would tie the two together.
+This scans the published tree (what git tracks, never a gitignored file) for
+the strings that would tie the two together.
 A hit is an error unless `scripts/edition_boundary_allow.txt` lists it as
 `path:rule`. The allow-list is for text that describes the boundary itself; a
 new entry needs the same review as the hit it permits.
@@ -15,6 +16,7 @@ Run from the repository root: `python3 scripts/check_edition_boundary.py`.
 
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,6 +56,26 @@ RULES: dict[str, re.Pattern[str]] = {
 
 
 def _files() -> list[Path]:
+    """The files git would publish under `ROOTS`: tracked, plus untracked ones
+    that are not ignored (so a new file is checked before its first commit).
+    A gitignored file never ships, so a local lockfile or build output cannot
+    fail the check. Outside a git checkout, every file under `ROOTS`."""
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *ROOTS],
+            capture_output=True,
+            check=True,
+        ).stdout.decode()
+    except (OSError, subprocess.CalledProcessError):
+        return _walked_files()
+    return [
+        path
+        for path in sorted(Path(name) for name in listed.split("\0") if name)
+        if path.is_file() and not SKIP_DIRS.intersection(path.parts)
+    ]
+
+
+def _walked_files() -> list[Path]:
     found: list[Path] = []
     for root in ROOTS:
         if not Path(root).is_dir():

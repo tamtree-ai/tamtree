@@ -46,6 +46,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.builtin_tools import code_run_hint, resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
 
@@ -213,6 +214,8 @@ class AgentOut(BaseModel):
 
 class AgentPage(BaseModel):
     items: list[AgentOut]
+    #: R13: set when `limit` cut the page short; pass it back as `cursor`.
+    next_cursor: str | None = None
 
 
 class AgentUsedByFlow(BaseModel):
@@ -881,61 +884,86 @@ _ROLLUP_AGENT_RUN_CTX = (
     " )"
 )
 
+# R13: runs, last run, whole-run spend and the sparkline read `flow_run_days`
+# (migration 1795500000), the trigger-kept rollup per flow version and UTC
+# day. A run is attributed to an agent through the definition of the version
+# that ran, so `_VERSION_REFS` projects agent references out of only the
+# versions that ran in the window — a handful of definitions, not one per run.
+# `DISTINCT` per (version, agent) keeps a run that references an agent twice
+# counted once, as `_CANDIDATE_REFS` does. Windows are whole UTC days, today
+# included, as the sparkline's always were.
+_WINDOW_START = "((now() AT TIME ZONE 'UTC')::date - (:days - 1))"
+_PREV_START = "((now() AT TIME ZONE 'UTC')::date - (:days2 - 1))"
+
+_VERSION_REFS = (
+    " ran AS ("
+    "   SELECT flow_id, flow_version, day, runs, last_run_at, spend_usd"
+    "   FROM flow_run_days"
+    f"  WHERE workspace_id = :ws AND day >= {_WINDOW_START}"
+    " ), version_refs AS ("
+    "   SELECT DISTINCT fv.flow_id, fv.version, ref.agent_id"
+    "   FROM flow_versions fv"
+    "   JOIN (SELECT DISTINCT flow_id, flow_version FROM ran) k"
+    "     ON k.flow_id = fv.flow_id AND k.flow_version = fv.version"
+    "   CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
+    "   WHERE fv.workspace_id = :ws AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    " ), agent_days AS ("
+    "   SELECT vr.agent_id, ran.day, ran.runs, ran.last_run_at, ran.spend_usd"
+    "   FROM ran JOIN version_refs vr"
+    "     ON vr.flow_id = ran.flow_id AND vr.version = ran.flow_version"
+    " )"
+)
+
 # One row per agent (LEFT JOIN from the full `agents` set), zero/`null`
 # by default — an agent with no attributed run still gets a row.
 #
 # `spend_usd` is the whole-run figure — every run referencing this agent, all
 # of it, so two agents in one flow both report the same money and the column
-# must not be summed. `own_spend_usd` is the part of it the ledger ties to
-# *this* agent, which is summable, and `unattributed_runs` is how many runs
-# spent money none of which could be tied to anyone — pre-T4 crews, mostly.
-# Same three numbers, same predicate, as the detail page's `_INSIGHTS_OWN_SPEND`.
+# must not be summed.
 _ROLLUP_RUN_TOTALS = (
-    f"WITH {_CANDIDATE_REFS},"
-    f"{_ROLLUP_AGENT_RUN_CTX},"
+    f"WITH {_VERSION_REFS},"
     " run_totals AS ("
-    "   SELECT agent_id, count(*) AS runs, max(created_at) AS last_run_at"
-    "   FROM candidate_refs GROUP BY agent_id"
-    " ), spend_totals AS ("
-    "   SELECT cr.agent_id, COALESCE(SUM(u.cost_usd), 0) AS spend_usd"
-    "   FROM candidate_refs cr JOIN usage_ledger u ON u.run_id = cr.run_id"
-    "   WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
-    "   GROUP BY cr.agent_id"
-    " ), own_spend AS ("
-    "   SELECT cr.agent_id,"
-    f"     COALESCE(SUM(u.cost_usd) FILTER (WHERE {_ROW_IS_THIS_AGENTS}), 0) AS own_spend_usd,"
-    f"     COUNT(DISTINCT u.run_id) FILTER (WHERE {_ROW_IS_THIS_AGENTS}) AS attributed_runs,"
-    "     COUNT(DISTINCT u.run_id) AS spending_runs"
-    "   FROM usage_ledger u JOIN agent_run_ctx cr ON cr.run_id = u.run_id"
-    f"{_CREW_KEY}"
-    "   WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
-    "   GROUP BY cr.agent_id"
+    "   SELECT agent_id, sum(runs) AS runs, max(last_run_at) AS last_run_at,"
+    "     sum(spend_usd) AS spend_usd"
+    "   FROM agent_days GROUP BY agent_id"
     " )"
     " SELECT a.id AS agent_id, COALESCE(rt.runs, 0) AS runs, rt.last_run_at,"
-    " COALESCE(st.spend_usd, 0) AS spend_usd,"
-    " COALESCE(os.own_spend_usd, 0) AS own_spend_usd,"
-    " COALESCE(os.spending_runs - os.attributed_runs, 0) AS unattributed_runs"
+    " COALESCE(rt.spend_usd, 0) AS spend_usd"
     " FROM agents a"
     " LEFT JOIN run_totals rt ON rt.agent_id = a.id::text"
-    " LEFT JOIN spend_totals st ON st.agent_id = a.id::text"
-    " LEFT JOIN own_spend os ON os.agent_id = a.id::text"
     " WHERE a.workspace_id = :ws"
     " ORDER BY a.id"
+)
+
+# `own_spend_usd` is the part of the whole-run spend the ledger ties to *this*
+# agent, which is summable, and `unattributed_runs` is how many runs spent
+# money none of which could be tied to anyone — pre-T4 crews, mostly. Same
+# predicate as the detail page's `_INSIGHTS_OWN_SPEND`. It keys each ledger
+# row by node and member name, which no rollup carries, so it stays on the raw
+# runs of the window.
+_ROLLUP_OWN_SPEND = (
+    f"WITH {_CANDIDATE_REFS},"
+    f"{_ROLLUP_AGENT_RUN_CTX}"
+    " SELECT cr.agent_id,"
+    f"   COALESCE(SUM(u.cost_usd) FILTER (WHERE {_ROW_IS_THIS_AGENTS}), 0) AS own_spend_usd,"
+    f"   COUNT(DISTINCT u.run_id) FILTER (WHERE {_ROW_IS_THIS_AGENTS}) AS attributed_runs,"
+    "   COUNT(DISTINCT u.run_id) AS spending_runs"
+    " FROM usage_ledger u JOIN agent_run_ctx cr ON cr.run_id = u.run_id"
+    f"{_CREW_KEY}"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    " GROUP BY cr.agent_id"
 )
 
 # Every agent x every day in the window, zero-filled — a shorter array would
 # silently shift the client's sparkline (§ task 6.4/6.5 note).
 _ROLLUP_RUNS_BY_DAY = (
-    f"WITH {_CANDIDATE_REFS},"
+    f"WITH {_VERSION_REFS},"
     " day_series AS ("
-    "   SELECT generate_series("
-    "     (now() AT TIME ZONE 'UTC')::date - (:days - 1),"
-    "     (now() AT TIME ZONE 'UTC')::date,"
-    "     interval '1 day'"
-    "   )::date AS day"
+    f"   SELECT generate_series({_WINDOW_START}, (now() AT TIME ZONE 'UTC')::date,"
+    "     interval '1 day')::date AS day"
     " ), run_days AS ("
-    "   SELECT agent_id, (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs"
-    "   FROM candidate_refs GROUP BY agent_id, day"
+    "   SELECT agent_id, day, sum(runs) AS runs FROM agent_days GROUP BY agent_id, day"
     " )"
     " SELECT a.id AS agent_id, d.day, COALESCE(rd.runs, 0) AS runs"
     " FROM agents a"
@@ -951,30 +979,36 @@ _ROLLUP_AGENTS_TOTALS = (
     " FROM agents WHERE workspace_id = :ws"
 )
 
-# `:days2` (`2 * days`, bound by the caller) both drives the `runs_prev`
-# window and bounds the outer `WHERE` — the same "bound created_at directly"
-# reasoning as `_INSIGHTS_USAGE_TOTALS` above, so the planner can prune.
-#
-# R2-F-009/R3-F-006: median of succeeded runs, not a mean over every terminal
-# run — see the matching comment on `studio._ROLLUP_FLOW_RUN_WINDOW_TOTALS`,
-# which this mirrors. A failed run's wall-clock time and a run parked on
-# human-in-the-loop approval both used to drag this figure around; neither
-# says anything about how long the workflow's own steps took.
-_ROLLUP_RUN_WINDOW_TOTALS = (
+# R13: the window's run counts and distinct flows read the rollup.
+_ROLLUP_RUN_WINDOW_COUNTS = (
     "SELECT"
-    " count(*) filter (where created_at >= now() - make_interval(days => :days)) AS runs,"
-    " count(*) filter (where created_at >= now() - make_interval(days => :days2)"
-    "   and created_at < now() - make_interval(days => :days)) AS runs_prev,"
-    " count(DISTINCT flow_id) filter (where created_at >= now() - make_interval(days => :days))"
-    "   AS distinct_flows,"
-    " percentile_cont(0.5) within group ("
-    "   order by extract(epoch from (completed_at - started_at)) * 1000"
-    " ) filter (where status = 'succeeded' and completed_at is not null and started_at is not null"
-    "     and created_at >= now() - make_interval(days => :days)) AS avg_ms"
-    " FROM runs"
-    " WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days2)"
+    f" COALESCE(sum(runs) filter (where day >= {_WINDOW_START}), 0) AS runs,"
+    f" COALESCE(sum(runs) filter (where day < {_WINDOW_START}), 0) AS runs_prev,"
+    f" count(DISTINCT flow_id) filter (where day >= {_WINDOW_START} and runs > 0)"
+    "   AS distinct_flows"
+    " FROM flow_run_days"
+    f" WHERE workspace_id = :ws AND day >= {_PREV_START}"
 )
 
+# R2-F-009/R3-F-006: median of succeeded runs, not a mean over every terminal
+# run — see the matching comment on `studio._ROLLUP_FLOW_MEDIAN_RUN`, which
+# this mirrors. A failed run's wall-clock time and a run parked on
+# human-in-the-loop approval both used to drag this figure around; neither
+# says anything about how long the workflow's own steps took. A median does
+# not roll up, so this one reads the window's raw runs.
+_ROLLUP_RUN_MEDIAN = (
+    "SELECT"
+    " percentile_cont(0.5) within group ("
+    "   order by extract(epoch from (completed_at - started_at)) * 1000"
+    " ) filter (where status = 'succeeded' and completed_at is not null"
+    "     and started_at is not null) AS avg_ms"
+    " FROM runs"
+    " WHERE workspace_id = :ws"
+    f" AND created_at >= ({_WINDOW_START}::timestamp AT TIME ZONE 'UTC')"
+)
+
+# `:days2` (`2 * days`, bound by the caller) both drives `spend_prev` and
+# bounds the outer `WHERE`, so the planner can prune.
 _ROLLUP_SPEND_WINDOW_TOTALS = (
     "SELECT"
     " COALESCE(SUM(cost_usd) filter (where created_at >= now() - make_interval(days => :days)), 0)"
@@ -1221,13 +1255,28 @@ async def _insert_join(
 
 
 @agents_router.get("")
-async def list_agents(ctx: WorkspaceDep, deps: DepsDep) -> AgentPage:
+async def list_agents(
+    ctx: WorkspaceDep, deps: DepsDep, limit: PageLimit = None, cursor: str | None = None
+) -> AgentPage:
+    """By name. R13: `limit` pages it (keyset on name, id); without it, all."""
+    ks = keyset(cursor, limit, key="a.name", row_id="a.id", descending=False, text_key=True)
     async with _tx(deps, ctx.workspace_id) as conn:
-        rows = (await conn.execute(text(f"{_SELECT} ORDER BY a.name"))).all()
+        rows = (
+            await conn.execute(text(f"{_SELECT} WHERE TRUE{ks.where}{ks.order}"), ks.params)
+        ).all()
+        rows, next_cursor = ks.page(rows, "name")
         items = [_agent_out(row) for row in rows]
         flags = [_tool_flag_map(row.tool_ids, row.tool_allow_autonomous) for row in rows]
         await _hydrate(conn, items, tool_flags=flags)
-    return AgentPage(items=items)
+    return AgentPage(items=items, next_cursor=next_cursor)
+
+
+def _own_spend_usd(row: Any) -> Decimal:
+    return Decimal(0) if row is None else row.own_spend_usd
+
+
+def _unattributed_runs(row: Any) -> int:
+    return 0 if row is None else int(row.spending_runs - row.attributed_runs)
 
 
 # Registered ahead of `/{agent_id}` below — Starlette matches routes in
@@ -1240,13 +1289,16 @@ async def get_agents_rollup(
     params = {"ws": ctx.workspace_id, "days": days, "days2": days * 2}
     async with _tx(deps, ctx.workspace_id) as conn:
         agents_totals = (await conn.execute(text(_ROLLUP_AGENTS_TOTALS), params)).one()
-        run_window = (await conn.execute(text(_ROLLUP_RUN_WINDOW_TOTALS), params)).one()
+        run_window = (await conn.execute(text(_ROLLUP_RUN_WINDOW_COUNTS), params)).one()
+        median = (await conn.execute(text(_ROLLUP_RUN_MEDIAN), params)).one()
         spend_window = (await conn.execute(text(_ROLLUP_SPEND_WINDOW_TOTALS), params)).one()
         referenced = (await conn.execute(text(_REFERENCED_BY_FLOWS), params)).all()
         run_totals = (await conn.execute(text(_ROLLUP_RUN_TOTALS), params)).all()
+        own_spend = (await conn.execute(text(_ROLLUP_OWN_SPEND), params)).all()
         day_rows = (await conn.execute(text(_ROLLUP_RUNS_BY_DAY), params)).all()
 
     referenced_by_id = {str(row.agent_id): int(row.referenced_by_flows) for row in referenced}
+    own_by_id = {str(row.agent_id): row for row in own_spend}
     runs_by_day: dict[str, list[int]] = {}
     for row in day_rows:
         runs_by_day.setdefault(str(row.agent_id), []).append(int(row.runs))
@@ -1258,7 +1310,7 @@ async def get_agents_rollup(
             added_this_month=int(agents_totals.added_this_month),
             runs=int(run_window.runs),
             runs_prev=int(run_window.runs_prev),
-            avg_run_ms=_insights_avg_ms(run_window.avg_ms),
+            avg_run_ms=_insights_avg_ms(median.avg_ms),
             spend_usd=spend_window.spend_usd,
             spend_prev=spend_window.spend_prev,
             distinct_flows=int(run_window.distinct_flows),
@@ -1271,8 +1323,8 @@ async def get_agents_rollup(
                 runs_by_day=runs_by_day.get(str(row.agent_id), [0] * days),
                 last_run_at=row.last_run_at,
                 spend_usd=row.spend_usd,
-                own_spend_usd=row.own_spend_usd,
-                unattributed_runs=int(row.unattributed_runs),
+                own_spend_usd=_own_spend_usd(own_by_id.get(str(row.agent_id))),
+                unattributed_runs=_unattributed_runs(own_by_id.get(str(row.agent_id))),
             )
             for row in run_totals
         ],

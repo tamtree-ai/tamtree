@@ -72,7 +72,7 @@ function stubFlowsApi(taken: string[] = []) {
         }),
       );
     }
-    if (url.endsWith('/api/flows') && (!init?.method || init.method === 'GET')) {
+    if (url.split('?')[0].endsWith('/api/flows') && (!init?.method || init.method === 'GET')) {
       return Promise.resolve(
         new Response(
           JSON.stringify({
@@ -98,7 +98,7 @@ function stubFlowsApi(taken: string[] = []) {
         }),
       );
     }
-    if (url.endsWith('/api/flows') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/flows') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as {
         name: string;
         flow_type: string;
@@ -1587,5 +1587,55 @@ describe('FlowsPage projects (authz A9)', () => {
     await waitFor(() =>
       expect(writes(fetchMock, 'DELETE')).toEqual([{ url: '/api/projects/p1', body: undefined }]),
     );
+  });
+});
+
+describe('FlowsPage catalog paging (R13)', () => {
+  it('renders the first page, then follows next_cursor to the end', async () => {
+    const row = (id: string, name: string) => ({
+      id,
+      name,
+      flow_type: 'pipeline',
+      step_count: 0,
+      published_version: 1,
+      is_active: true,
+      publish_status: 'idle',
+      folder_id: null,
+      description: null,
+      tags: [],
+      created_at: '2026-07-01T10:00:00',
+      updated_at: '2026-07-01T10:00:00',
+    });
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/api/flows')) {
+        expect(url.searchParams.get('limit')).toBe('200');
+        return Promise.resolve(
+          url.searchParams.get('cursor') === 'page-2'
+            ? json({ items: [row('flow-b', 'Second page flow')], next_cursor: null })
+            : json({ items: [row('flow-a', 'First page flow')], next_cursor: 'page-2' }),
+        );
+      }
+      return Promise.resolve(json({ items: [] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('First page flow')).toBeInTheDocument();
+    expect(await screen.findByText('Second page flow')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Loading more workflows/)).not.toBeInTheDocument());
   });
 });

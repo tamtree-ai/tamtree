@@ -29,6 +29,8 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
 from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
+from ._paging import walk_pages
+
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
@@ -2219,3 +2221,19 @@ async def test_reingest_of_an_upload_with_no_asset_still_needs_the_file(
         f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
     )
     assert again.json()["status"] == "needs_reupload"
+
+
+async def test_document_list_pages_newest_first(api: httpx.AsyncClient) -> None:
+    """R13: `limit` + `cursor` page a knowledge base's documents."""
+    kb_id = await _create_kb(api)
+    for i in range(5):
+        created = await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": f"https://example.com/{i}.txt"},
+            headers=CSRF,
+        )
+        assert created.status_code == 201, created.text
+    url = f"/api/knowledge-bases/{kb_id}/documents"
+    every = [item["id"] for item in (await api.get(url)).json()["items"]]
+    assert len(every) == 5
+    assert await walk_pages(api, url) == every

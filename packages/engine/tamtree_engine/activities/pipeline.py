@@ -1111,7 +1111,17 @@ class PipelineActivities:
             activity.logger.warning(
                 "corrected %d month-to-date spend totals from the ledger", corrected
             )
-        return PartitionMaintenanceResult(created=created, month_totals_corrected=corrected)
+        # R13: and the listings' daily run rollup over yesterday and today.
+        days_corrected = await self._ctx.partitions.reconcile_flow_run_days(days=2)
+        if days_corrected:
+            activity.logger.warning(
+                "corrected %d flow run-day rollup rows from runs", days_corrected
+            )
+        return PartitionMaintenanceResult(
+            created=created,
+            month_totals_corrected=corrected,
+            flow_run_days_corrected=days_corrected,
+        )
 
     @activity.defn
     @run_error_boundary

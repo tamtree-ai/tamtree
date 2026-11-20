@@ -21,7 +21,7 @@
  * `AgentActionsMenu`'s.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -171,6 +171,8 @@ type SortKey = 'name' | 'updated' | 'used' | 'spend';
 /** Sort always has a value; `defaultValue` stops the chip reading as active. */
 const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
+/** R13: flows per catalog request (the server caps `limit` at 500). */
+const FLOW_PAGE_SIZE = 200;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'updated', label: 'Recently updated' },
@@ -1071,10 +1073,24 @@ export function FlowsPage() {
   const canOrganize = useCan('organize:workspace');
 
   // Filtering moved client-side (listing conformance): one unfiltered
-  // workspace fetch, filtered/sorted/searched in the browser. `list_flows`
+  // workspace catalog, filtered/sorted/searched in the browser. `list_flows`
   // keeps its `folder_id`/`tag_id` server params for other callers, but this
   // page no longer passes them, so the query key drops the filter object.
-  const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
+  //
+  // R13: the catalog arrives in keyset pages. The page renders on the first
+  // one and keeps fetching until `next_cursor` runs out, so a large workspace
+  // shows its newest-edited flows at once instead of after the whole list.
+  // Under `['flows']`, so every `invalidateQueries(['flows'])` refetches it.
+  const flows = useInfiniteQuery({
+    queryKey: ['flows', 'catalog'],
+    queryFn: ({ pageParam }) => listFlows({ limit: FLOW_PAGE_SIZE, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = flows;
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
   const rollup7 = useQuery({ queryKey: ['flows-rollup', 7], queryFn: () => getFlowsRollup(7) });
   // Only the "Not run in 30 days" tab needs this — its definition is pinned
   // to a 30-day window independent of the page's 7-day headline figures.
@@ -1165,7 +1181,10 @@ export function FlowsPage() {
 
   // D1: create stays a modal — the header action always reads "New workflow"
   // with a `Plus` icon (no `Plus`/`X` toggle, since nothing inline opens).
-  const allFlows = useMemo(() => flows.data?.items ?? [], [flows.data]);
+  const allFlows = useMemo(
+    () => flows.data?.pages.flatMap((page) => page.items) ?? [],
+    [flows.data],
+  );
 
   /* Which parents are open. Per-visit `useState` rather than localStorage: the
      tree is small, the chevron is always visible, and a remembered open state
@@ -1184,8 +1203,8 @@ export function FlowsPage() {
   // A pin surviving the flow it points to is harmless (it just never
   // matches), but worth sweeping once the real roster is known.
   useEffect(() => {
-    if (flows.data) prunePinned(allFlows.map((flow) => flow.id));
-  }, [flows.data, allFlows, prunePinned]);
+    if (flows.data && !hasNextPage) prunePinned(allFlows.map((flow) => flow.id));
+  }, [flows.data, hasNextPage, allFlows, prunePinned]);
 
   const rollup7ById = useMemo(
     () => new Map((rollup7.data?.items ?? []).map((entry) => [entry.flow_id, entry])),
@@ -1633,6 +1652,11 @@ export function FlowsPage() {
               total={total}
               pageSize={PAGE_SIZE}
             />
+          )}
+          {hasNextPage && (
+            <p className="mt-3 text-xs text-ink-3" role="status">
+              Loading more workflows… ({allFlows.length} so far)
+            </p>
           )}
         </>
       )}

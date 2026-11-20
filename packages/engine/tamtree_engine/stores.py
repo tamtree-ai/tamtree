@@ -1225,6 +1225,12 @@ class PartitionMaintainer(Protocol):
         any that differ, and return how many were corrected (0 normally)."""
         ...
 
+    async def reconcile_flow_run_days(self, *, days: int) -> int:
+        """R13: recompute the last `days` UTC days of the per-flow run
+        rollup from `runs` and the ledger, correct any rows that differ, and
+        return how many were corrected (0 normally)."""
+        ...
+
 
 @runtime_checkable
 class SearchIndexMaintainer(Protocol):

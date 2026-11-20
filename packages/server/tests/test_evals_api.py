@@ -20,6 +20,8 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
 from temporalio.client import Client as TemporalClient
 
+from ._paging import walk_pages
+
 CSRF = {"X-Tamtree-Client": "studio"}
 
 
@@ -754,3 +756,41 @@ async def test_trigger_eval_run_requires_temporal(
     )
     assert resp.status_code == 500
     assert "temporal" in resp.json()["error"]["message"]
+
+
+async def test_case_and_run_lists_page_in_their_order(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """R13: `limit` + `cursor` page a suite's cases (oldest first) and its eval
+    runs (newest first, by `created_at` rather than the old random-uuid order)."""
+    ws = await _workspace_id(api, admin_engine)
+    suite_id = (await api.post("/api/eval-suites", json={"name": "paged"}, headers=CSRF)).json()[
+        "id"
+    ]
+    for i in range(5):
+        made = await api.post(
+            f"/api/eval-suites/{suite_id}/cases",
+            json={"name": f"case-{i}", "input": {"q": i}, "assertions": []},
+            headers=CSRF,
+        )
+        assert made.status_code == 201, made.text
+    cases_url = f"/api/eval-suites/{suite_id}/cases"
+    cases = [item["id"] for item in (await api.get(cases_url)).json()["items"]]
+    assert len(cases) == 5
+    assert await walk_pages(api, cases_url) == cases
+
+    async with admin_engine.begin() as conn:
+        for age in range(5):
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_runs (workspace_id, suite_id, flow_id, flow_version,"
+                    " created_at) VALUES (:ws, :suite, gen_random_uuid(), 1,"
+                    " now() - make_interval(mins => :age))"
+                ),
+                {"ws": ws, "suite": suite_id, "age": age},
+            )
+    runs_url = f"/api/eval-suites/{suite_id}/runs"
+    runs = (await api.get(runs_url)).json()["items"]
+    stamps = [item["created_at"] for item in runs]
+    assert stamps == sorted(stamps, reverse=True)
+    assert await walk_pages(api, runs_url) == [item["id"] for item in runs]

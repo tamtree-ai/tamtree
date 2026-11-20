@@ -41,6 +41,9 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   To use `TAMTREE_SHOW_ERROR_DETAILS`, give the API the owner URL again.
 - Secure deployments name the session cookie `__Host-tamtree_session`; the old
   name is still read for one release (SEC8).
+- After that release (v0.1.0-pre.2), a secure deployment no longer reads the
+  old `tamtree_session` name, so a cookie a subdomain sets under it is ignored.
+  A browser still holding only the old cookie signs in again once.
 - A template package's decompressed size is capped at 20 MB in total (SEC8).
 - Webhooks can be served from their own host: `TAMTREE_WEBHOOK_PUBLIC_URL`,
   `deploy/docker/caddy-sites/webhook-origin.caddy.example`, and Helm
@@ -78,6 +81,15 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   `month_totals_corrected`). Migration `1795400000` backfills the current and
   previous month while it briefly holds a lock on `usage_ledger`. Months are UTC
   calendar months.
+- **The Flows and Agents listings read a daily run rollup (R13).** Run counts,
+  failures, last run, spend and the sparkline used to be grouped from raw
+  `runs` and `usage_ledger` rows on every load. Triggers on both tables now
+  keep `flow_run_days` (one row per flow version per UTC day) in the writing
+  transaction, and the daily partition tick recomputes yesterday and today
+  (logged as `flow_run_days_corrected`). Migration `1795500000` backfills 180
+  days. Windows are now whole UTC days, today included, as the sparkline's
+  always were, and spend counts on the day its run started. The median run time
+  and the Agents *own spend* split still read the raw rows.
 - **A trigger's test data has one home: Test with.** The trigger card shows
   and edits the selected test case's trigger data, or the flow's *Default*
   case when nothing is selected (the first data entered creates it). A

@@ -1701,6 +1701,8 @@ export interface components {
         AgentPage: {
             /** Items */
             items: components["schemas"]["AgentOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** AgentRollup */
         AgentRollup: {
@@ -3904,6 +3906,8 @@ export interface components {
         DocumentPage: {
             /** Items */
             items: components["schemas"]["DocumentOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * DocumentPatch
@@ -4278,6 +4282,8 @@ export interface components {
         EndUserPage: {
             /** Items */
             items: components["schemas"]["EndUserOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EndUserResolve */
         EndUserResolve: {
@@ -4389,6 +4395,8 @@ export interface components {
         EvalCasePage: {
             /** Items */
             items: components["schemas"]["EvalCaseOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EvalCaseUpdate */
         EvalCaseUpdate: {
@@ -4479,6 +4487,8 @@ export interface components {
         EvalRunPage: {
             /** Items */
             items: components["schemas"]["EvalRunOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EvalSuiteCreate */
         EvalSuiteCreate: {

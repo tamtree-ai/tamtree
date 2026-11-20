@@ -106,3 +106,14 @@ class PgPartitionMaintainer:
         async with self._engine.begin() as conn:
             corrected = await conn.scalar(text("SELECT tamtree_reconcile_usage_month_totals()"))
         return int(corrected or 0)
+
+    async def reconcile_flow_run_days(self, *, days: int) -> int:
+        """R13: `tamtree_reconcile_flow_run_days(days)` (migration 1795500000),
+        granted to the worker's login like the month totals: recompute the last
+        `days` UTC days of the listings' run rollup and correct any row that
+        differs. Returns how many it corrected."""
+        async with self._engine.begin() as conn:
+            corrected = await conn.scalar(
+                text("SELECT tamtree_reconcile_flow_run_days(:days)"), {"days": days}
+            )
+        return int(corrected or 0)

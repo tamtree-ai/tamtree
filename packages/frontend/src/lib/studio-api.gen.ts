@@ -61,7 +61,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Agents */
+        /**
+         * List Agents
+         * @description By name. R13: `limit` pages it (keyset on name, id); without it, all.
+         */
         get: operations["list_agents_api_agents_get"];
         put?: never;
         /** Create Agent */
@@ -1410,7 +1413,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List End Users */
+        /**
+         * List End Users
+         * @description Newest first. R13: `limit` pages it (keyset on created_at, id).
+         */
         get: operations["list_end_users_api_end_users_get"];
         put?: never;
         /**
@@ -1552,7 +1558,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Cases */
+        /**
+         * List Cases
+         * @description Oldest first. R13: `limit` pages it (keyset on created_at, id).
+         */
         get: operations["list_cases_api_eval_suites__suite_id__cases_get"];
         put?: never;
         /** Create Case */
@@ -1689,7 +1698,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Eval Runs */
+        /**
+         * List Eval Runs
+         * @description Newest first. R13: `limit` pages it (keyset on created_at, id). The
+         *     order used to be `id DESC`, which over random UUIDs is no order at all.
+         */
         get: operations["list_eval_runs_api_eval_suites__suite_id__runs_get"];
         put?: never;
         post?: never;
@@ -3537,7 +3550,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Documents */
+        /**
+         * List Documents
+         * @description Newest first. R13: `limit` pages it (keyset on created_at, id).
+         */
         get: operations["list_documents_api_knowledge_bases__kb_id__documents_get"];
         put?: never;
         /** Create Document */
@@ -6442,6 +6458,8 @@ export interface components {
         AgentPage: {
             /** Items */
             items: components["schemas"]["AgentOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** AgentRollup */
         AgentRollup: {
@@ -8645,6 +8663,8 @@ export interface components {
         DocumentPage: {
             /** Items */
             items: components["schemas"]["DocumentOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * DocumentPatch
@@ -9019,6 +9039,8 @@ export interface components {
         EndUserPage: {
             /** Items */
             items: components["schemas"]["EndUserOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EndUserResolve */
         EndUserResolve: {
@@ -9130,6 +9152,8 @@ export interface components {
         EvalCasePage: {
             /** Items */
             items: components["schemas"]["EvalCaseOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EvalCaseUpdate */
         EvalCaseUpdate: {
@@ -9220,6 +9244,8 @@ export interface components {
         EvalRunPage: {
             /** Items */
             items: components["schemas"]["EvalRunOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** EvalSuiteCreate */
         EvalSuiteCreate: {
@@ -16755,7 +16781,10 @@ export interface operations {
     };
     list_agents_api_agents_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                cursor?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16769,6 +16798,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -19164,7 +19202,10 @@ export interface operations {
     };
     list_end_users_api_end_users_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                cursor?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -19178,6 +19219,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EndUserPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -19537,7 +19587,10 @@ export interface operations {
     };
     list_cases_api_eval_suites__suite_id__cases_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 suite_id: string;
@@ -19808,7 +19861,10 @@ export interface operations {
     };
     list_eval_runs_api_eval_suites__suite_id__runs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 suite_id: string;
@@ -22807,7 +22863,10 @@ export interface operations {
     };
     list_documents_api_knowledge_bases__kb_id__documents_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 kb_id: string;

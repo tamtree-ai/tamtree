@@ -84,6 +84,8 @@ interface AccountForm {
   theme: ThemeChoice;
   startPage: string;
   notifications: boolean;
+  notifyApprovals: boolean;
+  notifyRunFailures: boolean;
   /** '' is initials. */
   avatarPreset: string;
 }
@@ -104,6 +106,8 @@ function formFrom(user: SessionUser): AccountForm {
     theme: user.preferences?.theme ?? currentChoice(),
     startPage: user.preferences?.start_page ?? 'dashboard',
     notifications: user.preferences?.notifications_enabled ?? true,
+    notifyApprovals: user.preferences?.notify_approvals ?? true,
+    notifyRunFailures: user.preferences?.notify_run_failures ?? true,
     avatarPreset:
       user.avatar?.kind === 'preset' && user.avatar.preset ? user.avatar.preset : '',
   };
@@ -124,6 +128,10 @@ function patchFrom(form: AccountForm, saved: AccountForm): ProfilePatch {
   if (form.startPage !== saved.startPage) preferences.start_page = form.startPage;
   if (form.notifications !== saved.notifications)
     preferences.notifications_enabled = form.notifications;
+  if (form.notifyApprovals !== saved.notifyApprovals)
+    preferences.notify_approvals = form.notifyApprovals;
+  if (form.notifyRunFailures !== saved.notifyRunFailures)
+    preferences.notify_run_failures = form.notifyRunFailures;
   if (Object.keys(preferences).length > 0) patch.preferences = preferences;
   return patch;
 }
@@ -754,15 +762,37 @@ export function AccountPage() {
             density="page"
             icon={Bell}
             title="Notifications"
-            description="Tamtree does not send notifications yet. When it does, this switch decides whether you get them."
+            description={
+              canChangeEmail
+                ? 'Emails Tamtree sends you about the work in your workspaces.'
+                : 'Emails Tamtree sends you about the work in your workspaces. This workspace has no mail server yet, so none are sent until an admin sets one up.'
+            }
           >
-            <div className="p-5">
+            <div className="flex flex-col gap-4 p-5">
               <SwitchRow
                 id="account-notifications"
                 label="Send me notifications"
                 description="Messages about your account’s security, like an email change, are always sent."
                 checked={form.notifications}
                 onCheckedChange={(checked) => set('notifications', checked)}
+              />
+              <SwitchRow
+                id="account-notify-approvals"
+                label="A run is waiting for approval"
+                description="When a run of a flow you can run stops for a person to review it."
+                checked={form.notifications && form.notifyApprovals}
+                disabled={!form.notifications}
+                onCheckedChange={(checked) => set('notifyApprovals', checked)}
+                className="border-t border-line pt-4"
+              />
+              <SwitchRow
+                id="account-notify-run-failures"
+                label="A run fails"
+                description="When a published flow you can run fails. At most one email per flow each hour."
+                checked={form.notifications && form.notifyRunFailures}
+                disabled={!form.notifications}
+                onCheckedChange={(checked) => set('notifyRunFailures', checked)}
+                className="border-t border-line pt-4"
               />
             </div>
           </Section>

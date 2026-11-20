@@ -42,7 +42,7 @@ The Dashboard shows your workspace at a glance over 7, 30 or 90 days: runs and f
 
 The columns show each run's workflow, status, checks, who or what started it, when, how many steps, how long it took and what it cost. In the Runs list, a run that is still going has an empty cost; the list fills it in when the run ends. On the run's own page, the cost counts up as it goes. *Checks* are the [trust rules](../agents-and-ai/personas-and-policies.md#trust-rules) from the Trust page, and what they did to the run.
 
-To find runs waiting for someone to approve them, set Status to *Waiting for you*. There is no separate inbox, and the app does not send a notification. Developers can have Tamtree tell their own app instead; see [API](../../developer-guide/connect/api.md#approvals-waiting-on-a-person).
+To find runs waiting for someone to approve them, set Status to *Waiting for you*. There is no separate inbox; members can ask for an email when a run is waiting or fails (see [Notification emails](../workspace/settings.md#notification-emails)). Developers can have Tamtree tell their own app instead; see [API](../../developer-guide/connect/api.md#approvals-waiting-on-a-person).
 
 The filters are part of the page address, so you can bookmark "failures in the last week" or send the link to a teammate, who sees the same list. The browser's back button steps back through your filters.
 

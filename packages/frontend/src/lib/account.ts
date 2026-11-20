@@ -39,6 +39,8 @@ export interface Preferences {
   time_format: TimeFormat;
   start_page: string;
   notifications_enabled: boolean;
+  notify_approvals: boolean;
+  notify_run_failures: boolean;
 }
 
 export interface ProfilePatch {
@@ -162,6 +164,9 @@ export interface EmailSettings {
   updated_at: string | null;
   /** The ports this deployment accepts (a dev stack adds its mail catcher's). */
   allowed_ports?: number[];
+  /** The operator set an instance-wide server, used while this workspace has none. */
+  instance_fallback?: boolean;
+  instance_from_address?: string;
 }
 
 export interface EmailSettingsInput {

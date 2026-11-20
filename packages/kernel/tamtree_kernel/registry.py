@@ -81,7 +81,9 @@ from tamtree_kernel.hooks import (
     AuthorizationPolicy,
     AuthProvider,
     EntitlementGate,
+    PromotionApprover,
     WorkspaceResolver,
+    WorkspaceSpanRouter,
 )
 from tamtree_kernel.semver import satisfies
 from tamtree_kernel.svg_icon import IconAsset, IconRejected, validate_icon
@@ -94,6 +96,8 @@ HookName = Literal[
     "entitlement_gate",
     "audit_sink",
     "authorization_policy",
+    "promotion_approver",
+    "workspace_span_router",
 ]
 
 _HOOK_PROTOCOLS: dict[str, type] = {
@@ -102,6 +106,8 @@ _HOOK_PROTOCOLS: dict[str, type] = {
     "entitlement_gate": EntitlementGate,
     "audit_sink": AuditSink,
     "authorization_policy": AuthorizationPolicy,
+    "promotion_approver": PromotionApprover,
+    "workspace_span_router": WorkspaceSpanRouter,
 }
 
 _FAMILY_PROTOCOLS: dict[str, type] = {
@@ -848,6 +854,16 @@ class PluginRegistry:
         fixed-role table. Unlike the other hooks the kernel has no default,
         because the role table is the server's (authz-framework 3.1)."""
         return cast(AuthorizationPolicy | None, self._hooks.get("authorization_policy"))
+
+    def promotion_approver(self) -> PromotionApprover | None:
+        """The registered approver, or `None` on a registry the kernel defaults
+        never ran on (a bare test registry): callers read that as "approve"."""
+        return cast(PromotionApprover | None, self._hooks.get("promotion_approver"))
+
+    def workspace_span_router(self) -> WorkspaceSpanRouter | None:
+        """The registered router, or `None` on a registry the kernel defaults
+        never ran on: callers read that as "no workspace destinations" (S10)."""
+        return cast(WorkspaceSpanRouter | None, self._hooks.get("workspace_span_router"))
 
 
 class _Registrar:

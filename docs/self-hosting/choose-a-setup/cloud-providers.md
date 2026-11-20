@@ -13,7 +13,7 @@ Take a fresh Hetzner or DigitalOcean account to a running Tamtree on one server,
 | DigitalOcean | `deploy/tofu/stacks/do-single-vm` | Can add a managed Postgres database and Spaces storage in the same stack |
 | Fly.io | [a recipe, below](#flyio-a-recipe-not-a-stack) | Fly's platform does not fit the one-server shape the stacks build |
 
-Both stacks build one server running Docker Compose, the same setup as [Running on one server](one-server.md). Need more than one server? [Infrastructure as code](infrastructure-as-code.md) covers these two stacks next to the managed Kubernetes pair (`aws-eks`, `gcp-gke`), with state storage, upgrades and teardown.
+Both stacks build one server running Docker Compose, the same setup as [Running on one server](one-server.md). Need more than one server? Run the [Helm chart](kubernetes.md) on a Kubernetes cluster. [Infrastructure as code](infrastructure-as-code.md) covers these two stacks in more depth, with state storage and teardown.
 
 Check [What it costs](../size-and-cost/costs.md) before you pick. Hetzner changed its prices in June 2026, and its Arm servers now cost about a third of the x86 price for the same CPU and memory. The Tamtree image is built for Arm as well as x86.
 
@@ -168,4 +168,4 @@ The backup sidecar is a Compose service, so it does not exist on Fly. Your manag
 ## Next
 
 - [Backup and restore](../keep-it-running/backup-restore.md)
-- [Infrastructure as code](infrastructure-as-code.md), for state storage, upgrades and teardown
+- [Infrastructure as code](infrastructure-as-code.md), for state storage and teardown

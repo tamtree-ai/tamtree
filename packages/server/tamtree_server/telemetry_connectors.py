@@ -53,11 +53,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk.http_client import EgressPolicyError, check_egress_host
 
 from tamtree_server.observability_presets import PRESETS, build_headers
-from tamtree_server.telemetry import ExportRecorder, endpoint_host
+
+# The span filter lives in `telemetry.py`: the operator's pipeline needs it in
+# every edition (S10).
+from tamtree_server.telemetry import (
+    ExportRecorder,
+    endpoint_host,
+    filter_content,
+)
 
 __all__ = [
-    "CONTENT_ATTRIBUTES",
     "ConnectorConfig",
+    "ConnectorSpanRouter",
     "WorkspaceConnectorRouter",
     "WorkspaceRoutingSpanProcessor",
     "load_workspace_connectors",
@@ -66,17 +73,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-#: Span attributes that carry user text. Everything else on a Tamtree span is
-#: metadata — ids, timings, token counts, verdicts — and rides to every
-#: destination. Kept beside the emitters that set them (`telemetry.py`).
-CONTENT_ATTRIBUTES = frozenset(
-    {
-        "gen_ai.prompt",
-        "gen_ai.completion",
-        "tamtree.tool.result_summary",
-    }
-)
 
 #: How long a process may use a cached connector set before reloading it.
 REFRESH_SECONDS = 60.0
@@ -105,50 +101,6 @@ class ConnectorConfig:
 
     def __post_init__(self) -> None:  # pragma: no cover - trivial
         object.__setattr__(self, "headers", dict(self.headers))
-
-
-class _FilteredSpan:
-    """A read-only view of a span with its content attributes removed.
-
-    A proxy rather than a copy: `ReadableSpan` is the SDK's own type and
-    rebuilding one would mean tracking every field it grows. Delegation keeps
-    this correct as the SDK moves, and the two things we override are the two
-    that can carry user text — the attributes, and the status *description*
-    (an error string routinely quotes the input that caused it, which is why
-    w1 gated it on the content flag in the first place).
-    """
-
-    __slots__ = ("_attributes", "_span")
-
-    def __init__(self, span: Any) -> None:
-        self._span = span
-        attributes = dict(getattr(span, "attributes", None) or {})
-        self._attributes = {
-            key: value for key, value in attributes.items() if key not in CONTENT_ATTRIBUTES
-        }
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._span, name)
-
-    @property
-    def attributes(self) -> dict[str, Any]:
-        return self._attributes
-
-    @property
-    def status(self) -> Any:
-        status = self._span.status
-        description = getattr(status, "description", None)
-        if not description:
-            return status
-        from opentelemetry.trace import Status
-
-        return Status(status_code=status.status_code)
-
-
-def _filtered(span: Any, *, allow_content: bool) -> Any:
-    if allow_content:
-        return span
-    return _FilteredSpan(span)
 
 
 def build_connector_exporter(config: ConnectorConfig) -> Any:
@@ -181,7 +133,7 @@ class ConnectorRuntime:
 
     def on_end(self, span: Any) -> None:
         try:
-            self._processor.on_end(_filtered(span, allow_content=self.config.export_content))
+            self._processor.on_end(filter_content(span, allow_content=self.config.export_content))
         except Exception:  # pragma: no cover - defensive: never touch the caller
             logger.debug("connector enqueue failed", exc_info=True)
 
@@ -394,6 +346,19 @@ class WorkspaceConnectorRouter:
 router = WorkspaceConnectorRouter()
 
 
+class ConnectorSpanRouter:
+    """The core's `WorkspaceSpanRouter` while per-workspace export still lives
+    here (S10 step 1): the routing processor plus this module's content
+    answer. Registered only when the operator turned workspace export on;
+    with M2 it moves to the enterprise package with the rest of this module."""
+
+    def span_processors(self) -> list[Any]:
+        return [WorkspaceRoutingSpanProcessor()]
+
+    def wants_content(self, workspace_id: str) -> bool:
+        return router.wants_content(workspace_id)
+
+
 class WorkspaceRoutingSpanProcessor:
     """Registered *alongside* the operator's processor, never in place of it.
 
@@ -419,32 +384,6 @@ class WorkspaceRoutingSpanProcessor:
 
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         return True
-
-
-class OperatorContentFilter:
-    """The operator's half of the content split.
-
-    w1 decided at emission time; with fan-out the span carries the text
-    in-process, so this restores the operator's exact wire behaviour — nothing
-    reaches the operator's collector unless `TAMTREE_OTEL_CONTENT` is set.
-    """
-
-    def __init__(self, exporter: Any) -> None:
-        self._exporter = exporter
-
-    def export(self, spans: Any) -> Any:
-        from tamtree_server.telemetry import otel_content_enabled
-
-        if otel_content_enabled():
-            return self._exporter.export(spans)
-        return self._exporter.export([_FilteredSpan(span) for span in spans])
-
-    def shutdown(self) -> None:
-        self._exporter.shutdown()
-
-    def force_flush(self, timeout_millis: int = 30_000) -> bool:
-        flush = getattr(self._exporter, "force_flush", None)
-        return bool(flush(timeout_millis)) if flush is not None else True
 
 
 # -- loading ------------------------------------------------------------------

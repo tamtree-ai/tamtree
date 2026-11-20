@@ -118,7 +118,7 @@ At $30 to $60 a month next to a $48 droplet, this roughly doubles the bill. It i
 
 ## Bill 3: AWS EKS, the `medium` preset
 
-This prices **what `deploy/tofu/stacks/aws-eks` builds** with its defaults. Checked 2026-07-28 against [EKS pricing](https://aws.amazon.com/eks/pricing/), [VPC pricing](https://aws.amazon.com/vpc/pricing/) and [Vantage's instance tables](https://instances.vantage.sh/). USD, US East, 730 hours a month.
+This prices an EKS cluster running the chart's `medium` preset, with managed Postgres (RDS), Redis (ElastiCache) and S3, sized as in the table. Checked 2026-07-28 against [EKS pricing](https://aws.amazon.com/eks/pricing/), [VPC pricing](https://aws.amazon.com/vpc/pricing/) and [Vantage's instance tables](https://instances.vantage.sh/). USD, US East, 730 hours a month.
 
 | Line | Rate | Monthly |
 |---|---|---|
@@ -126,7 +126,7 @@ This prices **what `deploy/tofu/stacks/aws-eks` builds** with its defaults. Chec
 | Nodes: 2 × `m7g.large` (Graviton, 2 vCPU / 8 GiB) | $0.082/hr each | $119.72 |
 | RDS `db.t4g.medium`, one zone (2 vCPU / 4 GB) | $0.065/hr | $47.45 |
 | ElastiCache `cache.t4g.micro` | $0.016/hr | $11.68 |
-| NAT gateway × 1 (`ha_nat = false`) | $0.045/hr | $32.85 |
+| NAT gateway × 1 (one, not one per zone) | $0.045/hr | $32.85 |
 | Public IPv4 × 1 | $0.005/hr | $3.65 |
 | ⚠️ RDS gp3 storage, 50 GB | [not verified](https://aws.amazon.com/rds/postgresql/pricing/) | not priced |
 | ⚠️ Network Load Balancer | [not verified](https://aws.amazon.com/elasticloadbalancing/pricing/) | not priced |
@@ -140,13 +140,13 @@ Expect the real invoice to be noticeably higher once storage, the load balancer 
 
 | Change | Default | Effect |
 |---|---|---|
-| `ha_nat` | off | **+$32.85 per extra NAT gateway** |
-| `db_multi_az` | off | **about ×2 on $47.45** |
+| A NAT gateway per zone | one | **+$32.85 per extra NAT gateway** |
+| Multi-AZ RDS | off | **about ×2 on $47.45** |
 | Node count 2 to 3 | 2 | +$59.86 |
 | Graviton to x86 | `m7g.large` | ⚠️ `m6i.large` rate not verified; historically about 20% more |
-| `bucket_versioning` | off | storage for old versions until the 90-day rule removes them |
+| Bucket versioning | off | storage for old versions until a lifecycle rule removes them |
 | **EKS extended support** | n/a | **$0.10 to $0.60/hr; see [The EKS version deadline](#the-eks-version-deadline)** |
-| `temporal_mode` | `self_hosted` | Temporal's pods fit the existing nodes, and its databases share RDS |
+| Temporal on your own nodes | yes | Temporal's pods fit the existing nodes, and its databases share RDS |
 
 ### Google GKE
 
@@ -158,11 +158,11 @@ For GCP, only GKE's **fees** were verified, not the prices of machines or databa
 | Free tier | **$74.40 a month in credits per billing account** |
 | Who gets the free tier | **zonal and Autopilot clusters only** |
 
-So for `regional = true`:
+So for a regional cluster:
 
 1. The **fee** is the same for zonal and regional clusters.
 2. The **free-tier credit is not**: it covers zonal and Autopilot clusters only. A regional cluster therefore pays the full fee of about $73 a month that a first zonal cluster does not.
-3. Separately, and usually costing more: `node_count` is **per zone**, so a regional cluster with `node_count = 2` runs **six** nodes across three zones.
+3. Separately, and usually costing more: a regional node pool's size is **per zone**, so a regional cluster with 2 nodes per zone runs **six** nodes across three zones.
 
 ## Cost traps
 
@@ -173,7 +173,7 @@ Each trap gives a **formula**, because the answer depends on your numbers.
 Checked 2026-07-28 against [Temporal pricing](https://temporal.io/pricing). Temporal Cloud bills by *actions*: each step a workflow takes, such as starting, running an activity or setting a timer, counts as one or more.
 
 !!! warning "Tamtree cannot use Temporal Cloud yet"
-    Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither, so both Kubernetes stacks refuse `temporal_mode = "cloud"` when you run `plan`. The comparison below is for when that changes, and is the case for changing it. See [Infrastructure as code](../choose-a-setup/infrastructure-as-code.md#choose-how-temporal-runs).
+    Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither, so Tamtree cannot connect to it. The comparison below is for when that changes, and is the case for changing it.
 
 ```
 cloud_monthly = 100                                    # Essentials base, 1M actions included
@@ -194,7 +194,7 @@ Above 5M billable actions the rate steps down toward $25/M. Only the two ends of
 | 350,000 | 3.5M | **$225** | up to about $60 + your time |
 | 600,000 | 6.0M | **$350** | about $60 to $120 + your time |
 
-On the EKS stack, running Temporal yourself adds little: at first its pods fit the nodes you already run, and its two databases share the RDS instance you already pay for. The table allows for one extra node as it grows. The choice is therefore mostly about whether an hour or two of your time a month is worth more than the difference. Below about 1M actions a month, Cloud is $100 and running it yourself is about $60 plus your attention; either is reasonable.
+On Kubernetes, running Temporal yourself adds little: at first its pods fit the nodes you already run, and its two databases can share the managed Postgres you already pay for. The table allows for one extra node as it grows. The choice is therefore mostly about whether an hour or two of your time a month is worth more than the difference. Below about 1M actions a month, Cloud is $100 and running it yourself is about $60 plus your attention; either is reasonable.
 
 ### Managed Postgres or a container
 
@@ -214,13 +214,13 @@ monthly = 730 × 0.045 × nat_count  +  0.045 × GB_processed
 
 | Setup | Fixed | + 100 GB | + 1 TB |
 |---|---|---|---|
-| `ha_nat = false` (default) | $32.85 | $37.35 | $77.85 |
+| One NAT gateway | $32.85 | $37.35 | $77.85 |
 | 2 zones | $65.70 | $70.20 | $110.70 |
 | 3 zones | $98.55 | $103.05 | $143.55 |
 
 **The per-GB charge can exceed the gateway fee.** Every image pull, every model API call and every outgoing webhook passes through it. Workers calling a model provider heavily can run up a NAT bill in the thousands.
 
-That is why `aws-eks` adds an **S3 gateway endpoint**: traffic to S3, which includes every file a run writes, skips the NAT gateway, and the endpoint is free. It is both cheaper and faster, so there is no setting to turn it off.
+So add an **S3 gateway endpoint** to the VPC: traffic to S3, which includes every file a run writes, then skips the NAT gateway, and the endpoint is free. It is both cheaper and faster.
 
 ### Traffic between zones
 
@@ -230,7 +230,7 @@ That is why `aws-eks` adds an **S3 gateway endpoint**: traffic to S3, which incl
 monthly = GB_crossing_AZ × rate × 2
 ```
 
-This is one reason the stack uses **two zones by default**. A third zone adds a third more traffic between zones for extra durability that most installs of this size do not need, and the chart's `topologySpread` spreads pods across every zone you give it.
+This is one reason to start with **two zones**. A third zone adds a third more traffic between zones for extra durability that most installs of this size do not need, and the chart's `topologySpread` spreads pods across every zone you give it.
 
 ### Managed Redis or a container
 
@@ -240,7 +240,7 @@ premium = 11.68 (cache.t4g.micro)  or  memorystore_1GB  −  0
 
 Tamtree uses Redis for short-lived data, such as caches, locks and the live stream of run events, and never as the only copy of anything. Losing it costs a cold cache, not data, and it was measured idling at **9 MiB**.
 
-So the answer is the opposite of Postgres: at the team size a Redis container is a fine choice, and $11.68 a month buys convenience, not protection against data loss. Both Kubernetes stacks use managed Redis because the extra cost there is small, not because a container would be wrong.
+So the answer is the opposite of Postgres: at the team size a Redis container is a fine choice, and $11.68 a month buys convenience, not protection against data loss. On Kubernetes with managed Postgres already in place, managed Redis is a reasonable choice because the extra cost is small, not because a container would be wrong.
 
 ### Egress
 
@@ -263,7 +263,7 @@ Each Kubernetes version gets 14 months of standard support on EKS, then 12 month
 $73/month  →  $438/month     # for doing nothing
 ```
 
-That is **6 times the price because of a date**, not because of use. It is the largest avoidable cost on this page: upgrade `kubernetes_version` once a year, and put the date in a calendar.
+That is **6 times the price because of a date**, not because of use. It is the largest avoidable cost on this page: upgrade the cluster's Kubernetes version once a year, and put the date in a calendar.
 
 ### GPUs for local models
 
@@ -346,7 +346,7 @@ flowchart TD
 
 **Compose across several servers: rare.** Two or three Docker hosts with an external Postgres and S3 works, but nothing here sets it up. If you have outgrown one server and do not want Kubernetes, it works, but you set it up and run it by hand.
 
-**Hosted Tamtree: not available.** There is no hosted Tamtree to buy. The [reference architecture](../advanced/saas-reference.md) for one is a design only.
+**Hosted Tamtree: not available.** There is no hosted Tamtree to buy.
 
 ## Where these numbers come from
 

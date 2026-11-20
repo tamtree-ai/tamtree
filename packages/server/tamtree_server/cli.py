@@ -198,6 +198,23 @@ def _run_webhook(host: str, port: int, reload: bool) -> None:
     _serve("tamtree_server.webhook_app:webhook_app", host, port, reload)
 
 
+#: Extra folders `--reload` watches, separated by `os.pathsep`. Development
+#: only: an application extension checked out beside the core (D21) lives
+#: outside the working directory, which is all uvicorn watches by default.
+RELOAD_DIRS_ENV = "TAMTREE_RELOAD_DIRS"
+
+
+def _reload_dirs(reload: bool, environ: dict[str, str] | None = None) -> list[str] | None:
+    """The folders `--reload` watches: the working directory plus any named in
+    `TAMTREE_RELOAD_DIRS`. `None` (uvicorn's default, the working directory)
+    when reload is off or nothing extra is named."""
+    env = os.environ if environ is None else environ
+    extra = [d for d in env.get(RELOAD_DIRS_ENV, "").split(os.pathsep) if d.strip()]
+    if not reload or not extra:
+        return None
+    return [os.getcwd(), *extra]
+
+
 def _serve(app: str, host: str, port: int, reload: bool) -> None:
     """One HTTP role, believing `X-Forwarded-For` only from the configured
     proxies (`TAMTREE_FORWARDED_ALLOW_IPS`), so `request.client` is the caller
@@ -211,6 +228,7 @@ def _serve(app: str, host: str, port: int, reload: bool) -> None:
         host=host,
         port=port,
         reload=reload,
+        reload_dirs=_reload_dirs(reload),
         proxy_headers=True,
         forwarded_allow_ips=Settings().forwarded_allow_ips,
     )
@@ -275,8 +293,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # so it needs the same routing table the API has — loaded on its own loop.
     if settings.workspace_export_enabled:
         from tamtree_server.credentials import EnvelopeEncryptionProvider
-        from tamtree_server.telemetry_connectors import start_connector_refresh
+        from tamtree_server.telemetry_connectors import (
+            ConnectorSpanRouter,
+            start_connector_refresh,
+        )
 
+        # S10: registered before the extension boots, which may replace it.
+        registry.register_hook("workspace_span_router", ConnectorSpanRouter())
         start_connector_refresh(
             db_engine,
             credentials=EnvelopeEncryptionProvider(db_engine, crypto),
@@ -350,7 +373,9 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # the runs namespace (§10.3); connected lazily on first activation.
         return await _temporal_connect(settings.temporal_address, NAMESPACE_RUNS)
 
-    promotions = PgPromotionGateway(db_engine, runs_client_factory=_promotion_runs_client)
+    promotions = PgPromotionGateway(
+        db_engine, runs_client_factory=_promotion_runs_client, registry=registry
+    )
     from tamtree_server.codepackage_gateway import PgCodePackageGateway
     from tamtree_server.skillscan_gateway import PgSkillScanGateway
 
@@ -658,6 +683,10 @@ def _run_worker(queues: list[str], namespace: str | None, debug: bool = False) -
         if application_extension() is not None:
             extension_engine = create_engine(settings.worker_database_url())
             context = await attach_to_worker(context, extension_engine, settings)
+        # S10: after the extension's boot, which may have registered the router.
+        from tamtree_server.telemetry import install_workspace_span_router
+
+        install_workspace_span_router(context.registry.workspace_span_router())
         await run_worker(context)
 
     asyncio.run(_main())

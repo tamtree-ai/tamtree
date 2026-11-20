@@ -98,7 +98,7 @@ from tamtree_server.resume_route import resume_router
 from tamtree_server.search_api import search_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
-from tamtree_server.telemetry import configure_telemetry
+from tamtree_server.telemetry import configure_telemetry, install_workspace_span_router
 from tamtree_server.turn_try_api import turn_try_router
 from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
@@ -303,8 +303,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # reads, so a flag left off costs one boolean and no polling.
     if settings.workspace_export_enabled:
         from tamtree_server.credentials import EnvelopeEncryptionProvider
-        from tamtree_server.telemetry_connectors import start_connector_refresh
+        from tamtree_server.telemetry_connectors import (
+            ConnectorSpanRouter,
+            start_connector_refresh,
+        )
 
+        # S10: the core's router, registered before the extension boots so an
+        # extension's own router replaces it (last registration wins).
+        registry.register_hook("workspace_span_router", ConnectorSpanRouter())
         start_connector_refresh(
             engine,
             credentials=EnvelopeEncryptionProvider(engine, crypto),
@@ -328,6 +334,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # An installed application extension boots last, after the server's own
     # hooks are in place, so a hook it registers is the one that wins.
     await boot_api_extension(registry, engine, settings, audit_sink)
+    # S10: after the extension's boot, which may have registered the router.
+    install_workspace_span_router(registry.workspace_span_router())
     app.state.registry = registry
     app.state.settings = settings
 

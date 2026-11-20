@@ -6,19 +6,15 @@
 # architecture document, the hook definitions and the gates' own documentation.
 # A stale entry fails the check, so this list only ever shrinks unless a new
 # entry is reviewed in.
-deploy/tofu/stacks/saas-reference/outputs.tf:folder
 docs/adr/0004-kernel-never-published.md:folder
 docs/architecture.md:folder
 docs/contributing/find-your-way/where-a-change-goes.md:folder
-docs/contributing/ship-it/deployment-review.md:folder
 docs/contributing/ship-it/gates.md:folder
 docs/developer-guide/package/extension-contracts.md:folder
 docs/developer-guide/package/migrating-to-2.0.md:folder
-docs/self-hosting/advanced/saas-reference.md:folder
 packages/ai/tests/test_catalog_snapshot_guard.py:folder
 packages/kernel/README.md:folder
 packages/kernel/tamtree_kernel/defaults.py:folder
-packages/kernel/tamtree_kernel/hooks.py:folder
 packages/kernel/tests/contracts/test_hooks_contract.py:folder
 packages/plugin-sdk/tamtree_plugin_sdk/groups.py:folder
 packages/plugin-sdk/tamtree_plugin_sdk/tiers.py:folder

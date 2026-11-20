@@ -11,8 +11,11 @@ import uuid
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import PromotionGateItem
+from tamtree_engine import PromotionGateItem, PromotionOutcome
+from tamtree_kernel.defaults import AutoPromotionApprover
+from tamtree_kernel.hooks import PromotionReview
 from tamtree_kernel.ids import uuid7
+from tamtree_kernel.registry import PluginRegistry
 from tamtree_server.promotiongateway import PgPromotionGateway
 
 
@@ -211,5 +214,95 @@ async def test_failed_or_missing_eval_run_fails_closed(
 
     assert outcome.published is False
     assert all(r.passed is False for r in outcome.results)
+    status, _ = await _version_state(admin_engine, candidate_id)
+    assert status == "blocked"
+
+
+class _HoldingApprover:
+    def __init__(self) -> None:
+        self.reviews: list[PromotionReview] = []
+
+    async def review(self, review: PromotionReview) -> bool:
+        self.reviews.append(review)
+        return False
+
+
+async def _finalize_one_passing_gate(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> tuple[str, str, str, PromotionOutcome]:
+    ws = await _seed_workspace(admin_engine)
+    flow_id, candidate_id = await _seed_flow_with_candidate(admin_engine, ws)
+    suite, run = await _seed_eval_run(
+        admin_engine, ws, flow_id, version=2, status="succeeded", score=0.95
+    )
+    gateway = PgPromotionGateway(engine_role_engine, registry=registry)
+    outcome = await gateway.finalize_promotion(
+        ws,
+        flow_id=flow_id,
+        version_id=candidate_id,
+        candidate_version=2,
+        gates=[PromotionGateItem(eval_run_id=run, suite_id=suite, threshold=0.9)],
+    )
+    return ws, flow_id, candidate_id, outcome
+
+
+async def test_approver_holds_a_gate_passing_candidate(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Licensing S6: a holding approver leaves the candidate `pending_gate` and
+    the active version where it was."""
+    approver = _HoldingApprover()
+    registry = PluginRegistry()
+    registry.register_hook("promotion_approver", approver)
+    ws, flow_id, candidate_id, outcome = await _finalize_one_passing_gate(
+        admin_engine, engine_role_engine, registry
+    )
+
+    assert outcome.published is False
+    assert outcome.held is True
+    status, _ = await _version_state(admin_engine, candidate_id)
+    assert status == "pending_gate"
+    assert await _active_version_id(admin_engine, flow_id) != candidate_id
+    assert [(r.workspace_id, r.version_id, r.eval_score) for r in approver.reviews] == [
+        (ws, candidate_id, 0.95)
+    ]
+
+
+async def test_default_approver_publishes_as_before(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    registry = PluginRegistry()
+    registry.register_hook("promotion_approver", AutoPromotionApprover())
+    _, flow_id, candidate_id, outcome = await _finalize_one_passing_gate(
+        admin_engine, engine_role_engine, registry
+    )
+
+    assert outcome.published is True
+    assert outcome.held is False
+    assert await _active_version_id(admin_engine, flow_id) == candidate_id
+
+
+async def test_approver_is_not_asked_when_a_gate_fails(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    approver = _HoldingApprover()
+    registry = PluginRegistry()
+    registry.register_hook("promotion_approver", approver)
+    ws = await _seed_workspace(admin_engine)
+    flow_id, candidate_id = await _seed_flow_with_candidate(admin_engine, ws)
+    suite, run = await _seed_eval_run(
+        admin_engine, ws, flow_id, version=2, status="succeeded", score=0.5
+    )
+    outcome = await PgPromotionGateway(engine_role_engine, registry=registry).finalize_promotion(
+        ws,
+        flow_id=flow_id,
+        version_id=candidate_id,
+        candidate_version=2,
+        gates=[PromotionGateItem(eval_run_id=run, suite_id=suite, threshold=0.9)],
+    )
+
+    assert outcome.published is False
+    assert outcome.held is False
+    assert approver.reviews == []
     status, _ = await _version_state(admin_engine, candidate_id)
     assert status == "blocked"

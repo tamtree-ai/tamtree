@@ -96,6 +96,13 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
         s3_region=settings.s3_region,
     )
     configure_telemetry(settings, component="webhook", registry=_telemetry_registry(settings))
+    if settings.workspace_export_enabled:
+        # S10: the webhook boots no extension, so it installs the core's router
+        # directly, as it added the routing processor before.
+        from tamtree_server.telemetry import install_workspace_span_router
+        from tamtree_server.telemetry_connectors import ConnectorSpanRouter
+
+        install_workspace_span_router(ConnectorSpanRouter())
     app.state.settings = settings
     try:
         workspace_id = await resolve_default_workspace(

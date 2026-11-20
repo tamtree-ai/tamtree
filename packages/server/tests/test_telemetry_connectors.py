@@ -17,10 +17,9 @@ import pytest
 from opentelemetry.sdk.trace.export import SpanExportResult
 from opentelemetry.trace import SpanContext, Status, StatusCode, TraceFlags
 from tamtree_server import telemetry_connectors
+from tamtree_server.telemetry import CONTENT_ATTRIBUTES, FilteredSpan, OperatorContentFilter
 from tamtree_server.telemetry_connectors import (
-    CONTENT_ATTRIBUTES,
     ConnectorConfig,
-    OperatorContentFilter,
     WorkspaceConnectorRouter,
     WorkspaceRoutingSpanProcessor,
 )
@@ -494,7 +493,7 @@ def test_a_filtered_span_still_encodes_as_otlp() -> None:
     # The cast is the assertion: the proxy is structural, not a `ReadableSpan`
     # subclass, and the encoder is fine with that because it only ever reads
     # public attributes.
-    proxied = cast(Any, telemetry_connectors._FilteredSpan(real))
+    proxied = cast(Any, FilteredSpan(real))
     encoded = str(encode_spans([proxied]))
 
     assert "the customer's message" not in encoded

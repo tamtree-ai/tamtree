@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, searchForWorkspaceRoot, type Plugin } from 'vite';
 
 /** Absolute path of `target`, read relative to this file's folder. */
 function fromHere(target: string): string {
@@ -45,6 +45,12 @@ export default defineConfig(({ mode }) => {
       dedupe: extension ? ['react', 'react-dom', 'react-router', '@tanstack/react-query'] : [],
     },
     server: {
+      // The dev server serves files under the workspace root only. An
+      // extension checked out beside the core (D21) is outside it, so its
+      // folder is allowed as well; unset, Vite's default applies.
+      fs: extension
+        ? { allow: [searchForWorkspaceRoot(process.cwd()), extension.slice(0, extension.lastIndexOf('/'))] }
+        : undefined,
       proxy: {
         '/api': 'http://localhost:8000',
         // Same-origin embed: snippets use this origin for `/v1/widgets/...`.

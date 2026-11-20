@@ -125,28 +125,14 @@ The multi-platform form matters on mixed teams: a lockfile generated on one arch
 deploy/tofu/
   modules/
     cloud-init-compose/     provider-agnostic first boot (the single-VM tier)
-    temporal-selfhosted/    the official Temporal chart against any Postgres
-    tamtree-chart-values/   the values contract between stack and chart
   stacks/
     hetzner-single-vm/      one Hetzner server, firewall, volume, DNS
     do-single-vm/           DigitalOcean, optional managed Postgres
-    aws-eks/                EKS, RDS, ElastiCache, S3 via IRSA
-    gcp-gke/                GKE, Cloud SQL, Memorystore, GCS
 ```
 
-Modules are provider-agnostic wherever they can be, and all three genuinely are:
 `cloud-init-compose` renders a cloud-config and touches no cloud API, so the same module drives
 every single-VM stack — and a VM you made by hand, if you want the first-boot script without the
-provisioning. `temporal-selfhosted` touches only Kubernetes and Helm, so it takes an RDS endpoint
-or a Cloud SQL one without knowing the difference. `tamtree-chart-values` creates nothing at all,
-which is what lets CI render it with dummy inputs and check it against the real chart with no cloud
-account (`scripts/check_tofu_chart_values.py`).
-
-The single-VM stacks stay hand-rolled; the EKS stack uses the community VPC and EKS modules. That
-asymmetry is deliberate — a private-subnet EKS VPC is route tables, NAT gateways, and the two
-`kubernetes.io/role` subnet tags without which a LoadBalancer Service silently never provisions,
-and hand-rolling that from a repository with no AWS account to test against is how you ship
-something that has never worked. GKE needs less of it, so it is hand-rolled too.
+provisioning. The stacks are hand-rolled.
 
 Per-provider `dns` and `firewall` wrappers are written **when a stack consumes them**, not before.
 An unused provider wrapper is a maintenance cost with no reader.

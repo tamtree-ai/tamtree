@@ -456,15 +456,8 @@ jobs:
       matrix:
         dir:
           - deploy/tofu/modules/cloud-init-compose
-          - deploy/tofu/modules/temporal-selfhosted
-          - deploy/tofu/modules/tamtree-chart-values
           - deploy/tofu/stacks/hetzner-single-vm
           - deploy/tofu/stacks/do-single-vm
-          - deploy/tofu/stacks/aws-eks
-          - deploy/tofu/stacks/gcp-gke
-          # Reference architecture — validate-only. There is no apply step in any
-          # workflow, and the stack declares no backend, so this is structural.
-          - deploy/tofu/stacks/saas-reference
     steps:
       - uses: actions/checkout@v4
       - uses: opentofu/setup-opentofu@v1
@@ -486,23 +479,6 @@ jobs:
         run: |
           tflint --init --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
           tflint --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
-
-  tofu-chart-values:
-    name: stack-generated chart values render (P7.1)
-    runs-on: ubuntu-latest
-    # `tofu validate` sees the generated values as an opaque YAML string and
-    # `helm lint` never sees the stack, so a renamed chart key would break every
-    # EKS and GKE install with no gate noticing. This renders the values module
-    # with dummy inputs and templates the real chart from them — no cloud
-    # credentials involved, because the module creates nothing.
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: opentofu/setup-opentofu@v1
-        with:
-          tofu_version: 1.12.5
-      - uses: azure/setup-helm@v4
-      - run: uv run python scripts/check_tofu_chart_values.py
 
   trivy-scan:
     name: trivy image scan (SEC-G2)

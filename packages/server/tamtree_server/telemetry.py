@@ -159,6 +159,13 @@ _BLOCKING_ACTIONS = frozenset({"block"})
 _TRACER: Any = None
 _CONFIGURED = False
 _RECORDER: ExportRecorder | None = None
+#: The process's provider, kept so a workspace router's processors can be added
+#: after the application extension boots (S10). `None` until one is built.
+_PROVIDER: Any = None
+#: What a provider built later is labelled with; set by `configure_telemetry`.
+_RESOURCE: dict[str, str] = {}
+#: The `WorkspaceSpanRouter` whose processors were installed, or `None`.
+_WORKSPACE_ROUTER: Any = None
 
 # Set immediately around a `start_span` call so `_ForcedIdGenerator` mints the
 # id we computed rather than a random one. A ContextVar, not an attribute:
@@ -294,77 +301,192 @@ def endpoint_host(endpoint: str) -> str:
 _endpoint_host = endpoint_host
 
 
+# -- content split (OB2-D7) ----------------------------------------------------
+# The operator's half of the per-consumer content split, and the span filter
+# every consumer uses. Here rather than in `telemetry_connectors` because the
+# operator's pipeline needs them in every edition (S10).
+
+#: Span attributes that carry user text. Everything else on a Tamtree span is
+#: metadata — ids, timings, token counts, verdicts — and rides to every
+#: destination. Kept beside the emitters that set them (`telemetry.py`).
+CONTENT_ATTRIBUTES = frozenset(
+    {
+        "gen_ai.prompt",
+        "gen_ai.completion",
+        "tamtree.tool.result_summary",
+    }
+)
+
+
+class FilteredSpan:
+    """A read-only view of a span with its content attributes removed.
+
+    A proxy rather than a copy: `ReadableSpan` is the SDK's own type and
+    rebuilding one would mean tracking every field it grows. Delegation keeps
+    this correct as the SDK moves, and the two things we override are the two
+    that can carry user text — the attributes, and the status *description*
+    (an error string routinely quotes the input that caused it, which is why
+    w1 gated it on the content flag in the first place).
+    """
+
+    __slots__ = ("_attributes", "_span")
+
+    def __init__(self, span: Any) -> None:
+        self._span = span
+        attributes = dict(getattr(span, "attributes", None) or {})
+        self._attributes = {
+            key: value for key, value in attributes.items() if key not in CONTENT_ATTRIBUTES
+        }
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._span, name)
+
+    @property
+    def attributes(self) -> dict[str, Any]:
+        return self._attributes
+
+    @property
+    def status(self) -> Any:
+        status = self._span.status
+        description = getattr(status, "description", None)
+        if not description:
+            return status
+        from opentelemetry.trace import Status
+
+        return Status(status_code=status.status_code)
+
+
+def filter_content(span: Any, *, allow_content: bool) -> Any:
+    if allow_content:
+        return span
+    return FilteredSpan(span)
+
+
+class OperatorContentFilter:
+    """The operator's half of the content split.
+
+    w1 decided at emission time; with fan-out the span carries the text
+    in-process, so this restores the operator's exact wire behaviour — nothing
+    reaches the operator's collector unless `TAMTREE_OTEL_CONTENT` is set.
+    """
+
+    def __init__(self, exporter: Any) -> None:
+        self._exporter = exporter
+
+    def export(self, spans: Any) -> Any:
+        if otel_content_enabled():
+            return self._exporter.export(spans)
+        return self._exporter.export([FilteredSpan(span) for span in spans])
+
+    def shutdown(self) -> None:
+        self._exporter.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        flush = getattr(self._exporter, "force_flush", None)
+        return bool(flush(timeout_millis)) if flush is not None else True
+
+
 def configure_telemetry(settings: Any, *, component: str, registry: Any = None) -> None:
-    """Wire the OTel pipeline once per process, at API/worker boot.
+    """Wire the operator's OTel pipeline once per process, at API/worker boot.
 
-    Two independent reasons to build one, and either is enough (OB2-T12):
-
-    * the **operator** named an exporter (`OTEL_TRACES_EXPORTER`) — the D7
-      original; or
-    * the operator allowed **workspaces** to name their own
-      (`TAMTREE_WORKSPACE_EXPORT=1`), in which case a provider must exist even
-      with no collector of the operator's own, or a workspace connector would
-      have no spans to route.
+    Builds a provider only when the operator named an exporter
+    (`OTEL_TRACES_EXPORTER`, D7). A workspace's own destinations are added
+    later, by `install_workspace_span_router`, once the application extension
+    has booted and could have registered a router (S10): the extension boots
+    after this runs, so asking for its router here would ask too early.
 
     Neither ⇒ `_TRACER` stays `None` and every span call is a no-op, exactly as
     before. Never raises: a broken telemetry config must not stop a boot.
     """
-    global _TRACER, _CONFIGURED, _RECORDER
+    global _TRACER, _CONFIGURED, _RECORDER, _PROVIDER
     if _CONFIGURED:
         return
     _CONFIGURED = True
+    _RESOURCE.update(
+        {
+            "service.name": getattr(settings, "otel_service_name", "tamtree"),
+            "tamtree.component": component,
+        }
+    )
     kind = (getattr(settings, "otel_traces_exporter", "") or "").strip().lower()
-    operator_exports = kind not in ("", "none")
-    workspace_exports = bool(getattr(settings, "workspace_export_enabled", False))
-    if not operator_exports and not workspace_exports:
-        return  # D7: nobody named a destination ⇒ traces stay local no-ops
+    if kind in ("", "none"):
+        return  # D7: the operator named no destination ⇒ traces stay local no-ops
     try:
-        from opentelemetry import trace
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        from tamtree_server.telemetry_connectors import (
-            OperatorContentFilter,
-            WorkspaceRoutingSpanProcessor,
+        provider = _new_provider()
+        exporter, exporter_host = _build_exporter(kind, settings, registry)
+        # The content filter sits *under* the recorder so what the recorder
+        # counts is what was sent. It restores w1's exact wire behaviour now
+        # that content is stripped per consumer rather than at emission.
+        _RECORDER = ExportRecorder(
+            OperatorContentFilter(exporter), kind=kind, endpoint=exporter_host
         )
-
-        resource = Resource.create(
-            {
-                "service.name": getattr(settings, "otel_service_name", "tamtree"),
-                "tamtree.component": component,
-            }
-        )
-        # Structurally typed, not subclassed: this module imports opentelemetry
-        # lazily on purpose, so `_ForcedIdGenerator` and `ExportRecorder` cannot
-        # inherit from SDK base classes at definition time. Both implement the
-        # full interface OTel calls.
-        provider = TracerProvider(resource=resource, id_generator=cast(Any, _ForcedIdGenerator()))
-        if operator_exports:
-            exporter, exporter_host = _build_exporter(kind, settings, registry)
-            # The content filter sits *under* the recorder so what the recorder
-            # counts is what was sent. It restores w1's exact wire behaviour now
-            # that content is stripped per consumer rather than at emission.
-            _RECORDER = ExportRecorder(
-                OperatorContentFilter(exporter), kind=kind, endpoint=exporter_host
-            )
-            provider.add_span_processor(BatchSpanProcessor(cast(Any, _RECORDER)))
-        if workspace_exports:
-            # Alongside, never instead of: the operator's pipeline above cannot
-            # be changed by anything a workspace configures (OB2-D6).
-            provider.add_span_processor(cast(Any, WorkspaceRoutingSpanProcessor()))
-        trace.set_tracer_provider(provider)
-        _TRACER = trace.get_tracer("tamtree.runs")
-        logger.info(
-            "otel traces enabled (exporter=%s, workspace_connectors=%s, component=%s)",
-            kind or "none",
-            workspace_exports,
-            component,
-        )
+        provider.add_span_processor(BatchSpanProcessor(cast(Any, _RECORDER)))
+        _activate(provider)
+        logger.info("otel traces enabled (exporter=%s, component=%s)", kind, component)
     except Exception:  # pragma: no cover - defensive: telemetry is never fatal
         logger.exception("otel setup failed; traces disabled")
         _TRACER = None
         _RECORDER = None
+        _PROVIDER = None
+
+
+def install_workspace_span_router(router: Any) -> None:
+    """Add a `WorkspaceSpanRouter`'s processors beside the operator's (S10).
+
+    Called once per process after the application extension has booted. A
+    router with no processors (the community default) changes nothing: no
+    provider is built, and `content_wanted` keeps answering from the operator's
+    switch alone. Otherwise a provider is built if the operator did not ask for
+    one, because a workspace destination needs spans even with no collector of
+    the operator's own. Alongside, never instead of: nothing a workspace
+    configures can change what the operator's collector receives (OB2-D6).
+    Never raises.
+    """
+    global _WORKSPACE_ROUTER, _TRACER, _PROVIDER
+    if router is None or _WORKSPACE_ROUTER is not None:
+        return
+    try:
+        processors = list(router.span_processors())
+        if not processors:
+            return
+        provider = _PROVIDER
+        if provider is None:
+            provider = _new_provider()
+            _activate(provider)
+        for processor in processors:
+            provider.add_span_processor(processor)
+        _WORKSPACE_ROUTER = router
+        logger.info(
+            "otel workspace span routing enabled (processors=%d, component=%s)",
+            len(processors),
+            _RESOURCE.get("tamtree.component", ""),
+        )
+    except Exception:  # pragma: no cover - defensive: telemetry is never fatal
+        logger.exception("workspace span routing setup failed; workspace export disabled")
+        _WORKSPACE_ROUTER = None
+
+
+def _new_provider() -> Any:
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+
+    # Structurally typed, not subclassed: this module imports opentelemetry
+    # lazily on purpose, so `_ForcedIdGenerator` and `ExportRecorder` cannot
+    # inherit from SDK base classes at definition time. Both implement the
+    # full interface OTel calls.
+    resource = Resource.create(dict(_RESOURCE) or {"service.name": "tamtree"})
+    return TracerProvider(resource=resource, id_generator=cast(Any, _ForcedIdGenerator()))
+
+
+def _activate(provider: Any) -> None:
+    global _TRACER, _PROVIDER
+    from opentelemetry import trace
+
+    trace.set_tracer_provider(provider)
+    _PROVIDER = provider
+    _TRACER = trace.get_tracer("tamtree.runs")
 
 
 def export_status() -> dict[str, Any]:
@@ -853,9 +975,11 @@ def send_test_span(*, workspace_id: str, connector_id: str | None = None) -> dic
     question an admin can ask without waiting for a run, and without the
     operator's collector (which may not exist) confusing the answer.
     """
-    from tamtree_server.telemetry_connectors import router
-
     if connector_id is not None:
+        # Only the connector test reaches into the connector module: without a
+        # `connector_id` this is the operator's own test trace (S10).
+        from tamtree_server.telemetry_connectors import router
+
         if _TRACER is None:
             return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
         return _test_connector(workspace_id, connector_id, router)
@@ -944,9 +1068,10 @@ def content_wanted(workspace_id: str) -> bool:
         return True
     if not workspace_id:
         return False
-    from tamtree_server.telemetry_connectors import router
-
-    return router.wants_content(workspace_id)
+    # Asked of the installed `WorkspaceSpanRouter` (S10); none installed means
+    # no workspace destination, so only the operator's switch above counts.
+    router = _WORKSPACE_ROUTER
+    return bool(router is not None and router.wants_content(workspace_id))
 
 
 def _json_attr(value: Any) -> str:

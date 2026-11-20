@@ -411,6 +411,8 @@ implement them in the application.
 | `entitlement_gate` | `EntitlementGate` | `check` | `EntitlementGateContract` |
 | `audit_sink` | `AuditSink` | `record` | `AuditSinkContract` |
 | `authorization_policy` | `AuthorizationPolicy` | `grants`, `resource_scoped` | `AuthorizationPolicyContract` |
+| `promotion_approver` | `PromotionApprover` | `review` | `PromotionApproverContract` |
+| `workspace_span_router` | `WorkspaceSpanRouter` | `span_processors`, `wants_content` | `WorkspaceSpanRouterContract` |
 
 ```python
 # AuthProvider
@@ -430,6 +432,15 @@ async def record(self, entry: AuditEntry) -> None: ...               # OSS defau
 resource_scoped: bool                                                # False: grants never vary by project
 async def grants(self, workspace_id: str, user_id: str, role: str | None) -> Grants: ...
                                                                      # OSS default: the fixed-role table
+
+# PromotionApprover: asked only after every evaluation gate passed; False holds
+# the candidate at pending_gate (licensing S6)
+async def review(self, review: PromotionReview) -> bool: ...        # OSS default: True
+
+# WorkspaceSpanRouter: asked once after the extension boots, and on every span;
+# both synchronous. Processors are added beside the operator's pipeline
+def span_processors(self) -> list[Any]: ...                         # OSS default: []
+def wants_content(self, workspace_id: str) -> bool: ...              # OSS default: False
 ```
 
 `AuthorizationPolicy` only says what a member holds. The core evaluates every

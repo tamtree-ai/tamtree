@@ -9,9 +9,9 @@ real session auth replaces their registration at P2.2.
 """
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from tamtree_kernel.hooks import AuditEntry, WorkspaceContext
+from tamtree_kernel.hooks import AuditEntry, PromotionReview, WorkspaceContext
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, Request
@@ -65,6 +65,24 @@ class LoggingAuditSink:
         )
 
 
+class AutoPromotionApprover:
+    """The community approver: a candidate that passed its gates goes live."""
+
+    async def review(self, review: PromotionReview) -> bool:
+        return True
+
+
+class NoWorkspaceSpanRouter:
+    """The community router: no workspace destinations, so no processor is
+    added, nothing polls, and no span carries content on a workspace's behalf."""
+
+    def span_processors(self) -> list[Any]:
+        return []
+
+    def wants_content(self, workspace_id: str) -> bool:
+        return False
+
+
 def register(registrar: "PluginRegistrar") -> None:
     from tamtree_kernel.registry import unwrap_registrar
 
@@ -73,3 +91,5 @@ def register(registrar: "PluginRegistrar") -> None:
     registry.register_hook("workspace_resolver", DefaultWorkspaceResolver())
     registry.register_hook("entitlement_gate", AllowAllEntitlementGate())
     registry.register_hook("audit_sink", LoggingAuditSink())
+    registry.register_hook("promotion_approver", AutoPromotionApprover())
+    registry.register_hook("workspace_span_router", NoWorkspaceSpanRouter())

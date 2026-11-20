@@ -13,7 +13,9 @@ from tamtree_kernel.testing.contracts import (
     AuthProviderContract,
     EntitlementGateContract,
     IdempotencyStoreContract,
+    PromotionApproverContract,
     WorkspaceResolverContract,
+    WorkspaceSpanRouterContract,
 )
 from tamtree_kernel.testing.fakes import FakeRunContext
 
@@ -25,5 +27,7 @@ __all__ = [
     "EntitlementGateContract",
     "FakeRunContext",
     "IdempotencyStoreContract",
+    "PromotionApproverContract",
     "WorkspaceResolverContract",
+    "WorkspaceSpanRouterContract",
 ]

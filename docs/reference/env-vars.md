@@ -153,6 +153,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_MEMORY_STORE` | `ai/tamtree_ai/harness.py`, `server/tamtree_server/memorystores.py` |
 | `TAMTREE_OTEL_CONTENT` | `server/tamtree_server/telemetry.py` |
 | `TAMTREE_PKG_CACHE` | `server/tamtree_server/code_package_store.py` |
+| `TAMTREE_RELOAD_DIRS` | `server/tamtree_server/cli.py` |
 | `TAMTREE_S3_GET_MAX_BYTES` | `nodes/tamtree_nodes/connectors/launch.py` |
 | `TAMTREE_SANDBOX_GID` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `exec/tamtree_exec/sandbox.py` |

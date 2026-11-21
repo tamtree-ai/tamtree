@@ -36,7 +36,7 @@ import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
-import { FlowKindBadge } from '../components/flows/FlowKindBadge';
+import { FlowKindIcon } from '../components/flows/FlowKindIcon';
 import { flowChips, flowStatus, flowStatusKey, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
@@ -825,7 +825,14 @@ function FlowCard({
          kind glyph, which was the same on every card; the per-id hue is not.
          Its kind is the chip row's first badge. */
       leading={<IdentityTile id={flow.id} label={flow.name} />}
-      title={flow.name}
+      /* The kind icon flows after the name's last word, so a two-line name
+         keeps the card's 2-line clamp. */
+      title={
+        <>
+          {flow.name}
+          <FlowKindIcon kind={flow.flow_type} className="ml-1.5 align-[-2px]" />
+        </>
+      }
       /* A version is news only once there is one: `v0` on every draft was a
          repeated mark. */
       badge={flow.published_version > 0 ? <Identifier>v{flow.published_version}</Identifier> : undefined}
@@ -835,9 +842,6 @@ function FlowCard({
       description={flow.description}
       chips={
         <>
-          {/* Both kinds marked (Prasad, 2026-11-21): a crew-only icon left most
-              cards with no indicator at all. */}
-          <FlowKindBadge kind={flow.flow_type} />
           {/* The table's rule (T20c): a badge for Blocked / Pending gate only.
               Draft and Published are a quiet word in the footer. */}
           {attention && <Badge tone={status.tone}>{status.label}</Badge>}
@@ -874,9 +878,7 @@ function FlowCard({
       }
       footer={
         <>
-          {/* Round 3: the card says *when*. "Step-by-step" on every card said
-              nothing; whether it ran, and when it last changed, is what an
-              operator scans a library for. */}
+          {/* Round 3: the card says *when*. Its kind is the icon by the title. */}
           <span className="flex min-w-0 items-center gap-1.5">
             {!attention && <span className="shrink-0">{status.label} ·</span>}
             <span className="truncate">
@@ -1074,7 +1076,7 @@ function FlowsTable({
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
-                    <FlowKindBadge kind={flow.flow_type} className="shrink-0" />
+                    <FlowKindIcon kind={flow.flow_type} />
                     {parents && parents.length > 0 && <SubflowChip parents={parents} />}
                     {nest?.orphan && <SubflowChip />}
                     {pinned.has(flow.id) && (
@@ -1128,7 +1130,7 @@ function FlowsTable({
                         />
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
-                        <FlowKindBadge kind={child.flow.flow_type} className="shrink-0" />
+                        <FlowKindIcon kind={child.flow.flow_type} />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}

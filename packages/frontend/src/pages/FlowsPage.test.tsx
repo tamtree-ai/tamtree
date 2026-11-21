@@ -983,8 +983,8 @@ describe('FlowsPage page frame', () => {
     expect(screen.getByText('Draft ·')).toBeTruthy();
     expect(await screen.findByText(/No runs in 30d · updated/)).toBeTruthy();
     expect(screen.getByText('Blocked')).toBeTruthy();
-    // Every card names its kind (Prasad, 2026-11-21), crew or not.
-    expect(screen.getAllByText('Step-by-step')).toHaveLength(2);
+    // Every card marks its kind with an icon, crew or not (Prasad, 2026-11-21).
+    expect(screen.getAllByRole('img', { name: 'Step-by-step workflow' })).toHaveLength(2);
   });
 
   it('degrades the stat strip to — on a rollup failure without blanking the list', async () => {

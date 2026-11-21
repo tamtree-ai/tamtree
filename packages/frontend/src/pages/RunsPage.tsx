@@ -21,7 +21,7 @@ import { AlertTriangle, ChevronRight, CornerDownRight } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { FlowKindBadge, type FlowKind } from '../components/flows/FlowKindBadge';
+import { FlowKindIcon, type FlowKind } from '../components/flows/FlowKindIcon';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import {
   RUN_STATUS_CHOICES,
@@ -452,19 +452,19 @@ function RunRow({
             <CornerDownRight size={13} aria-hidden className="mt-1 shrink-0 text-ink-3" />
           )}
           <div className="min-w-0 max-w-[20rem]">
-            <span className="block truncate font-medium text-ink" title={name}>
-              {name}
-            </span>
-            {/* The kind sits on the id line, which has room: on the name line
-                it widened the column and pushed the table past its frame. A
-                turn row sits under its chat, which already says the kind. */}
-            <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-ink-3">
-              <span className="truncate">
-                run_{run.id.slice(0, 8)}
-                {/* In the flat list a chat turn still says which turn it is. */}
-                {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
+            {/* The kind is an icon after the name (Flows does the same); 14px,
+                so the column barely widens. A turn row sits under its chat,
+                which already shows it. */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium text-ink" title={name}>
+                {name}
               </span>
-              {kind && !turnRow && <FlowKindBadge kind={kind} className="shrink-0 font-sans" />}
+              {kind && !turnRow && <FlowKindIcon kind={kind} />}
+            </div>
+            <div className="truncate font-mono text-xs text-ink-3">
+              run_{run.id.slice(0, 8)}
+              {/* In the flat list a chat turn still says which turn it is. */}
+              {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
             </div>
           </div>
         </div>
@@ -557,17 +557,16 @@ function ConversationRow({
             turn count beside it. The count used to be a badge on the name
             line, which wrapped the name at most widths. */}
         <div className="min-w-0 max-w-[20rem]">
-          <span className="block truncate font-medium text-ink" title={group.flow_name}>
-            {group.flow_name}
-          </span>
-          {/* The kind on the id line, as on a run row. */}
-          <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-ink-3">
-            <span className="truncate">
-              chat_{group.conversation_id.slice(0, 8)}
-              {' · '}
-              <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium text-ink" title={group.flow_name}>
+              {group.flow_name}
             </span>
-            {kind && <FlowKindBadge kind={kind} className="shrink-0 font-sans" />}
+            {kind && <FlowKindIcon kind={kind} />}
+          </div>
+          <div className="truncate font-mono text-xs text-ink-3">
+            chat_{group.conversation_id.slice(0, 8)}
+            {' · '}
+            <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
           </div>
         </div>
       </Td>

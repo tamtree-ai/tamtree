@@ -336,7 +336,7 @@ function ServerCard({
     <EntityCard
       to={`/tools/servers/${server.id}`}
       className="min-h-0"
-      leading={<IdentityTile id={server.id} label={server.name} />}
+      leading={<IdentityTile id={server.id} label={server.name} size="sm" />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No

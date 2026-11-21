@@ -361,7 +361,7 @@ export function KnowledgePage() {
               key={kb.id}
               to={kbHref(kb)}
               leading={
-                <IdentityTile id={kb.id} label={kb.name} />
+                <IdentityTile id={kb.id} label={kb.name} size="sm" />
               }
               /* Sized to its content: the common (Flows) card. */
               className="min-h-0"

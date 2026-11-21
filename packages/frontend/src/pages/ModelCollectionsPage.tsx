@@ -299,7 +299,7 @@ export function ModelCollectionsPage() {
               key={collection.id}
               to={`/model-collections/${collection.id}`}
               leading={
-                <IdentityTile id={collection.id} label={collection.name} />
+                <IdentityTile id={collection.id} label={collection.name} size="sm" />
               }
               /* Sized to its content: the common (Flows) card. */
               className="min-h-0"

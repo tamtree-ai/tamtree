@@ -415,7 +415,7 @@ export function CredentialsPage() {
               to={`/credentials/${row.id}/edit`}
               className="min-h-0"
               leading={
-                <IdentityTile id={row.id} label={row.name} />
+                <IdentityTile id={row.id} label={row.name} size="sm" />
               }
               title={row.name}
               description={typeLabel(row.type)}

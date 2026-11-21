@@ -93,7 +93,10 @@ export function EntityCard({
       <div className="flex items-start gap-3">
         {leading}
         <div className="min-w-0 flex-1">
-          <div className="flex items-start">
+          {/* Same scale as the table row (Prasad, round 6): a `sm` tile and a
+              `text-sm` medium title, centred on the tile while it fits one
+              line. Callers pass `<IdentityTile size="sm" />` as `leading`. */}
+          <div className="flex min-h-7 items-center">
             {/* Two lines, not one. Single-line `truncate` rendered a
                 90-character record name as about 28 characters with no
                 tooltip and no second line — and the name is the card's own
@@ -104,7 +107,7 @@ export function EntityCard({
             <Link
               to={to}
               title={typeof title === 'string' ? title : undefined}
-              className="min-w-0 line-clamp-2 text-base font-medium text-ink after:absolute after:inset-0 hover:underline"
+              className="min-w-0 line-clamp-2 text-sm font-medium text-ink after:absolute after:inset-0 hover:underline"
             >
               {title}
             </Link>
@@ -119,7 +122,7 @@ export function EntityCard({
              card (its pin always shown) moves the meta left of the pin. */
           <div
             className={cn(
-              'flex h-6 shrink-0 items-center gap-1.5 text-ink-3',
+              'flex h-7 shrink-0 items-center gap-1.5 text-ink-3',
               (actions || pin) &&
                 'transition-opacity group-focus-within:opacity-0 group-hover:opacity-0 group-has-[[aria-pressed=true]]:mr-8',
             )}
@@ -166,7 +169,7 @@ export function EntityCardSkeleton() {
   return (
     <div className="flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface p-4">
       <div className="flex items-center gap-3">
-        <Skeleton className="h-10 w-10 shrink-0 rounded-md" />
+        <Skeleton className="h-7 w-7 shrink-0 rounded-sm" />
         <Skeleton className="h-4 w-32" />
       </div>
       <Skeleton className="h-3 w-full" />

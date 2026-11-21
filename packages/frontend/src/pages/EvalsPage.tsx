@@ -340,7 +340,7 @@ export function EvalsPage() {
               key={suite.id}
               to={`/evals/${suite.id}`}
               leading={
-                <IdentityTile id={suite.id} label={suite.name} />
+                <IdentityTile id={suite.id} label={suite.name} size="sm" />
               }
               /* Sized to its content: the common (Flows) card. */
               className="min-h-0"

@@ -241,7 +241,7 @@ function SkillCard({
       className="min-h-0"
       /* The hued monogram every list shares (D10). The warning is the edge
          and the chip; the tile keeps the record's own colour. */
-      leading={<IdentityTile id={skill.id} label={skill.name} />}
+      leading={<IdentityTile id={skill.id} label={skill.name} size="sm" />}
       title={skill.name}
       /* A version is news only once there is a second one: `v1` on every
          card was a repeated mark (the Flows card's `v0` rule). */

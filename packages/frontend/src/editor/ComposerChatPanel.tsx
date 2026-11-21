@@ -796,11 +796,13 @@ export function ComposerChatPanel({
             anything around it, competing with the panel's own name for the one
             row that should say whose panel this is.
 
-            The right side answers "what does pressing Send cost me". Before any
-            turn has run there is no number, so it answers the version of that
-            question a first-time reader is actually asking — the turn is
-            reversible — and hands the slot over to the real figures once there
-            are some. Two claims, one slot, never both at once. */}
+            The right side answers "what does pressing Send cost me", once a
+            turn has run. Before that it used to say "Every turn is one undo
+            away", but the empty state above says that same sentence at the
+            same moment, and in a 320px panel the line ran past the panel's
+            edge beside the model chip (enterprise-ui-polish T12). So the slot
+            stays empty until there are real figures, and the figures shrink
+            rather than overflow. */}
         <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2 text-xs text-ink-3">
           {hasProfiles && (
             <>
@@ -836,8 +838,8 @@ export function ComposerChatPanel({
           {/* Spelled out rather than reusing `UsageFooter`: that component
               carries its own rule and top margin, which is exactly the row this
               already is — nesting it drew the hairline twice. */}
-          {progress?.usage ? (
-            <span className="ml-auto flex shrink-0 gap-3.5">
+          {progress?.usage && (
+            <span className="ml-auto flex min-w-0 gap-3.5 overflow-hidden whitespace-nowrap">
               <span>
                 Tokens:{' '}
                 <b className="text-ink-2">
@@ -848,8 +850,6 @@ export function ComposerChatPanel({
                 Cost: <b className="text-ink-2">${progress.usage.costUsd.toFixed(4)}</b>
               </span>
             </span>
-          ) : (
-            <span className="ml-auto shrink-0">Every turn is one undo away</span>
           )}
         </div>
       </div>

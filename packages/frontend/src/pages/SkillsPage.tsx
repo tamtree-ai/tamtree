@@ -33,14 +33,14 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
 import { usePinned } from '../lib/pinned';
 import {
   anyScanPending,
-  attachmentLabel,
+  skillStatus,
   hasUpdateAvailable,
   matchesSkillFilter,
   matchesSkillSearch,
@@ -229,26 +229,34 @@ function SkillCard({
      its own is not a signal (TC-D9) — so the count says so in words too. */
   const cautions = skill.scan_findings.filter((finding) => finding.severity === 'warn').length;
 
+  /* Flows' card is the common card (round 3): a badge only where the card
+     needs a look, a quiet status word in the footer otherwise. "Checked" on
+     every card was a repeated mark, like Flows' "Draft". `pending` keeps its
+     badge: an unchecked skill cannot be attached yet. */
+  const resting = skill.scan_status === 'clean';
+  const agents = skill.attached_agents;
+
   return (
     <EntityCard
       to={`/skills/${skill.id}`}
+      /* Edge only for a state that needs a look; neutral is transparent. */
       tone={tone}
-      leading={
-        <IdentityTile
-          id={skill.id}
-          label={skill.name}
-          tone={tone === 'neutral' ? undefined : 'warn'}
-        />
-      }
+      /* Sized to its content, like the Flows card (round 3). */
+      className="min-h-0"
+      /* The hued monogram every list shares (D10). The warning is the edge
+         and the chip; the tile keeps the record's own colour. */
+      leading={<IdentityTile id={skill.id} label={skill.name} />}
       title={skill.name}
-      badge={<Identifier>v{skill.version}</Identifier>}
+      /* A version is news only once there is a second one: `v1` on every
+         card was a repeated mark (the Flows card's `v0` rule). */
+      badge={skill.version > 1 ? <Identifier>v{skill.version}</Identifier> : undefined}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={skill.description}
       chips={
         <>
-          <SkillStatusBadge status={skill.scan_status} />
+          {!resting && <SkillStatusBadge status={skill.scan_status} />}
           {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
           {blocking > 0 ? (
             <CountChip
@@ -263,8 +271,22 @@ function SkillCard({
       }
       footer={
         <>
-          <span className="truncate">{provenance ?? 'Written here'}</span>
-          <span className="shrink-0 tabular-nums">{attachmentLabel(skill.attached_agents)}</span>
+          {/* The card says *when*, and where the skill came from only when it
+              came from somewhere: "Written here" on most cards said nothing. */}
+          <span className="flex min-w-0 items-center gap-1.5">
+            {resting && <span className="shrink-0">{skillStatus(skill.scan_status).label} ·</span>}
+            <span className="truncate" title={provenance ?? undefined}>
+              {provenance ? `${provenance} · ` : ''}updated{' '}
+              <Timestamp iso={skill.updated_at} format="age" />
+            </span>
+          </span>
+          {/* Usage only when there is some: "not attached to a published agent
+              yet" on every card was the footer's loudest, emptiest line. */}
+          {agents > 0 && (
+            <span className="shrink-0 tabular-nums">
+              In {agents} agent{agents === 1 ? '' : 's'}
+            </span>
+          )}
         </>
       }
       pin={<PinToggle skill={skill} pinned={pinned} onToggle={onTogglePin} />}

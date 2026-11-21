@@ -10,9 +10,9 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
-import { Button, Input, Popover, PopoverContent, PopoverTrigger, useToast } from '../components/ui';
+import { Button, Field, Input, Popover, PopoverContent, PopoverTrigger, useToast } from '../components/ui';
 import { deriveAgent } from '../lib/agents';
 import { ApiError } from '../lib/api';
 import type { MemberRecord } from './members-projection';
@@ -56,6 +56,7 @@ function SaveAsNewAgentForm({
   onClose,
 }: SaveAsNewAgentProps & { onClose: () => void }) {
   const [name, setName] = useState(() => defaultSavedAgentName(baseLabel, crewName));
+  const inputId = useId();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -91,23 +92,16 @@ function SaveAsNewAgentForm({
         if (name.trim()) save.mutate();
       }}
     >
-      <label className="flex flex-col gap-1 text-sm font-medium text-ink-2">
-        Name
-        <Input
-          autoFocus
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          aria-invalid={error ? true : undefined}
-        />
-      </label>
-      <p className="text-xs text-ink-3">
-        A new agent with this crew's changes. It won't follow later changes to {baseLabel}.
-      </p>
-      {error && (
-        <p role="alert" className="text-xs text-danger-ink">
-          {error}
-        </p>
-      )}
+      <Field
+        htmlFor={inputId}
+        label="Name"
+        hint={`A new agent with this crew's changes. It won't follow later changes to ${baseLabel}.`}
+        error={error ?? undefined}
+      >
+        {(control) => (
+          <Input autoFocus value={name} onChange={(event) => setName(event.target.value)} {...control} />
+        )}
+      </Field>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Cancel

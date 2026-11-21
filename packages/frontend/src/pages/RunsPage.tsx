@@ -448,7 +448,7 @@ function RunRow({
                 so the column barely widens. A turn row sits under its chat,
                 which already shows it. */}
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-medium text-ink" title={name}>
+              <span className="mr-1.5 truncate font-medium text-ink" title={name}>
                 {name}
               </span>
               {kind && !turnRow && <FlowKindIcon kind={kind} />}
@@ -526,7 +526,7 @@ function ConversationRow({
             line, which wrapped the name at most widths. */}
         <div className="min-w-0 max-w-[20rem]">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-ink" title={group.flow_name}>
+            <span className="mr-1.5 truncate font-medium text-ink" title={group.flow_name}>
               {group.flow_name}
             </span>
             {kind && <FlowKindIcon kind={kind} />}

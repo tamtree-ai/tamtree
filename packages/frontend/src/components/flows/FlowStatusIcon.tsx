@@ -1,8 +1,9 @@
 /**
- * A workflow's publish state as one icon, for the /flows table's Status
- * column. Prasad, 2026-11-21 (round 6): a column of "Published" / "Draft"
- * words was wasteful and repeated itself down every row, so the state is a
- * small lettered disc and the word moves into the tooltip.
+ * A workflow's publish state as one icon, beside `FlowKindIcon` in the /flows
+ * table's Name cell. Prasad, 2026-11-21 (round 6): a Status column of
+ * "Published" / "Draft" words was wasteful and repeated itself down every row,
+ * so the state is a small lettered disc beside the kind icon and the word
+ * moves into the tooltip.
  *
  * Each state differs by mark as well as tone, so colour is never the only cue.
  *
@@ -25,11 +26,11 @@ const MARK: Record<ReturnType<typeof flowStatusKey>, { mark: ReactNode; classNam
   draft: { mark: 'D', className: 'bg-neutral-soft text-neutral-ink' },
   published: { mark: 'P', className: 'bg-good-soft text-good-ink' },
   pending_gate: {
-    mark: <Clock className="h-2.5 w-2.5" strokeWidth={3} aria-hidden />,
+    mark: <Clock className="h-2 w-2" strokeWidth={3} aria-hidden />,
     className: 'bg-warn-soft text-warn-ink',
   },
   blocked: {
-    mark: <X className="h-2.5 w-2.5" strokeWidth={3} aria-hidden />,
+    mark: <X className="h-2 w-2" strokeWidth={3} aria-hidden />,
     className: 'bg-danger-soft text-danger-ink',
   },
 };
@@ -49,8 +50,8 @@ export function FlowStatusIcon({
       aria-label={status.label}
       title={status.label}
       className={cn(
-        'inline-grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full',
-        'text-[10px] leading-none font-bold',
+        'inline-grid h-4 w-4 shrink-0 place-items-center rounded-full',
+        'text-[9px] leading-none font-bold',
         // The wash's own edge, as RunStatusMark: a pale disc on a pale row needs one.
         '[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,currentColor_32%,transparent)]',
         spec.className,

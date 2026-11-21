@@ -945,20 +945,6 @@ function FlowCard({
 /** Last run, runs in 30 days and success rate, from the 30-day rollup
  *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
  *  (IA10); a flow with no runs has no success rate to state. */
-/**
- * The table's Status cell (T20c, F24; round 6). One icon per row, the word in
- * its tooltip: a column of repeated "Draft"/"Published" words was wide and
- * noisy. Attention states (Pending gate, Blocked) keep their tone's ink.
- * Cards keep their word: there it is one of few marks, not a column.
- */
-function FlowStatusCell({ flow }: { flow: StudioFlowSummary }) {
-  return (
-    <Td fit className="text-center">
-      <FlowStatusIcon flow={flow} className="align-middle" />
-    </Td>
-  );
-}
-
 /** Below this many runs a success rate is an anecdote, not a rate (T20b, F23):
  *  one failed run is "0%". Round 6 (Prasad): the cell is always a percentage so
  *  the column reads one way; under this sample it stays muted and never turns
@@ -1041,10 +1027,10 @@ function FlowsTable({
                 tile (T7). Trigger, owner and the last run's outcome are not
                 in the list or rollup payloads yet (T10b). */}
             <Th>Name</Th>
-            <Th fit>Status</Th>
             <Th fit>Last run</Th>
             <Th fit numeric>Runs · 30d</Th>
             <Th fit numeric>Success</Th>
+            <Th fit>Created</Th>
             <Th fit>Updated</Th>
             <Th fit aria-label="Actions" />
           </Tr>
@@ -1064,6 +1050,7 @@ function FlowsTable({
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
                     <FlowKindIcon kind={flow.flow_type} />
+                    <FlowStatusIcon flow={flow} />
                     <FlowVersion version={flow.published_version} />
                     {nest && nest.children.length > 0 && (
                       <RowExpander
@@ -1082,8 +1069,8 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <FlowStatusCell flow={flow} />
                 <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
+                <TdDate iso={flow.created_at} now={now} />
                 <TdDate iso={flow.updated_at} now={now} />
                 <Td fit numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
@@ -1124,14 +1111,15 @@ function FlowsTable({
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
                         <FlowKindIcon kind={child.flow.flow_type} />
+                        <FlowStatusIcon flow={child.flow} />
                         <FlowVersion version={child.flow.published_version} />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}
                       </div>
                     </Td>
-                    <FlowStatusCell flow={child.flow} />
                     <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
+                    <TdDate iso={child.flow.created_at} now={now} />
                     <TdDate iso={child.flow.updated_at} now={now} />
                     <Td fit numeric onClick={(event) => event.stopPropagation()}>
                       <FlowActionsMenu

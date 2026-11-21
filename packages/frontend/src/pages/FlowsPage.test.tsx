@@ -950,8 +950,11 @@ describe('FlowsPage page frame', () => {
     expect(thin.className).not.toContain('text-warn-ink');
     expect(thin.getAttribute('title')).toBe('0 of 1 runs succeeded — too few for a reliable rate');
     expect(within(row('Busy one')).getByText('50%').className).toContain('text-warn-ink');
-    // Round 6: status is an icon with the word as its name and tooltip, not
-    // a repeated word; attention states keep their tone's ink.
+    // Round 6: status is an icon beside the kind icon in the Name cell, with
+    // the word as its name and tooltip; no Status column.
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull();
+    // Prasad, round 6: a Created column beside Updated.
+    expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
     const draft = within(row('One-off')).getByRole('img', { name: 'Draft' });
     expect(draft.getAttribute('title')).toBe('Draft');
     expect(draft.textContent).toBe('D');

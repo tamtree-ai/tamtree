@@ -1304,10 +1304,6 @@ button[role='combobox']:focus-visible,
 .react-flow__controls-button:hover {
   background: var(--surface-2);
 }
-.react-flow__attribution {
-  background: transparent;
-  color: var(--ink-3);
-}
 /* The per-node selection ring is the whole selection affordance. React Flow
    draws its own dotted bounding box over a multi-selection on top of that, and
    two overlapping ways of saying "these are selected" reads as a stray square

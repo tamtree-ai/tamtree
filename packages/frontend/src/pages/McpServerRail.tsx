@@ -91,7 +91,7 @@ export function McpServerRail({
               <Link
                 key={agent.agent_id}
                 to={`/agents/${agent.agent_id}`}
-                className="flex items-center gap-2 border-t border-line py-1.5 text-sm text-ink first:border-0 hover:text-brand"
+                className="flex items-center gap-2 border-t border-line py-1.5 text-sm text-ink first:border-0 hover:text-brand-ink"
               >
                 <span className="min-w-0 truncate">{agent.name}</span>
               </Link>

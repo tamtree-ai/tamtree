@@ -637,7 +637,7 @@ function AssetPickerRow({
       </Select>
       <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing in your library yet. '}
-        <Link to="/assets" className="font-semibold text-brand hover:underline">
+        <Link to="/assets" className="font-semibold text-brand-ink hover:underline">
           Open the Asset Library →
         </Link>
       </p>
@@ -848,7 +848,7 @@ function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: str
       ) : name ? (
         <>
           {writes ? 'Indexes into' : 'Searches'}{' '}
-          <Link to={`/knowledge/${kbId}`} className="font-semibold text-brand hover:underline">
+          <Link to={`/knowledge/${kbId}`} className="font-semibold text-brand-ink hover:underline">
             {name}
           </Link>
           .
@@ -1275,7 +1275,7 @@ function AlphaSliderRow({
               onInput(null);
               onCommit();
             }}
-            className="touch-target text-xs font-semibold text-brand hover:underline"
+            className="touch-target text-xs font-semibold text-brand-ink hover:underline"
           >
             Use the knowledge base&rsquo;s balance
           </button>
@@ -1343,7 +1343,7 @@ function FiltersRow({
         <button
           type="button"
           onClick={() => onChange('filters', asExpression ? {} : '')}
-          className="touch-target text-xs font-semibold text-brand hover:underline"
+          className="touch-target text-xs font-semibold text-brand-ink hover:underline"
         >
           {asExpression ? 'Use the filter builder' : 'Use an expression'}
         </button>

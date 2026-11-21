@@ -132,7 +132,7 @@ export function ModelPickerControl({
         />
         <button
           type="button"
-          className="self-start text-sm font-semibold text-brand hover:underline"
+          className="self-start text-sm font-semibold text-brand-ink hover:underline"
           onClick={() => {
             setFxMode(false);
             onChange('model_profile', '');
@@ -161,7 +161,7 @@ export function ModelPickerControl({
            page. */
         !profiles.isLoading && (profiles.data?.items.length ?? 0) === 0 ? (
           <p className="text-sm text-ink-3">
-            <Link to="/models" className="font-semibold text-brand hover:underline">
+            <Link to="/models" className="font-semibold text-brand-ink hover:underline">
               Add a model profile →
             </Link>
           </p>

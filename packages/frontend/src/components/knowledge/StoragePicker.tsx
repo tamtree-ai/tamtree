@@ -107,7 +107,7 @@ export function StoragePicker({
           Each store in the catalogue explains how to run it locally with Docker or set it up in
           the cloud.
         </p>
-        <Link to="/extensions" className="mt-2 inline-block text-sm text-brand hover:underline">
+        <Link to="/extensions" className="mt-2 inline-block text-sm text-brand-ink hover:underline">
           Browse vector stores
         </Link>
       </div>
@@ -195,7 +195,7 @@ export function StoragePicker({
                 {configuring?.name !== extension.name && (
                   <button
                     type="button"
-                    className="ml-4 w-fit text-sm text-brand underline-offset-2 hover:underline"
+                    className="ml-4 w-fit text-sm text-brand-ink underline-offset-2 hover:underline"
                     onClick={() => setConfiguring(extension)}
                   >
                     Connect your own

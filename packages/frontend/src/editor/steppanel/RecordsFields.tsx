@@ -249,7 +249,7 @@ export function RecordsListRow({
             href={spreadsheet}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-brand hover:underline"
+            className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-brand-ink hover:underline"
           >
             Open
             <ExternalLink className="size-3.5" aria-hidden />

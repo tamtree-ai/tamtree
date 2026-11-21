@@ -166,7 +166,7 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
           href={url}
           target="_blank"
           rel="noreferrer noopener"
-          className="rounded-full bg-nested px-2 py-0.5 text-xs text-brand hover:underline"
+          className="rounded-full bg-nested px-2 py-0.5 text-xs text-brand-ink hover:underline"
         >
           Open source ↗
         </a>
@@ -403,7 +403,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
 
       <button
         type="button"
-        className="mt-2 text-xs text-brand hover:underline"
+        className="mt-2 text-xs text-brand-ink hover:underline"
         onClick={() => setTuningOpen((open) => !open)}
         aria-expanded={tuningOpen}
       >
@@ -604,7 +604,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                     </p>
                     <button
                       type="button"
-                      className="mt-1 text-xs text-brand hover:underline"
+                      className="mt-1 text-xs text-brand-ink hover:underline"
                       onClick={() =>
                         setExpanded((current) => ({ ...current, [chunk.id]: !isOpen }))
                       }

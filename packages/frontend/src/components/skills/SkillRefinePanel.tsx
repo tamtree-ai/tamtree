@@ -219,7 +219,7 @@ function SuggestionCard({
         <button
           type="button"
           onClick={onToggle}
-          className="text-sm font-semibold text-brand hover:underline"
+          className="text-sm font-semibold text-brand-ink hover:underline"
         >
           {expanded ? 'Hide changes' : 'View changes'}
         </button>

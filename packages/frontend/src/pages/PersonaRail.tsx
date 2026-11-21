@@ -56,7 +56,7 @@ export function PersonaRail({
             <RailStat
               key={agent.id}
               label={
-                <Link to={`/agents/${agent.id}`} className="truncate text-brand hover:underline">
+                <Link to={`/agents/${agent.id}`} className="truncate text-brand-ink hover:underline">
                   {agent.name}
                 </Link>
               }

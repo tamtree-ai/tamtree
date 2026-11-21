@@ -90,7 +90,7 @@ export function FlowIssuesBanner({
                 <button
                   type="button"
                   onClick={() => onSelectNode(issue.nodeId as string)}
-                  className="text-left font-semibold text-brand hover:underline"
+                  className="text-left font-semibold text-brand-ink hover:underline"
                 >
                   {issue.message}
                 </button>

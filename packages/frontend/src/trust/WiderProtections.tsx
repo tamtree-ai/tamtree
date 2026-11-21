@@ -87,7 +87,7 @@ function ProtectionRow({
         <div className="text-sm font-medium text-ink">{title}</div>
         <p className="mt-1 text-sm text-ink-3">{children}</p>
       </div>
-      <Link to={href} className="shrink-0 text-sm text-brand hover:underline">
+      <Link to={href} className="shrink-0 text-sm text-brand-ink hover:underline">
         {linkLabel} →
       </Link>
     </div>

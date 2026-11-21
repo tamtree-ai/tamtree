@@ -51,7 +51,7 @@ export function ExpandableText({
       {long && (
         <button
           type="button"
-          className="mt-1 text-xs text-brand hover:underline"
+          className="mt-1 text-xs text-brand-ink hover:underline"
           aria-expanded={open}
           onClick={() => setOpen((was) => !was)}
         >

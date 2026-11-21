@@ -318,7 +318,7 @@ export function SkillDetailPage() {
                   <RailStat label="Published agents using it" value={skill.attached_agents} />
                   <p className="mt-2 text-sm text-ink-3">
                     Attachments are managed on each{' '}
-                    <Link to="/agents" className="text-brand hover:underline">
+                    <Link to="/agents" className="text-brand-ink hover:underline">
                       agent’s page
                     </Link>
                     . Crew members with an inline reference to this skill aren’t counted here.

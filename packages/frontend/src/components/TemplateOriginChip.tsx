@@ -30,7 +30,7 @@ export function TemplateOriginChip({ kind, resourceId }: { kind: string; resourc
     <Link
       to="/templates"
       title={`From template · ${data.package_name} v${data.package_version}`}
-      className="inline-flex max-w-[220px] items-center gap-1 truncate text-sm text-ink-3 hover:text-brand hover:underline"
+      className="inline-flex max-w-[220px] items-center gap-1 truncate text-sm text-ink-3 hover:text-brand-ink hover:underline"
     >
       <Package className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span className="truncate">

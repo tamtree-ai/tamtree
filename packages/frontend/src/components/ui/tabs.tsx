@@ -78,7 +78,9 @@ export function TabCount({ count, active }: { count: number; active?: boolean })
     <span
       className={cn(
         'rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums',
-        active ? 'bg-brand-soft text-brand-ink' : 'bg-surface-2 text-ink-3',
+        // Neutral in both states (T11): the tab's orange underline already
+        // says which one is active, and an orange count beside it said it twice.
+        active ? 'bg-surface-2 text-ink' : 'bg-surface-2 text-ink-3',
       )}
     >
       {count}

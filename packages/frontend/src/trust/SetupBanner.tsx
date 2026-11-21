@@ -65,7 +65,7 @@ export function SetupBanner() {
 
       <div className="flex shrink-0 flex-wrap items-center gap-3">
         {profiles.length === 0 && !models.isLoading ? (
-          <Link to="/models" className="text-sm text-brand hover:underline">
+          <Link to="/models" className="text-sm text-brand-ink hover:underline">
             Add a model profile →
           </Link>
         ) : choosing ? (

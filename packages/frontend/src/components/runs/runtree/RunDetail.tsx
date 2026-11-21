@@ -1283,7 +1283,7 @@ function Findings({
                         key={chip.key}
                         type="button"
                         onClick={() => onOpenPath(chip.value)}
-                        className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-brand underline-offset-2 hover:underline"
+                        className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-brand-ink underline-offset-2 hover:underline"
                         aria-label={`Show ${chip.value} in this step’s input`}
                       >
                         {chip.key}: {chip.value}

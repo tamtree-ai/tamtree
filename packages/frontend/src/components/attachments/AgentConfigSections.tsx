@@ -230,7 +230,7 @@ export function AgentConfigSections({
           actions={
             <button
               type="button"
-              className="text-sm font-semibold text-brand hover:underline"
+              className="text-sm font-semibold text-brand-ink hover:underline"
               onClick={() => failedCatalogs.forEach((entry) => void entry.query.refetch())}
             >
               Retry
@@ -382,7 +382,7 @@ export function AgentConfigSections({
         footnote={
           <span>
             Skills are pinned to the version you attach.{' '}
-            <Link to="/skills" className="text-brand hover:underline">
+            <Link to="/skills" className="text-brand-ink hover:underline">
               Write a new one
             </Link>
             .
@@ -486,7 +486,7 @@ export function AgentConfigSections({
             {advisoryPolicies.length === 0 && (
               <p className="text-sm text-ink-3">
                 Optional (advisory) policies are written in{' '}
-                <Link to="/trust" className="text-brand hover:underline">
+                <Link to="/trust" className="text-brand-ink hover:underline">
                   Trust
                 </Link>
                 . Write one there, and it appears here to attach.
@@ -562,7 +562,7 @@ export function AgentConfigSections({
             Can’t find it?{' '}
             <button
               type="button"
-              className="text-brand hover:underline"
+              className="text-brand-ink hover:underline"
               onClick={() => setMcpDrawerOpen(true)}
             >
               Connect an MCP server
@@ -600,7 +600,7 @@ export function AgentConfigSections({
             Don’t see it?{' '}
             <button
               type="button"
-              className="text-brand hover:underline"
+              className="text-brand-ink hover:underline"
               onClick={() => setKnowledgeDrawerOpen(true)}
             >
               Create a new knowledge base

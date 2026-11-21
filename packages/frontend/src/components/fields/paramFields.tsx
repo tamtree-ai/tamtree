@@ -267,7 +267,7 @@ export function SelectControl({
           <button
             type="button"
             onClick={() => void loaded.refetch()}
-            className="font-semibold text-brand hover:underline"
+            className="font-semibold text-brand-ink hover:underline"
           >
             Retry
           </button>
@@ -407,7 +407,7 @@ export function CredentialControl({
       )}
       <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing saved for this yet. '}
-        <Link to="/credentials" className="font-semibold text-brand hover:underline">
+        <Link to="/credentials" className="font-semibold text-brand-ink hover:underline">
           Create new…
         </Link>
       </p>

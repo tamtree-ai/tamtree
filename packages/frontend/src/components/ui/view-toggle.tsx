@@ -74,7 +74,9 @@ export function ViewToggle<T extends string>({
               // 28px to match the sm buttons and chips it shares the toolbar
               // with; 30px square for the icon-only variant.
               withLabels ? 'h-7 px-2.5 text-sm font-[520]' : 'h-[30px] w-[34px]',
-              active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:text-ink-2',
+              // A selected segment, not an accent (T11): neutral fill and full
+              // ink. `aria-checked` carries the state for assistive tech.
+              active ? 'bg-surface-2 text-ink' : 'text-ink-3 hover:text-ink-2',
             )}
           >
             <Icon size={15} strokeWidth={2} aria-hidden />

@@ -796,7 +796,7 @@ export function KnowledgeNewPage() {
                       {!offered && (
                         <span className="text-xs text-ink-3">
                           Needs {missing.map((need) => need.label).join(' and ')}.{' '}
-                          <Link to="/extensions" className="text-brand hover:underline">
+                          <Link to="/extensions" className="text-brand-ink hover:underline">
                             Install from Extensions
                           </Link>
                         </span>

@@ -93,7 +93,7 @@ export function NewModelProfileDrawer({
           each own their own aftermath. */}
       <p className="mt-4 text-sm text-ink-3">
         Models made here join no collection.{' '}
-        <Link to="/model-collections" className="font-semibold text-brand hover:underline">
+        <Link to="/model-collections" className="font-semibold text-brand-ink hover:underline">
           Add it to one later →
         </Link>
       </p>

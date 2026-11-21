@@ -474,7 +474,7 @@ export function CaptureOffNote() {
   return (
     <p className="text-sm text-ink-3">
       Prompt capture is off for this workspace — turn it on in{' '}
-      <Link to="/settings/observability" className="font-semibold text-brand hover:underline">
+      <Link to="/settings/observability" className="font-semibold text-brand-ink hover:underline">
         Settings → Observability
       </Link>{' '}
       to see full prompts here.
@@ -614,7 +614,7 @@ function LlmCallRow({ runId, event }: { runId: string; event: RunEventOut }) {
           <button
             type="button"
             onClick={() => setOpen((was) => !was)}
-            className="mt-1 text-sm font-semibold text-brand hover:underline"
+            className="mt-1 text-sm font-semibold text-brand-ink hover:underline"
           >
             {open ? 'Hide prompt & response' : 'View prompt & response'}
           </button>
@@ -791,7 +791,7 @@ function CutNote({ runId, event }: { runId?: string; event?: RunEventOut | null 
           Cut at 500 characters in the trace.{' '}
           <button
             type="button"
-            className="font-semibold text-brand hover:underline"
+            className="font-semibold text-brand-ink hover:underline"
             onClick={() => setOpen(true)}
           >
             Show all
@@ -915,7 +915,7 @@ export function ToolResultBody({ call, runId }: { call: ToolCall; runId?: string
           href={view.url}
           target="_blank"
           rel="noreferrer"
-          className="mb-2 block truncate text-xs text-brand hover:underline"
+          className="mb-2 block truncate text-xs text-brand-ink hover:underline"
         >
           {view.url}
         </a>

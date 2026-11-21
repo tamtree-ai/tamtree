@@ -35,7 +35,7 @@ export function SaveAsNewAgent(props: SaveAsNewAgentProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className="font-semibold text-brand hover:underline">
+      <PopoverTrigger className="font-semibold text-brand-ink hover:underline">
         Save as new agent
       </PopoverTrigger>
       <PopoverContent className="w-[320px] p-3">

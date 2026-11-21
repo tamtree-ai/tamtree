@@ -139,7 +139,7 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
           {activeWindow && (
             <span className="mt-1 block">
               Narrowed to the period you selected on the chart above.{' '}
-              <button type="button" className="text-brand hover:underline" onClick={onClearWindow}>
+              <button type="button" className="text-brand-ink hover:underline" onClick={onClearWindow}>
                 Clear
               </button>
             </span>
@@ -300,7 +300,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
           <p className="mt-0.5 break-words text-sm text-ink-3">{groupDetail(first)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
             <span><Timestamp iso={first.created_at} format="relative" /></span>
-            <button type="button" className="text-brand hover:underline" onClick={() => setExpanded((v) => !v)}>
+            <button type="button" className="text-brand-ink hover:underline" onClick={() => setExpanded((v) => !v)}>
               {expanded ? 'Hide each one' : 'Show each one'}
             </button>
           </div>
@@ -323,7 +323,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
                 <span><Timestamp iso={event.created_at} format="relative" /></span>
                 {event.run_id && (
-                  <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
+                  <Link to={`/runs/${event.run_id}`} className="text-brand-ink hover:underline">
                     View run
                   </Link>
                 )}
@@ -363,7 +363,7 @@ function SeedCaseAction({ event }: { event: GuardrailEvent }) {
   return (
     <button
       type="button"
-      className="text-brand hover:underline disabled:opacity-60"
+      className="text-brand-ink hover:underline disabled:opacity-60"
       disabled={seed.isPending}
       onClick={() => seed.mutate()}
     >
@@ -393,7 +393,7 @@ function FeedRow({ event }: { event: GuardrailEvent }) {
           <span><Timestamp iso={event.created_at} format="relative" /></span>
           {event.run_id && (
             <>
-              <Link to={`/runs/${event.run_id}`} className="text-brand hover:underline">
+              <Link to={`/runs/${event.run_id}`} className="text-brand-ink hover:underline">
                 View run
               </Link>
               <SeedCaseAction event={event} />

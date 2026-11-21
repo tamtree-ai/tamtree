@@ -220,7 +220,7 @@ export function AssetOutputPage() {
               <RailStat
                 label="Run"
                 value={
-                  <Link to={`/runs/${runId}`} className="text-brand hover:underline">
+                  <Link to={`/runs/${runId}`} className="text-brand-ink hover:underline">
                     Open the run →
                   </Link>
                 }

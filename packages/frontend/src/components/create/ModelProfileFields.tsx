@@ -251,7 +251,7 @@ function AwsRoleConnectionField({
               Shared: everything using{' '}
               <Link
                 to={`/credentials/${chosen.id}/edit?step=create-role&choice=bedrock`}
-                className="font-semibold text-brand hover:underline"
+                className="font-semibold text-brand-ink hover:underline"
               >
                 {chosen.name}
               </Link>{' '}
@@ -260,7 +260,7 @@ function AwsRoleConnectionField({
           )}
           <Link
             to={`/credentials/new?${create.toString()}`}
-            className="font-semibold text-brand hover:underline"
+            className="font-semibold text-brand-ink hover:underline"
             {...(returnTo
               ? { onClick: () => stashModelDraft(returnTo, form) }
               : { target: '_blank', rel: 'noopener noreferrer' })}
@@ -345,7 +345,7 @@ function CollectionChips({
           ) : (
             <>
               No collections take {MODALITY_LABEL[modality as Modality] ?? modality} models yet.{' '}
-              <Link to="/model-collections" className="font-semibold text-brand hover:underline">
+              <Link to="/model-collections" className="font-semibold text-brand-ink hover:underline">
                 Make one →
               </Link>
             </>

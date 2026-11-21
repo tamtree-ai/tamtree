@@ -35,7 +35,7 @@ function VersionRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand"
+      className="flex w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-sm text-ink first:border-0 hover:text-brand-ink"
     >
       <span className="min-w-0 truncate">
         v{item.version} · <Timestamp iso={item.created_at} format="relative" /> · {changeSummary}
@@ -104,7 +104,7 @@ export function AgentVersionHistoryWidget({
         label="Version history"
         right={
           total > RAIL_ROW_COUNT && (
-            <button type="button" onClick={() => setShowAll(true)} className="text-brand hover:underline">
+            <button type="button" onClick={() => setShowAll(true)} className="text-brand-ink hover:underline">
               Show all
             </button>
           )
@@ -236,7 +236,7 @@ function AgentVersionDetailDrawer({
           type="button"
           onClick={() => setConfirming(true)}
           disabled={!detailQuery.data}
-          className="text-base font-bold text-brand hover:underline disabled:opacity-50"
+          className="text-base font-bold text-brand-ink hover:underline disabled:opacity-50"
         >
           Restore this version
         </button>

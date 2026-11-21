@@ -367,7 +367,7 @@ function VersionHistory({
                 {!entry.is_active && (
                   <button
                     type="button"
-                    className="text-sm text-brand hover:underline disabled:opacity-50"
+                    className="text-sm text-brand-ink hover:underline disabled:opacity-50"
                     disabled={disabled || busy !== null}
                     onClick={() => void restore(entry.version)}
                   >
@@ -457,7 +457,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
             <>
               {policySuites.length === 1 ? 'A policy test suite' : `${policySuites.length} policy test suites`}{' '}
               must score 90% before any workflow publishes —{' '}
-              <Link to="/evals" className="text-brand hover:underline">
+              <Link to="/evals" className="text-brand-ink hover:underline">
                 see them
               </Link>
               .
@@ -466,7 +466,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
             <>
               Nothing is gated yet: a publish gate needs a policy test suite with at least one
               case.{' '}
-              <Link to="/evals" className="text-brand hover:underline">
+              <Link to="/evals" className="text-brand-ink hover:underline">
                 Add cases
               </Link>{' '}
               to start checking this at publish time.
@@ -488,7 +488,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
                 ? ` — ${actionOutcome(compliance.action).toLowerCase()} when one is broken`
                 : ''}
               .{' '}
-              <Link to="/trust" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand-ink hover:underline">
                 Trust
               </Link>
             </>
@@ -496,7 +496,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
             <>
               The policy check is on, but it needs a judge model to run — without one it records a
               check error and lets the reply through.{' '}
-              <Link to="/trust" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand-ink hover:underline">
                 Choose a judge model
               </Link>
             </>
@@ -504,7 +504,7 @@ function EnforcementPanel({ policy }: { policy: Policy }) {
             <>
               The policy check is turned off, so replies aren’t being checked against this in
               production.{' '}
-              <Link to="/trust" className="text-brand hover:underline">
+              <Link to="/trust" className="text-brand-ink hover:underline">
                 Turn it on
               </Link>
             </>

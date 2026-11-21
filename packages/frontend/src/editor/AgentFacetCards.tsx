@@ -169,7 +169,7 @@ function TextAction({
     <button
       type="button"
       onClick={onClick}
-      className={cn('text-sm font-semibold text-brand hover:underline', className)}
+      className={cn('text-sm font-semibold text-brand-ink hover:underline', className)}
     >
       {children}
     </button>
@@ -695,7 +695,7 @@ export function AgentFacetCards({
                     href={`/agents/${baseId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-semibold text-brand hover:underline"
+                    className="font-semibold text-brand-ink hover:underline"
                   >
                     Edit {baseLabel}
                   </a>

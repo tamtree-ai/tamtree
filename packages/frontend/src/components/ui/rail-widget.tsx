@@ -18,9 +18,9 @@ import { cn } from '../../lib/utils';
 
 export interface RailWidgetProps {
   label: string;
-  /** Task 7.6: rendered before the label at the same micro-label size, in the
-   *  brand tint — decoration only, `aria-hidden`; the heading text alone is
-   *  still the accessible name. */
+  /** Task 7.6: rendered before the label at the same micro-label size and
+   *  ink — decoration only, `aria-hidden`; the heading text alone is still the
+   *  accessible name. */
   icon?: LucideIcon;
   /** Small right-aligned text in the head — usually the window, e.g. "7 days". */
   right?: ReactNode;
@@ -32,7 +32,11 @@ export function RailWidget({ label, icon: Icon, right, className, children }: Ra
   return (
     <section className={cn('rounded border border-line-2 bg-surface p-4', className)}>
       <div className="mb-3 flex items-center gap-2">
-        <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-brand-ink uppercase">
+        {/* The micro-label's own grey, as every other label in the system.
+            It was brand ink, which put orange headings down the whole right
+            rail of every detail page; orange is kept for the primary action,
+            the active nav item, focus and links (enterprise-ui-polish T11). */}
+        <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
           {Icon && <Icon size={13} aria-hidden />}
           {label}
         </h3>

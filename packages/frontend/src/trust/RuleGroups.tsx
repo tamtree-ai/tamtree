@@ -315,7 +315,7 @@ export function RuleGroups({
               </span>
               <button
                 type="button"
-                className="ml-auto text-sm font-medium text-brand hover:underline"
+                className="ml-auto text-sm font-medium text-brand-ink hover:underline"
                 onClick={onAddRule}
               >
                 + Add a rule
@@ -471,7 +471,7 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
           {' '}
           <button
             type="button"
-            className="text-brand hover:underline"
+            className="text-brand-ink hover:underline"
             onClick={() => setEditing(true)}
           >
             Change
@@ -525,7 +525,7 @@ function BuiltInFooter({ note, onAddRule }: { note: string; onAddRule: () => voi
       <span className="text-sm text-ink-3">{note}</span>
       <button
         type="button"
-        className="ml-auto text-sm font-medium text-brand hover:underline"
+        className="ml-auto text-sm font-medium text-brand-ink hover:underline"
         onClick={onAddRule}
       >
         Write your own rule instead
@@ -703,7 +703,7 @@ export function ProtectionRow({
           {lockedOn && (
             <span className="mt-1.5 block text-sm text-ink-2">
               Always on while a mandatory policy exists —{' '}
-              <button type="button" className="text-brand hover:underline" onClick={onJumpToVoice}>
+              <button type="button" className="text-brand-ink hover:underline" onClick={onJumpToVoice}>
                 see your policies
               </button>
               .

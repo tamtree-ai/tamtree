@@ -297,7 +297,7 @@ export function formatUsd(cost: number | null | undefined, source?: CostSource):
   // Deliberately keyed on the amount, not on `source === 'free'`: a rolled-up
   // figure can carry `free` as its weakest source (a free call is an exact
   // zero, so it never drags a total down) while still totalling real money.
-  if (cost === 0) return 'free';
+  if (cost === 0) return 'Free';
   const tilde = source === 'catalog' ? '~' : '';
   /* Four decimals is the floor, and the money columns hold ten (T8) — so a
      sub-tenth-of-a-cent call would print `$0.0000`, which is the "free" this

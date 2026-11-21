@@ -275,7 +275,7 @@ describe('ConversationPage (A7)', () => {
     mount();
     await screen.findByText('Refund issued.');
 
-    expect(screen.queryByText('free')).toBeNull();
+    expect(screen.queryByText(/^free$/i)).toBeNull();
     // The rail's total, and one marker per turn.
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
     const marker = screen.getByRole('list', { name: 'Turn 1 facts' });

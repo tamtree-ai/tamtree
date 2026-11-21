@@ -69,7 +69,7 @@ function formatRate(perThousand: string): string {
  *  round to cents and say "free" at zero) are wrong for it. Zero here is a
  *  deliberate "this model is free", which is worth spelling out. */
 function rateLabel(perThousand: string): string {
-  return Number(perThousand) === 0 ? 'free' : `${formatRate(perThousand)} / 1K`;
+  return Number(perThousand) === 0 ? 'Free' : `${formatRate(perThousand)} / 1K`;
 }
 
 export function PricingPanel() {

@@ -255,7 +255,7 @@ export function WidgetDetailPage() {
               {!form.is_active && <Badge tone="neutral">Paused</Badge>}
             </span>
           }
-          lede="Embedded on your site as a chat widget. Changes here go live wherever the snippet is already pasted."
+          lede="A chat widget on your site. Changes go live wherever its snippet is pasted."
           actions={
             <WidgetHeaderActions
               name={form.name}

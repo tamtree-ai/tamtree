@@ -1,7 +1,7 @@
 import { FSection, Stage } from '../chrome';
 
 const RADII = [
-  { name: 'Badge · tag · input · nav', token: '--r-sm', px: 6, cls: 'rounded-sm' },
+  { name: 'Badge · input · filter chip · nav', token: '--r-sm', px: 6, cls: 'rounded-sm' },
   { name: 'Button', token: '--r-btn', px: 8, cls: 'rounded-btn' },
   { name: 'Callout · choice · omni', token: '--r', px: 10, cls: 'rounded-md' },
   { name: 'Panel · card · section', token: '--r-lg', px: 14, cls: 'rounded' },

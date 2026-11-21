@@ -16,8 +16,11 @@ import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './menu';
 
+/* `rounded-sm`, the search `Input`'s radius, not `rounded-full` (T17, F17):
+   the toolbar reads as one family of controls, and pills read as consumer.
+   (`rounded` is 14px in this theme, which on a 28px chip is still a pill.) */
 const CHIP_BASE =
-  'inline-flex shrink-0 items-center whitespace-nowrap rounded-full border transition-[background-color,border-color,color]';
+  'inline-flex shrink-0 items-center whitespace-nowrap rounded-sm border transition-[background-color,border-color,color]';
 
 /** Page scale, and the run drawer's — see `Table`'s density note. */
 const CHIP_SIZE = {

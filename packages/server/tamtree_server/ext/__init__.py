@@ -27,6 +27,6 @@ plugin still reaches the platform through `tamtree_plugin_sdk` alone.
     ext.temporal   the system namespace client and the queue names
 """
 
-EXT_VERSION = "1.3.0"
+EXT_VERSION = "1.4.0"
 
 __all__ = ["EXT_VERSION"]

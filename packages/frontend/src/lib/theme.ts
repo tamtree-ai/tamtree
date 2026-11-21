@@ -1,27 +1,27 @@
 /**
  * Light / dark / match-the-system theme.
  *
- * Two things are stored in localStorage. `tamtree-theme` is the *resolved*
- * theme (`light` | `dark`): index.html reads it inline before first paint, so
- * a reload never flashes the wrong one. `tamtree-theme-choice` is what the
- * user picked, which may be `system`. Both are a cache: the choice of record
+ * `tamtree-theme-choice` in localStorage is what the user picked (`light`,
+ * `dark` or `system`); index.html reads it inline before first paint, so a
+ * reload never flashes the wrong theme. It is a cache: the choice of record
  * lives on the account (`preferences.theme`), and `adoptAccountTheme` makes
  * the account's value win once the session loads, so the theme follows the
  * user to another browser.
  *
- * No stored choice = dark (the default theme); the OS is consulted only when
- * the user picks `system`.
+ * No stored choice = follow the OS (D7, Prasad 2026-11-21), on the login pages
+ * and in the app alike. It used to be dark. The old `tamtree-theme` key (the
+ * resolved theme) is no longer read: with the OS as the default, a cached
+ * resolved theme would pin whatever the OS said on the first visit.
  */
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-const RESOLVED_KEY = 'tamtree-theme';
 const CHOICE_KEY = 'tamtree-theme-choice';
 
 export type Theme = 'light' | 'dark';
 export type ThemeChoice = Theme | 'system';
 
-export const DEFAULT_THEME: Theme = 'dark';
+export const DEFAULT_CHOICE: ThemeChoice = 'system';
 
 function read(key: string): string | null {
   try {
@@ -52,10 +52,7 @@ export function isThemeChoice(value: unknown): value is ThemeChoice {
 
 export function currentChoice(): ThemeChoice {
   const choice = read(CHOICE_KEY);
-  if (isThemeChoice(choice)) return choice;
-  // Before `system` existed only the resolved key was written.
-  const legacy = read(RESOLVED_KEY);
-  return legacy === 'light' || legacy === 'dark' ? legacy : DEFAULT_THEME;
+  return isThemeChoice(choice) ? choice : DEFAULT_CHOICE;
 }
 
 export function resolveTheme(choice: ThemeChoice): Theme {
@@ -71,7 +68,6 @@ const listeners = new Set<() => void>();
 function apply(choice: ThemeChoice) {
   const theme = resolveTheme(choice);
   document.documentElement.setAttribute('data-theme', theme);
-  write(RESOLVED_KEY, theme);
   listeners.forEach((listener) => listener());
 }
 

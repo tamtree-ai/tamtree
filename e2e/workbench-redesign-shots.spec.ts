@@ -87,13 +87,13 @@ test('the redesigned workbench on Find records, light and dark', async ({ page }
   await shot(page, 'redesign-light');
 
   await page.evaluate(() => {
-    localStorage.setItem('tamtree-theme', 'dark');
+    localStorage.setItem('tamtree-theme-choice', 'dark');
     document.documentElement.setAttribute('data-theme', 'dark');
   });
   await page.waitForTimeout(500);
   await shot(page, 'redesign-dark');
   await page.evaluate(() => {
-    localStorage.removeItem('tamtree-theme');
+    localStorage.removeItem('tamtree-theme-choice');
     document.documentElement.removeAttribute('data-theme');
   });
 });

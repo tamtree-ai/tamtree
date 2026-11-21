@@ -127,18 +127,6 @@ Admins set this on **Settings → Observability**, under *Workspace tracing*:
 
 The same page shows *Where traces go*, which your operator sets. With nothing set up it says traces stay on this machine. **Send a test trace** checks a connection. Operators set this up with [Sending traces to another platform](../../self-hosting/keep-it-running/tracing.md).
 
-### Send this workspace's traces to your own platform
-
-If your operator has allowed it, admins can also send this workspace's traces to a platform of their own, in addition to wherever the operator sends them. The section is *Your own platforms*.
-
-1. Click **Add a platform**.
-2. Pick the *Platform* (Langfuse, LangSmith, Datadog, Honeycomb, Grafana Tempo or plain OTLP), give it a *Name*, the *Endpoint*, and a *Credential* from the workspace's credentials.
-3. Click **Add platform**, then **Test**.
-
-Each platform has an *Enabled* switch, *Include prompt text*, **Test** and **Remove**. Prompt text is only sent when *Include prompt text* is on, and only for prompts the workspace already records; otherwise only steps, timings, tokens and check results are sent. Tamtree shows and logs only the endpoint's host, never the full address or the credential. Only admins can see this list, every change goes to the audit log, and a change takes up to a minute to apply everywhere.
-
-Any platform that accepts OpenTelemetry works through the plain OTLP option, even if it is not in the list.
-
 ## Common questions
 
 Why can I not see prompts on an old run after turning recording on? Recording starts when you turn it on. Earlier runs did not keep their prompts.

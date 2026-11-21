@@ -42,6 +42,11 @@ from pathlib import Path
 VERSIONS_DIR = Path("packages/server/tamtree_server/migrations/versions")
 DEFAULT_BASE = "origin/main"
 
+#: Landed revisions whose *file* may be renamed, the revision id and parent
+#: unchanged. Alembic records the id, not the filename, so such a rename is
+#: safe; it is still refused by default so that one is always deliberate.
+RENAME_ALLOWED = frozenset({"0064"})
+
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True)
@@ -118,6 +123,12 @@ def main() -> int:
 
         if not path.exists():
             moved = on_disk.get(revision)
+            if (
+                moved is not None
+                and revision in RENAME_ALLOWED
+                and _chain(moved.read_text(encoding="utf-8")) == (revision, down_revision)
+            ):
+                continue
             if moved is not None:
                 errors.append(
                     f"{path} was renamed to {moved} — revision {revision!r} is already on "

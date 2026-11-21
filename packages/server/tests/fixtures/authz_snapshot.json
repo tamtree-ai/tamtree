@@ -102,10 +102,6 @@
       "admin",
       "owner"
     ],
-    "DELETE /api/observability/connectors/{connector_id}": [
-      "admin",
-      "owner"
-    ],
     "DELETE /api/personas/{persona_id}": [
       "editor",
       "admin",
@@ -736,24 +732,6 @@
       "admin",
       "owner"
     ],
-    "GET /api/observability/connectors": [
-      "admin",
-      "owner"
-    ],
-    "GET /api/observability/connectors/health": [
-      "admin",
-      "owner"
-    ],
-    "GET /api/observability/presets": [
-      "admin",
-      "owner"
-    ],
-    "GET /api/observability/runs/{run_id}/trace-links": [
-      "viewer",
-      "editor",
-      "admin",
-      "owner"
-    ],
     "GET /api/observability/status": [
       "viewer",
       "editor",
@@ -1050,10 +1028,6 @@
       "owner"
     ],
     "PATCH /api/model-collections/{collection_id}": [
-      "admin",
-      "owner"
-    ],
-    "PATCH /api/observability/connectors/{connector_id}": [
       "admin",
       "owner"
     ],
@@ -1481,14 +1455,6 @@
       "owner"
     ],
     "POST /api/models/{profile_id}/test": [
-      "admin",
-      "owner"
-    ],
-    "POST /api/observability/connectors": [
-      "admin",
-      "owner"
-    ],
-    "POST /api/observability/connectors/{connector_id}/test": [
       "admin",
       "owner"
     ],

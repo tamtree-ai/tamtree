@@ -131,13 +131,6 @@ from .connection_out_params import ConnectionOutParams
 from .connection_page import ConnectionPage
 from .connection_update import ConnectionUpdate
 from .connection_update_params_type_0 import ConnectionUpdateParamsType0
-from .connector_body import ConnectorBody
-from .connector_body_options import ConnectorBodyOptions
-from .connector_health_out import ConnectorHealthOut
-from .connector_out import ConnectorOut
-from .connector_out_options import ConnectorOutOptions
-from .connector_patch import ConnectorPatch
-from .connector_patch_options_type_0 import ConnectorPatchOptionsType0
 from .contract_field import ContractField
 from .conversation_create import ConversationCreate
 from .conversation_message_accepted import ConversationMessageAccepted
@@ -566,8 +559,6 @@ from .preferences_start_page import PreferencesStartPage
 from .preferences_theme_type_0 import PreferencesThemeType0
 from .preferences_time_format import PreferencesTimeFormat
 from .prep_in import PrepIn
-from .preset_out import PresetOut
-from .preset_out_options_item import PresetOutOptionsItem
 from .preview_in import PreviewIn
 from .preview_in_fields import PreviewInFields
 from .preview_in_sample_items_type_0_item import PreviewInSampleItemsType0Item
@@ -810,7 +801,6 @@ from .template_install_out_bound import TemplateInstallOutBound
 from .template_install_out_flows import TemplateInstallOutFlows
 from .template_page_out import TemplatePageOut
 from .test_connection_result import TestConnectionResult
-from .test_connector_result import TestConnectorResult
 from .test_data_source import TestDataSource
 from .test_data_source_kind import TestDataSourceKind
 from .test_run_in import TestRunIn
@@ -837,7 +827,6 @@ from .tool_test_result_output_type_0 import ToolTestResultOutputType0
 from .top_flow import TopFlow
 from .totals import Totals
 from .trace_export_status import TraceExportStatus
-from .trace_link_out import TraceLinkOut
 from .transcript_turn import TranscriptTurn
 from .trashed_out import TrashedOut
 from .trigger_attention_out import TriggerAttentionOut
@@ -1022,13 +1011,6 @@ __all__ = (
     "ConnectionPage",
     "ConnectionUpdate",
     "ConnectionUpdateParamsType0",
-    "ConnectorBody",
-    "ConnectorBodyOptions",
-    "ConnectorHealthOut",
-    "ConnectorOut",
-    "ConnectorOutOptions",
-    "ConnectorPatch",
-    "ConnectorPatchOptionsType0",
     "ContractField",
     "ConversationCreate",
     "ConversationMessageAccepted",
@@ -1457,8 +1439,6 @@ __all__ = (
     "PreferencesThemeType0",
     "PreferencesTimeFormat",
     "PrepIn",
-    "PresetOut",
-    "PresetOutOptionsItem",
     "PreviewIn",
     "PreviewInFields",
     "PreviewInSampleItemsType0Item",
@@ -1697,7 +1677,6 @@ __all__ = (
     "TemplateInstallOutFlows",
     "TemplatePageOut",
     "TestConnectionResult",
-    "TestConnectorResult",
     "TestDataSource",
     "TestDataSourceKind",
     "TestRunIn",
@@ -1724,7 +1703,6 @@ __all__ = (
     "TopFlow",
     "Totals",
     "TraceExportStatus",
-    "TraceLinkOut",
     "TranscriptTurn",
     "TrashedOut",
     "TriggerAttentionOut",

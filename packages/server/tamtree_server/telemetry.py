@@ -274,7 +274,7 @@ def _otlp_traces_endpoint(base: str) -> str:
 
     The second rule is a *guess*, and only safe here: an operator's env var may
     be either form and nothing else knows which. OB2-T11's presets declare the
-    form instead, so `observability_presets.resolve_endpoint` deliberately does
+    form instead, so the enterprise edition's `resolve_endpoint` deliberately does
     not share this rule — see the deviation note there.
     """
     signal = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").strip()
@@ -306,7 +306,7 @@ _endpoint_host = endpoint_host
 
 # -- content split (OB2-D7) ----------------------------------------------------
 # The operator's half of the per-consumer content split, and the span filter
-# every consumer uses. Here rather than in `telemetry_connectors` because the
+# every consumer uses. Here rather than in the edition's connector module: the
 # operator's pipeline needs them in every edition (S10).
 
 #: Span attributes that carry user text. Everything else on a Tamtree span is
@@ -511,18 +511,6 @@ def export_status() -> dict[str, Any]:
         "last_error": _RECORDER.last_error,
         "spans_exported": _RECORDER.spans_exported,
     }
-
-
-def connector_status(workspace_id: str) -> list[dict[str, Any]]:
-    """OB2-T12: the same health, per workspace connector, for this process.
-
-    Kept out of `export_status()` rather than folded into it: that payload is
-    about the *operator's* pipeline and the Settings page reads it as a fixed
-    shape. A workspace's destinations are a separate list with a separate
-    audience — and, unlike the operator's, one the caller must be scoped to."""
-    from tamtree_server.telemetry_connectors import router
-
-    return router.status(workspace_id)
 
 
 def _run_trace_ids(run_id: str) -> tuple[int, int]:
@@ -964,7 +952,7 @@ def _emit_guardrail_span(record: GuardrailEventRecord, event_id: str | None) -> 
         logger.debug("guardrail span emission failed", exc_info=True)
 
 
-def send_test_span(*, workspace_id: str, connector_id: str | None = None) -> dict[str, Any]:
+def send_test_span(*, workspace_id: str) -> dict[str, Any]:
     """OB-T4: prove the export pipeline end to end.
 
     Emits one span marked `tamtree.test = true` and force-flushes, so the
@@ -973,19 +961,9 @@ def send_test_span(*, workspace_id: str, connector_id: str | None = None) -> dic
     `not_configured` — the D7 default, not a failure, which is why the route
     around it answers 200.
 
-    OB2-T12: with `connector_id`, the answer is about **that connector** — its
-    queue is flushed and its recorder read, so "my Langfuse key is wrong" is a
-    question an admin can ask without waiting for a run, and without the
-    operator's collector (which may not exist) confusing the answer.
+    A workspace connector's own test (OB2-T12) is the enterprise edition's,
+    built on `emit_test_span` (ee-separation M2).
     """
-    if connector_id is not None:
-        # Only the connector test reaches into the connector module: without a
-        # `connector_id` this is the operator's own test trace (S10).
-        from tamtree_server.telemetry_connectors import router
-
-        if _TRACER is None:
-            return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
-        return _test_connector(workspace_id, connector_id, router)
     if _TRACER is None or _RECORDER is None:
         return {"sent": False, "ok": None, "error": None, "reason": "not_configured"}
     try:
@@ -1036,29 +1014,6 @@ def emit_test_span(workspace_id: str) -> bool:
         parent_span_id=None,
     )
     return True
-
-
-def _test_connector(workspace_id: str, connector_id: str, target: Any) -> dict[str, Any]:
-    """One connector's own round trip: emit, flush *its* queue, read *its*
-    recorder. A connector this process has not loaded yet reports
-    `not_loaded` rather than a failure — config reaches each process within a
-    refresh interval, and "wait a moment" is the honest answer."""
-    statuses = {row["id"]: row for row in target.status(workspace_id)}
-    if connector_id not in statuses:
-        return {"sent": False, "ok": None, "error": None, "reason": "not_loaded"}
-    try:
-        emit_test_span(workspace_id)
-        target.force_flush(workspace_id, connector_id)
-        after = {row["id"]: row for row in target.status(workspace_id)}.get(connector_id, {})
-        return {
-            "sent": True,
-            "ok": after.get("last_ok"),
-            "error": after.get("last_error"),
-            "reason": None,
-        }
-    except Exception as error:  # pragma: no cover - defensive
-        logger.debug("connector test trace failed", exc_info=True)
-        return {"sent": True, "ok": False, "error": str(error)[:500], "reason": None}
 
 
 def otel_content_enabled() -> bool:

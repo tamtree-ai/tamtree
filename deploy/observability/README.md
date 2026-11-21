@@ -62,39 +62,6 @@ export TAMTREE_OTEL_CONTENT=1
 Token counts, costs, and timings always export. The words do not, unless you say
 so twice.
 
-## Letting workspaces pick their own destination
-
-Everything above points the whole installation at one place. To let each
-workspace send its own traces to its own platform instead — useful when
-workspaces are separate teams, or separate customers:
-
-```sh
-export TAMTREE_WORKSPACE_EXPORT=1      # API and worker
-```
-
-This exports nothing on its own. It opens **Settings → Observability → Workspace
-connectors** to workspace **admins**, who add a preset (Langfuse, LangSmith,
-Datadog, Honeycomb, Grafana Tempo, or plain OTLP), an endpoint, and a credential
-from their own credential store. A span reaches a vendor only with all three of:
-this flag, an enabled connector, and — on a hosted plan — the
-`workspace_observability_export` entitlement.
-
-Unlike the operator path above, Tamtree *does* handle these credentials: they are
-envelope-encrypted in the credential store, decrypted only inside exporting
-processes, and never returned by an API or written to a log — the connector list
-and the audit rows carry the endpoint host only.
-
-Endpoints are checked against the SEC-C1 egress policy when saved **and** when the
-exporter is built (DNS can change in between): https outside dev, and never a
-private, loopback, link-local, or metadata address. Each connector exports on its
-own queue and thread, so one dead collector cannot slow another workspace's
-export — or the runs themselves. Config changes reach every process within a
-minute.
-
-Your own exporter is untouched by any of this, prompt text included:
-`TAMTREE_OTEL_CONTENT` still decides what the operator's collector receives, and a
-workspace connector answers separately, per connector, for its own destination.
-
 ## Metrics
 
 Every API and worker process serves Prometheus metrics at `/metrics` — runs by

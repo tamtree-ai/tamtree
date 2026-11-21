@@ -183,21 +183,11 @@ test('Run details is expanded mode’s, and docked mode does not pay for it', as
   const run = await busyRun(page);
   await withSpending(page, run.id);
 
-  /* The one new request in this bucket. Counted rather than mocked: the claim
-     is that a docked drawer never makes it. */
-  let traceLinkCalls = 0;
-  await page.route('**/api/observability/runs/*/trace-links', async (route) => {
-    traceLinkCalls += 1;
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
-  });
-
   await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
   await expect(page.locator('[role=tree]')).toBeVisible();
 
-  // Docked: the fold is not there, and neither is its fetch.
+  // Docked: the fold is not there.
   await expect(page.getByText('Run details')).toHaveCount(0);
-  await page.waitForTimeout(600);
-  expect(traceLinkCalls, 'a docked drawer must not pay for a surface it never draws').toBe(0);
 
   // Expanded: both arrive.
   await page.getByRole('button', { name: 'Expand run drawer' }).click();
@@ -205,8 +195,6 @@ test('Run details is expanded mode’s, and docked mode does not pay for it', as
   await expect(fold).toBeVisible();
   await expect(page.getByText('What it cost')).toBeVisible();
   await expect(page.getByText(/blocked content on this run/i)).toBeVisible();
-  await page.waitForTimeout(600);
-  expect(traceLinkCalls, 'expanded mode asks for the trace links once').toBeGreaterThan(0);
 
   /* The layout promise, as a proportion for the same reason Bucket 4's is: the
      drawer is resizable and expanded mode is the whole window. The record is

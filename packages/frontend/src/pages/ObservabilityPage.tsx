@@ -19,7 +19,6 @@ import { useEffect, useState } from 'react';
 
 import { Button, Input, Label, LIST_PAGE_FRAME, LogBlock, PageHeader, Section, Switch, Table, TableSkeleton, Td, Th, Timestamp, Tr } from '../components/ui';
 import { useCan, useSession } from '../lib/session';
-import { ObservabilityConnectors } from './ObservabilityConnectors';
 import {
   getObservabilityConfig,
   getObservabilityStatus,
@@ -261,11 +260,6 @@ export function ObservabilityPage() {
             )}
           </div>
         </Section>
-
-        {/* OB2-T13: only rendered where the operator allowed workspace export —
-            the component answers with nothing when the surface is unavailable.
-            Admin-only on the server, so a viewer never sees it either. */}
-        {canEdit && <ObservabilityConnectors capturePrompts={config.data?.capture_prompts ?? false} />}
 
         <Section
           title="Connect an external platform"

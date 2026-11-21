@@ -611,24 +611,6 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("GET", "/api/observability/config"): Rule("read:workspace"),
     ("PUT", "/api/observability/config"): Rule("write:settings"),
     ("POST", "/api/observability/test-trace"): Rule("write:settings"),
-    # -- workspace trace connectors (OB2-T11) -----------------------------------
-    # Admin on *every* verb including the reads, unlike the config above: a
-    # connector names a third party this workspace's traces are sent to, and the
-    # listing carries the endpoint host and the id of the credential behind it.
-    # That is egress configuration (OB2-D6), not a fact about the workspace, so
-    # viewers do not see it at all.
-    ("GET", "/api/observability/presets"): Rule("write:settings"),
-    ("GET", "/api/observability/connectors"): Rule("write:settings"),
-    ("GET", "/api/observability/connectors/health"): Rule("write:settings"),
-    ("POST", "/api/observability/connectors"): Rule("write:settings"),
-    ("POST", "/api/observability/connectors/{connector_id}/test"): Rule("write:settings"),
-    ("PATCH", "/api/observability/connectors/{connector_id}"): Rule("write:settings"),
-    ("DELETE", "/api/observability/connectors/{connector_id}"): Rule("write:settings"),
-    # OB2-T14, and the one read here that is *not* admin-only: a deep link is
-    # attached to a run the caller can already open, and carries neither a
-    # credential nor the OTLP endpoint — only the address of a page in a tool
-    # this workspace chose. Whoever may read the trace may follow it.
-    ("GET", "/api/observability/runs/{run_id}/trace-links"): Rule("read:runs"),
     # -- runs (P2.7) ------------------------------------------------------------
     ("GET", "/api/runs"): Rule("read:runs"),
     # Chat run grouping A2: the same list with each conversation folded into a row.
@@ -1016,7 +998,6 @@ PATH_PARAMS: dict[str, str | None] = {
     "template_id": "template",
     "install_id": "template_install",
     "app_id": "app",
-    "connector_id": "connector",
     "key_id": "api_key",
     "end_user_id": "end_user",
     "memory_id": "memory",
@@ -1327,7 +1308,6 @@ _READ: dict[str, str] = {
     "asset": "read:assets",
     "app": "read:apps",
     "api_key": "manage:keys",
-    "connector": "write:settings",
     "end_user": "read:end-users",
     "memory": "read:end-users",
 }

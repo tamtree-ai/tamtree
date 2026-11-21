@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 
@@ -172,6 +172,15 @@ function mount() {
     </QueryClientProvider>,
   );
 }
+
+/* The listing defaults to the table (enterprise-ui-polish T6). Most tests
+   here were written against the card grid and check its anatomy, so they
+   start from a stored `cards` preference, which is what a user who picked
+   cards would have. The default itself is tested on its own below. */
+beforeEach(() => {
+  vi.restoreAllMocks();
+  localStorage.setItem('tamtree.agents.view', 'cards');
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -603,13 +612,22 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
   });
 
-  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+  it('falls back to the table when localStorage holds garbage, without crashing', async () => {
     localStorage.setItem('tamtree.agents.view', 'not-a-real-view');
     stubApi({ items: [agent({})] });
     mount();
 
     expect(await screen.findByText('Support Lead')).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'Cards' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Table' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('opens on the table when nothing is stored (T6: an operational list scans as rows)', async () => {
+    localStorage.removeItem('tamtree.agents.view');
+    stubApi({ items: [agent({})] });
+    mount();
+
+    expect(await screen.findByText('Support Lead')).toBeTruthy();
+    expect(screen.getByRole('table')).toBeTruthy();
   });
 
   describe('pinning (task 7.4)', () => {
@@ -675,16 +693,21 @@ describe('AgentsPage', () => {
       const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('unavailable');
       });
-      stubApi({ items: [agent({})] });
-      mount();
+      try {
+        stubApi({ items: [agent({})] });
+        mount();
 
-      expect(await screen.findByText('Support Lead')).toBeTruthy();
-      expect(() =>
-        fireEvent.click(screen.getByRole('button', { name: 'Pin Support Lead' })),
-      ).not.toThrow();
-
-      getItemSpy.mockRestore();
-      setItemSpy.mockRestore();
+        expect(await screen.findByText('Support Lead')).toBeTruthy();
+        // Unreadable storage lands on the default (the table); switching view
+        // is itself a guarded write.
+        expect(() => fireEvent.click(screen.getByRole('radio', { name: 'Cards' }))).not.toThrow();
+        expect(() =>
+          fireEvent.click(screen.getByRole('button', { name: 'Pin Support Lead' })),
+        ).not.toThrow();
+      } finally {
+        getItemSpy.mockRestore();
+        setItemSpy.mockRestore();
+      }
     });
 
     it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {

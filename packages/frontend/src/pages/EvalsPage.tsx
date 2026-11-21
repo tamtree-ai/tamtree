@@ -89,7 +89,7 @@ export function EvalsPage() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [tab, setTab] = useState<TabKey>('all');
-  const [view, setView] = useListView('evals');
+  const [view, setView] = useListView('evals', 'table');
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<EvalSuite | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('evals');

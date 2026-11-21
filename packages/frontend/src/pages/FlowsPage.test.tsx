@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { HeaderHarness } from '../test/header-harness';
 import { withPermissions } from '../test/permissions';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
 import {
@@ -144,6 +144,15 @@ function stubFlowsApi(taken: string[] = []) {
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
+
+/* The listing defaults to the table (enterprise-ui-polish T6). Most tests
+   here were written against the card grid and check its anatomy, so they
+   start from a stored `cards` preference, which is what a user who picked
+   cards would have. The default itself is tested on its own below. */
+beforeEach(() => {
+  vi.restoreAllMocks();
+  localStorage.setItem('tamtree.flows.view', 'cards');
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -1169,14 +1178,23 @@ describe('FlowsPage results', () => {
     expect(await screen.findByRole('table')).toBeTruthy();
   });
 
-  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+  it('falls back to the table when localStorage holds garbage, without crashing', async () => {
     localStorage.setItem('tamtree.flows.view', 'not-a-real-view');
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
     await mountFlowsPage();
 
     await screen.findByText('Support triage');
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Cards', checked: true })).toBeTruthy();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Table', checked: true })).toBeTruthy();
+  });
+
+  it('opens on the table when nothing is stored (T6: an operational list scans as rows)', async () => {
+    localStorage.removeItem('tamtree.flows.view');
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    expect(screen.getByRole('table')).toBeTruthy();
   });
 
   it('sorts a pinned flow above everything else, under every sort mode — pinning reorders, never filters', async () => {
@@ -1358,16 +1376,21 @@ describe('FlowsPage results', () => {
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('unavailable');
     });
-    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
-    await mountFlowsPage();
+    try {
+      stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+      await mountFlowsPage();
 
-    expect(await screen.findByText('Support triage')).toBeTruthy();
-    expect(() =>
-      fireEvent.click(screen.getByRole('button', { name: 'Pin Support triage' })),
-    ).not.toThrow();
-
-    getItemSpy.mockRestore();
-    setItemSpy.mockRestore();
+      expect(await screen.findByText('Support triage')).toBeTruthy();
+      // Unreadable storage lands on the default (the table); switching view is
+      // itself a guarded write.
+      expect(() => fireEvent.click(screen.getByRole('radio', { name: 'Cards' }))).not.toThrow();
+      expect(() =>
+        fireEvent.click(screen.getByRole('button', { name: 'Pin Support triage' })),
+      ).not.toThrow();
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
   });
 
   it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {

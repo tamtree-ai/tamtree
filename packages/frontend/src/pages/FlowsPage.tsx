@@ -1118,7 +1118,7 @@ export function FlowsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [view, setView] = useListView('flows');
+  const [view, setView] = useListView('flows', 'table');
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 

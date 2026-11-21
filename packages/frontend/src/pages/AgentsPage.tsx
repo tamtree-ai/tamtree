@@ -478,7 +478,7 @@ export function AgentsPage() {
   const [usage, setUsage] = useState<UsageFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [view, setView] = useListView('agents');
+  const [view, setView] = useListView('agents', 'table');
   const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 

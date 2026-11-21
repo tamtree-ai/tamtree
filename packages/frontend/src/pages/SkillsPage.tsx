@@ -444,7 +444,7 @@ export function SkillsPage() {
   const [source, setSource] = useState<SourceFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [view, setView] = useListView('skills');
+  const [view, setView] = useListView('skills', 'table');
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<Skill | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('skills');

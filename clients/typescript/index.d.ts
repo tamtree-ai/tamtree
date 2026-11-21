@@ -3262,116 +3262,6 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** ConnectorBody */
-        ConnectorBody: {
-            /** Credential Id */
-            credential_id?: string | null;
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled: boolean;
-            /**
-             * Endpoint
-             * @default
-             */
-            endpoint: string;
-            /**
-             * Export Content
-             * @default false
-             */
-            export_content: boolean;
-            /** Name */
-            name: string;
-            /** Options */
-            options?: {
-                [key: string]: string;
-            };
-            /** Preset */
-            preset: string;
-        };
-        /**
-         * ConnectorHealthOut
-         * @description What *this* process's queue for one connector last did.
-         *
-         *     Process-local, exactly like the operator's `export_status` — the useful
-         *     question is "is this destination reachable from here", and aggregating
-         *     across replicas would answer a different one badly.
-         */
-        ConnectorHealthOut: {
-            /** Endpoint Host */
-            endpoint_host: string;
-            /** Export Content */
-            export_content: boolean;
-            /** Id */
-            id: string;
-            /** Last Error */
-            last_error: string | null;
-            /** Last Export At */
-            last_export_at: number | null;
-            /** Last Ok */
-            last_ok: boolean | null;
-            /** Name */
-            name: string;
-            /** Preset */
-            preset: string;
-            /** Spans Exported */
-            spans_exported: number;
-        };
-        /** ConnectorOut */
-        ConnectorOut: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Credential Id */
-            credential_id: string | null;
-            /** Enabled */
-            enabled: boolean;
-            /** Endpoint Host */
-            endpoint_host: string;
-            /** Export Content */
-            export_content: boolean;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Options */
-            options: {
-                [key: string]: string;
-            };
-            /** Preset */
-            preset: string;
-            /** Preset Display Name */
-            preset_display_name: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /**
-         * ConnectorPatch
-         * @description Every field optional: the UI's enable/disable toggle should not have to
-         *     resend an endpoint it never showed in full.
-         */
-        ConnectorPatch: {
-            /** Credential Id */
-            credential_id?: string | null;
-            /** Enabled */
-            enabled?: boolean | null;
-            /** Endpoint */
-            endpoint?: string | null;
-            /** Export Content */
-            export_content?: boolean | null;
-            /** Name */
-            name?: string | null;
-            /** Options */
-            options?: {
-                [key: string]: string;
-            } | null;
-        };
         /**
          * ContractField
          * @description One insertable field of a resolved contract.
@@ -8155,33 +8045,6 @@ export interface components {
              */
             script: string;
         };
-        /**
-         * PresetOut
-         * @description The add-connector form, described by the server so the UI ships no
-         *     vendor knowledge of its own (OB2-D5 all the way to the browser).
-         */
-        PresetOut: {
-            /** Credential Type */
-            credential_type: string;
-            /** Description */
-            description: string;
-            /** Display Name */
-            display_name: string;
-            /** Docs Url */
-            docs_url: string;
-            /** Endpoint Default */
-            endpoint_default: string;
-            /** Endpoint Editable */
-            endpoint_editable: boolean;
-            /** Has Trace Url */
-            has_trace_url: boolean;
-            /** Options */
-            options: {
-                [key: string]: unknown;
-            }[];
-            /** Preset */
-            preset: string;
-        };
         /** PreviewIn */
         PreviewIn: {
             /** Fields */
@@ -10886,22 +10749,6 @@ export interface components {
             items: components["schemas"]["TemplateEntryOut"][];
         };
         /**
-         * TestConnectorResult
-         * @description `not_loaded` is not a failure: config reaches each process within a
-         *     refresh interval, so a connector saved seconds ago has simply not arrived
-         *     here yet.
-         */
-        TestConnectorResult: {
-            /** Error */
-            error?: string | null;
-            /** Ok */
-            ok?: boolean | null;
-            /** Reason */
-            reason?: string | null;
-            /** Sent */
-            sent: boolean;
-        };
-        /**
          * TestDataSource
          * @description Where a trigger's test fixture came from, so the editor can say so.
          *
@@ -11196,26 +11043,6 @@ export interface components {
             last_ok: boolean | null;
             /** Spans Exported */
             spans_exported: number;
-        };
-        /**
-         * TraceLinkOut
-         * @description A vendor's own page for one run's trace.
-         *
-         *     Unlike the connector list, this is **viewer**-readable: it is attached to a
-         *     run the caller can already open, and it carries neither a credential nor
-         *     the OTLP endpoint — only the address of a page in a tool this workspace
-         *     chose. Withholding it would make the feature useless to the people who read
-         *     traces without making anything safer.
-         */
-        TraceLinkOut: {
-            /** Connector Id */
-            connector_id: string;
-            /** Name */
-            name: string;
-            /** Preset */
-            preset: string;
-            /** Url */
-            url: string;
         };
         /** TranscriptTurn */
         TranscriptTurn: {

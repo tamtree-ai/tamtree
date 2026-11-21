@@ -283,7 +283,7 @@ describe('PageHeader', () => {
     await scrollTo(173);
 
     expect(header.className).toContain('py-2.5');
-    expect(header.className).not.toContain('py-4');
+    expect(header.className).not.toContain('py-3');
     // One step down the scale, not two: 16px is what a card title is set at.
     expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-xl');
     expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('text-2xl');
@@ -325,7 +325,7 @@ describe('PageHeader', () => {
     await scrollTo(173);
     await scrollTo(0);
 
-    expect(header.className).toContain('py-4');
+    expect(header.className).toContain('py-3');
     expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
     expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
     expect(flips()).toBe(2);

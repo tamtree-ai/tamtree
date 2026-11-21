@@ -265,6 +265,8 @@ export function PanelMenu({
   copy,
   onDuplicate,
   onReplace,
+  replaceLabel,
+  replaceTakesFocus = false,
   onDelete,
   deleteLabel,
   readOnly,
@@ -274,6 +276,11 @@ export function PanelMenu({
   copy: { label: string; text: string };
   onDuplicate?: () => void;
   onReplace?: () => void;
+  /** Default "Replace <noun>…"; a member's reads "Change agent…". */
+  replaceLabel?: string;
+  /** The replace verb moves focus into the panel (a member's agent picker):
+   *  run it once the menu has closed, and don't hand focus back to ⋯. */
+  replaceTakesFocus?: boolean;
   onDelete?: () => void;
   deleteLabel: string;
   readOnly?: boolean;
@@ -281,6 +288,7 @@ export function PanelMenu({
   const duplicate = readOnly ? undefined : onDuplicate;
   const replace = readOnly ? undefined : onReplace;
   const remove = readOnly ? undefined : onDelete;
+  const replacing = useRef(false);
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -292,7 +300,15 @@ export function PanelMenu({
           icon={<Ellipsis className="size-[18px]" aria-hidden />}
         />
       </MenuTrigger>
-      <MenuContent align="end">
+      <MenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (!replacing.current) return;
+          replacing.current = false;
+          event.preventDefault();
+          replace?.();
+        }}
+      >
         <MenuItem
           icon={<Copy className="size-4" aria-hidden />}
           onSelect={() => void navigator.clipboard?.writeText(copy.text)}
@@ -305,8 +321,11 @@ export function PanelMenu({
           </MenuItem>
         )}
         {replace && (
-          <MenuItem icon={<Replace className="size-4" aria-hidden />} onSelect={replace}>
-            Replace {noun}…
+          <MenuItem
+            icon={<Replace className="size-4" aria-hidden />}
+            onSelect={replaceTakesFocus ? () => void (replacing.current = true) : replace}
+          >
+            {replaceLabel ?? `Replace ${noun}…`}
           </MenuItem>
         )}
         {remove && (

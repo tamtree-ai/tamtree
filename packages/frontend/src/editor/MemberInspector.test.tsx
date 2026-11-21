@@ -698,6 +698,19 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
     expect(await screen.findByText(/Saved as Refunds specialist/)).toBeInTheDocument();
   });
 
+  it('⋯ Change agent… brings the Based on picker into focus', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByRole('link', { name: 'Edit Billing Specialist' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for this member' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change agent…' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Based on agent' })),
+    );
+  });
+
   it("compares an overridden brief with the agent's", async () => {
     setup({ name: 'Billing', agent_id: 'ag-1', instructions: 'Only handle refunds.' });
     await screen.findByDisplayValue('Only handle refunds.');

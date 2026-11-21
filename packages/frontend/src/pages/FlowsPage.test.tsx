@@ -916,7 +916,7 @@ describe('FlowsPage page frame', () => {
     });
     await mountFlowsPage();
 
-    expect(await screen.findByText('3 including nested · 1 added this month')).toBeTruthy();
+    expect(await screen.findByText('3 incl. nested · 1 new this month')).toBeTruthy();
     expect(screen.getByText('Median run time')).toBeTruthy();
     const runsDelta = screen.getByText('+4 vs prev. 7d');
     expect(runsDelta.parentElement?.className).toContain('text-ink-3');

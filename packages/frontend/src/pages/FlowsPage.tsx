@@ -112,7 +112,7 @@ function FlowsStatStrip({
           !totals
             ? fallbackDetail
             : topLevel !== undefined && topLevel !== totals.flows_total
-              ? `${nf.format(totals.flows_total)} including nested · ${nf.format(totals.added_this_month)} added this month`
+              ? `${nf.format(totals.flows_total)} incl. nested · ${nf.format(totals.added_this_month)} new this month`
               : `${nf.format(totals.added_this_month)} added this month`
         }
       />

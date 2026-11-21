@@ -349,7 +349,12 @@ function AgentsTable({
               <TdTitle tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}>
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} size="sm" />
-                  <span className="truncate" title={agent.description || undefined}>
+                  {/* A cap, so `truncate` has a width to truncate at: an auto-layout
+                      cell grows to its content, and one long crew-member name
+                      ("Order Desk (crew, …) · Order Lookup") pushed Updated past
+                      the frame at 1440 once Tools and Skills became columns. The
+                      model chip below is capped for the same reason. */}
+                  <span className="max-w-[18rem] truncate" title={agent.description || agent.name}>
                     {agent.name}
                   </span>
                   {pinned.has(agent.id) && (
@@ -364,6 +369,7 @@ function AgentsTable({
                 <ModelChip
                   provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
                   model={agent.model_profile_name}
+                  className="max-w-[11rem]"
                 />
               </Td>
               <Td fit numeric className="text-ink-2">{countOrDash(agent.tool_ids.length)}</Td>

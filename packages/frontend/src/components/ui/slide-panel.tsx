@@ -2,6 +2,9 @@
  * SlidePanel — right-side drawer (P2.1b Phase 4), absorbing the old drawer.tsx.
  * Closes on overlay click + Escape, locks body scroll while open. Default width
  * is --panel-w (600, 07-VERDICT-RESOLUTION §3.4); pass `width` (px) to override.
+ * `side="left"` opens it from the left edge (the shell's navigation drawer
+ * below 1024px, enterprise-ui-polish T13); `flush` drops the body padding for
+ * content that brings its own, such as the rail.
  */
 
 import { X } from 'lucide-react';
@@ -10,6 +13,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { useDialogStack } from '../../lib/dialog-stack';
 import { useFocusTrap } from '../../lib/focus-trap';
 import { useBodyScrollLock } from '../../lib/scroll-lock';
+import { cn } from '../../lib/utils';
 
 export interface SlidePanelProps {
   isOpen: boolean;
@@ -20,6 +24,10 @@ export interface SlidePanelProps {
   footer?: ReactNode;
   /** Panel width in px (defaults to --panel-w = 600). */
   width?: number;
+  /** Which edge it slides from. */
+  side?: 'left' | 'right';
+  /** No body padding: the content brings its own. */
+  flush?: boolean;
 }
 
 export function SlidePanel({
@@ -30,6 +38,8 @@ export function SlidePanel({
   children,
   footer,
   width,
+  side = 'right',
+  flush = false,
 }: SlidePanelProps) {
   const titleId = useId();
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -59,7 +69,12 @@ export function SlidePanel({
         aria-modal
         aria-labelledby={titleId}
         style={{ width: `min(${width ?? 'var(--panel-w)'}${width ? 'px' : ''}, 100vw)` }}
-        className="absolute inset-y-0 right-0 flex flex-col bg-surface shadow-pop animate-[slideInRight_250ms_ease_forwards]"
+        className={cn(
+          'absolute inset-y-0 flex flex-col bg-surface shadow-pop',
+          side === 'left'
+            ? 'left-0 animate-[slideInLeft_250ms_ease_forwards]'
+            : 'right-0 animate-[slideInRight_250ms_ease_forwards]',
+        )}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between border-b border-line px-8 py-6">
@@ -80,7 +95,7 @@ export function SlidePanel({
             <X className="h-5 w-5" aria-hidden />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-8 py-6">{children}</div>
+        <div className={cn('flex-1 overflow-y-auto', !flush && 'px-8 py-6')}>{children}</div>
         {footer && (
           <div className="flex justify-end gap-4 border-t border-line px-8 py-4">{footer}</div>
         )}

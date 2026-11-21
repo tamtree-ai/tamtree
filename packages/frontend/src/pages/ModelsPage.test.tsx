@@ -77,6 +77,11 @@ function mount() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Radix opens its menu on pointerdown, not click. */
+function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+}
+
 describe('ModelsPage', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
      says this page renders its own `PageHeader` and never calls `usePageHeader`;
@@ -89,7 +94,7 @@ describe('ModelsPage', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
-  it('lists profiles with provider, key status, and default toggle', async () => {
+  it('lists profiles with provider, key status, and the default', async () => {
     stubApi([
       profile({}),
       profile({
@@ -109,7 +114,11 @@ describe('ModelsPage', () => {
     expect(screen.getByText('Anthropic · claude-sonnet-5')).toBeTruthy();
     expect(screen.getByText('Key saved')).toBeTruthy();
     expect(screen.getByText('No key')).toBeTruthy();
-    expect(screen.getByLabelText('Use Sonnet by default')).toBeTruthy();
+    // Plain words, the common table row: no badge pill on every row.
+    expect(screen.getByText('Key saved').closest('.rounded-sm')).toBeNull();
+    expect(screen.getAllByRole('cell', { name: 'Default' })).toHaveLength(1);
+    // The hued identity tile leads the name, like every other listing.
+    expect(screen.getByText('SO')).toBeTruthy();
   });
 
   it('shows the empty state before any model exists', async () => {
@@ -161,17 +170,27 @@ describe('ModelsPage', () => {
     );
   });
 
-  it('opens a profile from the row Edit action', async () => {
+  it('opens a profile from anywhere on its row', async () => {
     stubApi([profile({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit FakeModel (dev)' }));
+    fireEvent.click(await screen.findByText('FakeModel (dev) · fakemodel'));
+    expect(await screen.findByText('Detail page')).toBeTruthy();
+  });
+
+  it('opens a profile from the row menu', async () => {
+    stubApi([profile({})]);
+    mount();
+    openMenu(await screen.findByRole('button', { name: 'Actions for FakeModel (dev)' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Open' }));
     expect(await screen.findByText('Detail page')).toBeTruthy();
   });
 
   it('still sets the workspace default from the row, without leaving the page', async () => {
     const fetchMock = stubApi([profile({ is_default: false })]);
     mount();
-    fireEvent.click(await screen.findByLabelText('Use FakeModel (dev) by default'));
+    openMenu(await screen.findByRole('button', { name: 'Actions for FakeModel (dev)' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Use by default' }));
+    expect(screen.getByTestId('location').textContent).toBe('/models');
 
     const put = await vi.waitFor(() => {
       const found = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PUT');
@@ -184,7 +203,8 @@ describe('ModelsPage', () => {
   it('removes only behind a confirm', async () => {
     const fetchMock = stubApi([profile({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove FakeModel (dev)' }));
+    openMenu(await screen.findByRole('button', { name: 'Actions for FakeModel (dev)' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove model' }));
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
     ).toBe(false);

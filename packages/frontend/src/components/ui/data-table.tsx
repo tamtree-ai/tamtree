@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
 
@@ -293,6 +294,51 @@ export function RowActions({ children }: { children: ReactNode }) {
     <Td fit numeric onClick={(event) => event.stopPropagation()}>
       <div className="flex items-center justify-end gap-0.5">{children}</div>
     </Td>
+  );
+}
+
+/**
+ * The chevron that opens a row's children (a parent workflow's sub-workflows,
+ * a chat's turns). It sits **inside the name cell, after the name**, never in
+ * a column of its own. A leading Expand column was 32px of blank on every row
+ * with nothing to expand, so /flows and /runs began their names a gutter to the
+ * right of every other table in the product.
+ *
+ * Always visible and ≥44px on a coarse pointer: it is the only way to reach a
+ * child row. It stops the click so the `<Tr interactive>` does not navigate.
+ */
+export function RowExpander({
+  expanded,
+  label,
+  onToggle,
+  className,
+}: {
+  expanded: boolean;
+  /** The accessible name: say what opens ("Show the 3 turns of this chat"). */
+  label: string;
+  onToggle: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-btn p-1 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11',
+        className,
+      )}
+    >
+      <ChevronRight
+        size={14}
+        aria-hidden
+        className={cn('transition-transform duration-short ease-standard', expanded && 'rotate-90')}
+      />
+    </button>
   );
 }
 

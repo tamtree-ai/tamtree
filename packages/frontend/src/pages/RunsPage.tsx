@@ -17,7 +17,7 @@
  */
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ChevronRight, CornerDownRight } from 'lucide-react';
+import { AlertTriangle, CornerDownRight } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
@@ -31,7 +31,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, RowExpander, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import {
   listFlows,
   listRuns,
@@ -349,7 +349,6 @@ export function RunsPage() {
           <Table>
             <thead>
               <Tr>
-                {groupChats && <Th aria-label="Expand" className="w-8" />}
                 <Th>Workflow</Th>
                 <Th fit>Status</Th>
                 <Th fit>Started by</Th>
@@ -365,7 +364,6 @@ export function RunsPage() {
                     key={item.run.id}
                     run={item.run}
                     kind={kindByFlow.get(item.run.flow_id)}
-                    leadingCell={groupChats}
                     onOpen={() => void navigate(`/runs/${item.run.id}`)}
                   />
                 ) : (
@@ -413,7 +411,7 @@ export function RunsPage() {
   );
 }
 
-/** The columns after the expand cell — what `ConversationTurns` spans. */
+/** Every column — what `ConversationTurns` spans. */
 const COLUMNS = 6;
 
 /** One run, as a row. `turnRow` indents it under its conversation and marks it
@@ -421,14 +419,12 @@ const COLUMNS = 6;
 function RunRow({
   run,
   kind,
-  leadingCell,
   turnRow = false,
   onOpen,
 }: {
   run: StudioRun;
   /** Step-by-step or AI crew; absent when the flow is unknown. */
   kind?: FlowKind;
-  leadingCell: boolean;
   turnRow?: boolean;
   onOpen: () => void;
 }) {
@@ -441,7 +437,6 @@ function RunRow({
      `whitespace-nowrap`. */
   return (
     <Tr interactive onClick={onOpen}>
-      {leadingCell && <Td />}
       <Td>
         <div className={cn('flex items-start gap-2', turnRow && 'pl-4')}>
           {turnRow && (
@@ -529,23 +524,6 @@ function ConversationRow({
   const latest = group.latest;
   return (
     <Tr interactive onClick={onOpen}>
-      <Td onClick={(event) => event.stopPropagation()}>
-        {/* Always visible, ≥44px on a coarse pointer: it is the only way to
-            reach a turn from this list. */}
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
-          onClick={onToggle}
-          className="flex items-center justify-center rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11"
-        >
-          <ChevronRight
-            size={14}
-            aria-hidden
-            className={cn('transition-transform duration-short ease-standard', expanded && 'rotate-90')}
-          />
-        </button>
-      </Td>
       <Td>
         {/* Same two lines as a run row (T9): the name, then the id with the
             turn count beside it. The count used to be a badge on the name
@@ -556,6 +534,12 @@ function ConversationRow({
               {group.flow_name}
             </span>
             {kind && <FlowKindIcon kind={kind} />}
+            <RowExpander
+              expanded={expanded}
+              label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
+              onToggle={onToggle}
+              className="-my-1"
+            />
           </div>
           <div className="truncate text-xs text-ink-3">
             {formatRunVersion(latest.flow_version)} · <span>{chatTurnsLabel(group.turns)}</span>
@@ -612,7 +596,6 @@ function ConversationTurns({
   if (loading || error) {
     return (
       <Tr>
-        <Td />
         <Td colSpan={COLUMNS} className={error ? 'text-danger-ink' : 'text-ink-3'}>
           <span className="pl-4">
             {error ? 'Couldn’t load this chat’s turns — try again.' : 'Loading turns…'}
@@ -625,7 +608,6 @@ function ConversationTurns({
     <>
       {truncated && (
         <Tr>
-          <Td />
           <Td colSpan={COLUMNS} className="text-ink-3">
             <span className="pl-4">
               Showing the latest {TURNS_LIMIT} turns.{' '}
@@ -641,7 +623,7 @@ function ConversationTurns({
         </Tr>
       )}
       {turns.map((run) => (
-        <RunRow key={run.id} run={run} leadingCell turnRow onOpen={() => onOpen(run.id)} />
+        <RunRow key={run.id} run={run} turnRow onOpen={() => onOpen(run.id)} />
       ))}
     </>
   );

@@ -18,9 +18,10 @@
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, CornerDownRight } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
+import { FlowKindBadge, type FlowKind } from '../components/flows/FlowKindBadge';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import {
   RUN_STATUS_CHOICES,
@@ -103,6 +104,12 @@ export function RunsPage() {
   };
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
+  /* Runs carry no flow type; the flow list this page already loads does.
+     Unknown (a deleted flow, still loading) shows no badge rather than a guess. */
+  const kindByFlow = useMemo(
+    () => new Map((flows.data?.items ?? []).map((flow) => [flow.id, flow.flow_type] as const)),
+    [flows.data],
+  );
   const [groupChats, setGroupChats] = useGroupChats();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const toggleExpanded = (id: string) =>
@@ -361,6 +368,7 @@ export function RunsPage() {
                   <RunRow
                     key={item.run.id}
                     run={item.run}
+                    kind={kindByFlow.get(item.run.flow_id)}
                     leadingCell={groupChats}
                     onOpen={() => void navigate(`/runs/${item.run.id}`)}
                   />
@@ -368,6 +376,7 @@ export function RunsPage() {
                   <Fragment key={item.conversation.conversation_id}>
                     <ConversationRow
                       group={item.conversation}
+                      kind={kindByFlow.get(item.conversation.flow_id)}
                       expanded={expanded.has(item.conversation.conversation_id)}
                       onToggle={() => toggleExpanded(item.conversation.conversation_id)}
                       matchCount={matchCountLabel(item.conversation, {
@@ -415,11 +424,14 @@ const COLUMNS = 9;
  *  with ⤷, so the indent is not the only cue (the `/flows` nesting pattern). */
 function RunRow({
   run,
+  kind,
   leadingCell,
   turnRow = false,
   onOpen,
 }: {
   run: StudioRun;
+  /** Step-by-step or AI crew; absent when the flow is unknown. */
+  kind?: FlowKind;
   leadingCell: boolean;
   turnRow?: boolean;
   onOpen: () => void;
@@ -443,10 +455,16 @@ function RunRow({
             <span className="block truncate font-medium text-ink" title={name}>
               {name}
             </span>
-            <div className="truncate font-mono text-xs text-ink-3">
-              run_{run.id.slice(0, 8)}
-              {/* In the flat list a chat turn still says which turn it is. */}
-              {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
+            {/* The kind sits on the id line, which has room: on the name line
+                it widened the column and pushed the table past its frame. A
+                turn row sits under its chat, which already says the kind. */}
+            <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-ink-3">
+              <span className="truncate">
+                run_{run.id.slice(0, 8)}
+                {/* In the flat list a chat turn still says which turn it is. */}
+                {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
+              </span>
+              {kind && !turnRow && <FlowKindBadge kind={kind} className="shrink-0 font-sans" />}
             </div>
           </div>
         </div>
@@ -501,12 +519,14 @@ function RunRow({
  */
 function ConversationRow({
   group,
+  kind,
   expanded,
   onToggle,
   matchCount,
   onOpen,
 }: {
   group: StudioConversationGroup;
+  kind?: FlowKind;
   expanded: boolean;
   onToggle: () => void;
   matchCount: string | null;
@@ -540,10 +560,14 @@ function ConversationRow({
           <span className="block truncate font-medium text-ink" title={group.flow_name}>
             {group.flow_name}
           </span>
-          <div className="truncate font-mono text-xs text-ink-3">
-            chat_{group.conversation_id.slice(0, 8)}
-            {' · '}
-            <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
+          {/* The kind on the id line, as on a run row. */}
+          <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-ink-3">
+            <span className="truncate">
+              chat_{group.conversation_id.slice(0, 8)}
+              {' · '}
+              <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
+            </span>
+            {kind && <FlowKindBadge kind={kind} className="shrink-0 font-sans" />}
           </div>
         </div>
       </Td>

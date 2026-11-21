@@ -22,7 +22,7 @@
  */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreHorizontal, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload, Users } from 'lucide-react';
+import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreHorizontal, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
@@ -36,6 +36,7 @@ import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
+import { FlowKindBadge } from '../components/flows/FlowKindBadge';
 import { flowChips, flowStatus, flowStatusKey, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
@@ -822,7 +823,7 @@ function FlowCard({
       className="min-h-0"
       /* The hued monogram every list shares (D10). Round 3 had dropped the
          kind glyph, which was the same on every card; the per-id hue is not.
-         A crew is still marked in the footer. */
+         Its kind is the chip row's first badge. */
       leading={<IdentityTile id={flow.id} label={flow.name} />}
       title={flow.name}
       /* A version is news only once there is one: `v0` on every draft was a
@@ -834,6 +835,9 @@ function FlowCard({
       description={flow.description}
       chips={
         <>
+          {/* Both kinds marked (Prasad, 2026-11-21): a crew-only icon left most
+              cards with no indicator at all. */}
+          <FlowKindBadge kind={flow.flow_type} />
           {/* The table's rule (T20c): a badge for Blocked / Pending gate only.
               Draft and Published are a quiet word in the footer. */}
           {attention && <Badge tone={status.tone}>{status.label}</Badge>}
@@ -888,7 +892,6 @@ function FlowCard({
                 </>
               )}
             </span>
-            <FlowKindMark flow={flow} />
           </span>
           {runs > 0 && (
             <span className="flex shrink-0 items-center gap-2 tabular-nums">
@@ -948,21 +951,6 @@ function FlowStatusCell({ status }: { status: FlowStatus }) {
         status.label
       )}
     </Td>
-  );
-}
-
-/**
- * The table row's kind mark (T20d, F24). Every row carried the same grey
- * workflow tile, which said nothing: step-by-step is the default, so only a
- * crew is marked. Trigger type, the more useful glyph, waits on T10b.
- */
-function FlowKindMark({ flow }: { flow: StudioFlowSummary }) {
-  if (flow.flow_type !== 'crew') return null;
-  return (
-    <span title="AI crew" className="inline-flex shrink-0 items-center text-ink-3">
-      <Users size={13} aria-hidden />
-      <span className="sr-only">AI crew</span>
-    </span>
   );
 }
 
@@ -1086,7 +1074,7 @@ function FlowsTable({
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
-                    <FlowKindMark flow={flow} />
+                    <FlowKindBadge kind={flow.flow_type} className="shrink-0" />
                     {parents && parents.length > 0 && <SubflowChip parents={parents} />}
                     {nest?.orphan && <SubflowChip />}
                     {pinned.has(flow.id) && (
@@ -1140,7 +1128,7 @@ function FlowsTable({
                         />
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
-                        <FlowKindMark flow={child.flow} />
+                        <FlowKindBadge kind={child.flow.flow_type} className="shrink-0" />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}

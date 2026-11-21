@@ -320,7 +320,7 @@ export function McpServerDetailPage() {
           }
           title={
             <span className="flex items-center gap-3">
-              <IdentityTile id={server.id} label={server.name} />
+              <IdentityTile id={server.id} label={server.name} neutral />
               {server.name}
             </span>
           }

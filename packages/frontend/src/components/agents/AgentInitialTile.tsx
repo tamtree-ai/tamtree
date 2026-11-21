@@ -5,9 +5,9 @@
  * quarantined skill) outranks the derived hue.
  *
  * Shared by the listing (cards + table) and the agent detail page header so
- * the same agent reads the same everywhere. Neutral, one letter (D3,
- * enterprise-ui-polish T7): the hashed hue carried no meaning. A user-chosen
- * avatar can replace it later.
+ * the same agent reads the same everywhere. Hued monogram like every other
+ * list (enterprise-ui-polish D10, reversing D3's neutral initial). A
+ * user-chosen avatar can replace it later.
  */
 
 import { agentAttentionTone } from '../../lib/agent-card';
@@ -29,7 +29,6 @@ export function AgentInitialTile({
       id={agent.id}
       label={agent.name}
       tone={tone === 'warn' ? 'warn' : undefined}
-      neutral
       size={size}
       className={className}
     />

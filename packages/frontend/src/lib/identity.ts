@@ -55,12 +55,6 @@ function firstGraphemes(text: string, count: number): string {
   return segments.slice(0, count).join('');
 }
 
-/** The first grapheme, upper-cased: a neutral tile's single letter (D3). */
-export function initial(label: string): string {
-  const name = label.trim();
-  return name ? firstGraphemes(name, 1).toUpperCase() : '?';
-}
-
 /**
  * Up to two characters — the first letters of the first two words, or the
  * first two graphemes of a single word. `Intl.Segmenter` (not `name[0]`/

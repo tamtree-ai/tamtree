@@ -334,7 +334,7 @@ function ServerCard({
     <EntityCard
       to={`/tools/servers/${server.id}`}
       tone={tone}
-      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} neutral />}
+      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -440,7 +440,7 @@ function ServersTable({
               >
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
-                    <IdentityTile id={server.id} label={server.name} size="sm" neutral />
+                    <IdentityTile id={server.id} label={server.name} size="sm" />
                     <span className="truncate" title={server.description || undefined}>
                       {server.name}
                     </span>

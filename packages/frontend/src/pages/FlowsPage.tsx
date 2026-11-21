@@ -29,7 +29,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -823,8 +823,10 @@ function FlowCard({
          gone, a quiet card is a title and a footer, and the 128px floor left
          a hole between them. Grid rows still stretch to their tallest card. */
       className="min-h-0"
-      /* No leading tile (round 3, extends T20d): every card drew the same
-         workflow glyph. A crew is the exception, marked in the footer. */
+      /* The hued monogram every list shares (D10). Round 3 had dropped the
+         kind glyph, which was the same on every card; the per-id hue is not.
+         A crew is still marked in the footer. */
+      leading={<IdentityTile id={flow.id} label={flow.name} />}
       title={flow.name}
       /* A version is news only once there is one: `v0` on every draft was a
          repeated mark. */
@@ -1085,6 +1087,7 @@ function FlowsTable({
                 </Td>
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
+                    <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
                     <FlowKindMark flow={flow} />
                     {parents && parents.length > 0 && <SubflowChip parents={parents} />}
@@ -1138,6 +1141,7 @@ function FlowsTable({
                           aria-hidden
                           className="shrink-0 text-ink-3"
                         />
+                        <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
                         <FlowKindMark flow={child.flow} />
                         {child.parentCount > 1 && (

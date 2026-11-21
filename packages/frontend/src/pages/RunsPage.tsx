@@ -31,7 +31,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, RowExpander, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, PageHeader, RowExpander, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import {
   listFlows,
   listRuns,
@@ -451,15 +451,13 @@ function RunRow({
                 {name}
               </span>
               {kind && !turnRow && <FlowKindIcon kind={kind} />}
+              {/* A3: which definition ran — a published version or the draft.
+                  Beside the kind icon, as the Flows table shows it (Prasad,
+                  2026-11-22: not on a line of its own). */}
+              <Identifier className="shrink-0">{formatRunVersion(run.flow_version)}</Identifier>
             </div>
-            {/* A3: which definition ran — a published version or the draft.
-                Under the name rather than its own column: it qualifies the
-                workflow, and the run id it replaced is on the run's page. */}
-            <div className="truncate text-xs text-ink-3">
-              {formatRunVersion(run.flow_version)}
-              {/* In the flat list a chat turn still says which turn it is. */}
-              {!turnRow && turn && <> · {turn}</>}
-            </div>
+            {/* In the flat list a chat turn still says which turn it is. */}
+            {!turnRow && turn && <div className="truncate text-xs text-ink-3">{turn}</div>}
           </div>
         </div>
       </Td>
@@ -525,8 +523,7 @@ function ConversationRow({
   return (
     <Tr interactive onClick={onOpen}>
       <Td>
-        {/* Same two lines as a run row (T9): the name, then the id with the
-            turn count beside it. The count used to be a badge on the name
+        {/* The name with its kind and version, then the turn count. The count used to be a badge on the name
             line, which wrapped the name at most widths. */}
         <div className="min-w-0 max-w-[20rem]">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -534,6 +531,7 @@ function ConversationRow({
               {group.flow_name}
             </span>
             {kind && <FlowKindIcon kind={kind} />}
+            <Identifier className="shrink-0">{formatRunVersion(latest.flow_version)}</Identifier>
             <RowExpander
               expanded={expanded}
               label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
@@ -542,7 +540,7 @@ function ConversationRow({
             />
           </div>
           <div className="truncate text-xs text-ink-3">
-            {formatRunVersion(latest.flow_version)} · <span>{chatTurnsLabel(group.turns)}</span>
+            {chatTurnsLabel(group.turns)}
           </div>
         </div>
       </Td>

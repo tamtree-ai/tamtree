@@ -222,7 +222,7 @@ describe('RunsPage', () => {
 
     await screen.findAllByText('Support Assistant');
     const table = screen.getByRole('table');
-    // Under the workflow name, not a column of its own.
+    // Beside the workflow name, not a column of its own.
     expect(within(table).queryByRole('columnheader', { name: 'Version' })).toBeNull();
     expect(within(table).getByText('Draft')).toBeInTheDocument();
     expect(within(table).getByText('v3')).toBeInTheDocument();
@@ -540,7 +540,7 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
 
     await vi.waitFor(() => expect(runsRequest(fetchMock).pathname).toBe('/api/runs'));
     // A chat turn in the flat list still says which turn it is.
-    expect(await screen.findByText(/· Turn 2/)).toBeInTheDocument();
+    expect(await screen.findByText('Turn 2')).toBeInTheDocument();
 
     view.unmount();
     mount();

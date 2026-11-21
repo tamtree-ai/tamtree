@@ -23,15 +23,13 @@
  * Task 5.1 (C1). Every detail page in the app rolls its own header today; this
  * is the shape the mock prescribes and the one they should all converge on.
  *
- * The title is `text-2xl` (28px, `--t-display`), not the mock's 38px: the D7
- * type scale is normative and tops out there. The lede is `text-base` (14px,
- * body), the hero padding `py-3` and the cluster `md` in both states. That is
+ * The title is 24px and the lede 12px, reduced on request
+ * (2026-11-21) from 28px / 14px — the hero reads as orientation, not a banner.
+ * The hero padding is `py-3` and the cluster `md` in both states, from
  * the 2026-11-21 enterprise-ui-polish pass (T4), which superseded the lede half
  * of D-AI14 (`text-lg`) and the `lg` cluster at rest: the hero kept its look and
  * lost its height, about 108px at rest down to about 82px, so a listing's first
- * screen shows rows rather than a banner. The title stays 28px because the
- * title row's 34px floor is taller than either size, so a smaller title would
- * buy about 1px.
+ * screen shows rows rather than a banner.
  *
  * `sticky` pins the whole hero to the top of the scrolling region. Any page
  * frame long enough to scroll has the same problem: the primary leaves the
@@ -534,10 +532,10 @@ export function PageHeader({
             <h1
               className={cn(
                 'min-w-0 font-semibold tracking-tight text-ink transition-[font-size,line-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-                // One step down the six-step scale, 28px → 20px. Two steps lands
-                // on --t-lead, which is the size a *card* title is set at, and a
+                // Open at 24px, condensed at 20px (--t-title). Not --t-lead when
+                // condensed: that is the size a *card* title is set at, and a
                 // page title that reads as a card title has stopped being one.
-                condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
+                condensed ? 'text-xl leading-snug' : 'text-[24px] leading-tight',
               )}
             >
               {withDropCap(title)}
@@ -547,7 +545,7 @@ export function PageHeader({
             <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
               <div className="-mx-1.5 overflow-hidden px-1.5">
                 <div className="-mb-1.5 pt-1 pb-1.5">
-                  <p className="max-w-[640px] text-base text-ink-2">
+                  <p className="max-w-[640px] text-[12px] text-ink-2">
                     {lede}
                     {/* `whitespace-nowrap` keeps the label and its glyph on one
                         line: the link lands wherever the prose happens to end, and
@@ -569,7 +567,7 @@ export function PageHeader({
                           className="font-semibold whitespace-nowrap text-brand-ink hover:underline"
                         >
                           Learn more
-                          <ExternalLink className="ml-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
+                          <ExternalLink className="ml-1 inline h-3 w-3 align-[-1px]" aria-hidden />
                         </a>
                       </>
                     )}

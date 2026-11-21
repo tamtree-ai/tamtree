@@ -22,7 +22,7 @@
  */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
+import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, Layers, MoreHorizontal, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload, Users } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
@@ -37,7 +37,7 @@ import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
-import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
+import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
 import {
@@ -64,6 +64,7 @@ import {
 import { usePinned } from '../lib/pinned';
 import { useCan } from '../lib/session';
 import type { TemplateSource } from '../lib/templates';
+import { spendVolumeDelta, volumeDelta } from '../lib/stat-delta';
 import { cn } from '../lib/utils';
 import { NewWorkflowDialog } from './NewWorkflowDialog';
 import { ProjectsDialog } from './ProjectsDialog';
@@ -72,33 +73,20 @@ const nf = new Intl.NumberFormat('en-US');
 const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
 const formatRunTime = (ms: number | null): string => (ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`);
 
-type Delta = { label: string; direction: 'up' | 'down' | 'flat' };
-
-function countDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (diff === 0) return { label: '0', direction: 'flat' };
-  return { label: `${diff > 0 ? '+' : ''}${nf.format(diff)}`, direction: diff > 0 ? 'up' : 'down' };
-}
-
-function spendDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (Math.abs(diff) < 0.005) return { label: '$0.00', direction: 'flat' };
-  return {
-    label: `${diff > 0 ? '+' : '-'}$${Math.abs(diff).toFixed(2)}`,
-    direction: diff > 0 ? 'up' : 'down',
-  };
-}
-
 /** Zone 4: the stat strip, factored so the loading branch (`totals`
  *  `undefined`) and the loaded branch render the exact same shape — a rollup
  *  failure degrades to `—` and must never blank the list underneath it. */
 function FlowsStatStrip({
   totals,
+  topLevel,
   rollupFailed,
   onRetry,
   retrying,
 }: {
   totals: FlowRollupTotals | undefined;
+  /** Top-level workflows: the rows the All tab counts. `undefined` until every
+   *  page of the roster has loaded. */
+  topLevel?: number;
   rollupFailed: boolean;
   onRetry?: () => void;
   retrying?: boolean;
@@ -113,15 +101,25 @@ function FlowsStatStrip({
       className="mt-6"
       error={rollupFailed && onRetry ? { onRetry, retrying } : undefined}
     >
+      {/* D8 (T18, F19): the tile counts top-level workflows, the rows the All
+          tab counts, so the two figures on one screen agree. The rollup's
+          `flows_total` includes nested children; when it differs it moves to
+          the detail line rather than being dropped. */}
       <StatTile
         label="Workflows"
-        value={totals ? nf.format(totals.flows_total) : fallback}
-        detail={totals ? `${nf.format(totals.added_this_month)} added this month` : fallbackDetail}
+        value={topLevel !== undefined ? nf.format(topLevel) : totals ? pending : fallback}
+        detail={
+          !totals
+            ? fallbackDetail
+            : topLevel !== undefined && topLevel !== totals.flows_total
+              ? `${nf.format(totals.flows_total)} including nested · ${nf.format(totals.added_this_month)} added this month`
+              : `${nf.format(totals.added_this_month)} added this month`
+        }
       />
       <StatTile
         label="Runs · last 7 days"
         value={totals ? nf.format(totals.runs) : fallback}
-        delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+        delta={totals ? volumeDelta(totals.runs, totals.runs_prev) : undefined}
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
@@ -131,7 +129,7 @@ function FlowsStatStrip({
         // the honesty travels with it, not just the fine print underneath.
         label={
           <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">
-            Avg run time
+            Median run time
           </span>
         }
         value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
@@ -140,13 +138,13 @@ function FlowsStatStrip({
             ? fallbackDetail
             : totals.avg_run_ms == null
               ? 'No succeeded runs in the last 7 days'
-              : 'Median, succeeded runs only'
+              : 'Succeeded runs only'
         }
       />
       <StatTile
         label="Spend · last 7 days"
         value={totals ? money(totals.spend_usd) : fallback}
-        delta={totals ? spendDelta(totals.spend_usd, totals.spend_prev) : undefined}
+        delta={totals ? spendVolumeDelta(totals.spend_usd, totals.spend_prev) : undefined}
         detail={totals ? `${money(totals.spend_prev)} in the previous 7 days` : fallbackDetail}
       />
     </StatStrip>
@@ -893,9 +891,48 @@ function FlowCard({
 /** Last run, runs in 30 days and success rate, from the 30-day rollup
  *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
  *  (IA10); a flow with no runs has no success rate to state. */
+/**
+ * The table's Status cell (T20c, F24). Draft and Published are resting states,
+ * so they are a quiet word; a badge is spent only where the row needs a look
+ * (Blocked, Pending gate). A column of identical "Draft" badges was all noise.
+ * Cards keep their badge: there it is one of few marks, not a column.
+ */
+function FlowStatusCell({ status }: { status: FlowStatus }) {
+  return (
+    <Td fit className="whitespace-nowrap text-ink-2">
+      {status.tone === 'warn' || status.tone === 'danger' ? (
+        <Badge tone={status.tone}>{status.label}</Badge>
+      ) : (
+        status.label
+      )}
+    </Td>
+  );
+}
+
+/**
+ * The table row's kind mark (T20d, F24). Every row carried the same grey
+ * workflow tile, which said nothing: step-by-step is the default, so only a
+ * crew is marked. Trigger type, the more useful glyph, waits on T10b.
+ */
+function FlowKindMark({ flow }: { flow: StudioFlowSummary }) {
+  if (flow.flow_type !== 'crew') return null;
+  return (
+    <span title="AI crew" className="inline-flex shrink-0 items-center text-ink-3">
+      <Users size={13} aria-hidden />
+      <span className="sr-only">AI crew</span>
+    </span>
+  );
+}
+
+/** Below this many runs a success rate is an anecdote, not a rate (T20b, F23):
+ *  one failed run is "0%" in amber. Under it the cell shows the plain count. */
+const SUCCESS_MIN_SAMPLE = 5;
+
 function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; now: number }) {
-  const success =
-    entry && entry.runs > 0 ? Math.round(((entry.runs - entry.failed_runs) / entry.runs) * 100) : null;
+  const runs = entry?.runs ?? 0;
+  const succeeded = entry ? entry.runs - entry.failed_runs : 0;
+  const rated = runs >= SUCCESS_MIN_SAMPLE;
+  const success = rated ? Math.round((succeeded / runs) * 100) : null;
   return (
     <>
       <TdDate iso={entry?.last_run_at} now={now} />
@@ -905,9 +942,13 @@ function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; n
       <Td fit
         numeric
         className={cn('whitespace-nowrap', success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2')}
-        title={entry && entry.runs > 0 ? `${entry.failed_runs} of ${entry.runs} runs failed` : undefined}
+        title={
+          runs > 0
+            ? `${nf.format(entry!.failed_runs)} of ${nf.format(runs)} runs failed${rated ? '' : `; a rate needs ${SUCCESS_MIN_SAMPLE}`}`
+            : undefined
+        }
       >
-        {success == null ? '—' : `${success}%`}
+        {runs === 0 ? '—' : rated ? `${success}%` : `${nf.format(succeeded)}/${nf.format(runs)}`}
       </Td>
     </>
   );
@@ -1001,8 +1042,8 @@ function FlowsTable({
                 </Td>
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
-                    <FlowInitialTile flow={flow} size="sm" />
                     <span className="truncate">{flow.name}</span>
+                    <FlowKindMark flow={flow} />
                     {parents && parents.length > 0 && <SubflowChip parents={parents} />}
                     {nest?.orphan && <SubflowChip />}
                     {pinned.has(flow.id) && (
@@ -1013,9 +1054,7 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <Td fit>
-                  <Badge tone={status.tone}>{status.label}</Badge>
-                </Td>
+                <FlowStatusCell status={status} />
                 <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
                 <TdDate iso={flow.updated_at} now={now} />
                 <Td fit numeric onClick={(event) => event.stopPropagation()}>
@@ -1056,16 +1095,14 @@ function FlowsTable({
                           aria-hidden
                           className="shrink-0 text-ink-3"
                         />
-                        <FlowInitialTile flow={child.flow} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
+                        <FlowKindMark flow={child.flow} />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}
                       </div>
                     </Td>
-                    <Td fit>
-                      <Badge tone={childStatus.tone}>{childStatus.label}</Badge>
-                    </Td>
+                    <FlowStatusCell status={childStatus} />
                     <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
                     <TdDate iso={child.flow.updated_at} now={now} />
                     <Td fit numeric onClick={(event) => event.stopPropagation()}>
@@ -1406,22 +1443,48 @@ export function FlowsPage() {
         docs="user-guide/workflows"
         actions={
           <>
-            {canOrganize && (
-              <Button
-                variant="secondary"
-                onClick={() => setManagingProjects(true)}
-                icon={<Layers className="h-4 w-4" aria-hidden />}
-              >
-                Projects
-              </Button>
-            )}
+            {/* T21 (F25): one named secondary, then ⋯, then the primary. Three
+                bordered buttons wrapped unevenly at 390px (two, then the
+                primary alone). Projects is a setup action, not a daily one,
+                so it lives in ⋯; below `sm` Import joins it, and the primary
+                always stays on the row. */}
             <Button
               variant="secondary"
+              className="max-sm:hidden"
               onClick={() => setImportPicking(true)}
               icon={<Upload className="h-4 w-4" aria-hidden />}
             >
               Import workflow
             </Button>
+            <Menu>
+              <Tooltip content="More workflow actions">
+                <MenuTrigger asChild>
+                  <Button
+                    variant="icon"
+                    aria-label="More workflow actions"
+                    icon={<MoreHorizontal size={15} aria-hidden />}
+                    className={cn(!canOrganize && 'sm:hidden')}
+                  />
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent align="end">
+                <MenuItem
+                  className="sm:hidden"
+                  icon={<Upload className="h-4 w-4" aria-hidden />}
+                  onSelect={() => setImportPicking(true)}
+                >
+                  Import workflow
+                </MenuItem>
+                {canOrganize && (
+                  <MenuItem
+                    icon={<Layers className="h-4 w-4" aria-hidden />}
+                    onSelect={() => setManagingProjects(true)}
+                  >
+                    Manage projects…
+                  </MenuItem>
+                )}
+              </MenuContent>
+            </Menu>
             <Button
               onClick={openDialog}
               disabled={create.isPending || !manifestsQuery.data}
@@ -1475,6 +1538,7 @@ export function FlowsPage() {
         <>
           <FlowsStatStrip
             totals={totals}
+            topLevel={flows.data && !hasNextPage ? hierarchy.topLevel.length : undefined}
             rollupFailed={rollup7.isError}
             onRetry={() => void rollup7.refetch()}
             retrying={rollup7.isFetching}

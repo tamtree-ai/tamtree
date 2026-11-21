@@ -33,7 +33,13 @@ export interface StatTileProps {
   /** A trend indicator next to the label. `direction` is the caller's
    * semantics, not derived from the sign of a number — e.g. spend going up
    * is not good news — so `StatTile` takes no opinion on which way is good. */
-  delta?: { label: string; direction: 'up' | 'down' | 'flat' };
+  delta?: {
+    label: string;
+    direction: 'up' | 'down' | 'flat';
+    /** A volume (runs, spend), whose direction is no verdict: neutral ink,
+     *  whichever way it moved. The screen-reader word still says which way. */
+    neutral?: boolean;
+  };
 }
 
 const DELTA_TONE: Record<'up' | 'down' | 'flat', string> = {
@@ -61,7 +67,9 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
         inStrip ? 'py-3' : 'rounded border border-line py-3.5',
       )}
     >
-      <div className="flex h-[18px] items-center justify-between gap-2">
+      {/* Wraps rather than clips: a delta that names its window ("−15 vs
+          prev. 7d") does not always fit beside the label in a 2×2 phone strip. */}
+      <div className="flex min-h-[18px] flex-wrap items-center justify-between gap-x-2">
         {/* Sentence case, 500, no tracking (T16, F16). Uppercase letter-spaced
             labels are kept for table headers only: three tiers of them on one
             screen (tiles, `Th`, the rail's groups) read as a template. The
@@ -74,7 +82,7 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
           <span
             className={cn(
               'whitespace-nowrap text-xs font-medium tabular-nums',
-              DELTA_TONE[delta.direction],
+              delta.neutral ? 'text-ink-3' : DELTA_TONE[delta.direction],
             )}
           >
             <span className="sr-only">{DELTA_WORD[delta.direction]}: </span>

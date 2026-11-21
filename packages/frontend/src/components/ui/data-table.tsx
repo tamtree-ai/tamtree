@@ -266,7 +266,7 @@ export function TdDate({
 }) {
   return (
     <Td fit className={cn('text-ink-2', className)} {...props}>
-      {iso == null || iso === '' ? empty : <Timestamp iso={iso} format="relative" now={now} />}
+      {iso == null || iso === '' ? empty : <Timestamp iso={iso} format="age" now={now} />}
     </Td>
   );
 }

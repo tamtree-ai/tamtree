@@ -18,15 +18,17 @@ import {
   formatFullMoment,
   formatTimestamp,
   relativeTime,
+  tableAge,
 } from '../../lib/format';
 
-export type TimestampFormat = 'short' | 'relative' | 'compact' | 'date' | 'datetime';
+export type TimestampFormat = 'short' | 'relative' | 'compact' | 'date' | 'datetime' | 'age';
 
 export interface TimestampProps {
   /** ISO 8601, or epoch milliseconds. */
   iso: string | number;
   /** How the visible text reads. `short` (the default) is "Today 6:42 PM";
-   *  `relative` is "5 min ago", then the date; `compact` is "5m". */
+   *  `relative` is "5 min ago", then the date; `compact` is "5m"; `age` is
+   *  "5 min ago", then "16 Nov" (a table date cell, `TdDate`). */
   format?: TimestampFormat;
   /** The reference moment for `relative` and `compact` (epoch ms), so a list
    *  can render every row against one clock. */
@@ -40,6 +42,8 @@ function visible(iso: string, format: TimestampFormat, now: number | undefined):
       return relativeTime(iso, now);
     case 'compact':
       return compactAge(iso, now);
+    case 'age':
+      return tableAge(iso, now);
     case 'date':
       return formatDate(iso);
     case 'datetime':

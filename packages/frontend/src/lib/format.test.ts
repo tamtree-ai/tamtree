@@ -10,6 +10,7 @@ import {
   relativeTime,
   runCostNote,
   runDurationMs,
+  tableAge,
   weakestCostSource,
 } from './format';
 
@@ -185,5 +186,18 @@ describe('compactAge', () => {
     expect(compactAge(ago(24 * 60), now)).toBe('1d');
     expect(compactAge(ago(5 * 24 * 60), now)).toBe('5d');
     expect(compactAge(ago(15 * 24 * 60), now)).toBe('2w');
+  });
+});
+
+describe('tableAge — T20a, a table date cell', () => {
+  it('is relative within a day, then a short date with no numeric month', () => {
+    expect(tableAge('2026-07-06T17:45:00', NOW.getTime())).toBe('15 min ago');
+    const older = tableAge('2026-06-01T18:00:00', NOW.getTime());
+    expect(older).toMatch(/Jun/);
+    expect(older).not.toMatch(/2026|\//);
+  });
+
+  it('names the year only when it is not this one', () => {
+    expect(tableAge('2025-12-24T09:00:00', NOW.getTime())).toMatch(/Dec.*2025|2025.*Dec/);
   });
 });

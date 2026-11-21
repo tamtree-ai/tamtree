@@ -36,25 +36,12 @@ import { countOrDash } from '../lib/format';
 import { type Agent, deleteAgent, listAgents } from '../lib/agents';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePinned } from '../lib/pinned';
+import { spendVolumeDelta, volumeDelta } from '../lib/stat-delta';
 import { cn } from '../lib/utils';
 
 const nf = new Intl.NumberFormat('en-US');
 const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
 const formatRunTime = (ms: number | null): string => (ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`);
-
-type Delta = { label: string; direction: 'up' | 'down' | 'flat' };
-
-function countDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (diff === 0) return { label: '0', direction: 'flat' };
-  return { label: `${diff > 0 ? '+' : ''}${nf.format(diff)}`, direction: diff > 0 ? 'up' : 'down' };
-}
-
-function spendDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (Math.abs(diff) < 0.005) return { label: '$0.00', direction: 'flat' };
-  return { label: `${diff > 0 ? '+' : '-'}$${Math.abs(diff).toFixed(2)}`, direction: diff > 0 ? 'up' : 'down' };
-}
 
 type TabKey = 'all' | 'recent' | 'updated' | 'stale';
 
@@ -440,7 +427,7 @@ function AgentsStatStrip({
       <StatTile
         label="Runs · last 7 days"
         value={totals ? nf.format(totals.runs) : fallback}
-        delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+        delta={totals ? volumeDelta(totals.runs, totals.runs_prev) : undefined}
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
@@ -448,7 +435,7 @@ function AgentsStatStrip({
         // of succeeded runs, not a mean over every terminal run.
         label={
           <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">
-            Avg run time
+            Median run time
           </span>
         }
         value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
@@ -457,13 +444,13 @@ function AgentsStatStrip({
             ? fallbackDetail
             : totals.avg_run_ms == null
               ? 'No succeeded runs in the last 7 days'
-              : 'Median, succeeded runs only'
+              : 'Succeeded runs only'
         }
       />
       <StatTile
         label="Spend · last 7 days"
         value={totals ? money(totals.spend_usd) : fallback}
-        delta={totals ? spendDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
+        delta={totals ? spendVolumeDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
         detail={totals ? `${money(totals.spend_prev)} in the previous 7 days` : fallbackDetail}
       />
     </StatStrip>

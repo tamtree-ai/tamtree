@@ -170,6 +170,22 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return formatDate(iso);
 }
 
+/**
+ * A table date cell's text (`TdDate`; enterprise-ui-polish T20a, F22): "5 min
+ * ago" / "3 h ago" within a day, then "16 Nov" (the locale's order), with the
+ * year only when it is not this year. Never the numeric "11/16/2026", which is
+ * a different day in half the world and reads oddly beside "48 min ago" in one
+ * column. The exact moment is the cell's tooltip.
+ */
+export function tableAge(iso: string, now = Date.now()): string {
+  const seconds = Math.max(0, (now - new Date(iso).getTime()) / 1000);
+  if (seconds < 86_400) return relativeTime(iso, now);
+  const year = { year: 'numeric' } as const;
+  return formatWith(iso, year) === formatWith(new Date(now), year)
+    ? formatDayMonth(iso)
+    : formatWith(iso, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 /** A list row's age, as short as it can be read: `now`, `5m`, `3h`, `2d`,
  *  `6w`, then the date. For narrow right-hand columns (the chat history). */
 export function compactAge(iso: string, now = Date.now()): string {

@@ -564,7 +564,13 @@ export function PageHeader({
                           aria-label={
                             typeof title === 'string' ? `Learn more about ${title}` : undefined
                           }
-                          className="font-semibold whitespace-nowrap text-brand-ink hover:underline"
+                          /* D9 (Prasad, 2026-11-21): the lede's own ink, not
+                             brand. A bold orange link in the lede competed with
+                             the primary button for the eye. It keeps a quiet
+                             `--line-2` underline at rest so it is not told apart
+                             from the sentence by the ↗ glyph alone (WCAG 1.4.1);
+                             hover darkens the ink and the underline. */
+                          className="font-medium whitespace-nowrap text-ink-2 underline decoration-line-2 underline-offset-2 transition-colors hover:text-ink hover:decoration-current"
                         >
                           Learn more
                           <ExternalLink className="ml-1 inline h-3 w-3 align-[-1px]" aria-hidden />

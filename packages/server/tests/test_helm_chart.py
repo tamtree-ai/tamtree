@@ -645,9 +645,14 @@ def test_extra_env_reaches_every_tamtree_role() -> None:
 
 def test_no_extra_env_renders_no_env_block() -> None:
     """Empty by default must mean absent, not an empty list — an `env: []` on
-    every container is noise in every diff forever."""
+    every container is noise in every diff forever. The internet-facing roles
+    are the exception: they always blank the owner URL (R3), and nothing else."""
     for doc in _app_deployments():
-        assert "env" not in doc["spec"]["template"]["spec"]["containers"][0]
+        container = doc["spec"]["template"]["spec"]["containers"][0]
+        if doc["metadata"]["labels"]["app.kubernetes.io/component"] in {"api", "webhook"}:
+            assert container["env"] == [{"name": "TAMTREE_DATABASE_URL", "value": ""}]
+        else:
+            assert "env" not in container
 
 
 def test_a_dp_t_style_tenant_pool_validates_and_renders() -> None:

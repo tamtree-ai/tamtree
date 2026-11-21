@@ -58,10 +58,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Escape');
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    for (const path of ['/agents', '/dashboard']) {
+    for (const path of ['/agents', '/dashboard', '/settings', '/settings/members', '/settings/workspace', '/settings/budgets']) {
       await page.goto(path);
       await page.waitForTimeout(1500);
-      await shoot(page, `${theme}${path.replace('/', '-')}-1440`);
+      await shoot(page, `${theme}${path.replaceAll('/', '-')}-1440`);
     }
     // Leave the dev account on light.
     if (theme === 'dark' && (await page.getByTitle('Switch to light theme').count())) {

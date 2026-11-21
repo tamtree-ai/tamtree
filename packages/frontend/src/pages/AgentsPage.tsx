@@ -363,7 +363,6 @@ function AgentsTable({
             <Th fit numeric>Skills</Th>
             <Th fit numeric>Runs · 7d</Th>
             <Th fit>Last run</Th>
-            <Th fit>Version</Th>
             <Th fit>Updated</Th>
             <Th fit aria-label="Actions" />
           </Tr>
@@ -375,7 +374,11 @@ function AgentsTable({
               interactive
               onClick={() => navigate(`/agents/${agent.id}`)}
             >
-              <TdTitle tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}>
+              <TdTitle
+                tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}
+                /* Medium, as on /flows: TdTitle's 560 read bold (Prasad). */
+                className="font-medium"
+              >
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} size="sm" />
                   {/* A cap, so `truncate` has a width to truncate at: an auto-layout
@@ -386,6 +389,12 @@ function AgentsTable({
                   <span className="max-w-[18rem] truncate" title={agent.description || agent.name}>
                     {agent.name}
                   </span>
+                  {/* Beside the name, as on /flows (Prasad, 2026-11-21: not a
+                      column). From v2 only, like the card: `v1` everywhere is
+                      a repeated mark. */}
+                  {agent.version > 1 && (
+                    <Identifier className="shrink-0">v{agent.version}</Identifier>
+                  )}
                   {pinned.has(agent.id) && (
                     <>
                       <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -407,7 +416,6 @@ function AgentsTable({
                 {countOrDash(rollupById.get(agent.id)?.runs)}
               </Td>
               <TdDate iso={rollupById.get(agent.id)?.last_run_at} />
-              <Td fit className="text-ink-2">v{agent.version}</Td>
               <TdDate iso={agent.updated_at} />
               <Td fit numeric onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu

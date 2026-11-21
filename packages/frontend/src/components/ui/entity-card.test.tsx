@@ -21,6 +21,17 @@ function renderCard(props: Partial<Parameters<typeof EntityCard>[0]> = {}) {
 }
 
 describe('EntityCard', () => {
+  it('pins the badge to the header corner, not after the name', () => {
+    renderCard({ badge: <span>v16</span>, actions: <button type="button">More</button> });
+    const badge = screen.getByText('v16').parentElement!;
+    const link = screen.getByRole('link', { name: 'Employee handbook' });
+    // Not the title's sibling: it is the header row's last column.
+    expect(link.parentElement!.contains(badge)).toBe(false);
+    expect(badge.className).toContain('shrink-0');
+    // Steps aside while the hover controls are up in the same corner.
+    expect(badge.className).toContain('group-hover:opacity-0');
+  });
+
   it('makes the title a real Link, not a div onClick', () => {
     renderCard();
     const link = screen.getByRole('link', { name: 'Employee handbook' });

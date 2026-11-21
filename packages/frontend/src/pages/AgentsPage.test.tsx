@@ -573,6 +573,8 @@ describe('AgentsPage', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
     expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
+    // The version sits beside the name, not in a column of its own.
+    expect(screen.queryByRole('columnheader', { name: 'Version' })).toBeNull();
     expect(screen.getByText('Billing Bot')).toBeTruthy();
     expect(screen.queryByText('Support Lead')).toBeNull();
   });

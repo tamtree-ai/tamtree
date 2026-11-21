@@ -33,7 +33,10 @@ export interface EntityCardProps {
   /** Two lines before it clamps. A record's name is its identity — see the
    *  render for why this is not `truncate`. */
   title: ReactNode;
-  /** e.g. `<Identifier>v35</Identifier>`. */
+  /** The record's meta: a version, a kind icon (`<Identifier>v35</Identifier>`).
+   *  Pinned to the card's top-right corner, not after the name, so it sits in
+   *  the same place on every card whatever the name's length (Prasad,
+   *  2026-11-21: it used to float with the title's last word). */
   badge?: ReactNode;
   /** Clamped to 2 lines. */
   description?: ReactNode;
@@ -90,7 +93,7 @@ export function EntityCard({
       <div className="flex items-start gap-3">
         {leading}
         <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2">
+          <div className="flex items-start">
             {/* Two lines, not one. Single-line `truncate` rendered a
                 90-character record name as about 28 characters with no
                 tooltip and no second line — and the name is the card's own
@@ -105,12 +108,25 @@ export function EntityCard({
             >
               {title}
             </Link>
-            {badge}
           </div>
           {description && (
             <div className="mt-0.5 line-clamp-2 text-xs text-ink-3">{description}</div>
           )}
         </div>
+        {badge && (
+          /* The fixed corner. `actions`/`pin` reveal in this same corner on
+             hover, so the meta steps aside while they are up, and a pinned
+             card (its pin always shown) moves the meta left of the pin. */
+          <div
+            className={cn(
+              'flex h-6 shrink-0 items-center gap-1.5 text-ink-3',
+              (actions || pin) &&
+                'transition-opacity group-focus-within:opacity-0 group-hover:opacity-0 group-has-[[aria-pressed=true]]:mr-8',
+            )}
+          >
+            {badge}
+          </div>
+        )}
       </div>
 
       {chips && <div className="flex flex-wrap items-center gap-1.5">{chips}</div>}

@@ -29,7 +29,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, RowExpander, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -1027,7 +1027,6 @@ function FlowsTable({
       <Table>
         <thead>
           <Tr>
-            <Th aria-label="Expand" className="w-8" />
             {/* enterprise-ui-polish T10: the columns an operator scans by.
                 Description wrapped every row, and Type is now the name's
                 tile (T7). Trigger, owner and the last run's outcome are not
@@ -1052,31 +1051,18 @@ function FlowsTable({
               <Tr interactive 
                 onClick={() => navigate(`/flows/${flow.id}/edit`)}
               >
-                <Td onClick={(event) => event.stopPropagation()}>
-                  {nest && nest.children.length > 0 && (
-                    <button
-                      type="button"
-                      aria-expanded={nest.expanded}
-                      aria-label={`${nest.expanded ? 'Hide' : 'Show'} the ${nestToggleCopy(nest.children)} ${flow.name} runs`}
-                      onClick={nest.onToggle}
-                      className="flex items-center justify-center rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11"
-                    >
-                      <ChevronRight
-                        size={14}
-                        aria-hidden
-                        className={cn(
-                          'transition-transform duration-short ease-standard',
-                          nest.expanded && 'rotate-90',
-                        )}
-                      />
-                    </button>
-                  )}
-                </Td>
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
                     <FlowKindIcon kind={flow.flow_type} />
+                    {nest && nest.children.length > 0 && (
+                      <RowExpander
+                        expanded={nest.expanded}
+                        label={`${nest.expanded ? 'Hide' : 'Show'} the ${nestToggleCopy(nest.children)} ${flow.name} runs`}
+                        onToggle={nest.onToggle}
+                      />
+                    )}
                     {parents && parents.length > 0 && <SubflowChip parents={parents} />}
                     {nest?.orphan && <SubflowChip />}
                     {pinned.has(flow.id) && (
@@ -1120,7 +1106,6 @@ function FlowsTable({
                     interactive
                     onClick={() => navigate(`/flows/${child.flow.id}/edit`)}
                   >
-                    <Td />
                     <Td className="font-medium text-ink">
                       <div className="flex items-center gap-2.5 pl-4">
                         <CornerDownRight

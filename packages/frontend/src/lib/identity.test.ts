@@ -73,6 +73,11 @@ describe('monogram', () => {
     expect(monogram('· ·')).toBe('··');
   });
 
+  it('skips a word\'s leading punctuation: "FakeModel (dev)" is FD, not F(', () => {
+    expect(monogram('FakeModel (dev)')).toBe('FD');
+    expect(monogram('"Quoted" name')).toBe('QN');
+  });
+
   it('takes the first two graphemes of a single word', () => {
     expect(monogram('Refundbot')).toBe('RE');
   });

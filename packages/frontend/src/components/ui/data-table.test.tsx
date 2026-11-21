@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RowActions, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr } from './data-table';
+import { RowActions, RowExpander, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr } from './data-table';
 
 function table() {
   return render(
@@ -154,5 +154,29 @@ describe('TableSkeleton', () => {
     // boxes read aloud is noise.
     const { container } = render(<TableSkeleton />);
     expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+  });
+});
+
+describe('RowExpander', () => {
+  it('toggles without firing the row click, and says whether it is open', () => {
+    const onRow = vi.fn();
+    const onToggle = vi.fn();
+    render(
+      <Table>
+        <tbody>
+          <Tr interactive onClick={onRow}>
+            <Td>
+              Parent
+              <RowExpander expanded={false} label="Show the 2 turns" onToggle={onToggle} />
+            </Td>
+          </Tr>
+        </tbody>
+      </Table>,
+    );
+    const button = screen.getByRole('button', { name: 'Show the 2 turns' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button);
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect(onRow).not.toHaveBeenCalled();
   });
 });

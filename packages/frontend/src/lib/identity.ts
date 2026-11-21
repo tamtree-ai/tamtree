@@ -65,8 +65,12 @@ export function monogram(label: string): string {
   const name = label.trim();
   if (!name) return '?';
   /* A punctuation-only word is a separator, not a word: "Tests · bench" was
-     "T·". Emoji are symbols, not punctuation, so "🤖 Support bot" keeps 🤖. */
-  const lettered = name.split(/\s+/).filter((word) => word && !/^\p{P}+$/u.test(word));
+     "T·". Leading punctuation is dropped too: "FakeModel (dev)" was "F(".
+     Emoji are symbols, not punctuation, so "🤖 Support bot" keeps 🤖. */
+  const lettered = name
+    .split(/\s+/)
+    .map((word) => word.replace(/^\p{P}+/u, ''))
+    .filter(Boolean);
   const words = lettered.length > 0 ? lettered : name.split(/\s+/).filter(Boolean);
   const result =
     words.length >= 2

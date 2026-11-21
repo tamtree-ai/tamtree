@@ -15,24 +15,27 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, SquarePen, Trash2 } from 'lucide-react';
+import { MoreVertical, Plus, SquarePen, Star, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import {
-  Badge,
   Button,
   ConfirmDialog,
   EmptyState,
+  IdentityTile,
   LIST_PAGE_FRAME,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
   PageHeader,
-  RowActionButton,
-  RowActions,
-  Switch,
   Table,
   TableFrame,
   TableSkeleton,
   Td,
+  TdDate,
   TdTitle,
   Th,
   Tr,
@@ -93,7 +96,7 @@ export function ModelsPage() {
         }
       />
 
-      {profiles.isLoading && <TableSkeleton className="mt-6" columns={5} />}
+      {profiles.isLoading && <TableSkeleton className="mt-6" columns={6} />}
       {profiles.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your models — refresh to try again.
@@ -114,7 +117,7 @@ export function ModelsPage() {
       )}
 
       {profiles.data && profiles.data.items.length > 0 && (
-        <TableFrame className="mt-6">
+        <TableFrame className="mt-6" label="Models">
           <Table>
             <thead>
               <Tr>
@@ -123,52 +126,56 @@ export function ModelsPage() {
                 <Th fit>For</Th>
                 <Th fit>Key</Th>
                 <Th fit>Default</Th>
+                <Th fit>Updated</Th>
                 <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
               {profiles.data.items.map((profile: ModelProfile) => (
-                <Tr key={profile.id}>
+                <Tr
+                  key={profile.id}
+                  interactive
+                  onClick={() => navigate(`/models/${profile.id}`)}
+                >
+                  {/* The common table row (Agents, Flows): hued tile + name,
+                      the whole row opens the record, quiet words rather than a
+                      badge on every row, and the ⋯ menu for the rest. */}
                   <TdTitle>
-                    <Link to={`/models/${profile.id}`} className="hover:underline">
-                      {profile.name}
-                    </Link>
+                    <span className="flex items-center gap-2.5">
+                      <IdentityTile id={profile.id} label={profile.name} size="sm" />
+                      <Link
+                        to={`/models/${profile.id}`}
+                        className="truncate"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {profile.name}
+                      </Link>
+                    </span>
                   </TdTitle>
                   <Td className="text-ink-2">
                     {providerLabel(profile.provider)} · {profile.model}
                   </Td>
-                  <Td fit>
-                    <Badge tone="neutral">{modalityLabel(profile.modality)}</Badge>
+                  <Td fit className="text-ink-2">
+                    {modalityLabel(profile.modality)}
                   </Td>
-                  <Td fit>
-                    {profile.has_credential ? (
-                      <Badge tone="good">Key saved</Badge>
-                    ) : (
-                      <Badge tone="neutral">No key</Badge>
-                    )}
+                  <Td fit className={profile.has_credential ? 'text-ink-2' : 'text-ink-3'}>
+                    {profile.has_credential ? 'Key saved' : 'No key'}
                   </Td>
-                  <Td fit>
-                    <Switch
-                      checked={profile.is_default}
-                      aria-label={`Use ${profile.name} by default`}
-                      onCheckedChange={(checked) =>
-                        setDefault.mutate({ id: profile.id, isDefault: checked })
+                  <Td fit className="text-ink-2">
+                    {profile.is_default ? 'Default' : <span className="text-ink-3">—</span>}
+                  </Td>
+                  <TdDate iso={profile.updated_at} />
+                  <Td fit numeric onClick={(event) => event.stopPropagation()}>
+                    <ModelActionsMenu
+                      profile={profile}
+                      busy={setDefault.isPending || remove.isPending}
+                      onOpen={() => navigate(`/models/${profile.id}`)}
+                      onToggleDefault={() =>
+                        setDefault.mutate({ id: profile.id, isDefault: !profile.is_default })
                       }
+                      onRemove={() => setDeleting(profile)}
                     />
                   </Td>
-                  <RowActions>
-                    <RowActionButton
-                      label={`Edit ${profile.name}`}
-                      icon={<SquarePen size={15} aria-hidden />}
-                      onClick={() => navigate(`/models/${profile.id}`)}
-                    />
-                    <RowActionButton
-                      danger
-                      label={`Remove ${profile.name}`}
-                      icon={<Trash2 size={15} aria-hidden />}
-                      onClick={() => setDeleting(profile)}
-                    />
-                  </RowActions>
                 </Tr>
               ))}
             </tbody>
@@ -187,5 +194,53 @@ export function ModelsPage() {
         isConfirming={remove.isPending}
       />
     </div>
+  );
+}
+
+/** The row's ⋯ menu: the same shape as every other listing's (Open, state
+ *  toggles, separator, the destructive item last and confirmed). */
+function ModelActionsMenu({
+  profile,
+  busy,
+  onOpen,
+  onToggleDefault,
+  onRemove,
+}: {
+  profile: ModelProfile;
+  busy: boolean;
+  onOpen: () => void;
+  onToggleDefault: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={`Actions for ${profile.name}`}
+        className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+      >
+        <MoreVertical size={15} aria-hidden />
+      </MenuTrigger>
+      <MenuContent>
+        <MenuItem icon={<SquarePen className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem
+          icon={<Star className="h-4 w-4" aria-hidden />}
+          disabled={busy}
+          onSelect={onToggleDefault}
+        >
+          {profile.is_default ? 'Stop using by default' : 'Use by default'}
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem
+          danger
+          disabled={busy}
+          icon={<Trash2 className="h-4 w-4" aria-hidden />}
+          onSelect={onRemove}
+        >
+          Remove model
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   );
 }

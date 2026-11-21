@@ -7,6 +7,7 @@
  * looking for the rest.
  */
 
+import { extensionRunTraceLinks, type ExtensionRunTraceLink } from '../ext/registry';
 import { api } from './api';
 
 export interface TraceExportStatus {
@@ -154,3 +155,19 @@ export interface RunTraceLink {
 
 export const listRunTraceLinks = (runId: string) =>
   api<RunTraceLink[]>(`/api/observability/runs/${runId}/trace-links`);
+
+/**
+ * What the run pages show: the core's own links, then each editor extension's
+ * (M2-a). The core's endpoint answers 404 where workspace export is off, the
+ * common case, so its failure counts as no links rather than failing the list.
+ */
+export async function runTraceLinks(runId: string): Promise<ExtensionRunTraceLink[]> {
+  const [core, extensions] = await Promise.all([
+    listRunTraceLinks(runId).then(
+      (rows) => rows.map((row) => ({ id: row.connector_id, name: row.name, url: row.url })),
+      () => [],
+    ),
+    extensionRunTraceLinks(runId),
+  ]);
+  return [...core, ...extensions];
+}

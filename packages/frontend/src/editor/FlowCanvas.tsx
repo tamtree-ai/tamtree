@@ -65,7 +65,7 @@ import { hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { runProgress } from '../components/runs/run-hero';
-import { listRunTraceLinks } from '../lib/observability';
+import { runTraceLinks } from '../lib/observability';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, SegmentedTabs, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -3603,7 +3603,7 @@ function FlowCanvasInner({
   const detailsVisible = Boolean(pinnedRunId) && isOverlayMode(runDrawer.mode);
   const traceLinksQuery = useQuery({
     queryKey: ['run-trace-links', pinnedRunId],
-    queryFn: () => listRunTraceLinks(pinnedRunId as string),
+    queryFn: () => runTraceLinks(pinnedRunId as string),
     enabled: detailsVisible,
     retry: false,
     staleTime: 60_000,

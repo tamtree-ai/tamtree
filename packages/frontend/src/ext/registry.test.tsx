@@ -10,6 +10,7 @@ import { withPermissions } from '../test/permissions';
 import {
   editorExtensions,
   extensionLanding,
+  extensionRunTraceLinks,
   registerEditorExtension,
   unregisterEditorExtension,
 } from './registry';
@@ -242,5 +243,28 @@ describe('a session the Studio has nothing for (K7)', () => {
     renderAt('/flows');
     expect(await screen.findByRole('link', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.queryByText(NO_ACCESS)).toBeNull();
+  });
+});
+
+describe('run trace links', () => {
+  afterEach(() => unregisterEditorExtension());
+
+  it('is empty with nothing registered', async () => {
+    expect(await extensionRunTraceLinks('r1')).toEqual([]);
+  });
+
+  it('collects every extension, and one rejection hides only its own links', async () => {
+    registerEditorExtension({
+      name: 'fake-one',
+      runTraceLinks: async (runId) => [{ id: 'a', name: 'Alpha', url: `https://a/${runId}` }],
+    });
+    registerEditorExtension({
+      name: 'fake-two',
+      runTraceLinks: () => Promise.reject(new Error('down')),
+    });
+    registerEditorExtension({ name: 'fake-three' });
+    expect(await extensionRunTraceLinks('r1')).toEqual([
+      { id: 'a', name: 'Alpha', url: 'https://a/r1' },
+    ]);
   });
 });

@@ -17,12 +17,16 @@ An extension declares the range it supports and refuses to start outside it.
 This is not the plugin contract: `CONTRACTS_VERSION` is unaffected, and a
 plugin still reaches the platform through `tamtree_plugin_sdk` alone.
 
+    ext.audit      one audit row inside the caller's transaction
     ext.auth       the session's workspace context and the caller's `Authz`
-    ext.db         a workspace-scoped transaction; SQL for a tenant-isolated table;
-                   the body of the extension's migration environment
+    ext.db         a workspace-scoped transaction; scoping a transaction to a
+                   workspace; SQL for a tenant-isolated table; the body of the
+                   extension's migration environment
+    ext.egress     the operator's egress policy for a tenant-supplied URL
+    ext.telemetry  what a workspace span router needs from the span pipeline
     ext.temporal   the system namespace client and the queue names
 """
 
-EXT_VERSION = "1.2.0"
+EXT_VERSION = "1.3.0"
 
 __all__ = ["EXT_VERSION"]

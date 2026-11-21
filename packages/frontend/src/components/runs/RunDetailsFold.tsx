@@ -52,7 +52,7 @@ import { runDurationLabel } from './runtree/run-detail';
 import { startedByLabel } from './RunStatusBadge';
 import { TrustStatusBadge, trustStatusLabel } from '../../trust/TrustStatusBadge';
 import type { RunEventOut, StepOut, StudioRun } from '../../lib/flows';
-import type { RunTraceLink } from '../../lib/observability';
+import type { ExtensionRunTraceLink } from '../../ext/registry';
 import type { RunUsage } from './run-usage';
 import { Timestamp } from '../ui/timestamp';
 
@@ -79,7 +79,7 @@ export interface RunDetailsFoldProps {
   steps: readonly StepOut[];
   /** The run's rollup, already computed by the page (`runUsage`). */
   usage: RunUsage;
-  traceLinks: readonly RunTraceLink[];
+  traceLinks: readonly ExtensionRunTraceLink[];
   /** The run's trace events, when the page has them. Only they know that a
    *  check couldn't run: the server leaves such a run `clean` on purpose, so
    *  `trust_status` alone would say "All passed" over a check that never
@@ -304,7 +304,7 @@ export function RunDetailsFold({
               /* The URL is built from an operator's connector preset — scheme-checked
                  all the same, and a link that fails the check renders as text. */
               <a
-                key={link.connector_id}
+                key={link.id}
                 href={safeHref(link.url) ?? undefined}
                 target="_blank"
                 rel="noreferrer noopener"

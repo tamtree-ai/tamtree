@@ -31,6 +31,7 @@ export { editorExtensions, registerEditorExtension } from './registry';
 export type {
   EditorExtension,
   ExtensionRoute,
+  ExtensionRunTraceLink,
   ExtensionSettingsSection,
   ExtensionShell,
 } from './registry';

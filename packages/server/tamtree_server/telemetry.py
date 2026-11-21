@@ -1017,6 +1017,27 @@ def send_test_span(*, workspace_id: str, connector_id: str | None = None) -> dic
         return {"sent": True, "ok": False, "error": str(error)[:500], "reason": None}
 
 
+def emit_test_span(workspace_id: str) -> bool:
+    """Emit one `tamtree.test_trace` span carrying `workspace_id`, so it passes
+    through the operator's pipeline and the workspace's span router alike.
+
+    False, and nothing emitted, when this process has no tracer. The caller
+    flushes whatever it wants to read the result of."""
+    if _TRACER is None:
+        return False
+    now_ns = time.time_ns()
+    _emit_span(
+        f"test-{workspace_id}",
+        "tamtree.test_trace",
+        {"tamtree.test": True, "tamtree.workspace_id": workspace_id},
+        now_ns,
+        now_ns + 1_000_000,
+        span_id=int.from_bytes(os.urandom(8), "big") or 1,
+        parent_span_id=None,
+    )
+    return True
+
+
 def _test_connector(workspace_id: str, connector_id: str, target: Any) -> dict[str, Any]:
     """One connector's own round trip: emit, flush *its* queue, read *its*
     recorder. A connector this process has not loaded yet reports
@@ -1026,16 +1047,7 @@ def _test_connector(workspace_id: str, connector_id: str, target: Any) -> dict[s
     if connector_id not in statuses:
         return {"sent": False, "ok": None, "error": None, "reason": "not_loaded"}
     try:
-        now_ns = time.time_ns()
-        _emit_span(
-            f"test-{workspace_id}",
-            "tamtree.test_trace",
-            {"tamtree.test": True, "tamtree.workspace_id": workspace_id},
-            now_ns,
-            now_ns + 1_000_000,
-            span_id=int.from_bytes(os.urandom(8), "big") or 1,
-            parent_span_id=None,
-        )
+        emit_test_span(workspace_id)
         target.force_flush(workspace_id, connector_id)
         after = {row["id"]: row for row in target.status(workspace_id)}.get(connector_id, {})
         return {

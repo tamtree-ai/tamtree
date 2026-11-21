@@ -11,6 +11,7 @@ extension's migration runs `tenant_table_sql` for every table it creates.
 
 import re
 
+from tamtree_server.db.tenant import set_tenant
 from tamtree_server.deps import IngressDepsDep, V1Deps, base_deps, workspace_tx
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "V1Deps",
     "base_deps",
     "run_extension_migrations",
+    "set_tenant",
     "tenant_table_sql",
     "workspace_tx",
 ]

@@ -7,7 +7,7 @@
  * made with `TAMTREE_EDITOR_EXTENSION` set loads the named file in its place
  * (`vite.config.ts`). The file calls `registerEditorExtension`, and the app
  * reads the registry wherever it draws something an extension can add to:
- * routes, navigation, the Settings hub, the landing page.
+ * routes, navigation, the Settings hub, the landing page, a run's trace links.
  *
  * With nothing registered every reader returns an empty list and the app is
  * exactly what it was. The editor uses the registry for a screen of its own
@@ -47,6 +47,14 @@ export interface ExtensionShell {
   routes: ExtensionRoute[];
 }
 
+/** A run's trace on a platform outside Tamtree. The run pages show it as
+ *  "Detailed trace in {name}"; `id` is unique among one run's links. */
+export interface ExtensionRunTraceLink {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface EditorExtension {
   /** Registering the same name again replaces the earlier registration. */
   name: string;
@@ -60,6 +68,9 @@ export interface EditorExtension {
   /** Where `/` sends this session, or null to leave it to the next extension
    *  and then to the editor (`/dashboard`). */
   landing?: (session: SessionUser, edition: Edition) => string | null;
+  /** Where this run's trace can be read outside Tamtree, if anywhere. A
+   *  rejection counts as no links: one extension's failure hides only its own. */
+  runTraceLinks?: (runId: string) => Promise<ExtensionRunTraceLink[]>;
 }
 
 const registered: EditorExtension[] = [];
@@ -111,4 +122,12 @@ export function extensionLanding(session: SessionUser, edition: Edition): string
     if (to !== null) return to;
   }
   return null;
+}
+
+/** Every extension's trace links for one run, in registration order. */
+export async function extensionRunTraceLinks(runId: string): Promise<ExtensionRunTraceLink[]> {
+  const answers = await Promise.allSettled(
+    registered.map((extension) => extension.runTraceLinks?.(runId) ?? Promise.resolve([])),
+  );
+  return answers.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
 }

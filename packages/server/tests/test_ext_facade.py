@@ -5,12 +5,16 @@ import importlib
 import re
 
 import pytest
-from tamtree_server import auth, authz, deps, ext
+from tamtree_server import audit, auth, authz, deps, ext, telemetry
+from tamtree_server.db import tenant
+from tamtree_server.ext import audit as ext_audit
 from tamtree_server.ext import auth as ext_auth
 from tamtree_server.ext import db as ext_db
+from tamtree_server.ext import egress as ext_egress
+from tamtree_server.ext import telemetry as ext_telemetry
 from tamtree_server.ext import temporal as ext_temporal
 
-MODULES = ("auth", "db", "temporal")
+MODULES = ("audit", "auth", "db", "egress", "telemetry", "temporal")
 
 
 def test_ext_version_is_semver() -> None:
@@ -38,6 +42,10 @@ def test_reexports_are_the_originals() -> None:
     assert ext_auth.ResourceRef is authz.ResourceRef
     assert ext_db.workspace_tx is deps.workspace_tx
     assert ext_db.V1Deps is deps.V1Deps
+    assert ext_db.set_tenant is tenant.set_tenant
+    assert ext_audit.record_audit is audit.record_audit
+    for name in ext_telemetry.__all__:
+        assert getattr(ext_telemetry, name) is getattr(telemetry, name)
 
 
 def test_tenant_table_sql_matches_the_core_policy() -> None:
@@ -70,3 +78,17 @@ def test_system_client_reads_the_deps() -> None:
         temporal_system = None
 
     assert ext_temporal.system_client(_Deps()) is None  # type: ignore[arg-type]
+
+
+def test_egress_answers_from_the_operator_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAMTREE_ENV", "prod")
+    monkeypatch.delenv("TAMTREE_EGRESS_BLOCK_PRIVATE", raising=False)
+    assert ext_egress.https_required() is True
+    assert ext_egress.block_private() is True
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "0")
+    assert ext_egress.block_private() is False
+
+
+def test_emit_test_span_without_a_tracer_emits_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(telemetry, "_TRACER", None)
+    assert ext_telemetry.emit_test_span("ws") is False

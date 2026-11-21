@@ -26,18 +26,17 @@ import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
-import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
+import { flowChips, flowStatus, flowStatusKey, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
 import {
@@ -769,6 +768,7 @@ function SubflowChip({ parents }: { parents?: readonly StudioFlowSummary[] }) {
 function FlowCard({
   flow,
   entry,
+  recent,
   pinned,
   onTogglePin,
   onDuplicate,
@@ -783,7 +783,10 @@ function FlowCard({
   parents,
 }: {
   flow: StudioFlowSummary;
+  /** The 7-day rollup: the run count and its sparkline. */
   entry: FlowRollupEntry | undefined;
+  /** The 30-day rollup: the last run the footer states. */
+  recent?: FlowRollupEntry | undefined;
   /** Absent while a search flattens the tree. */
   nest?: NestState;
   /** The parents this flow is run by, when it is showing at the top level
@@ -803,22 +806,38 @@ function FlowCard({
   const navigate = useNavigate();
   const status = flowStatus(flow);
   const runs = entry?.runs ?? 0;
-  const hasRuns = (entry?.runs_by_day ?? []).some((v) => v > 0);
+  const failed = entry?.failed_runs ?? 0;
+  /* Round 3: a sparkline needs a shape to show. One bar on one day floated
+     mid-card like a rendering glitch; under three active days the footer
+     states the count and outcome instead. */
+  const activeDays = (entry?.runs_by_day ?? []).filter((v) => v > 0).length;
+  const attention = status.tone === 'warn' || status.tone === 'danger';
 
   return (
     <EntityCard
       to={`/flows/${flow.id}/edit`}
-      tone={status.tone === 'danger' ? 'danger' : 'neutral'}
-      leading={<FlowInitialTile flow={flow} />}
+      /* Only a state that needs a look paints the edge (round 3): a grey edge
+         on every card read as a stray border, not a status. */
+      tone={attention ? status.tone : 'neutral'}
+      /* Sized to its content (round 3): with the tile and the status badge
+         gone, a quiet card is a title and a footer, and the 128px floor left
+         a hole between them. Grid rows still stretch to their tallest card. */
+      className="min-h-0"
+      /* No leading tile (round 3, extends T20d): every card drew the same
+         workflow glyph. A crew is the exception, marked in the footer. */
       title={flow.name}
-      badge={<Identifier>v{flow.published_version}</Identifier>}
+      /* A version is news only once there is one: `v0` on every draft was a
+         repeated mark. */
+      badge={flow.published_version > 0 ? <Identifier>v{flow.published_version}</Identifier> : undefined}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={flow.description}
       chips={
         <>
-          <Badge tone={status.tone}>{status.label}</Badge>
+          {/* The table's rule (T20c): a badge for Blocked / Pending gate only.
+              Draft and Published are a quiet word in the footer. */}
+          {attention && <Badge tone={status.tone}>{status.label}</Badge>}
           {flow.managed_by === 'code' && <Badge tone="neutral">Code-managed</Badge>}
           {parents && parents.length > 0 && <SubflowChip parents={parents} />}
           {nest?.orphan && <SubflowChip />}
@@ -852,19 +871,43 @@ function FlowCard({
       }
       footer={
         <>
-          <span className="truncate">{flowTypeLabel(flow)}</span>
-          {hasRuns && (
-            <div className="mx-2 w-14 shrink-0">
-              <Sparkline
-                values={entry?.runs_by_day ?? []}
-                ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
-                formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
-              />
-            </div>
-          )}
-          <span className="shrink-0 tabular-nums">
-            {runs} run{runs === 1 ? '' : 's'}
+          {/* Round 3: the card says *when*. "Step-by-step" on every card said
+              nothing; whether it ran, and when it last changed, is what an
+              operator scans a library for. */}
+          <span className="flex min-w-0 items-center gap-1.5">
+            {!attention && <span className="shrink-0">{status.label} ·</span>}
+            <span className="truncate">
+              {recent?.last_run_at ? (
+                <>
+                  Ran <Timestamp iso={recent.last_run_at} format="age" />
+                </>
+              ) : (
+                <>
+                  {/* Only the 30-day window is known, so not "Never run". */}
+                  {recent ? 'No runs in 30d · ' : ''}updated{' '}
+                  <Timestamp iso={flow.updated_at} format="age" />
+                </>
+              )}
+            </span>
+            <FlowKindMark flow={flow} />
           </span>
+          {runs > 0 && (
+            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+              {activeDays >= 3 && (
+                <span className="w-14">
+                  <Sparkline
+                    values={entry?.runs_by_day ?? []}
+                    ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
+                    formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
+                  />
+                </span>
+              )}
+              <span>
+                {nf.format(runs)} run{runs === 1 ? '' : 's'} · 7d
+                {failed > 0 ? '' : ', all ok'}
+              </span>
+            </span>
+          )}
         </>
       }
       pin={<FlowPinToggle flow={flow} pinned={pinned} onToggle={onTogglePin} />}
@@ -1356,18 +1399,32 @@ export function FlowsPage() {
   const nesting = needle === '';
   const rootFlows = nesting ? hierarchy.topLevel : allFlows;
 
+  /** Every narrowing but the tab: the search and the filter chips. */
+  const matchesFilters = useCallback(
+    (flow: StudioFlowSummary) =>
+      matchesSearch(flow, needle) &&
+      matchesProject(flow, projectFilter, projectByFolder) &&
+      (folderFilter === '' || flow.folder_id === folderFilter) &&
+      (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
+      (typeFilter === '' || flow.flow_type === typeFilter) &&
+      (statusFilter === '' || flowStatusKey(flow) === statusFilter),
+    [needle, projectFilter, projectByFolder, folderFilter, tagFilter, typeFilter, statusFilter],
+  );
+
   /* Counted over the rows the page actually shows, not every flow: while
      nesting is on a child is not a row, and a tab reading "All 12" above eight
-     visible cards is the arithmetic nobody can reproduce. */
-  const tabCounts = useMemo(
-    () => ({
-      all: rootFlows.length,
-      recent: rootFlows.filter((f) => matchesTab(f, 'recent')).length,
-      updated: rootFlows.filter((f) => matchesTab(f, 'updated')).length,
-      stale: rootFlows.filter((f) => matchesTab(f, 'stale')).length,
-    }),
-    [rootFlows, matchesTab],
-  );
+     visible cards is the arithmetic nobody can reproduce. That includes the
+     search and the filter chips: "All 341" above "No workflows match" was the
+     same arithmetic (round 3). */
+  const tabCounts = useMemo(() => {
+    const shown = rootFlows.filter(matchesFilters);
+    return {
+      all: shown.length,
+      recent: shown.filter((f) => matchesTab(f, 'recent')).length,
+      updated: shown.filter((f) => matchesTab(f, 'updated')).length,
+      stale: shown.filter((f) => matchesTab(f, 'stale')).length,
+    };
+  }, [rootFlows, matchesFilters, matchesTab]);
 
   const {
     visible: visibleFlows,
@@ -1378,25 +1435,8 @@ export function FlowsPage() {
   } = useListPipeline(rootFlows, {
     id: (flow) => flow.id,
     match: useCallback(
-      (flow: StudioFlowSummary) =>
-        matchesSearch(flow, needle) &&
-        matchesProject(flow, projectFilter, projectByFolder) &&
-        (folderFilter === '' || flow.folder_id === folderFilter) &&
-        (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
-        (typeFilter === '' || flow.flow_type === typeFilter) &&
-        (statusFilter === '' || flowStatusKey(flow) === statusFilter) &&
-        matchesTab(flow, tab),
-      [
-        needle,
-        projectFilter,
-        projectByFolder,
-        folderFilter,
-        tagFilter,
-        typeFilter,
-        statusFilter,
-        tab,
-        matchesTab,
-      ],
+      (flow: StudioFlowSummary) => matchesFilters(flow) && matchesTab(flow, tab),
+      [matchesFilters, tab, matchesTab],
     ),
     compare: compareFlows,
     pinned,
@@ -1714,6 +1754,7 @@ export function FlowsPage() {
                   key={flow.id}
                   flow={flow}
                   entry={rollup7ById.get(flow.id)}
+                  recent={rollup30ById.get(flow.id)}
                   pinned={pinned.has(flow.id)}
                   onTogglePin={() => togglePin(flow.id)}
                   onDuplicate={() => duplicate.mutate(flow)}

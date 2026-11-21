@@ -950,6 +950,42 @@ describe('FlowsPage page frame', () => {
     expect(within(row('Stuck one')).getByText('Blocked').tagName).not.toBe('TD');
   });
 
+  it('counts tabs over the search, not over every workflow (round 3)', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' }), flow({ id: 'f2', name: 'Refund crew' })],
+    });
+    await mountFlowsPage();
+    await screen.findByText('Refund crew');
+    fireEvent.change(screen.getByLabelText('Search workflows'), { target: { value: 'zzqx' } });
+    const all = screen.getByRole('tab', { name: /^All/ });
+    expect(within(all).getByText('0')).toBeTruthy();
+  });
+
+  it('gives a card time, not repeated marks (round 3)', async () => {
+    localStorage.setItem('tamtree.flows.view', 'cards');
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Quiet draft' }),
+        flow({ id: 'f2', name: 'Stuck one', publish_status: 'blocked', published_version: 3 }),
+      ],
+      rollup30: {
+        items: [
+          { flow_id: 'f1', runs: 0, runs_by_day: [], last_run_at: null, spend_usd: 0, failed_runs: 0 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByText('Quiet draft');
+
+    expect(screen.queryByText('v0')).toBeNull();
+    expect(screen.getByText('v3')).toBeTruthy();
+    // Draft is a word in the footer, not a badge; Blocked keeps its badge.
+    expect(screen.getByText('Draft ·')).toBeTruthy();
+    expect(await screen.findByText(/No runs in 30d · updated/)).toBeTruthy();
+    expect(screen.getByText('Blocked')).toBeTruthy();
+    expect(screen.queryByText('Step-by-step')).toBeNull();
+  });
+
   it('degrades the stat strip to — on a rollup failure without blanking the list', async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://test');

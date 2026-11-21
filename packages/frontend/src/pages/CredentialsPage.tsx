@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp, TdDate } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -481,12 +481,12 @@ export function CredentialsPage() {
             <thead>
               <tr>
                 <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <SortableTh label="Type" sortKey="type" sort={colSort} onSort={toggleSort} />
-                <Th>Secret</Th>
-                <Th>Status</Th>
+                <SortableTh fit label="Type" sortKey="type" sort={colSort} onSort={toggleSort} />
+                <Th fit>Secret</Th>
+                <Th fit>Status</Th>
                 <Th>Health</Th>
-                <SortableTh label="Added" sortKey="added" sort={colSort} onSort={toggleSort} />
-                <Th aria-label="Actions" />
+                <SortableTh fit label="Added" sortKey="added" sort={colSort} onSort={toggleSort} />
+                <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -515,9 +515,9 @@ export function CredentialsPage() {
                         )}
                       </span>
                     </TdTitle>
-                    <Td>{typeLabel(row.type)}</Td>
-                    <Td>{row.has_secret ? 'Saved' : 'Missing'}</Td>
-                    <Td>
+                    <Td fit>{typeLabel(row.type)}</Td>
+                    <Td fit>{row.has_secret ? 'Saved' : 'Missing'}</Td>
+                    <Td fit>
                       {isOAuth(row)
                         ? oauthStatusLabel(row.oauth_status)
                         : row.setup_pending
@@ -525,7 +525,7 @@ export function CredentialsPage() {
                           : '—'}
                     </Td>
                     <Td>{probe ? (probe.ok ? (probeDetail(probe) ?? 'Working') : probe.message) : '—'}</Td>
-                    <Td><Timestamp iso={row.created_at} /></Td>
+                    <TdDate iso={row.created_at} />
                     {/* Four actions is the widest cell in the app, and the
                         reason the labels had to go: as text they made the
                         column wider than Type, Secret, Status and Health

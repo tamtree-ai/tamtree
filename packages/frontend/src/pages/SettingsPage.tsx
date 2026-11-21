@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp } from '../components/ui';
+import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp, TdDate } from '../components/ui';
 import { PricingPanel } from '../components/models/PricingPanel';
 import { UserAvatar } from '../components/UserAvatar';
 import { ApiError } from '../lib/api';
@@ -530,9 +530,9 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
         <thead>
           <Tr>
             <Th>Person</Th>
-            <Th>Role</Th>
-            <Th>Joined</Th>
-            <Th />
+            <Th fit>Role</Th>
+            <Th fit>Joined</Th>
+            <Th fit />
           </Tr>
         </thead>
         <tbody>
@@ -561,7 +561,7 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                     </div>
                   </div>
                 </Td>
-                <Td>
+                <Td fit>
                   {canManage ? (
                     <div className="max-w-[140px]">
                       <RoleSelect
@@ -578,7 +578,7 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                     <RoleBadge role={member.role} />
                   )}
                 </Td>
-                <Td><Timestamp iso={member.created_at} format="relative" /></Td>
+                <TdDate iso={member.created_at} />
                 <RowActions>
                   {member.user_id === me?.id ? (
                     <RowActionButton
@@ -1436,8 +1436,8 @@ function AuditPanel() {
                   <Th>Action</Th>
                   <Th>Who</Th>
                   <Th>Target</Th>
-                  <Th>Outcome</Th>
-                  <Th>When</Th>
+                  <Th fit>Outcome</Th>
+                  <Th fit>When</Th>
                 </Tr>
               </thead>
               <tbody>
@@ -1454,7 +1454,7 @@ function AuditPanel() {
                       {entry.target_type}
                       {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ''}
                     </Td>
-                    <Td>
+                    <Td fit>
                       <span
                         className={
                           entry.outcome === 'denied' || entry.outcome === 'error'
@@ -1465,7 +1465,7 @@ function AuditPanel() {
                         {entry.outcome}
                       </span>
                     </Td>
-                    <Td><Timestamp iso={entry.created_at} /></Td>
+                    <TdDate iso={entry.created_at} />
                   </Tr>
                 ))}
               </tbody>

@@ -8,6 +8,7 @@ import {
   matchesSkillSearch,
   provenanceLabel,
   repoLabel,
+  sourceKindLabel,
   skillAttentionTone,
   skillStatus,
 } from './skill-card';
@@ -161,5 +162,14 @@ describe('anyScanPending', () => {
     expect(anyScanPending([skill(), skill({ scan_status: 'pending' })])).toBe(true);
     expect(anyScanPending([skill(), skill({ scan_status: 'quarantined' })])).toBe(false);
     expect(anyScanPending([])).toBe(false);
+  });
+});
+
+describe('sourceKindLabel', () => {
+  it('names the kind only, never the repository', () => {
+    expect(sourceKindLabel(gitSource())).toBe('Git');
+    expect(sourceKindLabel({ ...gitSource(), kind: 'paste' })).toBe('Pasted');
+    expect(sourceKindLabel({ ...gitSource(), kind: 'inline' })).toBe('Written here');
+    expect(sourceKindLabel(null)).toBe('Written here');
   });
 });

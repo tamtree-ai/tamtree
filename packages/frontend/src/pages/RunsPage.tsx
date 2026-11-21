@@ -345,14 +345,14 @@ export function RunsPage() {
               <Tr>
                 {groupChats && <Th aria-label="Expand" className="w-8" />}
                 <Th>Workflow</Th>
-                <Th>Version</Th>
-                <Th>Status</Th>
-                <Th>Checks</Th>
-                <Th>Started by</Th>
-                <SortableTh label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
-                <SortableTh label="Steps" sortKey="steps" sort={sort} onSort={toggleSort} numeric />
-                <SortableTh label="Duration" sortKey="duration" sort={sort} onSort={toggleSort} numeric />
-                <SortableTh label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} numeric />
+                <Th fit>Version</Th>
+                <Th fit>Status</Th>
+                <Th fit>Checks</Th>
+                <Th fit>Started by</Th>
+                <SortableTh fit label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
+                <SortableTh fit label="Steps" sortKey="steps" sort={sort} onSort={toggleSort} numeric />
+                <SortableTh fit label="Duration" sortKey="duration" sort={sort} onSort={toggleSort} numeric />
+                <SortableTh fit label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} numeric />
               </Tr>
             </thead>
             <tbody>
@@ -455,7 +455,7 @@ function RunRow({
       <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(run.flow_version)}
       </Td>
-      <Td>
+      <Td fit>
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <RunStatusBadge status={run.status} />
           {/* T3.2: beside "Failed", one word of blame. A page of
@@ -464,7 +464,7 @@ function RunRow({
           {run.status === 'failed' && <FailureChip run={run} />}
         </span>
       </Td>
-      <Td>
+      <Td fit>
         {/* Empty for a clean run: the column is here to make the
             few runs the checks acted on findable, not to label
             every row with the absence of an intervention. */}
@@ -550,14 +550,14 @@ function ConversationRow({
       <Td className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(latest.flow_version)}
       </Td>
-      <Td>
+      <Td fit>
         <span className="flex items-center gap-1.5 whitespace-nowrap">
           <RunStatusBadge status={latest.status} />
           {latest.status === 'failed' && <FailureChip run={latest} />}
         </span>
         {matchCount && <div className="mt-1 text-xs text-ink-3">{matchCount}</div>}
       </Td>
-      <Td>
+      <Td fit>
         <TrustStatusBadge status={latest.trust_status} />
       </Td>
       <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>

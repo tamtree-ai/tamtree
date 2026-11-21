@@ -120,10 +120,10 @@ export function ModelsPage() {
               <Tr>
                 <Th>Name</Th>
                 <Th>Model</Th>
-                <Th>For</Th>
-                <Th>Key</Th>
-                <Th>Default</Th>
-                <Th aria-label="Actions" />
+                <Th fit>For</Th>
+                <Th fit>Key</Th>
+                <Th fit>Default</Th>
+                <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
@@ -137,17 +137,17 @@ export function ModelsPage() {
                   <Td className="text-ink-2">
                     {providerLabel(profile.provider)} · {profile.model}
                   </Td>
-                  <Td>
+                  <Td fit>
                     <Badge tone="neutral">{modalityLabel(profile.modality)}</Badge>
                   </Td>
-                  <Td>
+                  <Td fit>
                     {profile.has_credential ? (
                       <Badge tone="good">Key saved</Badge>
                     ) : (
                       <Badge tone="neutral">No key</Badge>
                     )}
                   </Td>
-                  <Td>
+                  <Td fit>
                     <Switch
                       checked={profile.is_default}
                       aria-label={`Use ${profile.name} by default`}

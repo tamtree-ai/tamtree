@@ -30,7 +30,7 @@ import { FlowInitialTile } from '../components/flows/FlowInitialTile';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
@@ -898,13 +898,11 @@ function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; n
     entry && entry.runs > 0 ? Math.round(((entry.runs - entry.failed_runs) / entry.runs) * 100) : null;
   return (
     <>
-      <Td className="whitespace-nowrap text-ink-2">
-        {entry?.last_run_at ? <Timestamp iso={entry.last_run_at} format="relative" now={now} /> : '—'}
-      </Td>
-      <Td numeric className="whitespace-nowrap text-ink-2">
+      <TdDate iso={entry?.last_run_at} now={now} />
+      <Td fit numeric className="whitespace-nowrap text-ink-2">
         {entry ? nf.format(entry.runs) : '—'}
       </Td>
-      <Td
+      <Td fit
         numeric
         className={cn('whitespace-nowrap', success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2')}
         title={entry && entry.runs > 0 ? `${entry.failed_runs} of ${entry.runs} runs failed` : undefined}
@@ -962,12 +960,12 @@ function FlowsTable({
                 tile (T7). Trigger, owner and the last run's outcome are not
                 in the list or rollup payloads yet (T10b). */}
             <Th>Name</Th>
-            <Th>Status</Th>
-            <Th>Last run</Th>
-            <Th numeric>Runs · 30d</Th>
-            <Th numeric>Success</Th>
-            <Th>Updated</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Status</Th>
+            <Th fit>Last run</Th>
+            <Th fit numeric>Runs · 30d</Th>
+            <Th fit numeric>Success</Th>
+            <Th fit>Updated</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -1015,12 +1013,12 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <Td>
+                <Td fit>
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </Td>
                 <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
-                <Td className="whitespace-nowrap text-ink-2"><Timestamp iso={flow.updated_at} format="relative" now={now} /></Td>
-                <Td numeric onClick={(event) => event.stopPropagation()}>
+                <TdDate iso={flow.updated_at} now={now} />
+                <Td fit numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}
                     pinned={pinned.has(flow.id)}
@@ -1065,12 +1063,12 @@ function FlowsTable({
                         )}
                       </div>
                     </Td>
-                    <Td>
+                    <Td fit>
                       <Badge tone={childStatus.tone}>{childStatus.label}</Badge>
                     </Td>
                     <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
-                    <Td className="whitespace-nowrap text-ink-2"><Timestamp iso={child.flow.updated_at} format="relative" now={now} /></Td>
-                    <Td numeric onClick={(event) => event.stopPropagation()}>
+                    <TdDate iso={child.flow.updated_at} now={now} />
+                    <Td fit numeric onClick={(event) => event.stopPropagation()}>
                       <FlowActionsMenu
                         flow={child.flow}
                         pinned={pinned.has(child.flow.id)}

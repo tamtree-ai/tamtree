@@ -4,6 +4,7 @@ import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } fr
 import { cn } from '../../lib/utils';
 import { Button, type ButtonProps } from './button';
 import { statusEdge, type EdgeTone } from './status-edge';
+import { Timestamp } from './timestamp';
 import { Tooltip } from './tooltip';
 
 /* Meridian's `.table` as composable parts.
@@ -152,12 +153,21 @@ export function Table({
 
 /** Header cell — the micro-label, same as every other label in the system. */
 /** `numeric` right-aligns — the honest name, because a number column wants
- *  the alignment *and* the tabular figures, and never one without the other. */
+ *  the alignment *and* the tabular figures, and never one without the other.
+ *
+ *  `fit` shrinks the column to its content and keeps it on one line. Put it on
+ *  every short, bounded column — status, version, source, a count, a date, the
+ *  actions — so the spare width goes to Name and Description, the two columns
+ *  that can use it. Without it an auto-layout table hands every column a share:
+ *  "Written here" sat in 440px while a date beside it wrapped to two lines and
+ *  pushed the table past its frame. Set it on the `Th` *and* the column's `Td`s
+ *  (the width is the header's; the no-wrap has to be the cells'). */
 export function Th({
   className,
   numeric,
+  fit,
   ...props
-}: ThHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean }) {
+}: ThHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean; fit?: boolean }) {
   const dense = useContext(TableDensity);
   return (
     <th
@@ -169,6 +179,7 @@ export function Th({
           ? 'h-[26px] px-3 py-0 font-bold tracking-[0.05em]'
           : 'px-4 py-2.5 font-semibold tracking-[0.06em]',
         numeric ? 'text-right' : 'text-left',
+        fit && 'w-px',
         className,
       )}
       {...props}
@@ -196,9 +207,15 @@ export function Tr({
 export function Td({
   className,
   numeric,
+  fit,
   tone,
   ...props
-}: TdHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean; tone?: EdgeTone }) {
+}: TdHTMLAttributes<HTMLTableCellElement> & {
+  numeric?: boolean;
+  /** See `Th`'s `fit`. */
+  fit?: boolean;
+  tone?: EdgeTone;
+}) {
   const dense = useContext(TableDensity);
   return (
     <td
@@ -217,10 +234,40 @@ export function Td({
             ? 'px-3'
             : 'px-4',
         numeric && 'text-right tabular-nums',
+        fit && 'w-px whitespace-nowrap',
         className,
       )}
       {...props}
     />
+  );
+}
+
+/**
+ * A date column's cell — the one way a listing shows when something happened.
+ *
+ * Relative ("just now", "5 min ago", "3 h ago", then the locale's short date),
+ * with the exact moment in the `<time>`'s tooltip. Tables used to pick their own:
+ * half read "11/16/2026 10:22 AM", which wrapped in its column, and half "2 h
+ * ago", so the same moment read two ways one page apart. `fit`, so it never
+ * wraps; `—` (or `empty`) when there is no moment yet. Pair it with `<Th fit>`.
+ */
+export function TdDate({
+  iso,
+  now,
+  empty = '—',
+  className,
+  ...props
+}: Omit<TdHTMLAttributes<HTMLTableCellElement>, 'children'> & {
+  iso: string | number | null | undefined;
+  /** The reference moment (epoch ms), so a list re-renders on one clock. */
+  now?: number;
+  /** What an absent moment reads as. */
+  empty?: ReactNode;
+}) {
+  return (
+    <Td fit className={cn('text-ink-2', className)} {...props}>
+      {iso == null || iso === '' ? empty : <Timestamp iso={iso} format="relative" now={now} />}
+    </Td>
   );
 }
 
@@ -243,7 +290,7 @@ export function TdTitle({
  */
 export function RowActions({ children }: { children: ReactNode }) {
   return (
-    <Td numeric onClick={(event) => event.stopPropagation()}>
+    <Td fit numeric onClick={(event) => event.stopPropagation()}>
       <div className="flex items-center justify-end gap-0.5">{children}</div>
     </Td>
   );

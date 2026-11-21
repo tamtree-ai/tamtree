@@ -58,6 +58,7 @@ import {
   Th,
   Timestamp,
   Tr,
+  TdDate,
 } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { listExtensions, type Extension, type ExtensionTier } from '../lib/extensions';
@@ -150,10 +151,10 @@ function PluginRow({
           </span>
         )}
       </Td>
-      <Td>{plugin.version ? `v${plugin.version}` : '—'}</Td>
+      <Td fit>{plugin.version ? `v${plugin.version}` : '—'}</Td>
       <Td>{plugin.kinds.join(', ')}</Td>
-      <Td>{plugin.node_count}</Td>
-      <Td>
+      <Td fit>{plugin.node_count}</Td>
+      <Td fit>
         {/* A quarantined plugin has nothing loaded to switch on or off. */}
         <Switch
           checked={plugin.enabled}
@@ -217,10 +218,10 @@ function NodesSection({
           <thead>
             <tr>
               <Th>Plugin</Th>
-              <Th>Version</Th>
+              <Th fit>Version</Th>
               <Th>Kinds</Th>
-              <Th>Steps</Th>
-              <Th>Enabled</Th>
+              <Th fit>Steps</Th>
+              <Th fit>Enabled</Th>
             </tr>
           </thead>
           <tbody>
@@ -248,17 +249,18 @@ function ExtensionRow({ extension }: { extension: Extension }) {
   const detail = capabilitySummary(extension.capabilities) ?? extension.plugin ?? '—';
   return (
     <Tr>
-      <Td className="font-medium text-ink">{extension.manifest.display_name}</Td>
+      <Td className="font-medium text-ink" title={extension.manifest.description || undefined}>
+        {extension.manifest.display_name}
+      </Td>
       {/* An undeclared implementation's whole manifest — version included —
           is synthesized, not measured (`declared: false`); showing "v1" next
           to it would read as a real, author-set number. */}
-      <Td>{extension.declared ? `v${extension.manifest.version}` : '—'}</Td>
-      <Td>
+      <Td fit>{extension.declared ? `v${extension.manifest.version}` : '—'}</Td>
+      <Td fit>
         <Badge tone={extension.tier === 'code' ? 'neutral' : 'brand'}>
           {extension.tier === 'code' ? 'Code' : 'Declarative'}
         </Badge>
       </Td>
-      <Td className="max-w-xs truncate text-ink-3">{extension.manifest.description || '—'}</Td>
       <Td>{detail}</Td>
     </Tr>
   );
@@ -272,9 +274,8 @@ function FamilySection({ family, items }: { family: string; items: Extension[] }
           <thead>
             <tr>
               <Th>Name</Th>
-              <Th>Version</Th>
-              <Th>Tier</Th>
-              <Th>Summary</Th>
+              <Th fit>Version</Th>
+              <Th fit>Tier</Th>
               <Th>Detail</Th>
             </tr>
           </thead>
@@ -422,16 +423,16 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
             <thead>
               <tr>
                 <Th>Component</Th>
-                <Th>Running</Th>
+                <Th fit>Running</Th>
                 <Th>Set hash</Th>
-                <Th>Booted</Th>
+                <Th fit>Booted</Th>
               </tr>
             </thead>
             <tbody>
               {components.map((component) => (
                 <Tr key={component.component}>
                   <Td className="font-medium text-ink">{component.component}</Td>
-                  <Td>
+                  <Td fit>
                     <StatusDot
                       tone={component.converged ? 'good' : 'warn'}
                       label={component.converged ? 'Declared set' : 'An older set'}
@@ -440,7 +441,7 @@ function RolloutSection({ rollout }: { rollout: UseQueryResult<Rollout> }) {
                   <Td className="font-mono text-ink-3">
                     {component.set_hash ? shortHash(component.set_hash) : '—'}
                   </Td>
-                  <Td>{component.booted_at ? <Timestamp iso={component.booted_at} /> : '—'}</Td>
+                  <TdDate iso={component.booted_at} />
                 </Tr>
               ))}
             </tbody>

@@ -27,11 +27,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
+import { countOrDash } from '../lib/format';
 import { type Agent, deleteAgent, listAgents } from '../lib/agents';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePinned } from '../lib/pinned';
@@ -315,6 +316,7 @@ function AgentCard({
  *  the two views can never disagree about which agents match the filters. */
 function AgentsTable({
   agents,
+  rollupById,
   modelProfiles,
   pinned,
   onTogglePin,
@@ -322,6 +324,9 @@ function AgentsTable({
   removingId,
 }: {
   agents: Agent[];
+  /** The 7-day rollup, for the Runs and Last run columns. Absent while it
+   *  loads or if it failed — the cells read `—`, never a guessed 0. */
+  rollupById: Map<string, AgentRollupEntry>;
   /** Task 7.8: looked up by `agent.model_profile_id` for the Model column's
    *  provider chip. */
   modelProfiles: ModelProfile[] | undefined;
@@ -337,11 +342,14 @@ function AgentsTable({
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Model</Th>
-            <Th>Version</Th>
-            <Th>Updated</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Model</Th>
+            <Th fit numeric>Tools</Th>
+            <Th fit numeric>Skills</Th>
+            <Th fit numeric>Runs · 7d</Th>
+            <Th fit>Last run</Th>
+            <Th fit>Version</Th>
+            <Th fit>Updated</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -354,7 +362,9 @@ function AgentsTable({
               <TdTitle tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}>
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} size="sm" />
-                  <span className="truncate">{agent.name}</span>
+                  <span className="truncate" title={agent.description || undefined}>
+                    {agent.name}
+                  </span>
                   {pinned.has(agent.id) && (
                     <>
                       <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -363,16 +373,21 @@ function AgentsTable({
                   )}
                 </div>
               </TdTitle>
-              <Td className="max-w-xs truncate text-ink-3">{agent.description}</Td>
-              <Td className="text-ink-2">
+              <Td fit className="text-ink-2">
                 <ModelChip
                   provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
                   model={agent.model_profile_name}
                 />
               </Td>
-              <Td className="text-ink-2">v{agent.version}</Td>
-              <Td className="text-ink-2"><Timestamp iso={agent.updated_at} /></Td>
-              <Td numeric onClick={(event) => event.stopPropagation()}>
+              <Td fit numeric className="text-ink-2">{countOrDash(agent.tool_ids.length)}</Td>
+              <Td fit numeric className="text-ink-2">{countOrDash(agent.skill_version_ids.length)}</Td>
+              <Td fit numeric className="text-ink-2">
+                {countOrDash(rollupById.get(agent.id)?.runs)}
+              </Td>
+              <TdDate iso={rollupById.get(agent.id)?.last_run_at} />
+              <Td fit className="text-ink-2">v{agent.version}</Td>
+              <TdDate iso={agent.updated_at} />
+              <Td fit numeric onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu
                   agent={agent}
                   pinned={pinned.has(agent.id)}
@@ -797,6 +812,7 @@ export function AgentsPage() {
           ) : (
             <AgentsTable
               agents={pageRows}
+              rollupById={rollup7ById}
               modelProfiles={models.data?.items}
               pinned={pinned}
               onTogglePin={togglePin}

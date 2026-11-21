@@ -33,7 +33,7 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
@@ -45,6 +45,7 @@ import {
   matchesSkillFilter,
   matchesSkillSearch,
   provenanceLabel,
+  sourceKindLabel,
   skillAttentionTone,
   SKILL_FILTER_OPTIONS,
   type SkillFilter,
@@ -301,12 +302,12 @@ function SkillsTable({
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Source</Th>
-            <Th>Safety</Th>
-            <Th>Version</Th>
-            <Th>Updated</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Source</Th>
+            <Th fit>Safety</Th>
+            <Th fit numeric>Agents</Th>
+            <Th fit>Version</Th>
+            <Th fit>Updated</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -317,7 +318,9 @@ function SkillsTable({
               <Td className="font-medium text-ink">
                 <div className="flex items-center gap-2.5">
                   <IdentityTile id={skill.id} label={skill.name} size="sm" />
-                  <span className="truncate">{skill.name}</span>
+                  <span className="truncate" title={skill.description || undefined}>
+                    {skill.name}
+                  </span>
                   {pinned.has(skill.id) && (
                     <>
                       <Pin
@@ -331,19 +334,23 @@ function SkillsTable({
                   )}
                 </div>
               </Td>
-              <Td className="max-w-xs truncate text-ink-3">{skill.description}</Td>
-              <Td className="text-ink-2">
-                {provenanceLabel(skill.source) ?? 'Written here'}
+              <Td fit className="text-ink-2" title={provenanceLabel(skill.source) ?? undefined}>
+                {sourceKindLabel(skill.source)}
               </Td>
-              <Td>
-                <div className="flex flex-wrap items-center gap-1.5">
+              <Td fit>
+                <div className="flex items-center gap-1.5">
                   <SkillStatusBadge status={skill.scan_status} />
                   {hasUpdateAvailable(skill) && <UpdateAvailableChip />}
                 </div>
               </Td>
-              <Td className="text-ink-2">v{skill.version}</Td>
-              <Td className="text-ink-2"><Timestamp iso={skill.updated_at} /></Td>
-              <Td numeric onClick={(event) => event.stopPropagation()}>
+              {/* Published agents that carry it — the card's "attached to N".
+                  A dash, not a 0: zero reads as a measurement of nothing. */}
+              <Td fit numeric className="text-ink-2">
+                {skill.attached_agents > 0 ? skill.attached_agents : '—'}
+              </Td>
+              <Td fit className="text-ink-2">v{skill.version}</Td>
+              <TdDate iso={skill.updated_at} />
+              <Td fit numeric onClick={(event) => event.stopPropagation()}>
                 <SkillActionsMenu
                   skill={skill}
                   pinned={pinned.has(skill.id)}

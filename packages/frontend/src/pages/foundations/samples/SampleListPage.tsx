@@ -401,14 +401,13 @@ export function SampleListPage() {
                 <thead>
                   <tr>
                     <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                    <Th>Description</Th>
                     <Th>Tags</Th>
-                    <Th>Status</Th>
-                    <Th>Model</Th>
-                    <SortableTh label="Runs" sortKey="runs" sort={colSort} onSort={toggleSort} numeric />
-                    <Th numeric>Success</Th>
-                    <SortableTh label="Updated" sortKey="updated" sort={colSort} onSort={toggleSort} />
-                    <Th aria-label="Actions" />
+                    <Th fit>Status</Th>
+                    <Th fit>Model</Th>
+                    <SortableTh fit label="Runs" sortKey="runs" sort={colSort} onSort={toggleSort} numeric />
+                    <Th fit numeric>Success</Th>
+                    <SortableTh fit label="Updated" sortKey="updated" sort={colSort} onSort={toggleSort} />
+                    <Th fit aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>

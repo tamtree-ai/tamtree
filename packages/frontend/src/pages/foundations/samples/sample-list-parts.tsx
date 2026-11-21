@@ -27,10 +27,10 @@ import {
   TagList,
   Td,
   TdTitle,
-  Timestamp,
   Tr,
   EntityCard,
   Tooltip,
+  TdDate,
 } from '../../../components/ui';
 import { SAMPLE_NOW, type SampleRecord } from './fixtures';
 
@@ -136,14 +136,11 @@ export function SampleRow({ record }: { record: SampleRecord }) {
       <TdTitle tone={record.tone}>
         <span className="flex items-center gap-2.5">
           <IdentityTile id={record.id} label={record.name} size="sm" />
-          <span className="truncate">{record.name}</span>
+          <span className="truncate" title={record.description || undefined}>
+            {record.name}
+          </span>
         </span>
       </TdTitle>
-      <Td>
-        <span className="block max-w-xs truncate text-ink-3">
-          {record.description || <span className="italic">No description yet</span>}
-        </span>
-      </Td>
       <Td>
         {record.tags.length === 0 ? (
           <span className="text-ink-3">—</span>
@@ -151,12 +148,12 @@ export function SampleRow({ record }: { record: SampleRecord }) {
           <TagList tags={record.tags} max={2} />
         )}
       </Td>
-      <Td>{record.status}</Td>
-      <Td>{record.model ?? '—'}</Td>
-      <Td numeric>{record.runs === 0 ? '—' : nf.format(record.runs)}</Td>
-      <Td numeric>{record.successRate === null ? '—' : pct.format(record.successRate)}</Td>
-      <Td><Timestamp iso={record.updatedAt} format="relative" now={SAMPLE_NOW} /></Td>
-      <Td numeric onClick={(event) => event.stopPropagation()}>
+      <Td fit>{record.status}</Td>
+      <Td fit>{record.model ?? '—'}</Td>
+      <Td fit numeric>{record.runs === 0 ? '—' : nf.format(record.runs)}</Td>
+      <Td fit numeric>{record.successRate === null ? '—' : pct.format(record.successRate)}</Td>
+      <TdDate iso={record.updatedAt} now={SAMPLE_NOW} />
+      <Td fit numeric onClick={(event) => event.stopPropagation()}>
         <SampleActionsMenu record={record} />
       </Td>
     </Tr>

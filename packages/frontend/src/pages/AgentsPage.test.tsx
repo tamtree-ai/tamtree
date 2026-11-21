@@ -568,7 +568,7 @@ describe('AgentsPage', () => {
     expect(screen.queryByText('Support Lead')).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
     expect(screen.getByText('Billing Bot')).toBeTruthy();
     expect(screen.queryByText('Support Lead')).toBeNull();
   });
@@ -592,7 +592,7 @@ describe('AgentsPage', () => {
     );
     await screen.findByText('Support Lead');
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    await screen.findByRole('columnheader', { name: 'Description' });
+    await screen.findByRole('columnheader', { name: 'Runs · 7d' });
 
     openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
     expect(await screen.findByText('Open')).toBeTruthy();
@@ -605,11 +605,11 @@ describe('AgentsPage', () => {
     await screen.findByText('Support Lead');
 
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
 
     first.unmount();
     mount();
-    expect(await screen.findByRole('columnheader', { name: 'Description' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
   });
 
   it('falls back to the table when localStorage holds garbage, without crashing', async () => {

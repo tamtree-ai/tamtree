@@ -393,3 +393,9 @@ export function formatInZone(
     { timeZone: timeZone ?? deviceTimeZone(), clock: timeFormat },
   );
 }
+
+/** A count column's cell: the number, or `—` for zero. A table of "0"s reads
+ *  as a measurement of nothing; the cards drop a zero chip for the same reason. */
+export function countOrDash(count: number | null | undefined): number | string {
+  return count ? count : '—';
+}

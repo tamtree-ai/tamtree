@@ -400,10 +400,10 @@ export function EvalsPage() {
             <thead>
               <tr>
                 <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <Th>What it protects</Th>
-                <SortableTh label="Checks" sortKey="checks" sort={colSort} onSort={toggleSort} numeric />
-                <Th>Grading model</Th>
-                <Th aria-label="Actions" />
+                <Th fit>Type</Th>
+                <SortableTh fit label="Checks" sortKey="checks" sort={colSort} onSort={toggleSort} numeric />
+                <Th fit>Grading model</Th>
+                <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -417,8 +417,9 @@ export function EvalsPage() {
                         size="sm"
                         tone={suiteTone(suite) === 'warn' ? 'warn' : undefined}
                       />
-                      <span className="truncate">{suite.name}</span>
-                      {suite.flow_id && <Badge tone="neutral">Flow tests</Badge>}
+                      <span className="truncate" title={suite.description || undefined}>
+                        {suite.name}
+                      </span>
                       {pinned.has(suite.id) && (
                         <>
                           <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -427,22 +428,26 @@ export function EvalsPage() {
                       )}
                     </span>
                   </TdTitle>
-                  <Td>
-                    <span className="block max-w-xs truncate text-ink-3">
-                      {suiteDescription(suite)}
-                    </span>
+                  {/* What the suite runs against — the card's "Flow tests" badge,
+                      or a policy suite the publish gate attaches on its own. */}
+                  <Td fit className="text-ink-2">
+                    {suite.flow_id
+                      ? 'Workflow'
+                      : suite.kind === 'policy_compliance'
+                        ? 'Policy'
+                        : 'Agent'}
                   </Td>
                   {/* Zero is the honest number here — a suite really does hold
                       no checks — but it is also the problem, so it says so. */}
-                  <Td numeric>
+                  <Td fit numeric>
                     {suite.case_count === 0 ? (
                       <span className="text-warn-ink">none</span>
                     ) : (
                       suite.case_count
                     )}
                   </Td>
-                  <Td>{suite.judge_profile_name ?? 'Workspace default'}</Td>
-                  <Td numeric onClick={(event) => event.stopPropagation()}>
+                  <Td fit>{suite.judge_profile_name ?? 'Workspace default'}</Td>
+                  <Td fit numeric onClick={(event) => event.stopPropagation()}>
                     <SuiteActionsMenu
                       suite={suite}
                       pinned={pinned.has(suite.id)}

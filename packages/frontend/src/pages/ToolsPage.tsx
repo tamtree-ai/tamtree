@@ -23,7 +23,8 @@ import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, P
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast, TdDate } from '../components/ui';
+import { countOrDash } from '../lib/format';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import {
@@ -395,6 +396,7 @@ function ServerCard({
 
 function ServersTable({
   servers,
+  rollupById,
   pinned,
   onTogglePin,
   onSync,
@@ -404,6 +406,8 @@ function ServersTable({
   approvingId,
 }: {
   servers: McpServer[];
+  /** For the Agents and Calls columns; `—` while it loads. */
+  rollupById: Map<string, McpServerRollupItem>;
   pinned: Set<string>;
   onTogglePin: (id: string) => void;
   onSync: (id: string) => void;
@@ -419,11 +423,13 @@ function ServersTable({
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Tools</Th>
-            <Th>Status</Th>
-            <Th>Last synced</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Auth</Th>
+            <Th fit numeric>Tools</Th>
+            <Th fit numeric>Agents</Th>
+            <Th fit numeric>Calls · 7d</Th>
+            <Th fit>Status</Th>
+            <Th fit>Last synced</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -435,7 +441,9 @@ function ServersTable({
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={server.id} label={server.name} size="sm" neutral />
-                    <span className="truncate">{server.name}</span>
+                    <span className="truncate" title={server.description || undefined}>
+                      {server.name}
+                    </span>
                     {pinned.has(server.id) && (
                       <>
                         <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -444,13 +452,17 @@ function ServersTable({
                     )}
                   </div>
                 </Td>
-                <Td className="max-w-xs truncate text-ink-3">{server.description}</Td>
-                <Td className="text-ink-2 tabular-nums">{server.tool_count}</Td>
-                <Td className="text-ink-2">{serverStatusLabel(server.status)}</Td>
-                <Td className="text-ink-2">
-                  {server.last_sync_at ? <Timestamp iso={server.last_sync_at} format="relative" /> : 'Never'}
+                <Td fit className="text-ink-2">{authTypeLabel(server.auth_type)}</Td>
+                <Td fit numeric className="text-ink-2">{countOrDash(server.tool_count)}</Td>
+                <Td fit numeric className="text-ink-2">
+                  {countOrDash(rollupById.get(server.id)?.agents_using)}
                 </Td>
-                <Td numeric onClick={(event) => event.stopPropagation()}>
+                <Td fit numeric className="text-ink-2">
+                  {countOrDash(rollupById.get(server.id)?.calls)}
+                </Td>
+                <Td fit className="text-ink-2">{serverStatusLabel(server.status)}</Td>
+                <TdDate iso={server.last_sync_at} empty="Never" />
+                <Td fit numeric onClick={(event) => event.stopPropagation()}>
                   <ServerActionsMenu
                     server={server}
                     pinned={pinned.has(server.id)}
@@ -897,6 +909,7 @@ export function ToolsPage() {
             ) : (
               <ServersTable
                 servers={serverRows}
+                rollupById={rollupById}
                 pinned={pinned}
                 onTogglePin={togglePin}
                 onSync={(id) => sync.mutate(id)}

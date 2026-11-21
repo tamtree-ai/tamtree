@@ -93,6 +93,29 @@ export function provenanceLabel(source: SkillSource | null): string | null {
 }
 
 /**
+ * The source as a table column says it: the kind alone — "Git", "Pasted",
+ * "Written here". A column is no place for `provenanceLabel`'s repository: a
+ * local clone's path is 80 characters, and a no-wrap column that long pushes
+ * every column after it off the frame. The full line goes in the cell's tooltip.
+ */
+export function sourceKindLabel(source: SkillSource | null): string {
+  switch (source?.kind) {
+    case 'git':
+      return 'Git';
+    case 'generated':
+      return 'AI-generated';
+    case 'template':
+      return 'Template';
+    case 'upload':
+      return 'Uploaded';
+    case 'paste':
+      return 'Pasted';
+    default:
+      return 'Written here';
+  }
+}
+
+/**
  * "attached to 3 published agents" / "not attached to a published agent yet".
  * The caller never guesses a plural, and a zero is spelled out rather than
  * rendered as "0 agents", which reads like a measurement of nothing.

@@ -51,7 +51,7 @@ import {
   Td,
   Th,
   Tr,
-  Timestamp,
+  TdDate,
 } from '../../components/ui';
 import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
@@ -280,15 +280,15 @@ export function RunListView({
           <Table dense aria-label="Runs of this workflow">
             <thead>
               <Tr>
-                <Th>Status</Th>
+                <Th fit>Status</Th>
                 <Th>Run</Th>
-                <Th>Version</Th>
-                <Th>Started</Th>
-                <Th numeric>Duration</Th>
-                <Th numeric>Steps</Th>
-                <Th>Started by</Th>
+                <Th fit>Version</Th>
+                <Th fit>Started</Th>
+                <Th fit numeric>Duration</Th>
+                <Th fit numeric>Steps</Th>
+                <Th fit>Started by</Th>
                 <Th>Detail</Th>
-                <Th aria-label="Open" />
+                <Th fit aria-label="Open" />
               </Tr>
             </thead>
             <tbody>
@@ -311,16 +311,16 @@ export function RunListView({
           <Table dense aria-label="Conversations of this workflow">
             <thead>
               <Tr>
-                <Th>Status</Th>
+                <Th fit>Status</Th>
                 <Th>Conversation</Th>
-                <Th numeric>Turns</Th>
-                <Th>Version</Th>
-                <Th>Last active</Th>
-                <Th numeric>Cost</Th>
-                <Th numeric>Tokens</Th>
-                <Th>Started by</Th>
+                <Th fit numeric>Turns</Th>
+                <Th fit>Version</Th>
+                <Th fit>Last active</Th>
+                <Th fit numeric>Cost</Th>
+                <Th fit numeric>Tokens</Th>
+                <Th fit>Started by</Th>
                 <Th>Detail</Th>
-                <Th aria-label="Open" />
+                <Th fit aria-label="Open" />
               </Tr>
             </thead>
             <tbody>
@@ -427,7 +427,7 @@ function ConversationRow({
         onToggle();
       }}
     >
-      <Td tone={runRowTone(latest.status)}>
+      <Td fit tone={runRowTone(latest.status)}>
         <span className="flex flex-wrap items-center gap-1.5">
           <RunStatusBadge dense status={latest.status} />
           {failure && <RunFailureChip dense failure={failure} />}
@@ -455,22 +455,22 @@ function ConversationRow({
           </span>
         )}
       </Td>
-      <Td numeric className="text-ink-2">
+      <Td fit numeric className="text-ink-2">
         {group.turns}
       </Td>
-      <Td
+      <Td fit
         className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}
       >
         {formatRunVersion(latest.flow_version)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-3"><Timestamp iso={group.last_active_at} /></Td>
-      <Td numeric className="whitespace-nowrap text-ink-2">
+      <TdDate iso={group.last_active_at} className="text-ink-3" />
+      <Td fit numeric className="whitespace-nowrap text-ink-2">
         {formatUsd(group.total_cost_usd)}
       </Td>
-      <Td numeric className="whitespace-nowrap text-ink-2">
+      <Td fit numeric className="whitespace-nowrap text-ink-2">
         {formatTokens(group.tokens_in + group.tokens_out)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
+      <Td fit className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
       {/* Room for "1 failed · 1 flagged": the conversation cell takes what is
           left, and a count cut to "1 fla…" says nothing. */}
       <Td className="min-w-[8.5rem] max-w-0">
@@ -478,7 +478,7 @@ function ConversationRow({
           {detail}
         </span>
       </Td>
-      <Td numeric className="w-6" onClick={(event) => event.stopPropagation()}>
+      <Td fit numeric className="w-6" onClick={(event) => event.stopPropagation()}>
         <a
           href={`/conversations/${group.conversation_id}`}
           target="_blank"
@@ -542,7 +542,7 @@ function CrewRunRow({
         onSelect(run.id);
       }}
     >
-      <Td tone={runRowTone(run.status)}>
+      <Td fit tone={runRowTone(run.status)}>
         <span className="flex flex-wrap items-center gap-1.5">
           <RunStatusBadge dense status={run.status} />
           {failure && <RunFailureChip dense failure={failure} />}
@@ -559,17 +559,17 @@ function CrewRunRow({
       <Td numeric className="text-ink-3">
         {turnRow ? null : '—'}
       </Td>
-      <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
+      <Td fit className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(run.flow_version)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-3"><Timestamp iso={run.created_at} /></Td>
-      <Td numeric className="whitespace-nowrap text-ink-3">
+      <TdDate iso={run.created_at} className="text-ink-3" />
+      <Td fit numeric className="whitespace-nowrap text-ink-3">
         {formatUsd(run.total_cost_usd)}
       </Td>
-      <Td numeric className="whitespace-nowrap text-ink-3">
+      <Td fit numeric className="whitespace-nowrap text-ink-3">
         {formatTokens(run.tokens_in + run.tokens_out)}
       </Td>
-      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
+      <Td fit className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
       <Td className="max-w-0">
         <span
           title={detail.step ? `${detail.step} — ${detail.text}` : detail.text}
@@ -585,7 +585,7 @@ function CrewRunRow({
           {detail.text}
         </span>
       </Td>
-      <Td numeric className="w-6 text-ink-3">
+      <Td fit numeric className="w-6 text-ink-3">
         <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden />
       </Td>
     </Tr>

@@ -358,23 +358,23 @@ export function ModelCollectionsPage() {
             <thead>
               <tr>
                 <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <Th>Default model</Th>
-                <Th>Purpose</Th>
-                <SortableTh
+                <Th fit>Default model</Th>
+                <Th fit>Purpose</Th>
+                <SortableTh fit
                   label="Models"
                   sortKey="models"
                   sort={colSort}
                   onSort={toggleSort}
                   numeric
                 />
-                <SortableTh
+                <SortableTh fit
                   label="Agents"
                   sortKey="agents"
                   sort={colSort}
                   onSort={toggleSort}
                   numeric
                 />
-                <Th aria-label="Actions" />
+                <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -414,25 +414,25 @@ export function ModelCollectionsPage() {
                       )}
                     </span>
                   </TdTitle>
-                  <Td>
+                  <Td fit>
                     {collection.members[0]?.name ?? (
                       <span className="text-warn-ink">none — falls back</span>
                     )}
                   </Td>
-                  <Td>{modalityLabel(collection.modality)}</Td>
+                  <Td fit>{modalityLabel(collection.modality)}</Td>
                   {/* Zero is the honest number — the collection really does hold
                       nothing — and it is also the problem, so it says so. */}
-                  <Td numeric>
+                  <Td fit numeric>
                     {collection.members.length === 0 ? (
                       <span className="text-warn-ink">none</span>
                     ) : (
                       collection.members.length
                     )}
                   </Td>
-                  <Td numeric>
+                  <Td fit numeric>
                     {collection.used_by_agents === 0 ? '—' : collection.used_by_agents}
                   </Td>
-                  <Td numeric onClick={(event) => event.stopPropagation()}>
+                  <Td fit numeric onClick={(event) => event.stopPropagation()}>
                     <CollectionActionsMenu
                       collection={collection}
                       pinned={pinned.has(collection.id)}

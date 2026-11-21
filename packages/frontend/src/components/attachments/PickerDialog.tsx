@@ -476,7 +476,7 @@ export function PickerDialog({
                         href={group.statusHref}
                         target="_blank"
                         rel="noreferrer"
-                        className="shrink-0 whitespace-nowrap text-sm font-medium text-brand hover:underline"
+                        className="shrink-0 whitespace-nowrap text-sm font-medium text-brand-ink hover:underline"
                       >
                         Review →
                       </a>
@@ -620,7 +620,7 @@ function OptionList({
         <div className="flex items-center justify-end border-b border-line py-1.5">
           <button
             type="button"
-            className="text-sm font-semibold text-brand hover:underline"
+            className="text-sm font-semibold text-brand-ink hover:underline"
             onClick={() => onToggleAll(selectable, !allStaged)}
           >
             {allStaged ? 'Clear all' : `Select all ${selectable.length}`}

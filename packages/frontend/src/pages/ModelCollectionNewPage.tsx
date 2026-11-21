@@ -109,7 +109,7 @@ export function ModelCollectionNewPage() {
             onClick: guardLeave ?? undefined,
           }}
           title="New model collection"
-          lede="A named group of models. Point agents and steps at the name, and change which models it holds without touching either."
+          lede="A named group of models. Agents and steps use the name, so its models can change freely."
           docs="user-guide/models/add-a-model"
           actions={
             /* Disabled while incomplete rather than absent: a primary that

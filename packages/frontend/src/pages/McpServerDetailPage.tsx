@@ -320,7 +320,7 @@ export function McpServerDetailPage() {
           }
           title={
             <span className="flex items-center gap-3">
-              <IdentityTile id={server.id} label={server.name} />
+              <IdentityTile id={server.id} label={server.name} neutral />
               {server.name}
             </span>
           }
@@ -411,7 +411,7 @@ export function McpServerDetailPage() {
                   label="Credential"
                   value={
                     server.auth_status === 'linked' ? (
-                      <Link to={`/credentials?id=${server.credential_id}`} className="text-brand hover:underline">
+                      <Link to={`/credentials?id=${server.credential_id}`} className="text-brand-ink hover:underline">
                         Manage in Credentials
                       </Link>
                     ) : server.auth_status === 'unlinked' ? (
@@ -451,7 +451,7 @@ export function McpServerDetailPage() {
                     label="Credential"
                     value={
                       server.auth_status === 'linked' ? (
-                        <Link to={`/credentials?id=${server.credential_id}`} className="text-brand hover:underline">
+                        <Link to={`/credentials?id=${server.credential_id}`} className="text-brand-ink hover:underline">
                           View credential
                         </Link>
                       ) : server.auth_status === 'unlinked' ? (

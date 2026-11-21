@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { MemoryRouter, useLocation } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 
@@ -106,6 +106,15 @@ function mount() {
     </QueryClientProvider>,
   );
 }
+
+/* The listing defaults to the table (enterprise-ui-polish T6). Most tests
+   here were written against the card grid and check its anatomy, so they
+   start from a stored `cards` preference, which is what a user who picked
+   cards would have. The default itself is tested on its own below. */
+beforeEach(() => {
+  vi.restoreAllMocks();
+  localStorage.setItem('tamtree.skills.view', 'cards');
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -432,12 +441,12 @@ describe('SkillsPage', () => {
     expect(await screen.findByRole('table')).toBeInTheDocument();
   });
 
-  it('falls back to cards when the stored view is garbage', async () => {
+  it('falls back to the table when the stored view is garbage', async () => {
     localStorage.setItem('tamtree.skills.view', '{{{');
     stubApi({ items: [skill({ name: 'refund-policy' })] });
     mount();
     await screen.findByText('refund-policy');
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
   });
 
   it('polls only while a skill is still being checked', async () => {

@@ -101,7 +101,9 @@ describe('PageHeader', () => {
     router(<PageHeader title="Refund Assistant" />);
     const heading = screen.getByRole('heading', { level: 1, name: 'Refund Assistant' });
     const cap = within(heading).getByText('R');
-    expect(cap.className).toContain('text-brand-ink');
+    // The accent itself, not the darker text step: large bold text needs 3:1.
+    expect(cap.className).toContain('text-brand');
+    expect(cap.className).not.toContain('text-brand-ink');
     expect(cap.className).toContain('text-[1.15em]');
     expect(heading.textContent).toBe('Refund Assistant');
   });
@@ -110,6 +112,14 @@ describe('PageHeader', () => {
      record's name. The cap belongs to the name, and the walk gets there by
      descending through `children` only — a tile renders its own initials, so
      nothing the walk can see belongs to it. */
+  /* "Learn more" is small text on the band, so it takes the darker ink step
+     (5.11:1 on --band); the accent itself is 3.01:1 there (T5). */
+  it('sets the docs link in brand ink, not the accent', () => {
+    router(<PageHeader title="Workflows" lede="Wire your agents together." docs="user-guide/workflows" />);
+    const link = screen.getByRole('link', { name: 'Learn more about Workflows' });
+    expect(link.className).toContain('text-brand-ink');
+  });
+
   it('caps the record name, not the identity tile beside it', () => {
     const Tile = () => <span data-testid="tile">EX</span>;
     router(
@@ -124,7 +134,7 @@ describe('PageHeader', () => {
     );
     const heading = screen.getByRole('heading', { level: 1 });
     expect(screen.getByTestId('tile').textContent).toBe('EX');
-    expect(within(heading).getByText('e').className).toContain('text-brand-ink');
+    expect(within(heading).getByText('e').className).toContain('text-brand');
     expect(heading.textContent).toBe('EXexpense-desk');
   });
 
@@ -283,7 +293,7 @@ describe('PageHeader', () => {
     await scrollTo(173);
 
     expect(header.className).toContain('py-2.5');
-    expect(header.className).not.toContain('py-4');
+    expect(header.className).not.toContain('py-3');
     // One step down the scale, not two: 16px is what a card title is set at.
     expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-xl');
     expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('text-2xl');
@@ -325,7 +335,7 @@ describe('PageHeader', () => {
     await scrollTo(173);
     await scrollTo(0);
 
-    expect(header.className).toContain('py-4');
+    expect(header.className).toContain('py-3');
     expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
     expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
     expect(flips()).toBe(2);

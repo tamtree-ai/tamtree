@@ -45,7 +45,7 @@ export function UnusableJudgeBanner() {
         <p className="mt-0.5 text-sm text-ink-2">
           The four deeper checks (prompt-trick review, inappropriate content, grounding, policy
           compliance) will report errors instead of real verdicts until you pick a working model.{' '}
-          <Link to="/models" className="text-brand hover:underline">
+          <Link to="/models" className="text-brand-ink hover:underline">
             Change reviewer model →
           </Link>
         </p>

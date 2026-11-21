@@ -101,7 +101,7 @@ export function SkillSafetyReport({ status, findings, onEdit }: SkillSafetyRepor
               <button
                 type="button"
                 onClick={onEdit}
-                className="text-sm font-semibold text-brand hover:underline"
+                className="text-sm font-semibold text-brand-ink hover:underline"
               >
                 Edit &amp; re-check
               </button>

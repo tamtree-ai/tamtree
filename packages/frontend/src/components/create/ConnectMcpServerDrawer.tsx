@@ -165,7 +165,7 @@ export function ConnectMcpServerDrawer({
         <div className="flex flex-col gap-2 text-sm text-ink">
           <p>{syncSummary}</p>
           <p className="text-ink-3">
-            <Link to="/tools" className="text-brand hover:underline">
+            <Link to="/tools" className="text-brand-ink hover:underline">
               Review tools
             </Link>{' '}
             that need approval before agents can use them.

@@ -75,7 +75,7 @@ export function ModelRail({
   const roleLink = role && (
     <Link
       to={`/credentials/${role.id}/edit?step=create-role&choice=bedrock`}
-      className="font-semibold text-brand hover:underline"
+      className="font-semibold text-brand-ink hover:underline"
     >
       {role.name}
     </Link>
@@ -154,7 +154,7 @@ export function ModelRail({
               label={
                 <Link
                   to={`/model-collections/${collection.id}`}
-                  className="truncate text-brand hover:underline"
+                  className="truncate text-brand-ink hover:underline"
                 >
                   {collection.name}
                 </Link>
@@ -185,7 +185,7 @@ export function ModelRail({
             <RailStat
               key={agent.id}
               label={
-                <Link to={`/agents/${agent.id}`} className="truncate text-brand hover:underline">
+                <Link to={`/agents/${agent.id}`} className="truncate text-brand-ink hover:underline">
                   {agent.name}
                 </Link>
               }

@@ -84,7 +84,7 @@ export function ConnectionStatus({
         ·
       </span>
       {state.fixHref ? (
-        <Link to={state.fixHref} className="font-semibold text-brand hover:underline">
+        <Link to={state.fixHref} className="font-semibold text-brand-ink hover:underline">
           {state.fixLabel}
         </Link>
       ) : (
@@ -92,7 +92,7 @@ export function ConnectionStatus({
           to={`/credentials/${credential.id}/edit`}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-0.5 font-semibold text-brand hover:underline"
+          className="inline-flex items-center gap-0.5 font-semibold text-brand-ink hover:underline"
         >
           View details
           <ExternalLink className="size-3.5" aria-hidden />

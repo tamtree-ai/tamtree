@@ -57,13 +57,15 @@ describe('RailWidget', () => {
     expect(screen.getByText('body')).toBeInTheDocument();
   });
 
-  it('renders in the brand tint (task 7.6)', () => {
+  it('labels in the micro-label grey, not brand (enterprise-ui-polish T11)', () => {
     render(
       <RailWidget label="Activity">
         <p>body</p>
       </RailWidget>,
     );
-    expect(screen.getByRole('heading', { name: 'Activity' }).className).toContain('text-brand-ink');
+    const heading = screen.getByRole('heading', { name: 'Activity' });
+    expect(heading.className).toContain('text-ink-3');
+    expect(heading.className).not.toContain('brand');
   });
 
   it('renders an optional leading icon, aria-hidden, without changing the accessible name (task 7.6)', () => {

@@ -334,7 +334,7 @@ export function SkillImportDialog({
                   <p className="text-sm text-ink-3">
                     Public repositories need none. To import a private one, save a{' '}
                     <span className="font-semibold text-ink-2">Basic auth</span> credential under{' '}
-                    <Link to="/credentials" className="font-semibold text-brand hover:underline">
+                    <Link to="/credentials" className="font-semibold text-brand-ink hover:underline">
                       Credentials
                     </Link>{' '}
                     — an access token goes in the password field — then come back.

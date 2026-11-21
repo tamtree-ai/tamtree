@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -507,5 +507,26 @@ describe('useWorkspaceGuard', () => {
       client.setQueryData(['session'], null);
     });
     expect(clearSpy).not.toHaveBeenCalled();
+  });
+});
+
+/* Below 1024px the rail is a drawer (enterprise-ui-polish T13). jsdom applies
+   no media queries, so this checks the behaviour, not the breakpoint: the
+   menu button opens the same rail in a dialog, and Escape closes it. */
+describe('AppShell navigation drawer', () => {
+  afterEach(() => localStorage.clear());
+
+  it('opens the rail in a dialog from the bar, and closes on Escape', async () => {
+    mountShell('/flows');
+    const open = await screen.findByRole('button', { name: 'Open navigation' });
+    expect(open).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(open);
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+    expect(within(drawer).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(within(drawer).getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull());
   });
 });

@@ -1008,7 +1008,7 @@ function FolderBar({
     return (
       <div className="mt-4 flex flex-col gap-3">
         <nav aria-label="Folder" className="flex items-center gap-1 text-sm">
-          <button type="button" className="text-brand hover:underline" onClick={() => onOpen('')}>
+          <button type="button" className="text-brand-ink hover:underline" onClick={() => onOpen('')}>
             All assets
           </button>
           <ChevronRight className="h-3.5 w-3.5 text-ink-3" aria-hidden />

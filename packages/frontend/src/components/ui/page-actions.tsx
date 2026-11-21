@@ -51,7 +51,10 @@ export function PageActions({ children, size, className }: PageActionsProps) {
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-end gap-2',
+        // `max-w-full`: `shrink-0` alone holds the cluster at its content
+        // width, so on a phone three buttons ran off the edge instead of
+        // wrapping (enterprise-ui-polish T13, found at 390px).
+        'flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2',
         className,
       )}
     >

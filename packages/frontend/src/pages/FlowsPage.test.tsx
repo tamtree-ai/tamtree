@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { HeaderHarness } from '../test/header-harness';
 import { withPermissions } from '../test/permissions';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeManifest, PortSpec } from '../editor/types';
 import {
@@ -144,6 +144,15 @@ function stubFlowsApi(taken: string[] = []) {
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
+
+/* The listing defaults to the table (enterprise-ui-polish T6). Most tests
+   here were written against the card grid and check its anatomy, so they
+   start from a stored `cards` preference, which is what a user who picked
+   cards would have. The default itself is tested on its own below. */
+beforeEach(() => {
+  vi.restoreAllMocks();
+  localStorage.setItem('tamtree.flows.view', 'cards');
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -910,7 +919,12 @@ describe('FlowsPage page frame', () => {
     await mountFlowsPage();
 
     expect(await screen.findByText('Support triage')).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByText('—').length).toBeGreaterThan(0));
+    // The rollup query retries once (about a second), then says so with one Retry.
+    expect(
+      await screen.findByText('Couldn’t load these numbers.', { exact: false }, { timeout: 3000 }),
+    ).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('searches by name and description', async () => {
@@ -1164,14 +1178,56 @@ describe('FlowsPage results', () => {
     expect(await screen.findByRole('table')).toBeTruthy();
   });
 
-  it('falls back to Cards when localStorage holds garbage, without crashing', async () => {
+  it('falls back to the table when localStorage holds garbage, without crashing', async () => {
     localStorage.setItem('tamtree.flows.view', 'not-a-real-view');
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
     await mountFlowsPage();
 
     await screen.findByText('Support triage');
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Cards', checked: true })).toBeTruthy();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Table', checked: true })).toBeTruthy();
+  });
+
+  it('opens on the table when nothing is stored (T6: an operational list scans as rows)', async () => {
+    localStorage.removeItem('tamtree.flows.view');
+    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+    await mountFlowsPage();
+
+    await screen.findByText('Support triage');
+    expect(screen.getByRole('table')).toBeTruthy();
+  });
+
+  it('scans as rows: last run, runs in 30 days and success rate from the rollup (T10)', async () => {
+    localStorage.setItem('tamtree.flows.view', 'table');
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' }), flow({ id: 'f2', name: 'Quiet one' })],
+      rollup30: {
+        items: [
+          {
+            flow_id: 'f1',
+            runs: 20,
+            runs_by_day: [],
+            last_run_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+            spend_usd: 0,
+            failed_runs: 3,
+          },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByRole('table');
+
+    const busy = (await screen.findByText('Support triage')).closest('tr')!;
+    expect(await within(busy).findByText('20')).toBeTruthy();
+    // 17 of 20 succeeded, and under 90% it reads in warn ink.
+    const rate = within(busy).getByText('85%');
+    expect(rate.className).toContain('text-warn-ink');
+    // A flow with no rollup entry states nothing rather than a 0.
+    const quiet = screen.getByText('Quiet one').closest('tr')!;
+    expect(within(quiet).getAllByText('—').length).toBeGreaterThanOrEqual(3);
+    // Description and Type columns are gone; the tile carries the type.
+    expect(screen.queryByRole('columnheader', { name: 'Description' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Runs · 30d' })).toBeTruthy();
   });
 
   it('sorts a pinned flow above everything else, under every sort mode — pinning reorders, never filters', async () => {
@@ -1353,16 +1409,21 @@ describe('FlowsPage results', () => {
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('unavailable');
     });
-    stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
-    await mountFlowsPage();
+    try {
+      stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage' })] });
+      await mountFlowsPage();
 
-    expect(await screen.findByText('Support triage')).toBeTruthy();
-    expect(() =>
-      fireEvent.click(screen.getByRole('button', { name: 'Pin Support triage' })),
-    ).not.toThrow();
-
-    getItemSpy.mockRestore();
-    setItemSpy.mockRestore();
+      expect(await screen.findByText('Support triage')).toBeTruthy();
+      // Unreadable storage lands on the default (the table); switching view is
+      // itself a guarded write.
+      expect(() => fireEvent.click(screen.getByRole('radio', { name: 'Cards' }))).not.toThrow();
+      expect(() =>
+        fireEvent.click(screen.getByRole('button', { name: 'Pin Support triage' })),
+      ).not.toThrow();
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
   });
 
   it('also exposes Pin/Unpin from the actions menu, shared with the table view', async () => {

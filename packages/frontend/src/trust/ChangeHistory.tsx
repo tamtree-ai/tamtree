@@ -125,7 +125,7 @@ export function ChangeHistory() {
           <p className="text-sm text-ink-3">
             Only changes to a mandatory policy are recorded here — editing an advisory policy
             isn’t audited. The most recent 200 changes,{' '}
-            <Link to="/settings" className="text-brand hover:underline">
+            <Link to="/settings" className="text-brand-ink hover:underline">
               full audit log in Settings
             </Link>
             .

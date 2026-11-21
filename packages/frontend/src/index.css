@@ -78,19 +78,27 @@
   --grid: #e8e8e8;
 
   /* ── Brand: Ember ──────────────────────────────────────────────────────────
-     #ea580c is the accent, and filled surfaces render it exactly — the button
-     you see is the hex that was picked. Noted for the record: white 13px text on
-     it measures 3.56:1, which clears 1.4.11's 3:1 for non-text UI but sits under
-     the 4.5:1 body text wants. --brand-hover/-press are pressed states, never a
-     resting colour. --brand-ink is brand-as-text (links, active tabs); it is the
-     same hex deliberately, so nothing in the UI renders a darker, redder orange
-     than the one that was chosen. That is the one line to change if a darker
-     text step is ever wanted back — it is also the line that buys back AA. */
+     #ea580c is the accent: marks, rings, tints, the drop-cap, anything that is
+     not small text. Small text in brand meets WCAG AA (4.5:1), and that takes
+     two darker steps (enterprise-ui-polish T5, D2, Prasad 2026-11-21):
+
+     --brand-solid #c2410c is the filled button. White on it is 5.18:1; on
+       #ea580c it was 3.56:1, which cleared 1.4.11's 3:1 for non-text UI but not
+       the 14px label sitting on it.
+     --brand-ink #b13a0b is brand-as-text (links, active tabs, "Learn more").
+       It has to hold on the hero's --band as well as on --page: 5.11:1 on
+       #ececec, 5.44:1 on #f3f3f3. #c2410c would be 4.38:1 on the band, and
+       #ea580c was 3.01:1.
+
+     This reverses the earlier rule that ink and fill were the same hex as the
+     accent "so nothing renders a darker, redder orange than the one that was
+     chosen". The accent is still that orange wherever it is not carrying
+     text. --brand-hover/-press are pressed states, never a resting colour. */
   --brand: #ea580c;
-  --brand-solid: #ea580c;
-  --brand-hover: #d24d0a;
-  --brand-press: #b8410a;
-  --brand-ink: #ea580c;
+  --brand-solid: #c2410c;
+  --brand-hover: #b13a0b;
+  --brand-press: #9a3412;
+  --brand-ink: #b13a0b;
   --brand-soft: rgba(234, 88, 12, 0.09);
   --brand-soft-2: rgba(234, 88, 12, 0.17);
   --brand-ring: rgba(234, 88, 12, 0.32);
@@ -1194,6 +1202,14 @@ button[role='combobox']:focus-visible,
 @keyframes slideInRight {
   from {
     transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
   }
   to {
     transform: translateX(0);

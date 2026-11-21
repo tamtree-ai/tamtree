@@ -46,7 +46,7 @@ export function AssetRail({ asset }: { asset: Asset }) {
             value={
               <Link
                 to={`/runs/${asset.created_by_run_id}`}
-                className="text-brand hover:underline"
+                className="text-brand-ink hover:underline"
               >
                 Open the run →
               </Link>

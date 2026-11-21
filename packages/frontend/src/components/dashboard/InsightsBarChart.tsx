@@ -19,8 +19,11 @@ export interface ChartSeries {
 interface Props {
   labels: string[];
   series: ChartSeries[];
-  /** Axis tick + tooltip formatting (e.g. integer runs vs `$` spend). */
-  formatAxis: (value: number) => string;
+  /** Axis tick formatting (e.g. integer runs vs `$` spend). `step` is the
+   *  gap between ticks, so a caller can size its decimals to it. */
+  formatAxis: (value: number, step: number) => string;
+  /** Counts: never a fractional tick step ("0.5 runs"). */
+  integerAxis?: boolean;
   formatValue: (value: number) => string;
   ariaLabel: string;
 }
@@ -33,6 +36,37 @@ const PAD_T = 10;
 const PAD_B = 22;
 const INNER_W = W - PAD_L - PAD_R;
 const INNER_H = H - PAD_T - PAD_B;
+
+const TICK_COUNT = 3;
+/** With only three ticks, 1-2-5 alone wastes up to half the plot (a $30 week
+ *  on a $60 axis), so the ladder is finer. Every rung still reads as a round
+ *  number at each multiple. */
+const NICE_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+/**
+ * The y-axis as three equal steps of a round size (`NICE_STEPS` × 10ⁿ), with a
+ * little headroom over the tallest bar. It used to be thirds of `max × 1.15`,
+ * which for a week under a dollar put ticks at $0.38 and $0.77, and a `$`
+ * formatter rounding those printed "$0, $0, $1, $1".
+ */
+export function axisScale(rawMax: number, integer = false): { step: number; max: number } {
+  const target = (rawMax > 0 ? rawMax * 1.05 : 1) / TICK_COUNT;
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const fraction = target / magnitude;
+  const nice = NICE_STEPS.find((candidate) => candidate >= fraction - 1e-9) ?? 10;
+  const raw = nice * magnitude;
+  const step = integer ? Math.max(1, Math.ceil(raw)) : raw;
+  return { step, max: step * TICK_COUNT };
+}
+
+/** How many decimals a tick step needs to print every tick distinctly. */
+export function stepDecimals(step: number): number {
+  for (let decimals = 0; decimals < 8; decimals += 1) {
+    const scaled = step * 10 ** decimals;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-6) return decimals;
+  }
+  return 8;
+}
 
 /** Rounded-top bar path (flat bottom) — the rounded data-end the specs ask for. */
 function roundedTopBar(x: number, y: number, w: number, h: number, radius: number): string {
@@ -48,17 +82,23 @@ function roundedTopBar(x: number, y: number, w: number, h: number, radius: numbe
   );
 }
 
-export function InsightsBarChart({ labels, series, formatAxis, formatValue, ariaLabel }: Props) {
+export function InsightsBarChart({
+  labels,
+  series,
+  formatAxis,
+  formatValue,
+  ariaLabel,
+  integerAxis = false,
+}: Props) {
   const count = labels.length;
   const totals = labels.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0));
-  const rawMax = Math.max(1, ...totals);
-  const max = rawMax * 1.15;
+  const { step, max } = axisScale(Math.max(0, ...totals), integerAxis);
 
   const slot = INNER_W / count;
   const barW = Math.min(24, slot * 0.6);
   const labelEvery = Math.max(1, Math.ceil(count / 8));
 
-  const ticks = [0, 1, 2, 3];
+  const ticks = Array.from({ length: TICK_COUNT + 1 }, (_, t) => t);
 
   return (
     <svg
@@ -70,8 +110,8 @@ export function InsightsBarChart({ labels, series, formatAxis, formatValue, aria
     >
       {/* gridlines + y-axis labels */}
       {ticks.map((t) => {
-        const value = (max * t) / 3;
-        const gy = PAD_T + INNER_H - (INNER_H * t) / 3;
+        const value = step * t;
+        const gy = PAD_T + INNER_H - (INNER_H * t) / TICK_COUNT;
         return (
           <g key={t}>
             <line
@@ -88,7 +128,7 @@ export function InsightsBarChart({ labels, series, formatAxis, formatValue, aria
               textAnchor="end"
               style={{ font: '10.5px var(--font-sans)', fill: 'var(--ink-3)' }}
             >
-              {formatAxis(value)}
+              {formatAxis(value, step)}
             </text>
           </g>
         );

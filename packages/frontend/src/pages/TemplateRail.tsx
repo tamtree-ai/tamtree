@@ -95,7 +95,7 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
           label="Author"
           value={
             authorUrl ? (
-              <a href={authorUrl} target="_blank" rel="noreferrer" className="text-brand hover:underline">
+              <a href={authorUrl} target="_blank" rel="noreferrer" className="text-brand-ink hover:underline">
                 {entry.author.name}
               </a>
             ) : (
@@ -140,7 +140,7 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
             label="Homepage"
             value={
               homepage ? (
-                <a href={homepage} target="_blank" rel="noreferrer" className="text-brand hover:underline">
+                <a href={homepage} target="_blank" rel="noreferrer" className="text-brand-ink hover:underline">
                   {entry.homepage}
                 </a>
               ) : (
@@ -160,7 +160,7 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
             href={voteUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 flex items-center gap-1.5 text-sm text-brand hover:underline"
+            className="mt-2 flex items-center gap-1.5 text-sm text-brand-ink hover:underline"
           >
             <ThumbsUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
             Vote on tamtree.dev

@@ -48,7 +48,7 @@ describe('AgentUsagePopover (LA6)', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const trigger = await screen.findByText(/Used by 2 workflows · 1 changes it/);
+    const trigger = await screen.findByText(/Used by 2 workflows · 1 of them changes it/);
     fireEvent.click(trigger);
     expect(await screen.findByText('Member Researcher · changes Instructions')).toBeInTheDocument();
     expect(screen.getByText('Lead · uses it as is')).toBeInTheDocument();

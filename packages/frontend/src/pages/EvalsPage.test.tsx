@@ -10,7 +10,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import type { EvalSuite } from '../lib/evals';
@@ -79,6 +79,15 @@ function mount() {
     </QueryClientProvider>,
   );
 }
+
+/* The listing defaults to the table (enterprise-ui-polish T6). Most tests
+   here were written against the card grid and check its anatomy, so they
+   start from a stored `cards` preference, which is what a user who picked
+   cards would have. The default itself is tested on its own below. */
+beforeEach(() => {
+  vi.restoreAllMocks();
+  localStorage.setItem('tamtree.evals.view', 'cards');
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

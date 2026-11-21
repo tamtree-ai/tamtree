@@ -150,7 +150,7 @@ export function BuiltinToolRows({
                       <Link
                         to={setup[tool.id].href}
                         title={row?.hint ?? undefined}
-                        className="ml-1 font-semibold text-brand hover:underline"
+                        className="ml-1 font-semibold text-brand-ink hover:underline"
                       >
                         {setup[tool.id].label}
                       </Link>

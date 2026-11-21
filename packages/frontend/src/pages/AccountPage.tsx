@@ -679,7 +679,7 @@ export function AccountPage() {
                     <>
                       Email changes need a mail server.{' '}
                       {canWriteSettings ? (
-                        <Link to="/settings/email" className="text-brand hover:underline">
+                        <Link to="/settings/email" className="text-brand-ink hover:underline">
                           Set one up in Settings
                         </Link>
                       ) : (

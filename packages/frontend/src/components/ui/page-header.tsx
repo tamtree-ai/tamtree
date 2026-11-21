@@ -23,10 +23,15 @@
  * Task 5.1 (C1). Every detail page in the app rolls its own header today; this
  * is the shape the mock prescribes and the one they should all converge on.
  *
- * Two deliberate departures from the mock (D-AI14): the title is `text-2xl`
- * (32px), not the mock's 38px — the D7 type scale is normative and tops out
- * here — and the lede is `text-lg` (18px), because there is no 16px step and
- * adding one to fit a single paragraph is not justified.
+ * The title is `text-2xl` (28px, `--t-display`), not the mock's 38px: the D7
+ * type scale is normative and tops out there. The lede is `text-base` (14px,
+ * body), the hero padding `py-3` and the cluster `md` in both states. That is
+ * the 2026-11-21 enterprise-ui-polish pass (T4), which superseded the lede half
+ * of D-AI14 (`text-lg`) and the `lg` cluster at rest: the hero kept its look and
+ * lost its height, about 108px at rest down to about 82px, so a listing's first
+ * screen shows rows rather than a banner. The title stays 28px because the
+ * title row's 34px floor is taller than either size, so a smaller title would
+ * buy about 1px.
  *
  * `sticky` pins the whole hero to the top of the scrolling region. Any page
  * frame long enough to scroll has the same problem: the primary leaves the
@@ -49,8 +54,8 @@
  * lede, actions. Once the page has moved a hero's height past it, it collapses
  * to a single bar: the eyebrow and the lede fold away, the title steps down one
  * notch, the padding halves. A form page spends most of its life scrolled, and
- * so does a listing a few pages deep; at full height this bar eats ~140px of
- * the viewport you are trying to read — while the only parts of it still doing
+ * so does a listing a few pages deep; at full height this bar eats ~82px (more
+ * with an eyebrow or a `below` row) of the viewport you are trying to read — while the only parts of it still doing
  * work down there are the title (which record, or which collection, am I in)
  * and the cluster (save it / make another one). The facts and the prose are
  * orientation you read once, on arrival.
@@ -277,8 +282,11 @@ const HERO_FOLD_SHUT = 'grid-rows-[0fr] opacity-0';
  * `1.15em` scales with whatever the title is currently set at, so the cap rides
  * the 28px → 20px condense instead of fighting that font-size transition, and
  * against `leading-tight` (1.25) it stays inside the line box — the hero pays
- * no height for it. `--brand-ink` is brand-as-text; at this size it is far past
- * the 3:1 that large text is held to.
+ * no height for it. It is `--brand`, the accent itself, not `--brand-ink`:
+ * the cap is large bold text (32px at rest, 23px condensed), held to 3:1, and
+ * #ea580c clears that on the band (3.01:1) and the page (3.21:1). The darker
+ * ink step exists for small text (T5) and would have changed the hero's look,
+ * which was settled to stay.
  */
 function withDropCap(title: ReactNode): ReactNode {
   let capped = false;
@@ -299,7 +307,7 @@ function withDropCap(title: ReactNode): ReactNode {
       return (
         <span>
           {node.slice(0, at)}
-          <span className="text-[1.15em] text-brand-ink">{node.charAt(at)}</span>
+          <span className="text-[1.15em] text-brand">{node.charAt(at)}</span>
           {node.slice(at + 1)}
         </span>
       );
@@ -360,11 +368,11 @@ export function PageHeader({
         // bar and the band — a gap that closed the moment you scrolled, since
         // the hero then pins to the top of the scroll box. Two bars with a
         // stripe of page colour between them, for the first screen only. The
-        // band now meets the shell bar, and its own `py-4` is the space above
+        // band now meets the shell bar, and its own `py-3` is the space above
         // the title.
         sticky &&
           '-mt-8 sticky top-0 z-30 transition-[padding] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-        sticky && (condensed ? 'py-2.5' : 'py-4'),
+        sticky && (condensed ? 'py-2.5' : 'py-3'),
         className,
       )}
     >
@@ -418,11 +426,10 @@ export function PageHeader({
 
            It rides the title row's centre line rather than the hero's, so it
            sits behind the words and not behind the lede under them: that line
-           is `py-4` plus half of `min-h-10` (36px), and `top-10` is four past
-           it — enough that a 72px mark clears the band's top edge as well as
-           its bottom, which centring exactly does not. `top-[27px]` is the
-           condensed sum (`py-2.5` plus half of 34px), where a 44px mark clears
-           the 54px bar on both sides without the nudge.
+           is `py-3` plus half of the 34px title row, so `top-[29px]` at rest and
+           `top-[27px]` condensed (`py-2.5` plus 17). The mark is 44px in both
+           states; it was 72px beside a 108px hero, and at the 82px one it would
+           cross the band's top edge. 44px clears the edge on both sides.
            Nothing is cut off, because a mark clipped by an edge reads as a
            mistake at this opacity rather than as a bleed.
 
@@ -442,7 +449,7 @@ export function PageHeader({
           className={cn(
             'pointer-events-none absolute -left-6 -z-10 -translate-y-1/2 text-brand/[0.10]',
             'transition-[height,width,top] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-            condensed ? 'top-[27px] size-11' : 'top-10 size-[72px]',
+            condensed ? 'top-[27px] size-11' : 'top-[29px] size-11',
           )}
         />
       )}
@@ -501,9 +508,9 @@ export function PageHeader({
               link's `aria-label` would be folded into the heading's own
               accessible name — "Back to Agents Refund assessor" — and the
               heading has one job, which is to say which record this is. */}
-          {/* `min-h` is the action cluster's own height in each state — 40px
-              beside `lg` buttons, 34px beside `md` — and it is what `items-center`
-              on the header used to buy. Condensed, a listing's title row is the
+          {/* `min-h` is the action cluster's own height, 34px beside `md`
+              buttons in both states, and it is what `items-center` on the
+              header used to buy. Condensed, a listing's title row is the
               bare 27.5px `<h1>` (no back control), and top-aligned against a
               taller cluster in symmetric padding it reads as sitting high in its
               own bar. Centring the title inside a row the cluster's height puts
@@ -511,16 +518,9 @@ export function PageHeader({
               positioned against the other — which is what lets the header stay
               `items-start` and the cluster stay still.
 
-              It transitions on the same curve as everything else that moves in
-              the collapse: the floor drops 40px → 34px in the frame `condensed`
-              flips, and a title that jumps 3px while the hero glides is the
-              original complaint in miniature. */}
-          <div
-            className={cn(
-              'flex items-center gap-3 transition-[min-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
-              condensed ? 'min-h-[34px]' : 'min-h-10',
-            )}
-          >
+              The floor no longer changes between states (it ran 40px → 34px
+              while the rest cluster was `lg`), so it needs no transition. */}
+          <div className="flex min-h-[34px] items-center gap-3">
             {back && (
               <Link
                 to={back.to}
@@ -546,8 +546,8 @@ export function PageHeader({
           {lede && (
             <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
               <div className="-mx-1.5 overflow-hidden px-1.5">
-                <div className="-mb-1.5 pt-3 pb-1.5">
-                  <p className="max-w-[640px] text-lg text-ink-2">
+                <div className="-mb-1.5 pt-1 pb-1.5">
+                  <p className="max-w-[640px] text-base text-ink-2">
                     {lede}
                     {/* `whitespace-nowrap` keeps the label and its glyph on one
                         line: the link lands wherever the prose happens to end, and
@@ -566,10 +566,10 @@ export function PageHeader({
                           aria-label={
                             typeof title === 'string' ? `Learn more about ${title}` : undefined
                           }
-                          className="font-semibold whitespace-nowrap text-brand hover:underline"
+                          className="font-semibold whitespace-nowrap text-brand-ink hover:underline"
                         >
                           Learn more
-                          <ExternalLink className="ml-1 inline h-4 w-4 align-[-2px]" aria-hidden />
+                          <ExternalLink className="ml-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
                         </a>
                       </>
                     )}
@@ -579,14 +579,11 @@ export function PageHeader({
             </div>
           )}
         </div>
-        {/* `lg` at rest, `md` once condensed — the hero's own two states applied
-            to the cluster. The full hero is the top of a page with nothing above
-            it, and the primary there is the largest single affordance the page
-            has; the bar is chrome pinned over content the user is reading, and a
-            40px button in it takes back a fifth of what condensing just gave up.
-            The title steps down one notch at the same moment and for the same
-            reason, so the two stay in proportion to each other in both states. */}
-        {actions && <PageActions size={condensed ? 'md' : 'lg'}>{actions}</PageActions>}
+        {/* `md` in both states. It was `lg` at rest, on the reasoning that the
+            primary at the top of a page is its largest affordance, but a 40px
+            cluster set the title row's floor and so the hero's height. At 34px
+            the primary is still the only filled button on the page. */}
+        {actions && <PageActions size="md">{actions}</PageActions>}
       </div>
       {/* The header's last row, under both columns — the full width the slot
           is for (see `below`). No gap above it: the fold owns its own `pt-3`. */}

@@ -205,7 +205,7 @@ export function InstructionsEditor({
           <button
             type="button"
             onClick={convert}
-            className="font-semibold text-brand hover:underline"
+            className="font-semibold text-brand-ink hover:underline"
           >
             Convert
           </button>

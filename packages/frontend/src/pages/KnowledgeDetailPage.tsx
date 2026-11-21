@@ -643,7 +643,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               you choose a vector store connection or a provider, it can&apos;t take documents or
               answer searches.
             </p>
-            <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand hover:underline">
+            <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand-ink hover:underline">
               Choose storage
             </a>
           </div>
@@ -1008,7 +1008,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
             {runs.map((run) => (
               <Tr key={run.run_id}>
                 <Td className="pr-3">
-                  <Link to={`/runs/${run.run_id}`} className="text-brand hover:underline">
+                  <Link to={`/runs/${run.run_id}`} className="text-brand-ink hover:underline">
                     {run.started_at ? <Timestamp iso={run.started_at} /> : 'not started'}
                   </Link>
                 </Td>
@@ -1045,7 +1045,7 @@ function DocumentProvenance({ doc, run }: { doc: KbDocument; run: IndexingRun | 
   return (
     <span className="block truncate text-xs text-ink-3">
       via {run ? run.flow_name : 'a workflow'} ·{' '}
-      <Link to={`/runs/${doc.run_id}`} className="text-brand hover:underline">
+      <Link to={`/runs/${doc.run_id}`} className="text-brand-ink hover:underline">
         run {shortId}
       </Link>
     </span>

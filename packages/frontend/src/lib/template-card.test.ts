@@ -101,6 +101,16 @@ describe('publisherLine', () => {
     const quiet = entry({ stats: stats({ downloads: 4 }), published_at: ago(365 * DAY) });
     expect(publisherLine(quiet, NOW)).toBe('Acme Automations');
   });
+
+  it('never prints the server’s "Unknown author" placeholder beside a tier badge', () => {
+    const official = entry({
+      trust: 'official',
+      author: { name: 'Unknown author', url: null },
+      stats: stats({ downloads: 4 }),
+      published_at: ago(365 * DAY),
+    });
+    expect(publisherLine(official, NOW)).toBeNull();
+  });
 });
 
 describe('tierBadgeLabel — §02 §4’s four tiers', () => {

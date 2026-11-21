@@ -74,9 +74,11 @@ describe('Tabs', () => {
 });
 
 describe('TabCount', () => {
-  it('tones with the active tab, not on its own', () => {
+  it('steps up to full ink with the active tab, and stays neutral (T11)', () => {
     render(<TabCount count={9} active />);
-    expect(screen.getByText('9').className).toContain('bg-brand-soft');
+    const count = screen.getByText('9');
+    expect(count.className).toContain('text-ink');
+    expect(count.className).not.toContain('brand');
   });
 
   it('defaults to the neutral tone when not active', () => {

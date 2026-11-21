@@ -66,7 +66,7 @@ export function ConfirmEmailPage() {
             </div>
           </>
         )}
-        <Link to="/account" className="text-sm text-brand hover:underline">
+        <Link to="/account" className="text-sm text-brand-ink hover:underline">
           Back to your account
         </Link>
       </div>

@@ -279,7 +279,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
           href={docsUrl}
           target="_blank"
           rel="noreferrer"
-          className="self-start text-sm font-semibold text-brand hover:underline"
+          className="self-start text-sm font-semibold text-brand-ink hover:underline"
         >
           Setup guide
         </a>

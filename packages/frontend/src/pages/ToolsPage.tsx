@@ -333,7 +333,7 @@ function ServerCard({
     <EntityCard
       to={`/tools/servers/${server.id}`}
       tone={tone}
-      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} />}
+      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} neutral />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -434,7 +434,7 @@ function ServersTable({
               >
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
-                    <IdentityTile id={server.id} label={server.name} size="sm" />
+                    <IdentityTile id={server.id} label={server.name} size="sm" neutral />
                     <span className="truncate">{server.name}</span>
                     {pinned.has(server.id) && (
                       <>
@@ -479,9 +479,13 @@ function ServersTable({
 function ServersStatStrip({
   totals,
   rollupFailed,
+  onRetry,
+  retrying,
 }: {
   totals: McpServerRollupTotals | undefined;
   rollupFailed: boolean;
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const pending = <Skeleton className="h-[26px] w-10" />;
   const pendingDetail = <Skeleton className="h-3 w-24" />;
@@ -489,7 +493,10 @@ function ServersStatStrip({
   const fallbackDetail = rollupFailed ? '—' : pendingDetail;
 
   return (
-    <StatStrip className="mt-6">
+    <StatStrip
+      className="mt-6"
+      error={rollupFailed && onRetry ? { onRetry, retrying } : undefined}
+    >
       <StatTile
         label="MCP servers"
         value={totals ? nf.format(totals.servers_total) : fallback}
@@ -528,7 +535,7 @@ export function ToolsPage() {
   const canGovern = useCan('write:tools');
 
   const servers = useQuery({ queryKey: ['mcp-servers'], queryFn: listMcpServers });
-  const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7) });
+  const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7), retry: 1 });
   const tools = useQuery({ queryKey: ['tools', 'approved'], queryFn: () => listTools('approved') });
 
   const [search, setSearch] = useState('');
@@ -704,7 +711,14 @@ export function ToolsPage() {
 
       {servers.data && (
         <>
-          {!isEmptyWorkspace && <ServersStatStrip totals={totals} rollupFailed={rollup.isError} />}
+          {!isEmptyWorkspace && (
+            <ServersStatStrip
+              totals={totals}
+              rollupFailed={rollup.isError}
+              onRetry={() => void rollup.refetch()}
+              retrying={rollup.isFetching}
+            />
+          )}
 
           {!(isEmptyWorkspace && tab !== 'all') && (
             <ListToolbar

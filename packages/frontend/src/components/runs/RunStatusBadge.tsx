@@ -57,16 +57,17 @@ export function RunStatusBadge({
         // the loudest thing on a surface where status is not the headline.
         dense
           ? 'gap-1 px-1.5 py-0.5 text-xs'
-          : /* The design's `.badge` (`tamtreerundetail.html`): a 22px pill of
-               11px/700 uppercase on `.04em`, outlined in its own colour.
+          : /* A 22px pill, sentence case, outlined in its own colour at 25%.
                **The outline is the point.** The soft fills are 4–6% tints, and
                against the hero's `--band` ground a borderless one is invisible
                — which is why the shipped hero read as the plain word *Done*
                where the design reads as a chip. `border-current` rather than a
                tint per state: one rule, and it cannot drift from the fill.
-               `dense` keeps sentence case at its own scale; uppercase tracking
-               in a 12px drawer row buys width the drawer has not got. */
-            'h-[22px] gap-[5px] border border-current px-2 text-xs font-bold tracking-[0.04em] uppercase',
+               It was full-ink, 700 and uppercase on `.04em` (the design's
+               `.badge`), and a Runs page of "DONE DONE DONE" read as alarm
+               rather than state; enterprise-ui-polish T8 quieted it the way it
+               quieted `Badge`, keeping the outline but at 25%. */
+            'h-[22px] gap-[5px] border border-current/25 px-2 text-xs font-semibold',
         tint,
       )}
     >

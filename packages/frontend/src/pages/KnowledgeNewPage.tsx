@@ -687,7 +687,7 @@ export function KnowledgeNewPage() {
           sticky
           back={{ to: '/knowledge', label: 'Knowledge', onClick: guardLeave ?? undefined }}
           title={savedName || 'New knowledge base'}
-          lede="A collection your agents can search to answer from your own documents. Each step opens when the one before it is done; it saves as you go."
+          lede="Your own documents, for agents to search and answer from. It saves as you go."
           docs="user-guide/agents-and-ai/knowledge-bases"
           actions={
             <div className="flex items-center gap-3">
@@ -796,7 +796,7 @@ export function KnowledgeNewPage() {
                       {!offered && (
                         <span className="text-xs text-ink-3">
                           Needs {missing.map((need) => need.label).join(' and ')}.{' '}
-                          <Link to="/extensions" className="text-brand hover:underline">
+                          <Link to="/extensions" className="text-brand-ink hover:underline">
                             Install from Extensions
                           </Link>
                         </span>

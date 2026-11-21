@@ -14,6 +14,7 @@ import {
   CircleHelp,
   Loader2,
   LogOut,
+  Menu,
   Moon,
   Plus,
   Search,
@@ -24,7 +25,6 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
-  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -57,7 +57,7 @@ import {
 import { adoptAccountTheme, useTheme } from '../lib/theme';
 import { GlobalSearch } from './GlobalSearch';
 import { OPEN_GLOBAL_SEARCH } from '../lib/search';
-import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
+import { Button, Field, Input, Modal, Popover, PopoverContent, PopoverTrigger, SlidePanel } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'Owner',
@@ -219,8 +219,16 @@ export function Breadcrumb({
       aria-label="Breadcrumb"
       className="flex min-w-0 items-center gap-1.5 text-sm text-ink-3"
     >
+      {/* Below 640px only the nearest parent stays (T13): a phone-width bar
+          has room for one way back and the page you are on. */}
       {crumbs.map((crumb, index) => (
-        <Fragment key={`${index}:${crumb.to}`}>
+        <span
+          key={`${index}:${crumb.to}`}
+          className={cn(
+            'items-center gap-1.5',
+            index < crumbs.length - 1 ? 'hidden sm:inline-flex' : 'inline-flex',
+          )}
+        >
           <Link
             to={crumb.to}
             state={crumb.state}
@@ -230,7 +238,7 @@ export function Breadcrumb({
             {crumb.label}
           </Link>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        </Fragment>
+        </span>
       ))}
       <b className="truncate font-semibold text-ink">{current}</b>
     </nav>
@@ -787,6 +795,95 @@ export function AppShell() {
   const railCollapsed = shellMode === 'editor';
   const showRail = shellMode !== 'focus';
   const showHeader = shellMode === 'full';
+  /* Below 1024px the full rail is a drawer behind the bar's menu button
+     (enterprise-ui-polish T13). At 390px a 248px rail left a 142px page. The
+     editor keeps its 60px icon rail at every width. */
+  const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => {
+    setNavOpen(false);
+  }, [location.pathname]);
+
+  const renderRail = (collapsedRail: boolean) => (
+    <>
+      <WorkspaceSwitcher collapsed={collapsedRail} />
+      <nav className="flex-1" aria-label="Primary">
+        {shownGroups.map((group) => (
+          <NavGroupSection
+            key={group.label}
+            group={group}
+            locked={group.label === activeGroup}
+            open={!group.collapsible || !collapsed.has(group.label)}
+            onToggle={() => toggleGroup(group.label)}
+            railCollapsed={collapsedRail}
+          />
+        ))}
+      </nav>
+      <div className="mt-auto border-t border-line pt-3.5">
+        {/* Budgets and Observability used to sit here as rail entries of their
+            own. They are workspace configuration, so they now live on the
+            Settings hub — one entry, and the rail stops growing a line per
+            admin surface. Settings itself is not role-gated any more: the hub
+            shows a viewer the two cards they may read (OB-T8) and the page
+            keeps gating the rest. */}
+        <SidebarLink
+          item={{ to: '/settings', label: 'Settings', icon: Settings }}
+          collapsed={collapsedRail}
+        />
+        {/* Collapsed, the avatar *is* the user block and sign-out moves into
+            its title — two 30px controls stacked in a 60px rail would be a
+            column of anonymous circles. */}
+        {collapsedRail ? (
+          <div className="flex justify-center pt-2.5">
+            <button
+              type="button"
+              /* An explicit label, not the initials plus an sr-only word:
+                 the visible text is two letters, and "AD Sign out" is not a
+                 name anybody would go looking for. */
+              aria-label={`${user?.name || user?.email} — sign out`}
+              title={`${user?.name || user?.email} — sign out`}
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white hover:opacity-90"
+              onClick={() => {
+                void logout().then(() => navigate('/login'));
+              }}
+            >
+              <span aria-hidden>{user ? initialsOf(user.name, user.email) : ''}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
+            {/* The user block is the way into the account page: the avatar
+                and the name are one link, sign-out stays its own button. */}
+            <Link
+              to="/account"
+              title="Your account"
+              className="-m-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-1 hover:bg-surface-2"
+            >
+              {user && (
+                <UserAvatar id={user.id} label={user.name || user.email} avatar={user.avatar} />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-ink">
+                  {user?.name || user?.email}
+                </span>
+                <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
+              </span>
+            </Link>
+            <button
+              type="button"
+              title="Sign out"
+              className="rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
+              onClick={() => {
+                void logout().then(() => navigate('/login'));
+              }}
+            >
+              <LogOut className="h-4 w-4" aria-hidden />
+              <span className="sr-only">Sign out</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
 
   return (
     // overflow-hidden: the shell is exactly one viewport tall and owns every
@@ -813,93 +910,27 @@ export function AppShell() {
       <aside
         data-shell-mode={shellMode}
         className={cn(
-          'relative flex shrink-0 flex-col overflow-y-auto border-r border-line bg-surface pt-3.5 pb-5',
+          'relative shrink-0 flex-col overflow-y-auto border-r border-line bg-surface pt-3.5 pb-5',
           railCollapsed ? 'w-(--rail-w-collapsed) px-2' : 'w-(--rail-w) px-2.5',
+          showHeader ? 'hidden lg:flex' : 'flex',
         )}
       >
-        <WorkspaceSwitcher collapsed={railCollapsed} />
-        <nav className="flex-1" aria-label="Primary">
-          {shownGroups.map((group) => (
-            <NavGroupSection
-              key={group.label}
-              group={group}
-              locked={group.label === activeGroup}
-              open={!group.collapsible || !collapsed.has(group.label)}
-              onToggle={() => toggleGroup(group.label)}
-              railCollapsed={railCollapsed}
-            />
-          ))}
-        </nav>
-        <div className="mt-auto border-t border-line pt-3.5">
-          {/* Budgets and Observability used to sit here as rail entries of their
-              own. They are workspace configuration, so they now live on the
-              Settings hub — one entry, and the rail stops growing a line per
-              admin surface. Settings itself is not role-gated any more: the hub
-              shows a viewer the two cards they may read (OB-T8) and the page
-              keeps gating the rest. */}
-          <SidebarLink
-            item={{ to: '/settings', label: 'Settings', icon: Settings }}
-            collapsed={railCollapsed}
-          />
-          {/* Collapsed, the avatar *is* the user block and sign-out moves into
-              its title — two 30px controls stacked in a 60px rail would be a
-              column of anonymous circles. */}
-          {railCollapsed ? (
-            <div className="flex justify-center pt-2.5">
-              <button
-                type="button"
-                /* An explicit label, not the initials plus an sr-only word:
-                   the visible text is two letters, and "AD Sign out" is not a
-                   name anybody would go looking for. */
-                aria-label={`${user?.name || user?.email} — sign out`}
-                title={`${user?.name || user?.email} — sign out`}
-                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-white hover:opacity-90"
-                onClick={() => {
-                  void logout().then(() => navigate('/login'));
-                }}
-              >
-                <span aria-hidden>{user ? initialsOf(user.name, user.email) : ''}</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2.5 px-2.5 pt-2.5">
-              {/* The user block is the way into the account page: the avatar
-                  and the name are one link, sign-out stays its own button. */}
-              <Link
-                to="/account"
-                title="Your account"
-                className="-m-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-sm p-1 hover:bg-surface-2"
-              >
-                {user && (
-                  <UserAvatar id={user.id} label={user.name || user.email} avatar={user.avatar} />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink">
-                    {user?.name || user?.email}
-                  </span>
-                  <span className="block text-xs text-ink-3 capitalize">{user?.role}</span>
-                </span>
-              </Link>
-              <button
-                type="button"
-                title="Sign out"
-                className="rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
-                onClick={() => {
-                  void logout().then(() => navigate('/login'));
-                }}
-              >
-                <LogOut className="h-4 w-4" aria-hidden />
-                <span className="sr-only">Sign out</span>
-              </button>
-            </div>
-          )}
-        </div>
+        {renderRail(railCollapsed)}
       </aside>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
         {showHeader && (
-        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-6">
+        <header className="flex h-(--bar-h) shrink-0 items-center gap-3.5 border-b border-line bg-surface px-4 sm:px-6">
+          <button
+            type="button"
+            aria-label="Open navigation"
+            aria-expanded={navOpen}
+            className="-ml-1 rounded-btn p-[6px] text-ink-2 hover:bg-surface-2 lg:hidden"
+            onClick={() => setNavOpen(true)}
+          >
+            <Menu className="h-[18px] w-[18px]" aria-hidden />
+          </button>
           {pageHeader?.back ? (
             /* A detail or form page: the trail runs to the record, through the
                listing it came from. Every crumb carries the leave guard, the
@@ -929,15 +960,16 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-8 w-[300px] items-center gap-2.5 rounded-md border border-line-2 bg-nested px-3 text-sm font-medium text-ink-3 hover:border-line hover:text-ink-2"
+            aria-label="Search flows, agents, runs"
+            className="flex h-8 w-8 shrink-0 items-center justify-center gap-2.5 rounded-md border border-line-2 bg-nested text-sm font-medium text-ink-3 hover:border-line hover:text-ink-2 sm:w-[300px] sm:justify-start sm:px-3"
           >
             <Search className="h-4 w-4" aria-hidden />
-            Search flows, agents, runs…
+            <span className="hidden sm:inline">Search flows, agents, runs…</span>
             {/* On the canvas ⌘K is the editor's own command palette (O3), so
                 the hint comes off there rather than pointing at the wrong
                 thing; the chip still opens global search on a click. */}
             {!isEditorRoute(location.pathname) && (
-              <kbd className="ml-auto rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs">
+              <kbd className="ml-auto hidden rounded-sm border border-line-2 border-b-2 bg-surface px-[5px] font-mono text-xs sm:inline">
                 ⌘K
               </kbd>
             )}
@@ -993,6 +1025,18 @@ export function AppShell() {
         </main>
       </div>
 
+      {showRail && (
+        <SlidePanel
+          isOpen={navOpen}
+          onClose={() => setNavOpen(false)}
+          title="Navigation"
+          side="left"
+          width={280}
+          flush
+        >
+          <div className="flex min-h-full flex-col px-2.5 pt-3.5 pb-5">{renderRail(false)}</div>
+        </SlidePanel>
+      )}
       <AskDrawer isOpen={askOpen} onClose={() => setAskOpen(false)} />
       <GlobalSearch
         open={searchOpen}

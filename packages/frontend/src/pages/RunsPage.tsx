@@ -30,7 +30,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import {
   listFlows,
   listRuns,
@@ -425,6 +425,12 @@ function RunRow({
   onOpen: () => void;
 }) {
   const turn = turnLabel(run.turn);
+  const name = turnRow && turn ? turn : run.flow_name;
+  /* One line per fact (enterprise-ui-polish T9). Rows ran 90-110px tall
+     because the name, the date, the status pair and the cost each wrapped at
+     their own width; a history scanned by the screenful wants ~50px rows. The
+     name truncates with the full name in its tooltip, and every other cell is
+     `whitespace-nowrap`. */
   return (
     <Tr interactive onClick={onOpen}>
       {leadingCell && <Td />}
@@ -433,9 +439,11 @@ function RunRow({
           {turnRow && (
             <CornerDownRight size={13} aria-hidden className="mt-1 shrink-0 text-ink-3" />
           )}
-          <div className="min-w-0">
-            <span className="font-medium text-ink">{turnRow && turn ? turn : run.flow_name}</span>
-            <div className="font-mono text-sm text-ink-3">
+          <div className="min-w-0 max-w-[20rem]">
+            <span className="block truncate font-medium text-ink" title={name}>
+              {name}
+            </span>
+            <div className="truncate font-mono text-xs text-ink-3">
               run_{run.id.slice(0, 8)}
               {/* In the flat list a chat turn still says which turn it is. */}
               {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
@@ -444,11 +452,11 @@ function RunRow({
         </div>
       </Td>
       {/* A3: which definition ran — a published version or the draft. */}
-      <Td className={run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
+      <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(run.flow_version)}
       </Td>
       <Td>
-        <span className="flex flex-wrap items-center gap-1.5">
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
           <RunStatusBadge status={run.status} />
           {/* T3.2: beside "Failed", one word of blame. A page of
               history separates "my config is broken" from "the
@@ -462,12 +470,17 @@ function RunRow({
             every row with the absence of an intervention. */}
         <TrustStatusBadge status={run.trust_status} />
       </Td>
-      <Td className="text-ink-2">{startedByLabel(run)}</Td>
-      <Td className="text-ink-3"><Timestamp iso={run.created_at} /></Td>
-      <Td className="text-right tabular-nums text-ink-2">{run.step_count}</Td>
-      <Td className="text-right tabular-nums text-ink-3">{formatDuration(runDurationMs(run))}</Td>
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
+      {/* Relative ("2 h ago"), the exact moment in the tooltip. */}
+      <Td className="whitespace-nowrap text-ink-3">
+        <Timestamp iso={run.created_at} format="relative" />
+      </Td>
+      <Td className="text-right tabular-nums whitespace-nowrap text-ink-2">{run.step_count}</Td>
+      <Td className="text-right tabular-nums whitespace-nowrap text-ink-3">
+        {formatDuration(runDurationMs(run))}
+      </Td>
       <Td
-        className="text-right tabular-nums text-ink-3"
+        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
         title={MOVING.has(run.status) ? undefined : costNote(run)}
       >
         {/* The run row's own rollup, written when the run ended —
@@ -520,17 +533,25 @@ function ConversationRow({
         </button>
       </Td>
       <Td>
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-ink">{group.flow_name}</span>
-          <Badge tone="neutral">{chatTurnsLabel(group.turns)}</Badge>
-        </span>
-        <div className="font-mono text-sm text-ink-3">chat_{group.conversation_id.slice(0, 8)}</div>
+        {/* Same two lines as a run row (T9): the name, then the id with the
+            turn count beside it. The count used to be a badge on the name
+            line, which wrapped the name at most widths. */}
+        <div className="min-w-0 max-w-[20rem]">
+          <span className="block truncate font-medium text-ink" title={group.flow_name}>
+            {group.flow_name}
+          </span>
+          <div className="truncate font-mono text-xs text-ink-3">
+            chat_{group.conversation_id.slice(0, 8)}
+            {' · '}
+            <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
+          </div>
+        </div>
       </Td>
-      <Td className={latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
+      <Td className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
         {formatRunVersion(latest.flow_version)}
       </Td>
       <Td>
-        <span className="flex flex-wrap items-center gap-1.5">
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
           <RunStatusBadge status={latest.status} />
           {latest.status === 'failed' && <FailureChip run={latest} />}
         </span>
@@ -539,24 +560,24 @@ function ConversationRow({
       <Td>
         <TrustStatusBadge status={latest.trust_status} />
       </Td>
-      <Td className="text-ink-2">{startedByLabel(latest)}</Td>
-      <Td className="text-ink-3">
-        <Timestamp iso={group.last_active_at} />
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
+      <Td className="whitespace-nowrap text-ink-3">
+        <Timestamp iso={group.last_active_at} format="relative" />
         <div className="text-xs">last active</div>
       </Td>
       {/* N4: the chat's turns summed, the way its cost is. This reverses the
           earlier "no one figure, those are per turn": a reader comparing a chat
           with the runs around it needs the same columns filled. `—` only from a
           server that predates the totals. */}
-      <Td className="text-right tabular-nums text-ink-2">{group.step_count ?? '—'}</Td>
+      <Td className="text-right tabular-nums whitespace-nowrap text-ink-2">{group.step_count ?? '—'}</Td>
       <Td
-        className="text-right tabular-nums text-ink-3"
+        className="text-right tabular-nums whitespace-nowrap text-ink-3"
         title="Finished turns only. A turn still running adds its time when it ends."
       >
         {group.duration_ms === undefined ? '—' : formatDuration(group.duration_ms)}
       </Td>
       <Td
-        className="text-right tabular-nums text-ink-3"
+        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
         title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}
       >
         {/* C3: worded from the turns' summed counts, like a run's row. The bare

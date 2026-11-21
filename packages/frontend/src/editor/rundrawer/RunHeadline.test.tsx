@@ -88,7 +88,7 @@ describe('RunHeadline — what it cost, and what the checks did', () => {
     );
     // Not `free`, and not a `Clean` badge: a fact that never varies never
     // informs, and this line is five facts long already.
-    expect(screen.queryByText('free')).toBeNull();
+    expect(screen.queryByText(/^free$/i)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(screen.queryByText('Clean')).toBeNull();
   });

@@ -69,7 +69,7 @@ describe('formatUsd — T9, the three zeros', () => {
     // The bug in one assertion: before T5 both of these were `0` in the
     // database and both rendered `free`, which is how 464,710 real tokens came
     // to be reported as costing nothing.
-    expect(formatUsd(0, 'free')).toBe('free');
+    expect(formatUsd(0, 'free')).toBe('Free');
     expect(formatUsd(null, 'unpriced')).toBe('—');
   });
 
@@ -92,7 +92,7 @@ describe('formatUsd — T9, the three zeros', () => {
   it('keeps its pre-T9 behaviour where no source is known', () => {
     expect(formatUsd(null)).toBe('—');
     expect(formatUsd(undefined)).toBe('—');
-    expect(formatUsd(0)).toBe('free');
+    expect(formatUsd(0)).toBe('Free');
     expect(formatUsd(0.42)).toBe('$0.42');
   });
 
@@ -150,7 +150,7 @@ describe('formatRunCost', () => {
   });
 
   it('says free only for a metered run a provider charged nothing for', () => {
-    expect(formatRunCost(0, basis(), 'free')).toBe('free');
+    expect(formatRunCost(0, basis(), 'free')).toBe('Free');
   });
 
   it('marks a total with unpriced calls beside it as a floor, and a bare one as unknown', () => {

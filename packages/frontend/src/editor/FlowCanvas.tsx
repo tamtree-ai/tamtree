@@ -7763,11 +7763,9 @@ function FlowCanvasInner({
           panActivationKeyCode="Space"
           panOnScroll
           zoomActivationKeyCode={['Meta', 'Control']}
-          proOptions={{ hideAttribution: false }}
-          /* The furniture now owns the bottom-right corner the attribution used
-             to sit in, and the two overlapped. Bottom-left is free — the
-             undo/redo bar is top-left. */
-          attributionPosition="bottom-left"
+          /* D4 (Prasad, 2026-11-21): no React Flow attribution on either
+             canvas, the same as RunMap. */
+          proOptions={{ hideAttribution: true }}
           fitView
           fitViewOptions={{ maxZoom: 1 }}
           /* T2.9: double-tap expands a child-flow step. React Flow's own

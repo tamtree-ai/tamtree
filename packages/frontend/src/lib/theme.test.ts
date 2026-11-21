@@ -16,22 +16,29 @@ describe('theme', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('defaults to dark with nothing stored', () => {
-    expect(currentChoice()).toBe('dark');
+  it('follows the OS with nothing stored (D7)', () => {
+    stubSystem(true);
+    expect(currentChoice()).toBe('system');
+    expect(currentTheme()).toBe('light');
+    stubSystem(false);
     expect(currentTheme()).toBe('dark');
   });
 
-  it('reads a choice stored before `system` existed', () => {
+  it('ignores the old resolved-theme cache, so the first visit does not pin the OS', () => {
+    stubSystem(false);
     localStorage.setItem('tamtree-theme', 'light');
-    expect(currentChoice()).toBe('light');
+    expect(currentChoice()).toBe('system');
+    expect(currentTheme()).toBe('dark');
   });
 
-  it('stores the choice and the resolved theme the first-paint script reads', () => {
+  it('stores the choice the first-paint script reads', () => {
     stubSystem(true);
     setThemeChoice('system');
-    expect(currentChoice()).toBe('system');
-    expect(localStorage.getItem('tamtree-theme')).toBe('light');
+    expect(localStorage.getItem('tamtree-theme-choice')).toBe('system');
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    setThemeChoice('dark');
+    expect(localStorage.getItem('tamtree-theme-choice')).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 
   it('the account’s theme wins; no account choice leaves the browser alone', () => {

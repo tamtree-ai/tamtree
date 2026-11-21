@@ -196,7 +196,7 @@ describe('costLabel (C3)', () => {
   });
 
   it('falls back to the bare figure from a server that sent no counts', () => {
-    expect(costLabel(zero)).toBe('free');
+    expect(costLabel(zero)).toBe('Free');
     expect(costNote(zero)).toBeUndefined();
   });
 });

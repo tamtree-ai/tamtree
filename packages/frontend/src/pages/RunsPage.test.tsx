@@ -480,7 +480,7 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
     mount();
 
     const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
-    expect(row?.textContent).not.toContain('free');
+    expect(row?.textContent?.toLowerCase()).not.toContain('free');
     expect(row?.lastElementChild?.textContent).toBe('—');
   });
 

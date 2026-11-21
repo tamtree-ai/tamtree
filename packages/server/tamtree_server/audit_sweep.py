@@ -35,7 +35,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 
-from tamtree_server.authz import ROUTE_TABLE
+from tamtree_server.authz import ROUTE_TABLE, extension_handler_audited, route_template
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_soft_failure
 
@@ -268,15 +268,20 @@ async def _record(request: Request, response: Response) -> None:
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):
         return
-    key = (request.method, route.path_format)
-    if outcome == "success" and key in HANDLER_OWNED:
+    # An extension's route matches with its router's own template; the full
+    # one carries the `/api/x/{name}` mount, as the authz gate reads it.
+    template = route_template(request, route)
+    key = (request.method, template)
+    if outcome == "success" and (key in HANDLER_OWNED or key in extension_handler_audited()):
         return  # the handler wrote the richer row in-transaction
-    action, target_type = derive_audit_action(*key)
+    # Derived from the router's own template, so an extension's row reads
+    # `thing.update`, not one named after the mount.
+    action, target_type = derive_audit_action(request.method, route.path_format)
     params = list(request.path_params.values())
     target_id = str(params[-1]) if params else None
     principal = ctx.principal
     actor_user_id = principal.removeprefix("user:") if principal.startswith("user:") else None
-    metadata: dict[str, str] = {"method": request.method, "path": route.path_format}
+    metadata: dict[str, str] = {"method": request.method, "path": template}
     permission = getattr(request.state, "authz_permission", None)
     if denied and permission:
         metadata["permission"] = permission  # beside the role, in its own column

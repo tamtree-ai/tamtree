@@ -891,6 +891,8 @@ class _Installed:
     permissions: tuple[str, ...] = ()
     routes: tuple[tuple[str, str], ...] = ()
     path_params: tuple[str, ...] = ()
+    #: Routes whose handler writes its own audit row (`audited_by_handler`).
+    handler_audited: frozenset[tuple[str, str]] = frozenset()
 
 
 _INSTALLED = _Installed()
@@ -943,11 +945,22 @@ def install_extension_authorization(name: str, spec: ExtensionAuthorization) -> 
     _INSTALLED.permissions = tuple(perm.name for perm in spec.permissions)
     _INSTALLED.routes = tuple(rows)
     _INSTALLED.path_params = tuple(added)
+    _INSTALLED.handler_audited = frozenset(
+        (route.method.upper(), f"{_EXTENSION_PREFIX}/{name}{route.path}")
+        for route in spec.routes
+        if route.audited_by_handler
+    )
 
 
 def installed_extension_name() -> str | None:
     """The extension whose authorization is installed, if any."""
     return _INSTALLED.name
+
+
+def extension_handler_audited() -> frozenset[tuple[str, str]]:
+    """The installed extension's routes that audit themselves, as
+    `(METHOD, path_format)` keys: the audit sweep's `HANDLER_OWNED` for them."""
+    return _INSTALLED.handler_audited
 
 
 def _swap_extension_authorization(name: str | None, spec: ExtensionAuthorization | None) -> None:
@@ -961,6 +974,7 @@ def _swap_extension_authorization(name: str | None, spec: ExtensionAuthorization
     _withdraw_permissions(_INSTALLED.permissions)
     _INSTALLED.name = None
     _INSTALLED.permissions = _INSTALLED.routes = _INSTALLED.path_params = ()
+    _INSTALLED.handler_audited = frozenset()
     if name is None or spec is None:
         return
     with _unfrozen():
@@ -1129,7 +1143,7 @@ async def _require_on_target(
     authz.require(permission, readable[0] if readable else refs[0])
 
 
-def _route_template(request: Request, route: APIRoute) -> str:
+def route_template(request: Request, route: APIRoute) -> str:
     """The matched route's full path template.
 
     An application extension's routers are mounted with a prefix, and FastAPI
@@ -1158,7 +1172,7 @@ async def enforce_studio_authz(
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):  # pragma: no cover - routing always sets it
         raise ApiError(403, "forbidden", "Unresolvable route")
-    key = (request.method, _route_template(request, route))
+    key = (request.method, route_template(request, route))
     rule = ROUTE_TABLE.get(key)
     if rule is None:
         raise _deny(request, "", "This route is not registered in the authorization matrix")

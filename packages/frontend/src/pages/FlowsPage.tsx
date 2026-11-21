@@ -738,7 +738,7 @@ function SubflowChildRow({ child, onOpen }: { child: FlowChild; onOpen: () => vo
     >
       <CornerDownRight size={13} aria-hidden className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 truncate font-medium text-ink">{child.flow.name}</span>
-      {child.fromTemplate && <Badge tone="neutral">from {child.fromTemplate}</Badge>}
+      {child.fromTemplate && <Badge tone="neutral">From {child.fromTemplate}</Badge>}
       {!child.fromTemplate && child.parentCount > 1 && (
         <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
       )}

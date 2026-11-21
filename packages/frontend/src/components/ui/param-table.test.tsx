@@ -31,6 +31,6 @@ describe('ParamTable', () => {
         }}
       />,
     );
-    expect(screen.getAllByText('required')).toHaveLength(1);
+    expect(screen.getAllByText('Required')).toHaveLength(1);
   });
 });

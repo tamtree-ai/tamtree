@@ -1,18 +1,22 @@
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 
-/* Meridian badges take the small radius, not the pill, and set in caps.
+/* Badges take the small radius, not the pill. A pill reads as a *count* or a
+   toggle; a badge is a state label, so squaring it off keeps it in the same
+   family as the tags, inputs and buttons beside it.
 
-   A pill reads as a *count* or a toggle; a badge is a state label, so squaring
-   it off keeps it in the same family as the tags, inputs and buttons beside it,
-   and the caps put it in the same voice as the micro-label used for every other
-   label in the system. Caps need the tracking.
+   Sentence case on a soft tint, no outline, 500 weight (enterprise-ui-polish
+   T8). The previous form (caps, tracking and a `currentColor` border, in the
+   micro-label's voice) put a shouting, boxed word in nearly every row of every
+   list, and a page of them read as alarm rather than state. The tint alone
+   carries the tone, and the word carries the meaning (TC-D9), so the outline
+   was a third signal saying the same thing. Callers pass sentence-case words;
+   an acronym or a file extension ("MP4") stays as written.
 
-   The 1px border is `currentColor`, so the outline tracks each tone's ink for
-   free and a new tone can never be added with a border that disagrees with its
-   text. Padding is 2px/7px rather than 3px/8px because the border adds the
-   difference back — adding the outline did not quietly grow every badge. */
+   Padding is 2px/8px: the border's 1px went with the outline, and the
+   horizontal step takes it back so a badge's width does not change. */
 export type BadgeTone =
   | 'neutral'
   | 'brand'
@@ -40,22 +44,25 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
 
 export interface BadgeProps {
   tone?: BadgeTone;
+  /** A leading glyph, for a status worth a shape as well as a word. */
+  icon?: LucideIcon;
   className?: string;
   children: ReactNode;
 }
 
 /** A status label — tone carries the state, never alone (TC-D9): the word
  * inside is always the load-bearing signal. */
-export function Badge({ tone = 'neutral', className, children }: BadgeProps) {
+export function Badge({ tone = 'neutral', icon: Icon, className, children }: BadgeProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-sm border border-current px-[7px] py-[2px]',
-        'text-xs font-[640] tracking-[0.05em] whitespace-nowrap uppercase',
+        'inline-flex items-center gap-1 rounded-sm px-2 py-[3px]',
+        'text-xs font-medium whitespace-nowrap',
         TONE_CLASSES[tone],
         className,
       )}
     >
+      {Icon && <Icon className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />}
       {children}
     </span>
   );

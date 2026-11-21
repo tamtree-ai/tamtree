@@ -25,7 +25,7 @@ export function ParamTable({ schema }: { schema: Record<string, unknown> }) {
           <div className="flex items-center gap-2">
             <code className="font-mono text-sm text-ink">{prop.name}</code>
             <span className="text-xs text-ink-3">{prop.type}</span>
-            {prop.required && <Badge tone="neutral">required</Badge>}
+            {prop.required && <Badge tone="neutral">Required</Badge>}
           </div>
           {prop.description && <p className="mt-0.5 text-xs text-ink-3">{prop.description}</p>}
         </li>

@@ -270,7 +270,12 @@ describe('AgentsPage', () => {
     mount();
 
     expect(await screen.findByText('Support Lead')).toBeTruthy();
+    // The rollup query retries once (about a second), then says so with one Retry.
+    expect(
+      await screen.findByText('Couldn’t load these numbers.', { exact: false }, { timeout: 3000 }),
+    ).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   // R2-F-012/R3-F-008: the description slot is omitted entirely for an agent

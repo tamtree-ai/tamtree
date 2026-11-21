@@ -910,7 +910,12 @@ describe('FlowsPage page frame', () => {
     await mountFlowsPage();
 
     expect(await screen.findByText('Support triage')).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByText('—').length).toBeGreaterThan(0));
+    // The rollup query retries once (about a second), then says so with one Retry.
+    expect(
+      await screen.findByText('Couldn’t load these numbers.', { exact: false }, { timeout: 3000 }),
+    ).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('searches by name and description', async () => {

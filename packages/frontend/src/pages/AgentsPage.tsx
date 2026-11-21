@@ -399,9 +399,13 @@ function AgentsTable({
 function AgentsStatStrip({
   totals,
   rollupFailed,
+  onRetry,
+  retrying,
 }: {
   totals: AgentRollupTotals | undefined;
   rollupFailed: boolean;
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const pending = <Skeleton className="h-[26px] w-10" />;
   const pendingDetail = <Skeleton className="h-3 w-24" />;
@@ -409,7 +413,10 @@ function AgentsStatStrip({
   const fallbackDetail = rollupFailed ? '—' : pendingDetail;
 
   return (
-    <StatStrip className="mt-6">
+    <StatStrip
+      className="mt-6"
+      error={rollupFailed && onRetry ? { onRetry, retrying } : undefined}
+    >
       <StatTile
         label="Agents"
         value={totals ? nf.format(totals.agents_total) : fallback}
@@ -459,8 +466,8 @@ export function AgentsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
-  const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7) });
-  const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30) });
+  const rollup7 = useQuery({ queryKey: ['agents-rollup', 7], queryFn: () => getAgentsRollup(7), retry: 1 });
+  const rollup30 = useQuery({ queryKey: ['agents-rollup', 30], queryFn: () => getAgentsRollup(30), retry: 1 });
   // Task 7.8: the table's Model column chip needs each profile's provider,
   // which the agent payload itself doesn't carry (only its resolved name).
   const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
@@ -670,7 +677,12 @@ export function AgentsPage() {
 
       {agents.data && allAgents.length > 0 && (
         <>
-          <AgentsStatStrip totals={totals} rollupFailed={rollup7.isError} />
+          <AgentsStatStrip
+            totals={totals}
+            rollupFailed={rollup7.isError}
+            onRetry={() => void rollup7.refetch()}
+            retrying={rollup7.isFetching}
+          />
 
           <ListToolbar
             className="mt-6"

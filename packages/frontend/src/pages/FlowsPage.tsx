@@ -95,9 +95,13 @@ function spendDelta(current: number, prev: number): Delta {
 function FlowsStatStrip({
   totals,
   rollupFailed,
+  onRetry,
+  retrying,
 }: {
   totals: FlowRollupTotals | undefined;
   rollupFailed: boolean;
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const pending = <Skeleton className="h-[26px] w-10" />;
   const pendingDetail = <Skeleton className="h-3 w-24" />;
@@ -105,7 +109,10 @@ function FlowsStatStrip({
   const fallbackDetail = rollupFailed ? '—' : pendingDetail;
 
   return (
-    <StatStrip className="mt-6">
+    <StatStrip
+      className="mt-6"
+      error={rollupFailed && onRetry ? { onRetry, retrying } : undefined}
+    >
       <StatTile
         label="Workflows"
         value={totals ? nf.format(totals.flows_total) : fallback}
@@ -1090,10 +1097,10 @@ export function FlowsPage() {
   useEffect(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
-  const rollup7 = useQuery({ queryKey: ['flows-rollup', 7], queryFn: () => getFlowsRollup(7) });
+  const rollup7 = useQuery({ queryKey: ['flows-rollup', 7], queryFn: () => getFlowsRollup(7), retry: 1 });
   // Only the "Not run in 30 days" tab needs this — its definition is pinned
   // to a 30-day window independent of the page's 7-day headline figures.
-  const rollup30 = useQuery({ queryKey: ['flows-rollup', 30], queryFn: () => getFlowsRollup(30) });
+  const rollup30 = useQuery({ queryKey: ['flows-rollup', 30], queryFn: () => getFlowsRollup(30), retry: 1 });
   const folders = useQuery({ queryKey: ['folders'], queryFn: listFolders });
   const projects = useQuery({ queryKey: ['projects'], queryFn: listProjects });
   const tags = useQuery({ queryKey: ['tags'], queryFn: listTags });
@@ -1437,7 +1444,12 @@ export function FlowsPage() {
 
       {flows.data && allFlows.length > 0 && (
         <>
-          <FlowsStatStrip totals={totals} rollupFailed={rollup7.isError} />
+          <FlowsStatStrip
+            totals={totals}
+            rollupFailed={rollup7.isError}
+            onRetry={() => void rollup7.refetch()}
+            retrying={rollup7.isFetching}
+          />
 
           <ListToolbar
             className="mt-6"

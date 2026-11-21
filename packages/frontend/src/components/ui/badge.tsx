@@ -7,16 +7,15 @@ import { cn } from '../../lib/utils';
    toggle; a badge is a state label, so squaring it off keeps it in the same
    family as the tags, inputs and buttons beside it.
 
-   Sentence case on a soft tint, no outline, 500 weight (enterprise-ui-polish
-   T8). The previous form (caps, tracking and a `currentColor` border, in the
-   micro-label's voice) put a shouting, boxed word in nearly every row of every
-   list, and a page of them read as alarm rather than state. The tint alone
-   carries the tone, and the word carries the meaning (TC-D9), so the outline
-   was a third signal saying the same thing. Callers pass sentence-case words;
-   an acronym or a file extension ("MP4") stays as written.
-
-   Padding is 2px/8px: the border's 1px went with the outline, and the
-   horizontal step takes it back so a badge's width does not change. */
+   Sentence case on a soft tint, 500 weight, and a hairline at 25% of the
+   tone's ink (enterprise-ui-polish T8). The previous form (caps, tracking and a
+   full-ink `currentColor` border, in the micro-label's voice) put a shouting,
+   boxed word in nearly every row of every list, and a page of them read as
+   alarm rather than state. The outline stays, faint, for the reason
+   `RunStatusBadge` records: the soft fills are 4-6% tints, and on the hero's
+   `--band` (or a neutral badge on `--page`) a borderless one disappears.
+   Callers pass sentence-case words; an acronym or a file extension ("MP4")
+   stays as written. Padding stays 2px/7px plus the 1px border. */
 export type BadgeTone =
   | 'neutral'
   | 'brand'
@@ -56,7 +55,7 @@ export function Badge({ tone = 'neutral', icon: Icon, className, children }: Bad
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-sm px-2 py-[3px]',
+        'inline-flex items-center gap-1 rounded-sm border border-current/25 px-[7px] py-[2px]',
         'text-xs font-medium whitespace-nowrap',
         TONE_CLASSES[tone],
         className,

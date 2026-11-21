@@ -69,19 +69,19 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
     >
       {/* Wraps rather than clips: a delta that names its window ("−15 vs
           prev. 7d") does not always fit beside the label in a 2×2 phone strip. */}
-      <div className="flex min-h-[18px] flex-wrap items-center justify-between gap-x-2">
+      <div className="flex min-h-5 flex-wrap items-center justify-between gap-x-2">
         {/* Sentence case, 500, no tracking (T16, F16). Uppercase letter-spaced
             labels are kept for table headers only: three tiers of them on one
             screen (tiles, `Th`, the rail's groups) read as a template. The
             label is still told apart from the detail line by sitting above the
             figure, not by its case. */}
-        <span className="whitespace-nowrap text-xs font-medium text-ink-3">
+        <span className="whitespace-nowrap text-sm font-medium text-ink-3">
           {label}
         </span>
         {delta && (
           <span
             className={cn(
-              'whitespace-nowrap text-xs font-medium tabular-nums',
+              'whitespace-nowrap text-sm font-medium tabular-nums',
               delta.neutral ? 'text-ink-3' : DELTA_TONE[delta.direction],
             )}
           >

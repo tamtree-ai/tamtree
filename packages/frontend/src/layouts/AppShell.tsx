@@ -371,7 +371,7 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed?: boolean }
 /** The group heading's shared type treatment, worn by both a plain label and the
  *  foldable groups' button. Sentence case and untracked (T16, F16): uppercase
  *  letter-spaced labels are kept for table headers only. */
-const GROUP_HEADING = 'px-3 pb-2 text-xs font-medium text-ink-3';
+const GROUP_HEADING = 'px-3 pb-2 text-sm font-medium text-ink-3';
 
 /**
  * One rail group. A foldable group's heading *is* the control — a whole-width
@@ -452,7 +452,7 @@ function NavGroupSection({
         {!open && (
           <span
             aria-hidden
-            className="text-xs font-medium tabular-nums text-ink-3/80 normal-case tracking-normal"
+            className="text-sm font-medium tabular-nums text-ink-3/80 normal-case tracking-normal"
           >
             {group.items.length}
           </span>

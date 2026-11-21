@@ -165,6 +165,27 @@
         "title": "AgentDeltaOut",
         "type": "object"
       },
+      "AgentDerive": {
+        "description": "LA5 Save as new agent: a crew's changes to this agent, kept as an agent\nof its own. `overrides` is the member-shaped record: the lead's\n`overrides` param, or a member entry's override keys.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "title": "Overrides",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AgentDerive",
+        "type": "object"
+      },
       "AgentDriftListOut": {
         "properties": {
           "items": {
@@ -1060,6 +1081,13 @@
             "title": "Name",
             "type": "string"
           },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUsageReference"
+            },
+            "title": "References",
+            "type": "array"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1089,6 +1117,43 @@
           "items"
         ],
         "title": "AgentUsagePage",
+        "type": "object"
+      },
+      "AgentUsageReference": {
+        "description": "LA6: one place a workflow names the agent, and the sections it changes\nthere (`tamtree_ai.agent_overrides.OVERRIDE_SECTIONS` ids).",
+        "properties": {
+          "member_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Name"
+          },
+          "overridden": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overridden",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "member",
+              "step"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "AgentUsageReference",
         "type": "object"
       },
       "AgentUsedByFlow": {

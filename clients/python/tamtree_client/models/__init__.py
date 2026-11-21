@@ -4,6 +4,8 @@ from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_delta_out import AgentDeltaOut
+from .agent_derive import AgentDerive
+from .agent_derive_overrides import AgentDeriveOverrides
 from .agent_drift_list_out import AgentDriftListOut
 from .agent_drift_out import AgentDriftOut
 from .agent_insights import AgentInsights
@@ -21,6 +23,8 @@ from .agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
 from .agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
 from .agent_usage_flow import AgentUsageFlow
 from .agent_usage_page import AgentUsagePage
+from .agent_usage_reference import AgentUsageReference
+from .agent_usage_reference_role import AgentUsageReferenceRole
 from .agent_used_by_flow import AgentUsedByFlow
 from .agent_version_detail import AgentVersionDetail
 from .agent_version_page import AgentVersionPage
@@ -891,6 +895,8 @@ __all__ = (
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
     "AgentDeltaOut",
+    "AgentDerive",
+    "AgentDeriveOverrides",
     "AgentDriftListOut",
     "AgentDriftOut",
     "AgentInsights",
@@ -908,6 +914,8 @@ __all__ = (
     "AgentUpdateToolOptionsType0",
     "AgentUsageFlow",
     "AgentUsagePage",
+    "AgentUsageReference",
+    "AgentUsageReferenceRole",
     "AgentUsedByFlow",
     "AgentVersionDetail",
     "AgentVersionPage",

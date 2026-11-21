@@ -1566,6 +1566,20 @@ export interface components {
             /** Verdict */
             verdict: string;
         };
+        /**
+         * AgentDerive
+         * @description LA5 Save as new agent: a crew's changes to this agent, kept as an agent
+         *     of its own. `overrides` is the member-shaped record: the lead's
+         *     `overrides` param, or a member entry's override keys.
+         */
+        AgentDerive: {
+            /** Name */
+            name: string;
+            /** Overrides */
+            overrides?: {
+                [key: string]: unknown;
+            };
+        };
         /** AgentDriftListOut */
         AgentDriftListOut: {
             /** Items */
@@ -1828,6 +1842,8 @@ export interface components {
             flow_type: string;
             /** Name */
             name: string;
+            /** References */
+            references?: components["schemas"]["AgentUsageReference"][];
             /**
              * Updated At
              * Format: date-time
@@ -1838,6 +1854,22 @@ export interface components {
         AgentUsagePage: {
             /** Items */
             items: components["schemas"]["AgentUsageFlow"][];
+        };
+        /**
+         * AgentUsageReference
+         * @description LA6: one place a workflow names the agent, and the sections it changes
+         *     there (`tamtree_ai.agent_overrides.OVERRIDE_SECTIONS` ids).
+         */
+        AgentUsageReference: {
+            /** Member Name */
+            member_name?: string | null;
+            /** Overridden */
+            overridden?: string[];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lead" | "member" | "step";
         };
         /** AgentUsedByFlow */
         AgentUsedByFlow: {

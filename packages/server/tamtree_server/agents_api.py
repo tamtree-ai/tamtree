@@ -16,19 +16,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_ai.agent_overrides import (
-    AgentVersionIds,
-    OverrideNotSavable,
-    merge_override_ids,
-    overridden_sections,
-)
 from tamtree_kernel.builtin_tools import (
     BUILTIN_TOOL_IDS,
     DEFAULT_BUILTIN_TOOLS,
@@ -55,6 +49,9 @@ from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
+
+if TYPE_CHECKING:
+    from tamtree_ai.agent_overrides import AgentVersionIds
 
 __all__ = ["agents_router"]
 
@@ -1201,6 +1198,10 @@ def _usage_references(nodes: object, agent_id: str) -> list[AgentUsageReference]
     """Where one active graph names `agent_id`, and the sections each place
     changes: the lead's `overrides` record, a member's own override keys.
     Read defensively, because flow JSON is editable."""
+    # §20.1: imported here, not at module level; the API boots without the
+    # AI package's import cost being taken at boot (test_kernel_boundary).
+    from tamtree_ai.agent_overrides import overridden_sections
+
     refs: list[AgentUsageReference] = []
     for node in nodes if isinstance(nodes, list) else []:
         params = node.get("params") if isinstance(node, dict) else None
@@ -1862,8 +1863,10 @@ def _merge_version(body: AgentUpdate, base: object) -> _VersionFields:
     )
 
 
-def _version_ids(base: object) -> AgentVersionIds:
+def _version_ids(base: object) -> "AgentVersionIds":
     """An `_SELECT` row's version, as the fields a crew record can change."""
+    from tamtree_ai.agent_overrides import AgentVersionIds
+
     return AgentVersionIds(
         instructions=str(base.instructions or ""),  # type: ignore[attr-defined]
         model_profile=str(base.model_profile_id) if base.model_profile_id else None,  # type: ignore[attr-defined]
@@ -1895,6 +1898,8 @@ async def derive_agent(
     reach it. A 422 means the record holds inline content an agent version
     has no field for (`OverrideNotSavable`), or names a model profile this
     workspace doesn't have."""
+    from tamtree_ai.agent_overrides import OverrideNotSavable, merge_override_ids
+
     async with _tx(deps, ctx.workspace_id) as conn:
         base = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
         if base is None:

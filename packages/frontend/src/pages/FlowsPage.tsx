@@ -667,6 +667,13 @@ function FlowPinToggle({
   );
 }
 
+/** The published version beside the kind icon, in the card's corner and the
+ *  table's name cell alike (Prasad, 2026-11-21: not a column of its own).
+ *  Nothing for a flow never published: `v0` on every draft was a repeated mark. */
+function FlowVersion({ version }: { version: number }) {
+  return version > 0 ? <Identifier className="shrink-0">v{version}</Identifier> : null;
+}
+
 /** What a row needs to draw its half of the parent/child tree. Absent when
  *  nesting is off (a search is running), which is what flattens the list. */
 interface NestState {
@@ -832,7 +839,7 @@ function FlowCard({
       badge={
         <>
           <FlowKindIcon kind={flow.flow_type} />
-          {flow.published_version > 0 && <Identifier>v{flow.published_version}</Identifier>}
+          <FlowVersion version={flow.published_version} />
         </>
       }
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -1055,6 +1062,7 @@ function FlowsTable({
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
                     <FlowKindIcon kind={flow.flow_type} />
+                    <FlowVersion version={flow.published_version} />
                     {nest && nest.children.length > 0 && (
                       <RowExpander
                         expanded={nest.expanded}
@@ -1115,6 +1123,7 @@ function FlowsTable({
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
                         <FlowKindIcon kind={child.flow.flow_type} />
+                        <FlowVersion version={child.flow.published_version} />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}

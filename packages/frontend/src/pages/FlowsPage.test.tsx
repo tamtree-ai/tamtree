@@ -1318,6 +1318,7 @@ describe('FlowsPage results', () => {
     // Description and Type columns are gone; the tile carries the type.
     expect(screen.queryByRole('columnheader', { name: 'Description' })).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'Runs · 30d' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Version' })).toBeNull();
   });
 
   it('sorts a pinned flow above everything else, under every sort mode — pinning reorders, never filters', async () => {

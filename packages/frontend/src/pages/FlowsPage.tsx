@@ -1048,7 +1048,7 @@ function FlowsTable({
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
-                    <span className="truncate">{flow.name}</span>
+                    <span className="mr-3 truncate">{flow.name}</span>
                     <FlowKindIcon kind={flow.flow_type} />
                     <FlowStatusIcon flow={flow} />
                     <FlowVersion version={flow.published_version} />
@@ -1109,7 +1109,7 @@ function FlowsTable({
                           className="shrink-0 text-ink-3"
                         />
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
-                        <span className="truncate">{child.flow.name}</span>
+                        <span className="mr-3 truncate">{child.flow.name}</span>
                         <FlowKindIcon kind={child.flow.flow_type} />
                         <FlowStatusIcon flow={child.flow} />
                         <FlowVersion version={child.flow.published_version} />

@@ -329,15 +329,28 @@ export function RowExpander({
         onToggle();
       }}
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-btn p-1 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11',
+        'group/expander flex shrink-0 items-center justify-center rounded-full p-0.5 pointer-coarse:size-11',
         className,
       )}
     >
-      <ChevronRight
-        size={14}
+      {/* The same 16px soft disc as the D / P status marks it sits beside
+          (Prasad, 2026-11-22), so the name's trailing icons read as one set. */}
+      <span
         aria-hidden
-        className={cn('transition-transform duration-short ease-standard', expanded && 'rotate-90')}
-      />
+        className={cn(
+          'inline-grid h-4 w-4 place-items-center rounded-full bg-neutral-soft text-neutral-ink',
+          '[box-shadow:inset_0_0_0_1px_color-mix(in_srgb,currentColor_32%,transparent)]',
+          'transition-colors group-hover/expander:bg-hover group-hover/expander:text-ink',
+        )}
+      >
+        <ChevronRight
+          strokeWidth={3}
+          className={cn(
+            'h-2.5 w-2.5 transition-transform duration-short ease-standard',
+            expanded && 'rotate-90',
+          )}
+        />
+      </span>
     </button>
   );
 }

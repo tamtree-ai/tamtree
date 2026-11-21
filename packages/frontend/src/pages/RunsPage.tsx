@@ -22,6 +22,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { FlowKindIcon, type FlowKind } from '../components/flows/FlowKindIcon';
+import { FlowStatusDisc } from '../components/flows/FlowStatusIcon';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import {
   RUN_STATUS_CHOICES,
@@ -31,7 +32,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, RowExpander, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, PageHeader, RowExpander, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import {
   listFlows,
   listRuns,
@@ -447,19 +448,15 @@ function RunRow({
                 so the column barely widens. A turn row sits under its chat,
                 which already shows it. */}
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-medium text-ink" title={name}>
+              <span className="mr-3 truncate font-medium text-ink" title={name}>
                 {name}
               </span>
               {kind && !turnRow && <FlowKindIcon kind={kind} />}
+              {/* A3: which definition ran — a published version or the draft. */}
+              <RunVersionMark version={run.flow_version} />
             </div>
-            {/* A3: which definition ran — a published version or the draft.
-                Under the name rather than its own column: it qualifies the
-                workflow, and the run id it replaced is on the run's page. */}
-            <div className="truncate text-xs text-ink-3">
-              {formatRunVersion(run.flow_version)}
-              {/* In the flat list a chat turn still says which turn it is. */}
-              {!turnRow && turn && <> · {turn}</>}
-            </div>
+            {/* In the flat list a chat turn still says which turn it is. */}
+            {!turnRow && turn && <div className="truncate text-xs text-ink-3">{turn}</div>}
           </div>
         </div>
       </Td>
@@ -525,15 +522,15 @@ function ConversationRow({
   return (
     <Tr interactive onClick={onOpen}>
       <Td>
-        {/* Same two lines as a run row (T9): the name, then the id with the
-            turn count beside it. The count used to be a badge on the name
+        {/* The name with its kind and version, then the turn count. The count used to be a badge on the name
             line, which wrapped the name at most widths. */}
         <div className="min-w-0 max-w-[20rem]">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-ink" title={group.flow_name}>
+            <span className="mr-3 truncate font-medium text-ink" title={group.flow_name}>
               {group.flow_name}
             </span>
             {kind && <FlowKindIcon kind={kind} />}
+            <RunVersionMark version={latest.flow_version} />
             <RowExpander
               expanded={expanded}
               label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
@@ -542,7 +539,7 @@ function ConversationRow({
             />
           </div>
           <div className="truncate text-xs text-ink-3">
-            {formatRunVersion(latest.flow_version)} · <span>{chatTurnsLabel(group.turns)}</span>
+            {chatTurnsLabel(group.turns)}
           </div>
         </div>
       </Td>
@@ -629,3 +626,15 @@ function ConversationTurns({
   );
 }
 
+/** Which definition a run executed, beside the kind icon as /flows shows a
+ *  workflow (Prasad, 2026-11-22): the D disc for a test run of the draft
+ *  (stored as version 0), the P disc and `v{n}` for a published version. */
+function RunVersionMark({ version }: { version: number }) {
+  if (version <= 0) return <FlowStatusDisc status="draft" label="Ran the draft" />;
+  return (
+    <>
+      <FlowStatusDisc status="published" label={`Ran published ${formatRunVersion(version)}`} />
+      <Identifier className="shrink-0">{formatRunVersion(version)}</Identifier>
+    </>
+  );
+}

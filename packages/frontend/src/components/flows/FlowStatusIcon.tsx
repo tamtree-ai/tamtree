@@ -42,13 +42,29 @@ export function FlowStatusIcon({
   flow: StudioFlowSummary;
   className?: string;
 }) {
-  const status = flowStatus(flow);
-  const spec = MARK[flowStatusKey(flow)];
+  return (
+    <FlowStatusDisc status={flowStatusKey(flow)} label={flowStatus(flow).label} className={className} />
+  );
+}
+
+/** The disc alone, for a surface that knows the state without a flow summary:
+ *  /runs marks which definition a run executed, D for the draft and P for a
+ *  published version (Prasad, 2026-11-22: the same icons as /flows). */
+export function FlowStatusDisc({
+  status,
+  label,
+  className,
+}: {
+  status: ReturnType<typeof flowStatusKey>;
+  label: string;
+  className?: string;
+}) {
+  const spec = MARK[status];
   return (
     <span
       role="img"
-      aria-label={status.label}
-      title={status.label}
+      aria-label={label}
+      title={label}
       className={cn(
         'inline-grid h-4 w-4 shrink-0 place-items-center rounded-full',
         'text-[9px] leading-none font-bold',

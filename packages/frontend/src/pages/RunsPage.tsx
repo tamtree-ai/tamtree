@@ -1,6 +1,6 @@
 /**
  * /runs — the executions list (P2.7): every run in the workspace, newest
- * first, with status/steps/duration/cost per row; clicking a row opens the
+ * first, with status/trigger/duration/cost per row; clicking a row opens the
  * step-by-step detail. Polls gently while any listed run is still moving.
  *
  * **Every filter is a URL search param** (OB-T7), so a filtered list is a
@@ -31,7 +31,7 @@ import {
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { costLabel, costNote } from '../components/runs/run-usage';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
-import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
+import { AttentionQueue, Button, Checkbox, EmptyState, FilterBar, FilterChip, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, TdDate, Th, Tr, type AttentionItem, Timestamp } from '../components/ui';
 import {
   listFlows,
   listRuns,
@@ -156,11 +156,10 @@ export function RunsPage() {
   // covers the actual gap — "no sort control at all" — without that redesign;
   // "Older" keeps appending into whatever sort is active.
   // A conversation sorts by when it was last active, its total cost, and below
-  // every run on steps and duration — it has no single figure for either.
+  // every run on duration — it has no single figure for it.
   const { sort, sorted, toggleSort } = useSort(items, {
     started: (item) =>
       new Date(item.kind === 'run' ? item.run.created_at : item.conversation.last_active_at).getTime(),
-    steps: (item) => (item.kind === 'run' ? item.run.step_count : -1),
     duration: (item) => (item.kind === 'run' ? (runDurationMs(item.run) ?? -1) : -1),
     cost: (item) => (item.kind === 'run' ? item.run.total_cost_usd : item.conversation.total_cost_usd),
   });
@@ -352,12 +351,9 @@ export function RunsPage() {
               <Tr>
                 {groupChats && <Th aria-label="Expand" className="w-8" />}
                 <Th>Workflow</Th>
-                <Th fit>Version</Th>
                 <Th fit>Status</Th>
-                <Th fit>Checks</Th>
                 <Th fit>Started by</Th>
                 <SortableTh fit label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
-                <SortableTh fit label="Steps" sortKey="steps" sort={sort} onSort={toggleSort} numeric />
                 <SortableTh fit label="Duration" sortKey="duration" sort={sort} onSort={toggleSort} numeric />
                 <SortableTh fit label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} numeric />
               </Tr>
@@ -418,7 +414,7 @@ export function RunsPage() {
 }
 
 /** The columns after the expand cell — what `ConversationTurns` spans. */
-const COLUMNS = 9;
+const COLUMNS = 6;
 
 /** One run, as a row. `turnRow` indents it under its conversation and marks it
  *  with ⤷, so the indent is not the only cue (the `/flows` nesting pattern). */
@@ -461,44 +457,42 @@ function RunRow({
               </span>
               {kind && !turnRow && <FlowKindIcon kind={kind} />}
             </div>
-            <div className="truncate font-mono text-xs text-ink-3">
-              run_{run.id.slice(0, 8)}
+            {/* A3: which definition ran — a published version or the draft.
+                Under the name rather than its own column: it qualifies the
+                workflow, and the run id it replaced is on the run's page. */}
+            <div className="truncate text-xs text-ink-3">
+              {formatRunVersion(run.flow_version)}
               {/* In the flat list a chat turn still says which turn it is. */}
-              {!turnRow && turn && <span className="font-sans"> · {turn}</span>}
+              {!turnRow && turn && <> · {turn}</>}
             </div>
           </div>
         </div>
       </Td>
-      {/* A3: which definition ran — a published version or the draft. */}
-      <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
-        {formatRunVersion(run.flow_version)}
-      </Td>
       <Td fit>
-        <span className="flex items-center gap-1.5 whitespace-nowrap">
-          <RunStatusBadge status={run.status} />
-          {/* T3.2: beside "Failed", one word of blame. A page of
-              history separates "my config is broken" from "the
-              platform had a bad day" without opening a single run. */}
-          {run.status === 'failed' && <FailureChip run={run} />}
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <RunStatusBadge status={run.status} />
+            {/* T3.2: beside "Failed", one word of blame. A page of
+                history separates "my config is broken" from "the
+                platform had a bad day" without opening a single run. */}
+            {run.status === 'failed' && <FailureChip run={run} />}
+          </span>
+          {/* Checks: nothing for a clean run, so the badge marks only the
+              few runs the checks acted on. It used to be a column of its own
+              that was blank on nearly every row. */}
+          <TrustStatusBadge status={run.trust_status} />
         </span>
       </Td>
-      <Td fit>
-        {/* Empty for a clean run: the column is here to make the
-            few runs the checks acted on findable, not to label
-            every row with the absence of an intervention. */}
-        <TrustStatusBadge status={run.trust_status} />
-      </Td>
-      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
-      {/* Relative ("2 h ago"), the exact moment in the tooltip. */}
-      <Td className="whitespace-nowrap text-ink-3">
-        <Timestamp iso={run.created_at} format="relative" />
-      </Td>
-      <Td className="text-right tabular-nums whitespace-nowrap text-ink-2">{run.step_count}</Td>
-      <Td className="text-right tabular-nums whitespace-nowrap text-ink-3">
+      <Td fit className="text-ink-2">{startedByLabel(run)}</Td>
+      {/* "2 h ago", then "15 Nov"; the exact moment in the tooltip. */}
+      <TdDate iso={run.created_at} className="text-ink-3" />
+      <Td fit numeric className="text-ink-3">
         {formatDuration(runDurationMs(run))}
       </Td>
       <Td
-        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
+        fit
+        numeric
+        className="text-ink-3"
         title={MOVING.has(run.status) ? undefined : costNote(run)}
       >
         {/* The run row's own rollup, written when the run ended —
@@ -563,36 +557,29 @@ function ConversationRow({
             </span>
             {kind && <FlowKindIcon kind={kind} />}
           </div>
-          <div className="truncate font-mono text-xs text-ink-3">
-            chat_{group.conversation_id.slice(0, 8)}
-            {' · '}
-            <span className="font-sans">{chatTurnsLabel(group.turns)}</span>
+          <div className="truncate text-xs text-ink-3">
+            {formatRunVersion(latest.flow_version)} · <span>{chatTurnsLabel(group.turns)}</span>
           </div>
         </div>
       </Td>
-      <Td className={cn('whitespace-nowrap', latest.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
-        {formatRunVersion(latest.flow_version)}
-      </Td>
       <Td fit>
-        <span className="flex items-center gap-1.5 whitespace-nowrap">
-          <RunStatusBadge status={latest.status} />
-          {latest.status === 'failed' && <FailureChip run={latest} />}
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <RunStatusBadge status={latest.status} />
+            {latest.status === 'failed' && <FailureChip run={latest} />}
+          </span>
+          <TrustStatusBadge status={latest.trust_status} />
         </span>
         {matchCount && <div className="mt-1 text-xs text-ink-3">{matchCount}</div>}
       </Td>
-      <Td fit>
-        <TrustStatusBadge status={latest.trust_status} />
-      </Td>
-      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(latest)}</Td>
-      <Td className="whitespace-nowrap text-ink-3">
-        <Timestamp iso={group.last_active_at} format="relative" />
+      <Td fit className="text-ink-2">{startedByLabel(latest)}</Td>
+      <Td fit className="text-ink-3">
+        <Timestamp iso={group.last_active_at} format="age" />
         <div className="text-xs">last active</div>
       </Td>
-      {/* N4: the chat's turns summed, the way its cost is. This reverses the
-          earlier "no one figure, those are per turn": a reader comparing a chat
-          with the runs around it needs the same columns filled. `—` only from a
-          server that predates the totals. */}
-      <Td className="text-right tabular-nums whitespace-nowrap text-ink-2">{group.step_count ?? '—'}</Td>
+      {/* N4: the chat's turns summed, the way its cost is: a reader comparing
+          a chat with the runs around it needs the same columns filled. `—` only
+          from a server that predates the totals. */}
       <Td
         className="text-right tabular-nums whitespace-nowrap text-ink-3"
         title="Finished turns only. A turn still running adds its time when it ends."
@@ -600,7 +587,9 @@ function ConversationRow({
         {group.duration_ms === undefined ? '—' : formatDuration(group.duration_ms)}
       </Td>
       <Td
-        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
+        fit
+        numeric
+        className="text-ink-3"
         title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}
       >
         {/* C3: worded from the turns' summed counts, like a run's row. The bare

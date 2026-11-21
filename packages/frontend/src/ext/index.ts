@@ -18,9 +18,16 @@ export * from '../components/ui';
 export { api, ApiError } from '../lib/api';
 export type { ApiErrorBody } from '../lib/api';
 
-// Who is signed in.
-export { useSession } from '../lib/session';
+// Who is signed in, and what they may do.
+export { useCan, useSession } from '../lib/session';
 export type { SessionUser } from '../lib/session';
+
+// Dates and times in the viewer's chosen zone and clock.
+export { formatDateTime } from '../lib/format';
+
+// The workspace's stored credentials (names and types; never a secret).
+export { listCredentials } from '../lib/credentials';
+export type { Credential } from '../lib/credentials';
 
 // Which edition is running, and which features it turned on.
 export { hasFeature, useEdition } from '../lib/edition';

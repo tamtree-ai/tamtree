@@ -924,7 +924,7 @@ describe('FlowsPage page frame', () => {
     expect(screen.queryByText(/\$0\.00 vs prev/)).toBeNull();
   });
 
-  it('quiets the table: a count under five runs, a word for resting states (T20)', async () => {
+  it('quiets the table: a muted rate under five runs, an icon for status (T20, round 6)', async () => {
     stubListingApi({
       flows: [
         flow({ id: 'f1', name: 'One-off' }),
@@ -944,7 +944,11 @@ describe('FlowsPage page frame', () => {
     await screen.findByRole('table');
 
     const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
-    expect(within(row('One-off')).getByText('0/1').className).not.toContain('text-warn-ink');
+    // Always a percentage; under five runs it is muted, never amber.
+    const thin = within(row('One-off')).getByText('0%');
+    expect(thin.className).toContain('text-ink-3');
+    expect(thin.className).not.toContain('text-warn-ink');
+    expect(thin.getAttribute('title')).toBe('0 of 1 runs succeeded — too few for a reliable rate');
     expect(within(row('Busy one')).getByText('50%').className).toContain('text-warn-ink');
     // Round 6: status is an icon with the word as its name and tooltip, not
     // a repeated word; attention states keep their tone's ink.

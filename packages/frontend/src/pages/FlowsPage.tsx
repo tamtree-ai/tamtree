@@ -960,14 +960,17 @@ function FlowStatusCell({ flow }: { flow: StudioFlowSummary }) {
 }
 
 /** Below this many runs a success rate is an anecdote, not a rate (T20b, F23):
- *  one failed run is "0%" in amber. Under it the cell shows the plain count. */
+ *  one failed run is "0%". Round 6 (Prasad): the cell is always a percentage so
+ *  the column reads one way; under this sample it stays muted and never turns
+ *  amber, and its title says why. (It was a "1/4" count, which read as a
+ *  second format in the same column.) */
 const SUCCESS_MIN_SAMPLE = 5;
 
 function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; now: number }) {
   const runs = entry?.runs ?? 0;
   const succeeded = entry ? entry.runs - entry.failed_runs : 0;
   const rated = runs >= SUCCESS_MIN_SAMPLE;
-  const success = rated ? Math.round((succeeded / runs) * 100) : null;
+  const success = runs > 0 ? Math.round((succeeded / runs) * 100) : null;
   return (
     <>
       <TdDate iso={entry?.last_run_at} now={now} />
@@ -976,14 +979,17 @@ function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; n
       </Td>
       <Td fit
         numeric
-        className={cn('whitespace-nowrap', success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2')}
+        className={cn(
+          'whitespace-nowrap',
+          !rated ? 'text-ink-3' : success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2',
+        )}
         title={
           runs > 0
-            ? `${nf.format(entry!.failed_runs)} of ${nf.format(runs)} runs failed${rated ? '' : `; a rate needs ${SUCCESS_MIN_SAMPLE}`}`
+            ? `${nf.format(succeeded)} of ${nf.format(runs)} runs succeeded${rated ? '' : ' — too few for a reliable rate'}`
             : undefined
         }
       >
-        {runs === 0 ? '—' : rated ? `${success}%` : `${nf.format(succeeded)}/${nf.format(runs)}`}
+        {success == null ? '—' : `${success}%`}
       </Td>
     </>
   );

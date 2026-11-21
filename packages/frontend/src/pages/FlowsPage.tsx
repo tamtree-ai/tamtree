@@ -37,7 +37,8 @@ import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
 import { FlowKindIcon } from '../components/flows/FlowKindIcon';
-import { flowChips, flowStatus, flowStatusKey, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
+import { FlowStatusIcon } from '../components/flows/FlowStatusIcon';
+import { flowChips, flowStatus, flowStatusKey, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
 import {
@@ -944,33 +945,18 @@ function FlowCard({
 /** Last run, runs in 30 days and success rate, from the 30-day rollup
  *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
  *  (IA10); a flow with no runs has no success rate to state. */
-/**
- * The table's Status cell (T20c, F24). Draft and Published are resting states,
- * so they are a quiet word; a badge is spent only where the row needs a look
- * (Blocked, Pending gate). A column of identical "Draft" badges was all noise.
- * Cards keep their badge: there it is one of few marks, not a column.
- */
-function FlowStatusCell({ status }: { status: FlowStatus }) {
-  return (
-    <Td fit className="whitespace-nowrap text-ink-2">
-      {status.tone === 'warn' || status.tone === 'danger' ? (
-        <Badge tone={status.tone}>{status.label}</Badge>
-      ) : (
-        status.label
-      )}
-    </Td>
-  );
-}
-
 /** Below this many runs a success rate is an anecdote, not a rate (T20b, F23):
- *  one failed run is "0%" in amber. Under it the cell shows the plain count. */
+ *  one failed run is "0%". Round 6 (Prasad): the cell is always a percentage so
+ *  the column reads one way; under this sample it stays muted and never turns
+ *  amber, and its title says why. (It was a "1/4" count, which read as a
+ *  second format in the same column.) */
 const SUCCESS_MIN_SAMPLE = 5;
 
 function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; now: number }) {
   const runs = entry?.runs ?? 0;
   const succeeded = entry ? entry.runs - entry.failed_runs : 0;
   const rated = runs >= SUCCESS_MIN_SAMPLE;
-  const success = rated ? Math.round((succeeded / runs) * 100) : null;
+  const success = runs > 0 ? Math.round((succeeded / runs) * 100) : null;
   return (
     <>
       <TdDate iso={entry?.last_run_at} now={now} />
@@ -979,14 +965,17 @@ function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; n
       </Td>
       <Td fit
         numeric
-        className={cn('whitespace-nowrap', success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2')}
+        className={cn(
+          'whitespace-nowrap',
+          !rated ? 'text-ink-3' : success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2',
+        )}
         title={
           runs > 0
-            ? `${nf.format(entry!.failed_runs)} of ${nf.format(runs)} runs failed${rated ? '' : `; a rate needs ${SUCCESS_MIN_SAMPLE}`}`
+            ? `${nf.format(succeeded)} of ${nf.format(runs)} runs succeeded${rated ? '' : ' — too few for a reliable rate'}`
             : undefined
         }
       >
-        {runs === 0 ? '—' : rated ? `${success}%` : `${nf.format(succeeded)}/${nf.format(runs)}`}
+        {success == null ? '—' : `${success}%`}
       </Td>
     </>
   );
@@ -1038,17 +1027,16 @@ function FlowsTable({
                 tile (T7). Trigger, owner and the last run's outcome are not
                 in the list or rollup payloads yet (T10b). */}
             <Th>Name</Th>
-            <Th fit>Status</Th>
             <Th fit>Last run</Th>
             <Th fit numeric>Runs · 30d</Th>
             <Th fit numeric>Success</Th>
+            <Th fit>Created</Th>
             <Th fit>Updated</Th>
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
           {flows.map((flow) => {
-            const status = flowStatus(flow);
             const nest = nestOf?.(flow);
             const parents = parentsOf?.(flow);
             const children = nest && nest.expanded ? nest.children : [];
@@ -1062,6 +1050,7 @@ function FlowsTable({
                     <IdentityTile id={flow.id} label={flow.name} size="sm" />
                     <span className="truncate">{flow.name}</span>
                     <FlowKindIcon kind={flow.flow_type} />
+                    <FlowStatusIcon flow={flow} />
                     <FlowVersion version={flow.published_version} />
                     {nest && nest.children.length > 0 && (
                       <RowExpander
@@ -1080,8 +1069,8 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <FlowStatusCell status={status} />
                 <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
+                <TdDate iso={flow.created_at} now={now} />
                 <TdDate iso={flow.updated_at} now={now} />
                 <Td fit numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
@@ -1106,7 +1095,6 @@ function FlowsTable({
                   same table — indented, and marked with ⤷ so the indent is not
                   the only cue. */}
               {children.map((child) => {
-                const childStatus = flowStatus(child.flow);
                 return (
                   <Tr
                     key={`${flow.id}:${child.flow.id}`}
@@ -1123,14 +1111,15 @@ function FlowsTable({
                         <IdentityTile id={child.flow.id} label={child.flow.name} size="sm" />
                         <span className="truncate">{child.flow.name}</span>
                         <FlowKindIcon kind={child.flow.flow_type} />
+                        <FlowStatusIcon flow={child.flow} />
                         <FlowVersion version={child.flow.published_version} />
                         {child.parentCount > 1 && (
                           <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
                         )}
                       </div>
                     </Td>
-                    <FlowStatusCell status={childStatus} />
                     <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
+                    <TdDate iso={child.flow.created_at} now={now} />
                     <TdDate iso={child.flow.updated_at} now={now} />
                     <Td fit numeric onClick={(event) => event.stopPropagation()}>
                       <FlowActionsMenu

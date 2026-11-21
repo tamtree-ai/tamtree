@@ -924,7 +924,7 @@ describe('FlowsPage page frame', () => {
     expect(screen.queryByText(/\$0\.00 vs prev/)).toBeNull();
   });
 
-  it('quiets the table: a count under five runs, a word for resting states (T20)', async () => {
+  it('quiets the table: a muted rate under five runs, an icon for status (T20, round 6)', async () => {
     stubListingApi({
       flows: [
         flow({ id: 'f1', name: 'One-off' }),
@@ -944,10 +944,23 @@ describe('FlowsPage page frame', () => {
     await screen.findByRole('table');
 
     const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
-    expect(within(row('One-off')).getByText('0/1').className).not.toContain('text-warn-ink');
-    expect(within(row('One-off')).getByText('Draft').className).toContain('text-ink-2');
+    // Always a percentage; under five runs it is muted, never amber.
+    const thin = within(row('One-off')).getByText('0%');
+    expect(thin.className).toContain('text-ink-3');
+    expect(thin.className).not.toContain('text-warn-ink');
+    expect(thin.getAttribute('title')).toBe('0 of 1 runs succeeded — too few for a reliable rate');
     expect(within(row('Busy one')).getByText('50%').className).toContain('text-warn-ink');
-    expect(within(row('Stuck one')).getByText('Blocked').tagName).not.toBe('TD');
+    // Round 6: status is an icon beside the kind icon in the Name cell, with
+    // the word as its name and tooltip; no Status column.
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull();
+    // Prasad, round 6: a Created column beside Updated.
+    expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
+    const draft = within(row('One-off')).getByRole('img', { name: 'Draft' });
+    expect(draft.getAttribute('title')).toBe('Draft');
+    expect(draft.textContent).toBe('D');
+    expect(within(row('One-off')).queryByText('Draft')).toBeNull();
+    const blocked = within(row('Stuck one')).getByRole('img', { name: 'Blocked' });
+    expect(blocked.className).toContain('text-danger-ink');
   });
 
   it('counts tabs over the search, not over every workflow (round 3)', async () => {

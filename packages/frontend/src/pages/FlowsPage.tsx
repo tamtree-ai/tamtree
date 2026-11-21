@@ -37,7 +37,8 @@ import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { ApiError, api } from '../lib/api';
 import { FlowKindIcon } from '../components/flows/FlowKindIcon';
-import { flowChips, flowStatus, flowStatusKey, type FlowStatus, type FlowStatusKey } from '../lib/flow-card';
+import { FlowStatusIcon } from '../components/flows/FlowStatusIcon';
+import { flowChips, flowStatus, flowStatusKey, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import { folderProjects, foldersInProject, matchesProject, NO_PROJECT } from '../lib/flow-projects';
 import {
@@ -945,19 +946,15 @@ function FlowCard({
  *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
  *  (IA10); a flow with no runs has no success rate to state. */
 /**
- * The table's Status cell (T20c, F24). Draft and Published are resting states,
- * so they are a quiet word; a badge is spent only where the row needs a look
- * (Blocked, Pending gate). A column of identical "Draft" badges was all noise.
- * Cards keep their badge: there it is one of few marks, not a column.
+ * The table's Status cell (T20c, F24; round 6). One icon per row, the word in
+ * its tooltip: a column of repeated "Draft"/"Published" words was wide and
+ * noisy. Attention states (Pending gate, Blocked) keep their tone's ink.
+ * Cards keep their word: there it is one of few marks, not a column.
  */
-function FlowStatusCell({ status }: { status: FlowStatus }) {
+function FlowStatusCell({ flow }: { flow: StudioFlowSummary }) {
   return (
-    <Td fit className="whitespace-nowrap text-ink-2">
-      {status.tone === 'warn' || status.tone === 'danger' ? (
-        <Badge tone={status.tone}>{status.label}</Badge>
-      ) : (
-        status.label
-      )}
+    <Td fit className="text-center">
+      <FlowStatusIcon flow={flow} className="align-middle" />
     </Td>
   );
 }
@@ -1048,7 +1045,6 @@ function FlowsTable({
         </thead>
         <tbody>
           {flows.map((flow) => {
-            const status = flowStatus(flow);
             const nest = nestOf?.(flow);
             const parents = parentsOf?.(flow);
             const children = nest && nest.expanded ? nest.children : [];
@@ -1080,7 +1076,7 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <FlowStatusCell status={status} />
+                <FlowStatusCell flow={flow} />
                 <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
                 <TdDate iso={flow.updated_at} now={now} />
                 <Td fit numeric onClick={(event) => event.stopPropagation()}>
@@ -1106,7 +1102,6 @@ function FlowsTable({
                   same table — indented, and marked with ⤷ so the indent is not
                   the only cue. */}
               {children.map((child) => {
-                const childStatus = flowStatus(child.flow);
                 return (
                   <Tr
                     key={`${flow.id}:${child.flow.id}`}
@@ -1129,7 +1124,7 @@ function FlowsTable({
                         )}
                       </div>
                     </Td>
-                    <FlowStatusCell status={childStatus} />
+                    <FlowStatusCell flow={child.flow} />
                     <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
                     <TdDate iso={child.flow.updated_at} now={now} />
                     <Td fit numeric onClick={(event) => event.stopPropagation()}>

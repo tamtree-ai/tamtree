@@ -945,9 +945,15 @@ describe('FlowsPage page frame', () => {
 
     const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
     expect(within(row('One-off')).getByText('0/1').className).not.toContain('text-warn-ink');
-    expect(within(row('One-off')).getByText('Draft').className).toContain('text-ink-2');
     expect(within(row('Busy one')).getByText('50%').className).toContain('text-warn-ink');
-    expect(within(row('Stuck one')).getByText('Blocked').tagName).not.toBe('TD');
+    // Round 6: status is an icon with the word as its name and tooltip, not
+    // a repeated word; attention states keep their tone's ink.
+    const draft = within(row('One-off')).getByRole('img', { name: 'Draft' });
+    expect(draft.getAttribute('title')).toBe('Draft');
+    expect(draft.textContent).toBe('D');
+    expect(within(row('One-off')).queryByText('Draft')).toBeNull();
+    const blocked = within(row('Stuck one')).getByRole('img', { name: 'Blocked' });
+    expect(blocked.className).toContain('text-danger-ink');
   });
 
   it('counts tabs over the search, not over every workflow (round 3)', async () => {

@@ -108,7 +108,7 @@ export function DataSection() {
             <EntityCard
               key={r.name}
               to="#"
-              leading={<IdentityTile id={r.name} label={r.name} />}
+              leading={<IdentityTile id={r.name} label={r.name} size="sm" />}
               title={r.name}
               badge={<Identifier>v12</Identifier>}
               description="Answers refund questions from the billing knowledge base, and escalates anything it cannot cite."

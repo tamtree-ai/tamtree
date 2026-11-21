@@ -259,7 +259,7 @@ function AgentCard({
     <EntityCard
       to={`/agents/${agent.id}`}
       className="min-h-0"
-      leading={<AgentInitialTile agent={agent} />}
+      leading={<AgentInitialTile agent={agent} size="sm" />}
       title={agent.name}
       /* A version is news once there is a second one: `v1` on every card was
          a repeated mark. */

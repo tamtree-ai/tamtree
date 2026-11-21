@@ -832,7 +832,7 @@ function FlowCard({
       /* The hued monogram every list shares (D10). Round 3 had dropped the
          kind glyph, which was the same on every card; the per-id hue is not.
          Its kind is the chip row's first badge. */
-      leading={<IdentityTile id={flow.id} label={flow.name} />}
+      leading={<IdentityTile id={flow.id} label={flow.name} size="sm" />}
       title={flow.name}
       /* Kind and version sit in the card's fixed top-right corner, not after
          the name (Prasad, 2026-11-21). A version is news only once there is

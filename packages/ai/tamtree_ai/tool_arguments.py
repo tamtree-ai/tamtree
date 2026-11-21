@@ -34,6 +34,10 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 from tamtree_plugin_sdk.tools import ToolSpec
 
+from tamtree_ai.tool_envelope import ENVELOPE as _ENVELOPE
+from tamtree_ai.tool_envelope import advertised_properties as _properties
+from tamtree_ai.tool_envelope import normalize_envelope
+
 __all__ = ["INVALID_ARGUMENTS", "TRUNCATED", "ToolArgumentsMiddleware", "normalize_envelope"]
 
 # The args key `providers._tool_calls` puts the raw text under when it is not
@@ -44,7 +48,6 @@ INVALID_ARGUMENTS = "__tamtree_invalid_arguments__"
 # advice: the call was cut off, not malformed.
 TRUNCATED = "__tamtree_truncated__"
 
-_ENVELOPE = "input"
 
 ToolHandler = Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]
 
@@ -80,59 +83,6 @@ class ToolArgumentsMiddleware(AgentMiddleware[Any, Any, Any]):
         if normalized is args:
             return await handler(request)
         return await handler(request.override(tool_call={**call, "args": normalized}))
-
-
-def normalize_envelope(args: dict[str, Any], spec: ToolSpec) -> dict[str, Any]:
-    """`args` reshaped into `{"input": {...}}` when the model's mistake has
-    one reading; `args` itself (the same object) when it is fine or when it
-    does not."""
-    original = args
-    inner = args.get(_ENVELOPE)
-    if isinstance(inner, dict):
-        return args
-    properties = _properties(spec)
-    if _ENVELOPE in properties or _ENVELOPE not in args:
-        # Flat: the tool's own fields at the top level. A tool with a field
-        # literally named `input` can only be read this way.
-        if properties and _ENVELOPE not in properties:
-            args = {_unmerged(key, properties): value for key, value in args.items()}
-        flat = not properties or set(args) <= set(properties)
-        return {_ENVELOPE: args} if flat else original
-    field = _sole_field(spec)
-    if isinstance(inner, str) and len(args) == 1 and field is not None:
-        value = inner.strip()
-        if value.startswith(f"{field}>"):
-            value = value[len(field) + 1 :].strip()
-        return {_ENVELOPE: {field: value}}
-    return args
-
-
-def _unmerged(key: str, properties: dict[str, Any]) -> str:
-    """`inputtimezone` → `timezone`: the envelope and a field run together
-    into one key (seen in run 01a1a43a), also as `input_timezone` or
-    `input.timezone`. Any other key is returned as it is."""
-    if key in properties or not key.startswith(_ENVELOPE):
-        return key
-    rest = key[len(_ENVELOPE) :].lstrip("_.")
-    return rest if rest in properties else key
-
-
-def _properties(spec: ToolSpec) -> dict[str, Any]:
-    properties = spec.advertised_input_schema().get("properties")
-    return properties if isinstance(properties, dict) else {}
-
-
-def _sole_field(spec: ToolSpec) -> str | None:
-    """The one string field a bare value can only mean: the single required
-    field, or the single field when none is required."""
-    properties = _properties(spec)
-    required = spec.advertised_input_schema().get("required") or []
-    candidates = list(required) if required else list(properties)
-    if len(candidates) != 1:
-        return None
-    field = str(candidates[0])
-    kind = (properties.get(field) or {}).get("type")
-    return field if kind in (None, "string") else None
 
 
 def _invalid_message(name: str, spec: ToolSpec | None, args: dict[str, Any]) -> str:

@@ -97,7 +97,7 @@ import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import { useRecordOpen } from '../lib/search';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
-import { listRunTraceLinks } from '../lib/observability';
+import { runTraceLinks } from '../lib/observability';
 import { downloadJson } from '../lib/download';
 import { pendingApproval } from '../lib/run-approval';
 import {
@@ -576,7 +576,7 @@ export function RunDetailPage() {
   // (the operator never enabled workspace export) and retrying it is noise.
   const traceLinksQuery = useQuery({
     queryKey: ['run-trace-links', id],
-    queryFn: () => listRunTraceLinks(id),
+    queryFn: () => runTraceLinks(id),
     retry: false,
     staleTime: 60_000,
   });

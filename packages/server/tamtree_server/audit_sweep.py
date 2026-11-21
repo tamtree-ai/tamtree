@@ -62,6 +62,9 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/app-runtime"),
         ("PATCH", "/api/app-runtime"),
         ("DELETE", "/api/app-runtime"),
+        # LA5: the handler records `agent.derive` against the *new* agent with
+        # the base it came from; the sweep's row would name only the base.
+        ("POST", "/api/agents/{agent_id}/derive"),
         ("DELETE", "/api/keys/{key_id}"),
         ("DELETE", "/api/policies/{policy_id}"),
         ("DELETE", "/api/workspaces/invites/{invite_id}"),

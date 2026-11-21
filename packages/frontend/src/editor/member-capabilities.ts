@@ -28,6 +28,7 @@
  */
 
 import type { MemberRecord } from './members-projection';
+import { OVERRIDE_KEYS } from './override-sections';
 
 /** Ids stored on a member key, keeping only strings — member JSON is
  *  hand-editable, so a stray non-string must not become a picker row or crash a
@@ -473,6 +474,20 @@ export function followBasePatch(record: MemberRecord, facet: CrewFacet): Partial
 
 /** *Use base* for the whole agent: every section back at once, as one patch
  *  so it is one undo step (CE23). Policies are untouched — they only add. */
+/**
+ * LA5 Save as new agent, for a member: point it at the agent that now holds
+ * its changes and drop every override key (policies included, since the new
+ * agent carries them), so each section reads **Use base**. One patch, so one
+ * undo step; undo leaves the new agent in place.
+ */
+export function savedAsAgentPatch(agentId: string): Partial<MemberRecord> {
+  return {
+    ...Object.fromEntries(OVERRIDE_KEYS.map((key) => [key, undefined])),
+    [OVERRIDE_BASE_VERSIONS]: undefined,
+    ...setAgentPatch(agentId),
+  };
+}
+
 export function followBaseForAllPatch(): Partial<MemberRecord> {
   return {
     ...resetFacetPatch('instructions'),

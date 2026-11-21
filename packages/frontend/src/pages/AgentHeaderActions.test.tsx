@@ -124,7 +124,8 @@ describe('AgentHeaderActions (task 3.3)', () => {
     await screen.findByText('Agents list');
   });
 
-  it('delete: non-zero usage lists the workflows and gates the confirm button on the typed name', async () => {
+  it('delete: an agent in use lists the workflows and offers no delete', async () => {
+    const deletes: string[] = [];
     const fetchMock = vi
       .fn()
       .mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -139,30 +140,21 @@ describe('AgentHeaderActions (task 3.3)', () => {
             }),
           );
         }
-        if (init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
+        if (init?.method === 'DELETE') deletes.push(url);
         return Promise.resolve(body({}));
       });
     mount(fetchMock);
     openMenu(screen.getByRole('button', { name: /More actions/ }));
     fireEvent.click(await screen.findByText('Delete'));
 
-    await screen.findByText(
-      'This agent is used by 2 workflows — those workflows will fail to resolve it.',
-    );
-    expect(screen.getByText('Support triage')).toBeTruthy();
-    expect(screen.getByText('Escalation crew')).toBeTruthy();
-
-    const dialog = screen.getByRole('dialog', { name: 'Delete this agent?' });
-    const confirmButton = within(dialog).getByRole('button', { name: 'Delete' });
-    expect(confirmButton).toBeDisabled();
-
-    const input = within(dialog).getByLabelText(/Type .* to confirm/);
-    fireEvent.change(input, { target: { value: 'wrong name' } });
-    expect(confirmButton).toBeDisabled();
-
-    fireEvent.change(input, { target: { value: 'Support Lead' } });
-    expect(confirmButton).not.toBeDisabled();
-    fireEvent.click(confirmButton);
-    await screen.findByText('Agents list');
+    const dialog = await screen.findByRole('dialog', { name: 'This agent is in use' });
+    expect(
+      within(dialog).getByText('2 workflows use it. Pick another agent in each, then delete this one.'),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('Support triage')).toBeTruthy();
+    expect(within(dialog).getByText('Escalation crew')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(deletes).toEqual([]);
   });
 });

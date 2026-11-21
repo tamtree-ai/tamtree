@@ -432,12 +432,13 @@ async def test_the_kind_exemption_is_the_floor_and_nothing_else(
     assert await PostgresEndpointResolver(app_engine).resolve(ws, kind="app") is None
 
 
-async def test_a_below_floor_runtime_never_lifts_code_node(
+async def test_a_below_floor_runtime_is_never_lifted(
     admin_engine: AsyncEngine, app_engine: AsyncEngine
 ) -> None:
     """The compensating refusal, and the reason emptying the setting is not a
-    quiet weakening: every workspace on the deployment loses `code_node`, with
-    the reason naming why."""
+    quiet weakening: the App Runtime admin screen shows every workspace's
+    runtime as not lifted, with the reason naming why. (Code steps no longer
+    depend on this: they run in the built-in executor, ADR 0026.)"""
     ws = await _workspace(admin_engine)
     await _seed_runtime(app_engine, ws, isolation=NO_KERNEL_BOUNDARY)
     lift = await evaluate_lift(app_engine, Gate(APP_RUNTIME_FEATURE), ws)

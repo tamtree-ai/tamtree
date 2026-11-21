@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui';
 import { FACET_FLASH_CLASS, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import type { MemberFacet } from './member-readthrough';
 import { MemberInspector } from './MemberInspector';
@@ -105,8 +106,13 @@ function setup(
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      // LA5 Save as new agent.
+      if (url.includes('/api/agents/ag-1/derive') && init?.method === 'POST') {
+        const sent = JSON.parse(String(init.body)) as { name: string };
+        return json({ ...BASE_AGENT, id: 'ag-new', name: sent.name, version: 1 });
+      }
       if (url.includes('/api/tools')) {
         // Honour `?ids=` the way the server does — a bulk-get that returned the
         // whole catalog would hide exactly the bug this refactor was fixing.
@@ -130,6 +136,7 @@ function setup(
   const onCommitPatch = vi.fn();
   const { rerender } = render(
     <QueryClientProvider client={client}>
+      <ToastProvider>
       <MemoryRouter>
       <MemberInspector
         member={memberNode(member)}
@@ -143,11 +150,13 @@ function setup(
         focusFacet={focusFacet}
       />
       </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return { onCommitPatch, fetchMock, rerender: (next: { facet: MemberFacet; nonce: number }) =>
     rerender(
       <QueryClientProvider client={client}>
+        <ToastProvider>
         <MemoryRouter>
         <MemberInspector
           member={memberNode(member)}
@@ -159,6 +168,7 @@ function setup(
           focusFacet={next}
         />
         </MemoryRouter>
+        </ToastProvider>
       </QueryClientProvider>,
     ) };
 }
@@ -651,6 +661,41 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
       builtin_tools: undefined,
       override_base_versions: undefined,
     });
+  });
+
+  it('offers Save as new agent only when something is overridden (LA5)', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByRole('link', { name: 'Edit Billing Specialist' });
+    expect(screen.queryByRole('button', { name: 'Save as new agent' })).toBeNull();
+  });
+
+  it('saves the changes as an agent and repoints the member in one patch (LA5)', async () => {
+    const record = {
+      name: 'Billing',
+      agent_id: 'ag-1',
+      instructions: 'Only handle refunds.',
+      policy_ids: ['po-1'],
+      override_base_versions: { instructions: 3 },
+    };
+    const { onCommitPatch, fetchMock } = setup(record);
+    // The default name is the base's, so wait for it to load.
+    await screen.findByText(/follow Billing Specialist/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as new agent' }));
+    const input = await screen.findByLabelText('Name');
+    expect(input).toHaveValue('Billing Specialist (copy)');
+    fireEvent.change(input, { target: { value: 'Refunds specialist' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onCommitPatch).toHaveBeenCalledTimes(1));
+    const derive = fetchMock.mock.calls.find(([url]) => String(url).includes('/derive'));
+    expect(JSON.parse(String(derive![1]!.body))).toEqual({ name: 'Refunds specialist', overrides: record });
+    const patch = onCommitPatch.mock.calls[0]![0] as Record<string, unknown>;
+    expect(patch.agent_id).toBe('ag-new');
+    // Every override key goes, policies included: the new agent holds them.
+    for (const key of ['instructions', 'policy_ids', 'tool_ids', 'skills', 'override_base_versions']) {
+      expect(key in patch && patch[key] === undefined).toBe(true);
+    }
+    expect(await screen.findByText(/Saved as Refunds specialist/)).toBeInTheDocument();
   });
 
   it("compares an overridden brief with the agent's", async () => {

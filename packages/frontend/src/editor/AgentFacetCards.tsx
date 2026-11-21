@@ -123,6 +123,7 @@ import {
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
 import { ModelPickerControl } from './ModelPickerControl';
+import { SaveAsNewAgent } from './SaveAsNewAgent';
 import { usePanelScale } from './steppanel/panel-scale';
 import { StepCard } from './steppanel/StepCard';
 
@@ -403,6 +404,12 @@ export interface AgentFacetCardsProps {
   onModelChange: (name: 'model_profile' | 'model_tier', value: string) => void;
   anchors?: FacetAnchors;
   readOnly?: boolean;
+  /** LA5: point the lead or member at a new agent holding this record's
+   *  changes and drop the overrides, as one undo step. Without it, the
+   *  card offers no Save as new agent. */
+  onSavedAsAgent?: (agentId: string) => void;
+  /** The crew's name, for Save as new agent's default "<agent> (<crew>)". */
+  crewName?: string;
 }
 
 export function AgentFacetCards({
@@ -415,6 +422,8 @@ export function AgentFacetCards({
   onModelChange,
   anchors = {},
   readOnly,
+  onSavedAsAgent,
+  crewName,
 }: AgentFacetCardsProps) {
   const { personas, policies, skills } = useAttachmentCatalogs();
   const workbench = usePanelScale() === 'workbench';
@@ -664,6 +673,20 @@ export function AgentFacetCards({
                   </span>{' '}
                   follow {baseLabel} ·{' '}
                   <span className="font-medium text-ink-2">{overriddenCount}</span> overridden
+                  {/* LA5: hidden with nothing overridden (nothing to save) and
+                      when read-only. */}
+                  {onSavedAsAgent && !readOnly && overriddenCount > 0 && (
+                    <>
+                      {' · '}
+                      <SaveAsNewAgent
+                        baseId={baseId}
+                        baseLabel={baseLabel}
+                        crewName={crewName}
+                        record={record}
+                        onSaved={onSavedAsAgent}
+                      />
+                    </>
+                  )}
                 </>
               ) : (
                 <>

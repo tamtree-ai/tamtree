@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { formToCreate, type AgentFormState } from '../components/attachments/agent-form';
-import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, Modal, Tooltip, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { createAgent, deleteAgent, getAgentUsage } from '../lib/agents';
 
@@ -76,7 +76,11 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
       toast('Agent deleted.', 'success');
       void navigate('/agents');
     },
-    onError: () => toast('Could not delete this agent.', 'error'),
+    /* The server refuses while a workflow names the agent, a draft included
+       (which the active-only usage list above can't see); its message names
+       them. */
+    onError: (error) =>
+      toast(error instanceof ApiError ? error.message : 'Could not delete this agent.', 'error'),
   });
 
   return (
@@ -108,36 +112,47 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
         </MenuContent>
       </Menu>
 
+      {/* An agent a workflow names can't be deleted (the server answers 409):
+          say where it is used, so the person can repoint those first. */}
+      <Modal
+        isOpen={deleting && usedByFlows.length > 0}
+        onClose={() => setDeleting(false)}
+        title="This agent is in use"
+        description={`${usedByFlows.length} workflow${
+          usedByFlows.length === 1 ? ' uses' : 's use'
+        } it. Pick another agent in ${usedByFlows.length === 1 ? 'it' : 'each'}, then delete this one.`}
+        maxWidth={440}
+        footer={
+          <Button variant="secondary" onClick={() => setDeleting(false)}>
+            Done
+          </Button>
+        }
+      >
+        <ul className="list-disc pl-5 text-sm text-ink-2">
+          {usedByFlows.map((flow) => (
+            <li key={flow.flow_id}>{flow.name}</li>
+          ))}
+        </ul>
+      </Modal>
       <ConfirmDialog
-        isOpen={deleting}
+        isOpen={deleting && usedByFlows.length === 0}
         onClose={() => setDeleting(false)}
         onConfirm={() => del.mutate()}
         title="Delete this agent?"
-        description={
-          usedByFlows.length > 0
-            ? `This agent is used by ${usedByFlows.length} workflow${
-                usedByFlows.length === 1 ? '' : 's'
-              } — those workflows will fail to resolve it.`
-            : 'This can’t be undone.'
-        }
+        description="This can’t be undone."
         confirmLabel="Delete"
         danger
-        // Disabled while usage is still loading, not just while deleting —
-        // confirming before we know whether this needs a typed name would
-        // let a used agent slip through the simple-confirm path on a slow
-        // connection.
+        // Disabled while usage is still loading: confirming before we know
+        // whether a workflow uses it would only meet the server's refusal.
         isConfirming={del.isPending || usageQuery.isLoading}
-        error={del.isError ? 'Could not delete this agent. Try again.' : null}
-        requireTypedConfirmation={usedByFlows.length > 0 ? form.name.trim() : undefined}
-      >
-        {usedByFlows.length > 0 && (
-          <ul className="list-disc pl-5 text-sm text-ink-2">
-            {usedByFlows.map((flow) => (
-              <li key={flow.flow_id}>{flow.name}</li>
-            ))}
-          </ul>
-        )}
-      </ConfirmDialog>
+        error={
+          del.isError
+            ? del.error instanceof ApiError
+              ? del.error.message
+              : 'Could not delete this agent. Try again.'
+            : null
+        }
+      />
     </>
   );
 }

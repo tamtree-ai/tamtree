@@ -1582,6 +1582,7 @@ export function EditorSidePanel({
                 readOnly={composerBusy}
                 history={stepHistory}
                 inWorkbench
+                crewName={flowName}
               />
             </MemberWorkbench>
           </div>

@@ -184,6 +184,8 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/agents/{agent_id}"): Rule("write:agents"),
     ("GET", "/api/agents/{agent_id}"): Rule("read:workspace"),
     ("PATCH", "/api/agents/{agent_id}"): Rule("write:agents"),
+    # LA5 Save as new agent: creates an agent, so the create's footing
+    ("POST", "/api/agents/{agent_id}/derive"): Rule("write:agents"),
     # read-only spend/activity rollup, same footing as /api/insights/summary
     # and /api/usage/summary (task 5.4; absorbs D-AI9's separate usage endpoint)
     ("GET", "/api/agents/{agent_id}/insights"): Rule("read:usage"),

@@ -3117,6 +3117,12 @@ export function ParamPanel({
                     onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
                     onCommit={onCommit ?? (() => {})}
                     readOnly={readOnly}
+                    /* LA5: both params in one handler, so one undo step. */
+                    onSavedAsAgent={(agentId) => {
+                      onChange('agent_id', agentId);
+                      onChange(LEAD_OVERRIDES_PARAM, {});
+                    }}
+                    crewName={flowName}
                   />
                 </StepCard>
               );

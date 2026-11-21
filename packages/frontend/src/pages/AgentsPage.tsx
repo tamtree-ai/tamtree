@@ -94,6 +94,24 @@ function matchesCapability(agent: Agent, capability: CapabilityFilter): boolean 
   }
 }
 
+/** LA6: "Used by: none" finds agents no workflow names — the ones ＋ New agent
+ *  and the Composer leave behind when a draft moves on (D6). Read from the
+ *  rollup's active-graph `referenced_by_flows`, the count the card chip shows. */
+type UsageFilter = 'all' | 'used' | 'unused';
+
+const USAGE_OPTIONS: { value: UsageFilter; label: string }[] = [
+  { value: 'all', label: 'Any usage' },
+  { value: 'used', label: 'Used by a workflow' },
+  { value: 'unused', label: 'Used by: none' },
+];
+
+function matchesUsage(referencedByFlows: number | undefined, usage: UsageFilter): boolean {
+  if (usage === 'all') return true;
+  // Until the rollup lands the count is unknown: hide nothing rather than guess.
+  if (referencedByFlows === undefined) return true;
+  return usage === 'unused' ? referencedByFlows === 0 : referencedByFlows > 0;
+}
+
 const ANY_MODEL = '';
 const WORKSPACE_DEFAULT_MODEL = '__workspace_default__';
 
@@ -450,6 +468,7 @@ export function AgentsPage() {
   const [search, setSearch] = useState('');
   const [model, setModel] = useState(ANY_MODEL);
   const [capability, setCapability] = useState<CapabilityFilter>('all');
+  const [usage, setUsage] = useState<UsageFilter>('all');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('agents');
@@ -557,6 +576,7 @@ export function AgentsPage() {
     setSearch('');
     setModel(ANY_MODEL);
     setCapability('all');
+    setUsage('all');
     setTab('all');
     setPage(1);
   }
@@ -580,8 +600,9 @@ export function AgentsPage() {
         matchesSearch(agent, needle) &&
         matchesModel(agent, model) &&
         matchesCapability(agent, capability) &&
+        matchesUsage(rollup30ById.get(agent.id)?.referenced_by_flows, usage) &&
         matchesTab(agent, tab),
-      [needle, model, capability, tab, matchesTab],
+      [needle, model, capability, usage, tab, matchesTab, rollup30ById],
     ),
     compare: compareAgents,
     pinned,
@@ -591,7 +612,8 @@ export function AgentsPage() {
 
   /** How many of the *revealed* filters are active. The search box and the tabs
    *  are already on screen, so a number for them would be noise. */
-  const activeFilters = (model !== ANY_MODEL ? 1 : 0) + (capability !== 'all' ? 1 : 0);
+  const activeFilters =
+    (model !== ANY_MODEL ? 1 : 0) + (capability !== 'all' ? 1 : 0) + (usage !== 'all' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
@@ -699,6 +721,15 @@ export function AgentsPage() {
                 selected={capability === 'all' ? undefined : capability}
                 onSelect={(value) => {
                   setCapability(value as CapabilityFilter);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Usage"
+                options={USAGE_OPTIONS}
+                selected={usage === 'all' ? undefined : usage}
+                onSelect={(value) => {
+                  setUsage(value as UsageFilter);
                   setPage(1);
                 }}
               />

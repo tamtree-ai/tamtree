@@ -1143,7 +1143,7 @@ async def _require_on_target(
     authz.require(permission, readable[0] if readable else refs[0])
 
 
-def _route_template(request: Request, route: APIRoute) -> str:
+def route_template(request: Request, route: APIRoute) -> str:
     """The matched route's full path template.
 
     An application extension's routers are mounted with a prefix, and FastAPI
@@ -1172,7 +1172,7 @@ async def enforce_studio_authz(
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):  # pragma: no cover - routing always sets it
         raise ApiError(403, "forbidden", "Unresolvable route")
-    key = (request.method, _route_template(request, route))
+    key = (request.method, route_template(request, route))
     rule = ROUTE_TABLE.get(key)
     if rule is None:
         raise _deny(request, "", "This route is not registered in the authorization matrix")

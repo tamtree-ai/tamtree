@@ -235,10 +235,15 @@ describe('AssetsPage', () => {
     const fetchMock = stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
-    // Kind is a chip row in view now, not a select behind Filters — and it
-    // offers only the kinds the library holds.
-    expect(screen.queryByRole('button', { name: 'Audio 0' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Logo 1' }));
+    // Kind is a dropdown chip in the toolbar (round 6), offering only the
+    // kinds the library holds, each with its count.
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Kind/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(await screen.findByRole('menuitem', { name: 'Logo (1)' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /^Audio/ })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Logo (1)' }));
 
     const call = await vi.waitFor(() => {
       const hit = fetchMock.mock.calls.find(([u]) => String(u).includes('kind=logo'));
@@ -246,12 +251,9 @@ describe('AssetsPage', () => {
       return hit;
     });
     expect(String(call[0])).toContain('kind=logo');
-    // The picked chip stays, so it can be put back.
-    expect(screen.getByRole('button', { name: 'Logo 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('button', { name: /^Logo/ })).toBeTruthy();
   });
 
-  /* A card is a link now, not a button that reveals a panel — so the asset it
-     opens can be middle-clicked, bookmarked and sent to someone. */
   it('opens an asset from its card', async () => {
     stubApi([asset({})]);
     mount();
@@ -267,7 +269,8 @@ describe('AssetsPage', () => {
     mount();
     await screen.findByText('logo.png');
     fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
-    fireEvent.click(within(screen.getByRole('table')).getByRole('link', { name: 'logo.png' }));
+    // The whole row opens it, as on every other table (round 6).
+    fireEvent.click(within(screen.getByRole('table')).getByText('logo.png'));
     expect(await screen.findByText('Detail page')).toBeTruthy();
   });
 
@@ -343,22 +346,30 @@ describe('AssetsPage', () => {
     expect(within(table).getByText('1 video, 2 images, 1 subtitle track')).toBeTruthy();
   });
 
-  it('counts the library by kind and tag, and toggles a tag into the query', async () => {
+  it('counts the library by kind and tag, and picks a tag into the query', async () => {
     const fetchMock = stubApi([
       asset({}),
       asset({ id: 'a2', name: 'hero.png', kind: 'image', metadata: { tags: ['brand', 'hero'] } }),
     ]);
     mount();
     await screen.findByText('logo.png');
-    expect(screen.getByRole('button', { name: 'All 2' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Image 1' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '#hero 1' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Kind/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(await screen.findByRole('menuitem', { name: 'Image (1)' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Tag/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '#hero (1)' }));
     await vi.waitFor(() => {
       if (!fetchMock.mock.calls.some(([u]) => String(u).includes('groups?tag=hero'))) {
         throw new Error('no tagged request yet');
       }
     });
-    expect(screen.getByRole('button', { name: '#hero 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('button', { name: /^#hero/ })).toBeTruthy();
   });
 
   it('hides Source until something has been uploaded', async () => {
@@ -375,23 +386,18 @@ describe('AssetsPage', () => {
     expect(screen.getByRole('button', { name: /^Source/ })).toBeTruthy();
   });
 
-  it('heads each run of outputs with its date', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 6, 8, 18, 0));
-    try {
-      stubApi([
-        asset({}),
-        asset({ id: 'a2', name: 'old.png', created_at: '2026-05-02T10:00:00' }),
-      ]);
-      mount();
-      await screen.findByText('logo.png');
-      expect(screen.getByRole('heading', { level: 2, name: 'Today' })).toBeTruthy();
-      expect(screen.getByRole('heading', { level: 2, name: 'May' })).toBeTruthy();
-      fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
-      expect(within(screen.getByRole('table')).getByText('Today')).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
+  it('lists outputs without date sections, like every other listing (round 6)', async () => {
+    stubApi([
+      asset({}),
+      asset({ id: 'a2', name: 'old.png', created_at: '2026-05-02T10:00:00' }),
+    ]);
+    mount();
+    await screen.findByText('logo.png');
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(within(table).getByRole('button', { name: 'More actions for logo.png' })).toBeTruthy();
   });
 
   it('shows what a text file says instead of a glyph', async () => {

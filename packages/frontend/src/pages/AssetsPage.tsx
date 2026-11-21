@@ -28,21 +28,22 @@
  */
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { CheckSquare, ChevronRight, Folder, Upload } from 'lucide-react';
+import { CheckSquare, ChevronRight, Download, ExternalLink, Folder, MoreVertical, Trash2, Upload } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
-import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, Timestamp, TdDate } from '../components/ui';
+import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, Timestamp, TdDate, Tooltip } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { DeletesIn } from '../components/assets/DeletesIn';
 import { AssetTrash } from './AssetTrash';
-import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
+import { contentsSummary, primaryAsset } from '../lib/asset-groups';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
 import { useCan } from '../lib/session';
 import { cn } from '../lib/utils';
 import {
+  assetContentUrl,
   assetKindLabel,
   assetSourceLabel,
   formatBytes,
@@ -129,12 +130,6 @@ const ORDER_OPTIONS = [
 ];
 
 type Tab = 'library' | 'trash';
-
-/** Date headings, or — sorted by size — one run in size order, where a date
- *  heading would split it at every change of day. */
-function sectioned<T>(items: T[], order: AssetOrder, dateOf: (item: T) => string) {
-  return order === 'largest' ? [{ label: 'Largest first', items }] : sectionByDate(items, dateOf);
-}
 
 /** Guarded both ways, like `useListView`: a blocked `localStorage` throws, and
  *  a remembered preference is worth less than a page that renders. */
@@ -263,13 +258,19 @@ export function AssetsPage() {
 
   const items = assets.data?.items ?? [];
   const groupItems = groups.data?.items ?? [];
-  const total = groups.data?.total ?? 0;
+  /* The files list has no total of its own (`GET /api/assets` pages by
+     limit/offset); the kind facets count the same filtered set, so the
+     picked kind's count, or all of them, is the files' total. */
+  const fileTotal = filters.kind
+    ? (facets.data?.kinds.find((entry) => entry.value === filters.kind)?.count ?? 0)
+    : (facets.data?.kinds.reduce((sum, entry) => sum + entry.count, 0) ?? 0);
+  const total = grouped ? (groups.data?.total ?? 0) : Math.max(fileTotal, offset + items.length);
   const pageCount = pageCountOf(total, PAGE_SIZE);
   const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
   const shown = grouped ? groupItems.length : items.length;
 
   /** What `Clear filters` on the toolbar resets beyond the search box. */
-  const activeFilters = [filters.source, filters.tags, filters.after, filters.before].filter(
+  const activeFilters = [filters.kind, filters.source, filters.tags, filters.after, filters.before].filter(
     Boolean,
   ).length;
   const narrowed =
@@ -334,6 +335,7 @@ export function AssetsPage() {
         showSource={
           Boolean(filters.source) || facets.isError || (facets.data?.sources.uploaded ?? 0) > 0
         }
+        facets={facets.data}
       />
       )}
 
@@ -342,16 +344,6 @@ export function AssetsPage() {
         current={filters.folder}
         onOpen={(folder) => patchFilter({ folder })}
       />
-
-      {facets.data && (
-        <FacetChips
-          facets={facets.data}
-          kind={filters.kind}
-          tags={tagList(filters.tags)}
-          onKind={(kind) => patchFilter({ kind })}
-          onTags={(tags) => patchFilter({ tags: tags.join(', ') })}
-        />
-      )}
 
       {active.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
       {active.isError && (
@@ -407,90 +399,53 @@ export function AssetsPage() {
           />
         ))}
 
-      {grouped && groupItems.length > 0 && (
-        <>
-          {view === 'cards' ? (
-            sectioned(groupItems, order, (group) => group.created_at).map((section) => (
-              <section key={section.label} aria-label={section.label}>
-                <SectionHeading label={section.label} />
-                <CardGrid className="mt-3" minWidth="16rem">
-                  {section.items.map((group) => (
-                    <Selectable
-                      key={group.key}
-                      id={group.key}
-                      ids={group.items.map((item) => item.id)}
-                      label={group.title}
-                      selection={selection}
-                    >
-                      <OutputCard group={group} />
-                    </Selectable>
-                  ))}
-                </CardGrid>
-              </section>
-            ))
-          ) : (
-            <OutputTable groups={groupItems} order={order} selection={selection} />
-          )}
-          <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
-            <Pagination
-              page={page}
-              pageCount={pageCount}
-              onPageChange={(next) => setOffset((next - 1) * PAGE_SIZE)}
-              total={total}
-              pageSize={PAGE_SIZE}
-            />
-          </div>
-        </>
-      )}
+      {grouped && groupItems.length > 0 &&
+        (view === 'cards' ? (
+          <CardGrid className="mt-4" minWidth="16rem">
+            {groupItems.map((group) => (
+              <Selectable
+                key={group.key}
+                id={group.key}
+                ids={group.items.map((item) => item.id)}
+                label={group.title}
+                selection={selection}
+              >
+                <OutputCard group={group} />
+              </Selectable>
+            ))}
+          </CardGrid>
+        ) : (
+          <OutputTable groups={groupItems} selection={selection} canWrite={canWrite} />
+        ))}
 
       {!grouped && items.length > 0 &&
         (view === 'cards' ? (
-          sectioned(items, order, (asset) => asset.created_at).map((section) => (
-            <section key={section.label} aria-label={section.label}>
-              <SectionHeading label={section.label} />
-              <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
-                {section.items.map((asset) => (
-                  <Selectable
-                    key={asset.id}
-                    id={asset.id}
-                    ids={[asset.id]}
-                    label={asset.name}
-                    selection={selection}
-                  >
-                    <AssetCard asset={asset} />
-                  </Selectable>
-                ))}
-              </div>
-            </section>
-          ))
+          <CardGrid className="mt-4" minWidth="16rem">
+            {items.map((asset) => (
+              <Selectable
+                key={asset.id}
+                id={asset.id}
+                ids={[asset.id]}
+                label={asset.name}
+                selection={selection}
+              >
+                <AssetCard asset={asset} />
+              </Selectable>
+            ))}
+          </CardGrid>
         ) : (
-          <AssetTable items={items} order={order} selection={selection} />
+          <AssetTable items={items} selection={selection} canWrite={canWrite} />
         ))}
 
-      {!grouped && items.length > 0 && (
-        <div className="mt-6 flex items-center justify-between">
-          <span className="text-xs text-ink-3">
-            Showing {offset + 1}–{offset + items.length}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={offset === 0}
-              onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={items.length < PAGE_SIZE}
-              onClick={() => setOffset((o) => o + PAGE_SIZE)}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
+      {shown > 0 && (
+        <Pagination
+          className="mt-6"
+          page={page}
+          pageCount={pageCount}
+          onPageChange={(next) => setOffset((next - 1) * PAGE_SIZE)}
+          total={total}
+          pageSize={PAGE_SIZE}
+        />
       )}
       </>
       )}
@@ -563,7 +518,7 @@ function Selectable({
 
 function SelectCell({ id, ids, label, selection }: { id: string; ids: string[]; label: string; selection: Selection }) {
   return (
-    <Td className="w-8">
+    <Td className="w-8" onClick={(event) => event.stopPropagation()}>
       <Checkbox
         checked={selection.selected.has(id)}
         onChange={() => selection.toggle(id, ids)}
@@ -576,8 +531,8 @@ function SelectCell({ id, ids, label, selection }: { id: string; ids: string[]; 
 /**
  * One toolbar row: search, then the filters as dropdown chips the same 28px
  * height as Sort — always in view — then view, grouping, sort and select at
- * the far end. Tags are not here: the `#tag` chips under the toolbar already
- * pick them, with counts. Hidden while the library is empty.
+ * the far end. Kind and Tag are dropdown chips like the rest. Hidden while the
+ * library is empty.
  */
 function AssetToolbar({
   order,
@@ -593,6 +548,7 @@ function AssetToolbar({
   groupBy,
   onGroupBy,
   showSource,
+  facets,
 }: {
   order: AssetOrder;
   onOrder: (order: AssetOrder) => void;
@@ -610,7 +566,20 @@ function AssetToolbar({
   /** Source is noise in a library that is all workflow output: it appears once
    *  something has been uploaded, or while it is the active filter. */
   showSource: boolean;
+  /** Kind and tag counts for the current filters; their chips wait for them. */
+  facets?: AssetFacets;
 }) {
+  const kinds = (facets?.kinds ?? []).filter(
+    (entry) => entry.count > 0 || entry.value === filters.kind,
+  );
+  if (filters.kind && !kinds.some((entry) => entry.value === filters.kind)) {
+    kinds.push({ value: filters.kind, count: 0 });
+  }
+  const tags = [...(facets?.tags ?? [])];
+  for (const tag of tagList(filters.tags)) {
+    if (!tags.some((entry) => entry.value === tag)) tags.push({ value: tag, count: 0 });
+  }
+  const pickedTag = tagList(filters.tags)[0] ?? '';
   return (
     <>
       <ListToolbar
@@ -646,21 +615,64 @@ function AssetToolbar({
               defaultValue="newest"
               onSelect={(value) => onOrder(value === 'largest' ? 'largest' : 'newest')}
             />
-            {selecting !== undefined && (
-              <Button
-                variant={selecting ? 'secondary' : 'ghost'}
-                size="sm"
-                icon={<CheckSquare className="h-4 w-4" aria-hidden />}
-                onClick={onSelecting}
-                aria-pressed={selecting}
-              >
-                {selecting ? 'Done' : 'Select'}
-              </Button>
-            )}
+            {/* Icon-only until it is on (round 6): with Kind in the toolbar the
+                worded button wrapped the row at 1440. On, it says "Done". */}
+            {selecting !== undefined &&
+              (selecting ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<CheckSquare className="h-4 w-4" aria-hidden />}
+                  onClick={onSelecting}
+                  aria-pressed
+                >
+                  Done
+                </Button>
+              ) : (
+                <Tooltip content="Select">
+                  <Button
+                    variant="icon"
+                    aria-label="Select"
+                    aria-pressed={false}
+                    icon={<CheckSquare className="h-4 w-4" aria-hidden />}
+                    onClick={onSelecting}
+                  />
+                </Tooltip>
+              ))}
           </>
         }
       >
         <FilterBar onClear={activeCount > 0 ? onClear : undefined}>
+          {/* Kind and Tag sit with the other filters (round 6): they were a
+              second row of toggle chips under the toolbar, the one listing
+              whose controls took two rows. Counts ride in the option labels. */}
+          {kinds.length > 0 && (
+            <FilterChip
+              label={filters.kind ? assetKindLabel(filters.kind) : 'Kind'}
+              options={[
+                { value: '', label: 'Any kind' },
+                ...kinds.map((entry) => ({
+                  value: entry.value,
+                  label: `${assetKindLabel(entry.value)} (${entry.count})`,
+                })),
+              ]}
+              selected={filters.kind || undefined}
+              defaultValue=""
+              onSelect={(value) => onChange({ kind: value })}
+            />
+          )}
+          {tags.length > 0 && (
+            <FilterChip
+              label={pickedTag ? `#${pickedTag}` : 'Tag'}
+              options={[
+                { value: '', label: 'Any tag' },
+                ...tags.map((entry) => ({ value: entry.value, label: `#${entry.value} (${entry.count})` })),
+              ]}
+              selected={pickedTag || undefined}
+              defaultValue=""
+              onSelect={(value) => onChange({ tags: value })}
+            />
+          )}
           {showSource && (
             <FilterChip
               label={SOURCE_OPTIONS.find((o) => o.value && o.value === filters.source)?.label ?? 'Source'}
@@ -686,158 +698,177 @@ function AssetToolbar({
   );
 }
 
-/**
- * Kind and tag chips, always in view under the toolbar, each with how many
- * files picking it would show. Kind replaced the `Kind` select that sat behind
- * `Filters`: the one filter most people reach for was the one you had to open
- * a disclosure to find, and it listed every kind whether or not the library
- * held any. Kinds with no files are left out; the picked one stays even at
- * zero, so it can be put back. Tags toggle, and combine — a file must carry
- * every tag picked.
- */
-function FacetChips({
-  facets,
-  kind,
-  tags,
-  onKind,
-  onTags,
-}: {
-  facets: AssetFacets;
-  kind: string;
-  tags: string[];
-  onKind: (kind: string) => void;
-  onTags: (tags: string[]) => void;
-}) {
-  const kinds = facets.kinds.filter((entry) => entry.count > 0);
-  if (kind && !kinds.some((entry) => entry.value === kind)) kinds.push({ value: kind, count: 0 });
-  const total = facets.kinds.reduce((sum, entry) => sum + entry.count, 0);
-  const tagChips = [...facets.tags];
-  for (const tag of tags) {
-    if (!tagChips.some((entry) => entry.value === tag)) tagChips.push({ value: tag, count: 0 });
-  }
-  if (kinds.length === 0 && tagChips.length === 0) return null;
+/** The Files view's card: the common `EntityCard` with the file as its cover,
+ *  like an output's card (round 6; it was a hand-rolled link tile). */
+function AssetCard({ asset }: { asset: Asset }) {
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <FilterChipGroup
-        aria-label="Kind"
-        items={[
-          { value: '', label: 'All', count: total },
-          ...kinds.map((entry) => ({
-            value: entry.value,
-            label: assetKindLabel(entry.value),
-            count: entry.count,
-          })),
-        ]}
-        value={kind}
-        onChange={onKind}
-      />
-      {tagChips.length > 0 && (
+    <EntityCard
+      to={`/assets/${asset.id}`}
+      cover={
+        <div className="flex h-36 items-center justify-center overflow-hidden bg-surface-2">
+          <AssetPreview asset={asset} variant="card" />
+        </div>
+      }
+      title={asset.name}
+      description={assetSourceLabel(asset.source)}
+      footer={
         <>
-          <span aria-hidden className="h-4 w-px bg-line-2" />
-          <div aria-label="Tags" className="flex flex-wrap items-center gap-1.5">
-            {tagChips.map((entry) => {
-              const on = tags.includes(entry.value);
-              return (
-                <FilterChip
-                  key={entry.value}
-                  label={`#${entry.value}`}
-                  count={entry.count}
-                  active={on}
-                  onClick={() =>
-                    onTags(on ? tags.filter((t) => t !== entry.value) : [...tags, entry.value])
-                  }
-                />
-              );
-            })}
-          </div>
+          <span className="tabular-nums">
+            {assetKindLabel(asset.kind)} · {formatBytes(asset.size_bytes)}
+          </span>
+          <DeletesIn at={asset.deletes_at} className="ml-auto shrink-0" />
+          <span className={cn('shrink-0', !asset.deletes_at && 'ml-auto')}>
+            <Timestamp iso={asset.created_at} format="age" />
+          </span>
         </>
-      )}
-    </div>
+      }
+    />
   );
 }
 
-/** A date heading over a run of cards or rows (Today, Yesterday, …, August). */
-function SectionHeading({ label }: { label: string }) {
-  return <h2 className="mt-6 text-sm font-semibold text-ink">{label}</h2>;
+/**
+ * A row's ⋮ menu, as on every other table: Open, Download (a single file), and
+ * Delete for a writer, through the same impact check the selection bar uses.
+ */
+function AssetActionsMenu({
+  name,
+  to,
+  ids,
+  downloadId,
+  runId,
+  canWrite,
+}: {
+  name: string;
+  to: string;
+  ids: string[];
+  /** The one file a Download fetches; absent for a multi-file output. */
+  downloadId?: string;
+  runId?: string | null;
+  canWrite: boolean;
+}) {
+  const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <>
+      <Menu>
+        <MenuTrigger
+          aria-label={`More actions for ${name}`}
+          className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+        >
+          <MoreVertical size={15} aria-hidden />
+        </MenuTrigger>
+        <MenuContent align="end">
+          <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={() => navigate(to)}>
+            Open
+          </MenuItem>
+          {downloadId && (
+            <MenuItem
+              icon={<Download className="h-4 w-4" aria-hidden />}
+              onSelect={() => {
+                window.location.href = assetContentUrl(downloadId);
+              }}
+            >
+              Download
+            </MenuItem>
+          )}
+          {canWrite && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                danger
+                icon={<Trash2 className="h-4 w-4" aria-hidden />}
+                onSelect={() => setDeleting(true)}
+              >
+                Delete
+              </MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+      <DeleteAssetsDialog
+        isOpen={deleting}
+        onClose={() => setDeleting(false)}
+        ids={ids}
+        subject={`“${name}”`}
+        runId={runId ?? undefined}
+      />
+    </>
+  );
 }
 
-/** A card is a link now, not a button that reveals a panel: the asset it opens
- *  has a URL, so middle-click and "open in new tab" work the way they do on
- *  every other listing in the product. */
-function AssetCard({ asset }: { asset: Asset }) {
+/** The table's Name cell, as on /flows: a hued tile, then the name in medium
+ *  weight. The full name rides in the `title` for a truncated one. */
+function NameCell({ id, name }: { id: string; name: string }) {
   return (
-    <Link
-      to={`/assets/${asset.id}`}
-      className="flex flex-col overflow-hidden rounded border border-line bg-surface text-left transition hover:border-line-2"
-    >
-      <div className="flex h-28 items-center justify-center overflow-hidden bg-surface-2">
-        <AssetPreview asset={asset} variant="card" />
-      </div>
-      <div className="flex flex-col gap-0.5 p-3">
-        <span className="truncate text-sm font-medium text-ink" title={asset.name}>
-          {asset.name}
+    <Td className="font-medium text-ink">
+      <div className="flex items-center gap-2.5">
+        <IdentityTile id={id} label={name} size="sm" />
+        <span className="truncate" title={name}>
+          {name}
         </span>
-        <span className="text-xs text-ink-3">
-          {assetKindLabel(asset.kind)} · {formatBytes(asset.size_bytes)}
-        </span>
-        <DeletesIn at={asset.deletes_at} />
       </div>
-    </Link>
+    </Td>
   );
 }
 
 function AssetTable({
   items,
-  order,
   selection,
+  canWrite,
 }: {
   items: Asset[];
-  order: AssetOrder;
   selection?: Selection;
+  canWrite: boolean;
 }) {
-  const columns = selection ? 7 : 6;
+  const navigate = useNavigate();
   return (
-    <Table>
-      <thead>
-        <Tr>
-          {selection && (
-            <Th className="w-8">
-              <span className="sr-only">Select</span>
-            </Th>
-          )}
-          <Th className="pr-3">Name</Th>
-          <Th fit className="pr-3">Kind</Th>
-          <Th fit className="pr-3">Source</Th>
-          <Th fit className="pr-3">Size</Th>
-          <Th fit className="pr-3">Added</Th>
-          <Th fit>Deletes</Th>
-        </Tr>
-      </thead>
-      <tbody>
-        {sectioned(items, order, (asset) => asset.created_at).flatMap((section) => [
-          <SectionRow key={`section-${section.label}`} label={section.label} columns={columns} />,
-          ...section.items.map((asset) => (
-          <Tr key={asset.id}>
+    <TableFrame className="mt-4" label="Files">
+      <Table>
+        <thead>
+          <Tr>
             {selection && (
-              <SelectCell id={asset.id} ids={[asset.id]} label={asset.name} selection={selection} />
+              <Th className="w-8">
+                <span className="sr-only">Select</span>
+              </Th>
             )}
-            <TdTitle className="max-w-[18rem] truncate pr-3" title={asset.name}>
-              <Link to={`/assets/${asset.id}`} className="hover:underline">
-                {asset.name}
-              </Link>
-            </TdTitle>
-            <Td fit className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
-            <Td fit className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
-            <Td fit className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
-            <TdDate iso={asset.created_at} className="pr-3" />
-            <Td fit>
-              <DeletesIn at={asset.deletes_at} /> {!asset.deletes_at && <span className="text-ink-3">—</span>}
-            </Td>
+            <Th>Name</Th>
+            <Th fit>Kind</Th>
+            <Th fit>Source</Th>
+            <Th fit numeric>Size</Th>
+            <Th fit>Added</Th>
+            <Th fit>Deletes</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
-          )),
-        ])}
-      </tbody>
-    </Table>
+        </thead>
+        <tbody>
+          {items.map((asset) => (
+            <Tr key={asset.id} interactive onClick={() => navigate(`/assets/${asset.id}`)}>
+              {selection && (
+                <SelectCell id={asset.id} ids={[asset.id]} label={asset.name} selection={selection} />
+              )}
+              <NameCell id={asset.id} name={asset.name} />
+              <Td fit className="text-ink-2">{assetKindLabel(asset.kind)}</Td>
+              <Td fit className="text-ink-2">{assetSourceLabel(asset.source)}</Td>
+              <Td fit numeric className="text-ink-2">{formatBytes(asset.size_bytes)}</Td>
+              <TdDate iso={asset.created_at} />
+              <Td fit>
+                {asset.deletes_at ? <DeletesIn at={asset.deletes_at} /> : <span className="text-ink-3">—</span>}
+              </Td>
+              <Td fit numeric onClick={(event) => event.stopPropagation()}>
+                <AssetActionsMenu
+                  name={asset.name}
+                  to={`/assets/${asset.id}`}
+                  ids={[asset.id]}
+                  downloadId={asset.id}
+                  runId={asset.created_by_run_id}
+                  canWrite={canWrite}
+                />
+              </Td>
+            </Tr>
+          ))}
+        </tbody>
+      </Table>
+    </TableFrame>
   );
 }
 
@@ -888,7 +919,7 @@ function OutputCard({ group }: { group: AssetGroup }) {
           <span
             className={cn('shrink-0', !soonestDeletesAt(group.items) && 'ml-auto')}
           >
-            <Timestamp iso={group.created_at} format="relative" />
+            <Timestamp iso={group.created_at} format="age" />
           </span>
         </>
       }
@@ -898,16 +929,16 @@ function OutputCard({ group }: { group: AssetGroup }) {
 
 function OutputTable({
   groups,
-  order,
   selection,
+  canWrite,
 }: {
   groups: AssetGroup[];
-  order: AssetOrder;
   selection?: Selection;
+  canWrite: boolean;
 }) {
-  const columns = selection ? 7 : 6;
+  const navigate = useNavigate();
   return (
-    <TableFrame className="mt-6" label="Outputs">
+    <TableFrame className="mt-4" label="Outputs">
       <Table>
         <thead>
           <Tr>
@@ -922,15 +953,16 @@ function OutputTable({
             <Th fit numeric>Size</Th>
             <Th fit>Added</Th>
             <Th fit>Deletes</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
-          {sectioned(groups, order, (group) => group.created_at).flatMap((section) => [
-            <SectionRow key={`section-${section.label}`} label={section.label} columns={columns} />,
-            ...section.items.map((group) => {
+          {groups.map((group) => {
             const single = group.items.length === 1 ? group.items[0] : null;
+            const to = single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`;
+            const deletesAt = soonestDeletesAt(group.items);
             return (
-              <Tr key={group.key}>
+              <Tr key={group.key} interactive onClick={() => navigate(to)}>
                 {selection && (
                   <SelectCell
                     id={group.key}
@@ -939,14 +971,7 @@ function OutputTable({
                     selection={selection}
                   />
                 )}
-                <TdTitle className="max-w-[18rem] truncate" title={group.title}>
-                  <Link
-                    to={single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`}
-                    className="hover:underline"
-                  >
-                    {group.title}
-                  </Link>
-                </TdTitle>
+                <NameCell id={group.key} name={group.title} />
                 <Td fit className="text-ink-2">{provenance(group)}</Td>
                 <Td className="text-ink-2">
                   {single
@@ -958,31 +983,24 @@ function OutputTable({
                 <Td fit numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
                 <TdDate iso={group.created_at} />
                 <Td fit>
-                  {soonestDeletesAt(group.items) ? (
-                    <DeletesIn at={soonestDeletesAt(group.items)} />
-                  ) : (
-                    <span className="text-ink-3">—</span>
-                  )}
+                  {deletesAt ? <DeletesIn at={deletesAt} /> : <span className="text-ink-3">—</span>}
+                </Td>
+                <Td fit numeric onClick={(event) => event.stopPropagation()}>
+                  <AssetActionsMenu
+                    name={group.title}
+                    to={to}
+                    ids={group.items.map((item) => item.id)}
+                    downloadId={single?.id}
+                    runId={group.run_id}
+                    canWrite={canWrite}
+                  />
                 </Td>
               </Tr>
             );
-            }),
-          ])}
+          })}
         </tbody>
       </Table>
     </TableFrame>
-  );
-}
-
-/** The table's date heading: a full-width row, so the columns stay aligned
- *  with their headers above it. */
-function SectionRow({ label, columns }: { label: string; columns: number }) {
-  return (
-    <Tr>
-      <Td colSpan={columns} className="bg-nested font-semibold text-ink">
-        {label}
-      </Td>
-    </Tr>
   );
 }
 

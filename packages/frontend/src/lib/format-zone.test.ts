@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { dateSection } from './asset-groups';
 import {
   daysAgo,
   displayTimeZone,
@@ -50,10 +49,6 @@ describe('display timezone', () => {
     expect(formatTimestamp(event, now)).toMatch(/^Today /);
     setDisplayPreferences({ timezone: 'UTC' });
     expect(formatTimestamp(event, now)).toMatch(/^Yesterday /);
-    // The same boundary decides the assets list's date headings.
-    expect(dateSection(event, now)).toBe('Yesterday');
-    setDisplayPreferences({ timezone: 'Asia/Tokyo' });
-    expect(dateSection(event, now)).toBe('Today');
   });
 
   it('counts a daylight-saving day as one day', () => {

@@ -31,9 +31,9 @@ import {
   Td,
   TdTitle,
   Th,
-  Timestamp,
   Tr,
   useToast,
+  TdDate,
 } from '../components/ui';
 import {
   assetKindLabel,
@@ -223,11 +223,11 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
           <thead>
             <Tr>
               <Th>Name</Th>
-              <Th>Kind</Th>
-              <Th numeric>Size</Th>
-              <Th>Deleted</Th>
-              <Th>Deleted for good</Th>
-              {canWrite && <Th>
+              <Th fit>Kind</Th>
+              <Th fit numeric>Size</Th>
+              <Th fit>Deleted</Th>
+              <Th fit>Deleted for good</Th>
+              {canWrite && <Th fit>
                 <span className="sr-only">Actions</span>
               </Th>}
             </Tr>
@@ -238,18 +238,16 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
                 <TdTitle className="max-w-[18rem] truncate" title={asset.name}>
                   {asset.name}
                 </TdTitle>
-                <Td className="text-ink-2">{assetKindLabel(asset.kind)}</Td>
-                <Td numeric className="text-ink-2">
+                <Td fit className="text-ink-2">{assetKindLabel(asset.kind)}</Td>
+                <Td fit numeric className="text-ink-2">
                   {formatBytes(asset.size_bytes)}
                 </Td>
-                <Td className="text-ink-2">
-                  {asset.deleted_at ? <Timestamp iso={asset.deleted_at} format="relative" /> : '—'}
-                </Td>
-                <Td>
+                <TdDate iso={asset.deleted_at} />
+                <Td fit>
                   <DeletesIn at={asset.deletes_at} />
                 </Td>
                 {canWrite && (
-                  <Td>
+                  <Td fit>
                     <div className="flex justify-end gap-2">
                       <Button
                         variant="secondary"

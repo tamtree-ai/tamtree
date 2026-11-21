@@ -68,6 +68,11 @@ describe('monogram', () => {
     expect(monogram('refund agent')).toBe('RA');
   });
 
+  it('skips a separator word: "Tests · bench" is TB, not T·', () => {
+    expect(monogram('Tests · bench B10')).toBe('TB');
+    expect(monogram('· ·')).toBe('··');
+  });
+
   it('takes the first two graphemes of a single word', () => {
     expect(monogram('Refundbot')).toBe('RE');
   });

@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp } from '../components/ui';
+import { Button, CardGrid, LIST_PAGE_FRAME, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass, Timestamp, TdDate } from '../components/ui';
 import { PricingPanel } from '../components/models/PricingPanel';
 import { UserAvatar } from '../components/UserAvatar';
 import { ApiError } from '../lib/api';
@@ -530,9 +530,9 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
         <thead>
           <Tr>
             <Th>Person</Th>
-            <Th>Role</Th>
-            <Th>Joined</Th>
-            <Th />
+            <Th fit>Role</Th>
+            <Th fit>Joined</Th>
+            <Th fit />
           </Tr>
         </thead>
         <tbody>
@@ -561,7 +561,7 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                     </div>
                   </div>
                 </Td>
-                <Td>
+                <Td fit>
                   {canManage ? (
                     <div className="max-w-[140px]">
                       <RoleSelect
@@ -578,7 +578,7 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                     <RoleBadge role={member.role} />
                   )}
                 </Td>
-                <Td><Timestamp iso={member.created_at} format="relative" /></Td>
+                <TdDate iso={member.created_at} />
                 <RowActions>
                   {member.user_id === me?.id ? (
                     <RowActionButton
@@ -1436,8 +1436,8 @@ function AuditPanel() {
                   <Th>Action</Th>
                   <Th>Who</Th>
                   <Th>Target</Th>
-                  <Th>Outcome</Th>
-                  <Th>When</Th>
+                  <Th fit>Outcome</Th>
+                  <Th fit>When</Th>
                 </Tr>
               </thead>
               <tbody>
@@ -1454,7 +1454,7 @@ function AuditPanel() {
                       {entry.target_type}
                       {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ''}
                     </Td>
-                    <Td>
+                    <Td fit>
                       <span
                         className={
                           entry.outcome === 'denied' || entry.outcome === 'error'
@@ -1465,7 +1465,7 @@ function AuditPanel() {
                         {entry.outcome}
                       </span>
                     </Td>
-                    <Td><Timestamp iso={entry.created_at} /></Td>
+                    <TdDate iso={entry.created_at} />
                   </Tr>
                 ))}
               </tbody>
@@ -1491,7 +1491,7 @@ function AuditPanel() {
 
 function AdminOnly() {
   return (
-    <div className="p-8">
+    <div className={LIST_PAGE_FRAME}>
       <EmptyState
         icon={Lock}
         title="This setting is admin-only"
@@ -1546,7 +1546,10 @@ function SettingsCard({ card }: { card: HubCard }) {
  */
 function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean }) {
   return (
-    <div className="p-8">
+    /* `LIST_PAGE_FRAME`, the frame every listing uses: centred, capped at
+       1344px. A bare `p-8` plus a `max-w-6xl` grid left the hub hugging the
+       left edge on a wide screen while every other page sat centred. */
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         title="Settings"
@@ -1554,7 +1557,7 @@ function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean })
         docs="user-guide/workspace/settings"
       />
 
-      <CardGrid className="mt-7 max-w-6xl" minWidth="20rem">
+      <CardGrid className="mt-7" minWidth="20rem">
         {cards.map((card) => (
           <SettingsCard key={card.to} card={card} />
         ))}
@@ -1562,10 +1565,8 @@ function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean })
 
       {import.meta.env.DEV && (
         <>
-          <h2 className="mt-9 text-xs font-bold tracking-[0.14em] text-ink-3 uppercase">
-            Design reference
-          </h2>
-          <CardGrid className="mt-3 max-w-6xl" minWidth="20rem">
+          <h2 className="mt-9 text-sm font-medium text-ink-3">Design reference</h2>
+          <CardGrid className="mt-3" minWidth="20rem">
             {DEV_CARDS.map((card) => (
               <SettingsCard key={card.to} card={card} />
             ))}
@@ -1600,7 +1601,11 @@ function SettingsSection({
   usePageHeader({ title: section.title, back: SETTINGS_ROOT });
 
   return (
-    <div className="p-8">
+    /* The same centred frame as the hub, so moving between Settings and a
+       section does not shift the header sideways. The body takes the frame's
+       width like a listing's does; a form inside a section caps its own
+       measure (`max-w-md`), so only tables use the extra width. */
+    <div className={LIST_PAGE_FRAME}>
       <PageHeader
         sticky
         back={{ to: SETTINGS_ROOT, label: 'Settings' }}
@@ -1608,7 +1613,7 @@ function SettingsSection({
         lede={section.lede}
         docs={section.docs}
       />
-      <div className="mt-6 max-w-4xl">{section.render(isOwner)}</div>
+      <div className="mt-6">{section.render(isOwner)}</div>
     </div>
   );
 }
@@ -1625,7 +1630,7 @@ export function SettingsPage() {
   const slug = sectionSlug(pathname);
   const section = slug ? SECTIONS[slug] : undefined;
 
-  if (isLoading) return <p className="p-8 text-sm text-ink-3">Loading…</p>;
+  if (isLoading) return <p className={`${LIST_PAGE_FRAME} text-sm text-ink-3`}>Loading…</p>;
 
   /* An unknown slug is the hub, not a 404: `/settings/anything` is a URL people
      type and edit, and the hub is the honest answer to "not that". */

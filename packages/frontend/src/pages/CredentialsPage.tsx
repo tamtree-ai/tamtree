@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp, TdDate } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -413,19 +413,16 @@ export function CredentialsPage() {
             <EntityCard
               key={row.id}
               to={`/credentials/${row.id}/edit`}
-              tone={credentialTone(row)}
+              className="min-h-0"
               leading={
-                <IdentityTile
-                  id={row.id}
-                  label={row.name}
-                  tone={credentialTone(row) === 'warn' ? 'warn' : undefined}
-                />
+                <IdentityTile id={row.id} label={row.name} />
               }
               title={row.name}
               description={typeLabel(row.type)}
               chips={
                 <>
-                  {credentialChips(row).map((chip) => (
+                  {/* Only what needs a look; "connected" is the footer's word. */}
+                  {credentialChips(row).filter((chip) => chip.tone === 'warn').map((chip) => (
                     <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
                   ))}
                   {/* `Test` is offered in both views, so its result has to be
@@ -445,15 +442,12 @@ export function CredentialsPage() {
                 </>
               }
               footer={
-                <>
-                  <span className="truncate">
-                    {isOAuth(row) ? oauthStatusLabel(row.oauth_status) : 'API key'}
-                  </span>
-                  <span className="shrink-0 text-ink-3">
-                    {row.has_secret ? 'Secret saved' : 'No secret'}
-                  </span>
-                  <span className="shrink-0 tabular-nums"><Timestamp iso={row.created_at} /></span>
-                </>
+                /* Status word, then *when* (the common card). The secret's state
+                   is a chip when it is missing, and nothing when it is saved. */
+                <span className="truncate">
+                  {isOAuth(row) ? oauthStatusLabel(row.oauth_status) : 'API key'} · added{' '}
+                  <Timestamp iso={row.created_at} format="age" />
+                </span>
               }
               pin={
                 <button
@@ -481,12 +475,12 @@ export function CredentialsPage() {
             <thead>
               <tr>
                 <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <SortableTh label="Type" sortKey="type" sort={colSort} onSort={toggleSort} />
-                <Th>Secret</Th>
-                <Th>Status</Th>
+                <SortableTh fit label="Type" sortKey="type" sort={colSort} onSort={toggleSort} />
+                <Th fit>Secret</Th>
+                <Th fit>Status</Th>
                 <Th>Health</Th>
-                <SortableTh label="Added" sortKey="added" sort={colSort} onSort={toggleSort} />
-                <Th aria-label="Actions" />
+                <SortableTh fit label="Added" sortKey="added" sort={colSort} onSort={toggleSort} />
+                <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -500,12 +494,7 @@ export function CredentialsPage() {
                   >
                     <TdTitle tone={credentialTone(row)}>
                       <span className="flex items-center gap-2.5">
-                        <IdentityTile
-                          id={row.id}
-                          label={row.name}
-                          size="sm"
-                          tone={credentialTone(row) === 'warn' ? 'warn' : undefined}
-                        />
+                        <IdentityTile id={row.id} label={row.name} size="sm" />
                         <span className="truncate">{row.name}</span>
                         {pinned.has(row.id) && (
                           <>
@@ -515,9 +504,9 @@ export function CredentialsPage() {
                         )}
                       </span>
                     </TdTitle>
-                    <Td>{typeLabel(row.type)}</Td>
-                    <Td>{row.has_secret ? 'Saved' : 'Missing'}</Td>
-                    <Td>
+                    <Td fit>{typeLabel(row.type)}</Td>
+                    <Td fit>{row.has_secret ? 'Saved' : 'Missing'}</Td>
+                    <Td fit>
                       {isOAuth(row)
                         ? oauthStatusLabel(row.oauth_status)
                         : row.setup_pending
@@ -525,7 +514,7 @@ export function CredentialsPage() {
                           : '—'}
                     </Td>
                     <Td>{probe ? (probe.ok ? (probeDetail(probe) ?? 'Working') : probe.message) : '—'}</Td>
-                    <Td><Timestamp iso={row.created_at} /></Td>
+                    <TdDate iso={row.created_at} />
                     {/* Four actions is the widest cell in the app, and the
                         reason the labels had to go: as text they made the
                         column wider than Type, Secret, Status and Health

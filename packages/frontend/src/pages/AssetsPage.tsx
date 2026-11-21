@@ -32,7 +32,7 @@ import { CheckSquare, ChevronRight, Folder, Upload } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, Timestamp } from '../components/ui';
+import { Notice, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterBar, FilterChip, FilterChipGroup, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, Timestamp, TdDate } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
 import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { DeletesIn } from '../components/assets/DeletesIn';
@@ -806,11 +806,11 @@ function AssetTable({
             </Th>
           )}
           <Th className="pr-3">Name</Th>
-          <Th className="pr-3">Kind</Th>
-          <Th className="pr-3">Source</Th>
-          <Th className="pr-3">Size</Th>
-          <Th className="pr-3">Added</Th>
-          <Th>Deletes</Th>
+          <Th fit className="pr-3">Kind</Th>
+          <Th fit className="pr-3">Source</Th>
+          <Th fit className="pr-3">Size</Th>
+          <Th fit className="pr-3">Added</Th>
+          <Th fit>Deletes</Th>
         </Tr>
       </thead>
       <tbody>
@@ -826,11 +826,11 @@ function AssetTable({
                 {asset.name}
               </Link>
             </TdTitle>
-            <Td className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
-            <Td className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
-            <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
-            <Td className="pr-3 text-ink-2"><Timestamp iso={asset.created_at} /></Td>
-            <Td>
+            <Td fit className="pr-3 text-ink-2">{assetKindLabel(asset.kind)}</Td>
+            <Td fit className="pr-3 text-ink-2">{assetSourceLabel(asset.source)}</Td>
+            <Td fit className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
+            <TdDate iso={asset.created_at} className="pr-3" />
+            <Td fit>
               <DeletesIn at={asset.deletes_at} /> {!asset.deletes_at && <span className="text-ink-3">—</span>}
             </Td>
           </Tr>
@@ -917,11 +917,11 @@ function OutputTable({
               </Th>
             )}
             <Th>Name</Th>
-            <Th>From</Th>
+            <Th fit>From</Th>
             <Th>Contents</Th>
-            <Th numeric>Size</Th>
-            <Th>Added</Th>
-            <Th>Deletes</Th>
+            <Th fit numeric>Size</Th>
+            <Th fit>Added</Th>
+            <Th fit>Deletes</Th>
           </Tr>
         </thead>
         <tbody>
@@ -947,7 +947,7 @@ function OutputTable({
                     {group.title}
                   </Link>
                 </TdTitle>
-                <Td className="text-ink-2">{provenance(group)}</Td>
+                <Td fit className="text-ink-2">{provenance(group)}</Td>
                 <Td className="text-ink-2">
                   {single
                     ? assetKindLabel(single.kind)
@@ -955,11 +955,9 @@ function OutputTable({
                         .map((entry) => `${entry.count} ${entry.label}`)
                         .join(', ')}
                 </Td>
-                <Td numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
-                <Td className="text-ink-2">
-                  <Timestamp iso={group.created_at} format="relative" />
-                </Td>
-                <Td>
+                <Td fit numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
+                <TdDate iso={group.created_at} />
+                <Td fit>
                   {soonestDeletesAt(group.items) ? (
                     <DeletesIn at={soonestDeletesAt(group.items)} />
                   ) : (

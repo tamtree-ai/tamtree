@@ -25,7 +25,7 @@ import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-re
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import {
@@ -36,7 +36,6 @@ import {
 } from '../lib/knowledge';
 import {
   kbActivity,
-  kbAttentionTone,
   kbCountChips,
   kbDraftSummary,
   kbEmbeddingLabel,
@@ -361,21 +360,15 @@ export function KnowledgePage() {
             <EntityCard
               key={kb.id}
               to={kbHref(kb)}
-              tone={kbAttentionTone(kb)}
               leading={
-                <IdentityTile
-                  id={kb.id}
-                  label={kb.name}
-                  tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
-                />
+                <IdentityTile id={kb.id} label={kb.name} />
               }
+              /* Sized to its content: the common (Flows) card. */
+              className="min-h-0"
               title={kb.name}
               badge={kb.status === 'draft' ? <Badge tone="warn">Draft</Badge> : undefined}
-              description={
-                kb.status === 'draft'
-                  ? kbDraftSummary(kb)
-                  : kb.description || <span className="italic">No description yet</span>
-              }
+              /* R2-F-012: omit an empty description rather than say so. */
+              description={kb.status === 'draft' ? kbDraftSummary(kb) : kb.description}
               chips={
                 <>
                   {kbCountChips(kb).map((chip) => (
@@ -420,11 +413,11 @@ export function KnowledgePage() {
             <thead>
               <Tr>
                 <Th>Name</Th>
-                <Th>Description</Th>
-                <Th>Documents</Th>
-                <Th>Embedding</Th>
-                <Th>Last synced</Th>
-                <Th aria-label="Actions" />
+                <Th fit numeric>Documents</Th>
+                <Th fit numeric>Passages</Th>
+                <Th fit>Embedding</Th>
+                <Th fit>Last synced</Th>
+                <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
@@ -436,13 +429,10 @@ export function KnowledgePage() {
                 >
                   <Td className="font-medium text-ink">
                     <span className="flex items-center gap-2">
-                      <IdentityTile
-                        id={kb.id}
-                        label={kb.name}
-                        size="sm"
-                        tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
-                      />
-                      {kb.name}
+                      <IdentityTile id={kb.id} label={kb.name} size="sm" />
+                      <span className="truncate" title={kb.description || undefined}>
+                        {kb.name}
+                      </span>
                       {kb.status === 'draft' && <Badge tone="warn">Draft</Badge>}
                       {pinned.has(kb.id) && (
                         <>
@@ -452,17 +442,15 @@ export function KnowledgePage() {
                       )}
                     </span>
                   </Td>
-                  <Td className="max-w-xs truncate text-ink-3">
-                    {kb.description || '—'}
+                  <Td fit numeric className="text-ink-2">
+                    {kb.document_count ? nf.format(kb.document_count) : '—'}
                   </Td>
-                  <Td className="text-ink-2 tabular-nums">
-                    {nf.format(kb.document_count)}
+                  <Td fit numeric className="text-ink-2">
+                    {kb.chunk_count ? nf.format(kb.chunk_count) : '—'}
                   </Td>
-                  <Td className="text-ink-2">{kbEmbeddingLabel(kb) ?? '—'}</Td>
-                  <Td className="text-ink-2">
-                    {kb.last_synced_at ? <Timestamp iso={kb.last_synced_at} /> : '—'}
-                  </Td>
-                  <Td numeric onClick={(event) => event.stopPropagation()}>
+                  <Td fit className="text-ink-2">{kbEmbeddingLabel(kb) ?? '—'}</Td>
+                  <TdDate iso={kb.last_synced_at} empty="Never" />
+                  <Td fit numeric onClick={(event) => event.stopPropagation()}>
                     <KbActionsMenu
                       kb={kb}
                       pinned={pinned.has(kb.id)}
@@ -533,15 +521,21 @@ function ActivityMark({ kb }: { kb: KnowledgeBase }) {
 }
 
 function CardFooter({ kb }: { kb: KnowledgeBase }) {
+  /* The common (Flows) card's footer: what it runs on, then *when*. The
+     storage name was the same word on every card; the Storage filter and the
+     table carry it. */
   const embedding = kbEmbeddingLabel(kb);
   return (
-    <>
-      <span className="truncate">{embedding ?? 'Not indexed yet'}</span>
-      <span className="shrink-0 text-ink-3">{kb.vector_store}</span>
-      <span className="shrink-0 tabular-nums">
-        {kb.last_synced_at ? <Timestamp iso={kb.last_synced_at} /> : 'Never synced'}
-      </span>
-    </>
+    <span className="truncate" title={embedding ?? undefined}>
+      {embedding ? `${embedding} · ` : 'Not indexed yet · '}
+      {kb.last_synced_at ? (
+        <>
+          synced <Timestamp iso={kb.last_synced_at} format="age" />
+        </>
+      ) : (
+        'never synced'
+      )}
+    </span>
   );
 }
 

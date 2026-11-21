@@ -55,12 +55,6 @@ function firstGraphemes(text: string, count: number): string {
   return segments.slice(0, count).join('');
 }
 
-/** The first grapheme, upper-cased: a neutral tile's single letter (D3). */
-export function initial(label: string): string {
-  const name = label.trim();
-  return name ? firstGraphemes(name, 1).toUpperCase() : '?';
-}
-
 /**
  * Up to two characters — the first letters of the first two words, or the
  * first two graphemes of a single word. `Intl.Segmenter` (not `name[0]`/
@@ -70,7 +64,10 @@ export function initial(label: string): string {
 export function monogram(label: string): string {
   const name = label.trim();
   if (!name) return '?';
-  const words = name.split(/\s+/).filter(Boolean);
+  /* A punctuation-only word is a separator, not a word: "Tests · bench" was
+     "T·". Emoji are symbols, not punctuation, so "🤖 Support bot" keeps 🤖. */
+  const lettered = name.split(/\s+/).filter((word) => word && !/^\p{P}+$/u.test(word));
+  const words = lettered.length > 0 ? lettered : name.split(/\s+/).filter(Boolean);
   const result =
     words.length >= 2
       ? firstGraphemes(words[0], 1) + firstGraphemes(words[1], 1)

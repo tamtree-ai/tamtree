@@ -310,9 +310,9 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
               <thead>
                 <Tr>
                   <Th>Workflow</Th>
-                  <Th numeric>Runs</Th>
-                  <Th numeric>Success</Th>
-                  <Th numeric>Cost</Th>
+                  <Th fit numeric>Runs</Th>
+                  <Th fit numeric>Success</Th>
+                  <Th fit numeric>Cost</Th>
                 </Tr>
               </thead>
               <tbody>
@@ -328,13 +328,13 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
                           {f.name}
                         </Link>
                       </Td>
-                      <Td className="tabular-nums text-ink-2" numeric>
+                      <Td fit className="tabular-nums text-ink-2" numeric>
                         {nf.format(f.runs)}
                       </Td>
-                      <Td numeric className={success < 90 ? 'text-danger-ink' : 'text-ink-2'}>
+                      <Td fit numeric className={success < 90 ? 'text-danger-ink' : 'text-ink-2'}>
                         {success.toFixed(1)}%
                       </Td>
-                      <Td className="tabular-nums text-ink-2" numeric>
+                      <Td fit className="tabular-nums text-ink-2" numeric>
                         {money(f.cost_usd)}
                       </Td>
                     </Tr>

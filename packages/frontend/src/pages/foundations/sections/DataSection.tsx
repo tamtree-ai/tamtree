@@ -14,6 +14,7 @@ import {
   MenuTrigger,
   RowActionButton,
   RowActions,
+  StatStrip,
   StatTile,
   Table,
   TableFrame,
@@ -42,13 +43,13 @@ export function DataSection() {
       title="The same record, three surfaces."
       lede="A tile measures, a table compares, a card introduces. Each states the window it measured — a figure without one is a claim we cannot support."
     >
-      <Specimen title="Stat tile" code=".tile" note="Micro-label, one big tabular figure, the window.">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Specimen title="Stat strip" code=".tile" note="One bordered row: a sentence-case label, one tabular figure, the window.">
+        <StatStrip>
           <StatTile label="Runs completed" value="3,482" detail="vs. previous 7 days" delta={{ direction: 'up', label: '12.4%' }} />
           <StatTile label="Failure rate" value="1.8%" detail="vs. previous 7 days" delta={{ direction: 'down', label: '0.3pt' }} />
           <StatTile label="Spend" value="$412.80" detail="month to date" />
           <StatTile label="Answer quality" value="—" detail="No samples yet" />
-        </div>
+        </StatStrip>
         <StageNote>
           <strong className="font-[640] text-ink">The em dash is doing real work.</strong> “Answer
           quality —” means we have not measured it. A zero would mean we measured zero, which is a
@@ -107,8 +108,7 @@ export function DataSection() {
             <EntityCard
               key={r.name}
               to="#"
-              tone={r.tone}
-              leading={<IdentityTile id={r.name} label={r.name} tone={r.tone === 'neutral' ? undefined : 'warn'} />}
+              leading={<IdentityTile id={r.name} label={r.name} />}
               title={r.name}
               badge={<Identifier>v12</Identifier>}
               description="Answers refund questions from the billing knowledge base, and escalates anything it cannot cite."

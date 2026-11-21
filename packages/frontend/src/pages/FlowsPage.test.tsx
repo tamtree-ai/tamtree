@@ -897,6 +897,96 @@ describe('FlowsPage page frame', () => {
     expect(screen.getByText('$3.50')).toBeTruthy();
   });
 
+  it('counts top-level workflows, names the median, and gives volume deltas their window (T18, T19)', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' })],
+      rollup7: {
+        totals: {
+          // Nested children are in the rollup's total but are not rows.
+          flows_total: 3,
+          added_this_month: 1,
+          runs: 12,
+          runs_prev: 8,
+          avg_run_ms: 2400,
+          spend_usd: 0,
+          spend_prev: 0,
+        },
+        items: [],
+      },
+    });
+    await mountFlowsPage();
+
+    expect(await screen.findByText('3 incl. nested · 1 new this month')).toBeTruthy();
+    expect(screen.getByText('Median run time')).toBeTruthy();
+    const runsDelta = screen.getByText('+4 vs prev. 7d');
+    expect(runsDelta.parentElement?.className).toContain('text-ink-3');
+    // Both spend periods are zero: nothing to compare, so no "$0.00" badge.
+    expect(screen.queryByText(/\$0\.00 vs prev/)).toBeNull();
+  });
+
+  it('quiets the table: a count under five runs, a word for resting states (T20)', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'One-off' }),
+        flow({ id: 'f2', name: 'Busy one', published_version: 2 }),
+        flow({ id: 'f3', name: 'Stuck one', publish_status: 'blocked' }),
+      ],
+      rollup30: {
+        items: [
+          { flow_id: 'f1', runs: 1, runs_by_day: [], last_run_at: null, spend_usd: 0, failed_runs: 1 },
+          { flow_id: 'f2', runs: 10, runs_by_day: [], last_run_at: null, spend_usd: 0, failed_runs: 5 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByText('One-off');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+
+    const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+    expect(within(row('One-off')).getByText('0/1').className).not.toContain('text-warn-ink');
+    expect(within(row('One-off')).getByText('Draft').className).toContain('text-ink-2');
+    expect(within(row('Busy one')).getByText('50%').className).toContain('text-warn-ink');
+    expect(within(row('Stuck one')).getByText('Blocked').tagName).not.toBe('TD');
+  });
+
+  it('counts tabs over the search, not over every workflow (round 3)', async () => {
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' }), flow({ id: 'f2', name: 'Refund crew' })],
+    });
+    await mountFlowsPage();
+    await screen.findByText('Refund crew');
+    fireEvent.change(screen.getByLabelText('Search workflows'), { target: { value: 'zzqx' } });
+    const all = screen.getByRole('tab', { name: /^All/ });
+    expect(within(all).getByText('0')).toBeTruthy();
+  });
+
+  it('gives a card time, not repeated marks (round 3)', async () => {
+    localStorage.setItem('tamtree.flows.view', 'cards');
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Quiet draft' }),
+        flow({ id: 'f2', name: 'Stuck one', publish_status: 'blocked', published_version: 3 }),
+      ],
+      rollup30: {
+        items: [
+          { flow_id: 'f1', runs: 0, runs_by_day: [], last_run_at: null, spend_usd: 0, failed_runs: 0 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByText('Quiet draft');
+
+    expect(screen.queryByText('v0')).toBeNull();
+    expect(screen.getByText('v3')).toBeTruthy();
+    // Draft is a word in the footer, not a badge; Blocked keeps its badge.
+    expect(screen.getByText('Draft ·')).toBeTruthy();
+    expect(await screen.findByText(/No runs in 30d · updated/)).toBeTruthy();
+    expect(screen.getByText('Blocked')).toBeTruthy();
+    // Every card marks its kind with an icon, crew or not (Prasad, 2026-11-21).
+    expect(screen.getAllByRole('img', { name: 'Step-by-step workflow' })).toHaveLength(2);
+  });
+
   it('degrades the stat strip to — on a rollup failure without blanking the list', async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://test');
@@ -1585,13 +1675,16 @@ describe('FlowsPage projects (authz A9)', () => {
     stubListingApi({ ...projectWorld(), role: 'viewer' });
     await mountFlowsPage();
     await screen.findByText('Scratch');
-    expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull();
+    openMenu(screen.getByRole('button', { name: 'More workflow actions' }));
+    await screen.findByRole('menuitem', { name: 'Import workflow' });
+    expect(screen.queryByRole('menuitem', { name: 'Manage projects…' })).toBeNull();
   });
 
   it('creates a project and lists root folders only, each with a project picker', async () => {
     const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
     await mountFlowsPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+    openMenu(await screen.findByRole('button', { name: 'More workflow actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage projects…' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('1 folder · 2 workflows')).toBeTruthy();
@@ -1609,7 +1702,8 @@ describe('FlowsPage projects (authz A9)', () => {
   it('puts a root folder in a project', async () => {
     const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
     await mountFlowsPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+    openMenu(await screen.findByRole('button', { name: 'More workflow actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage projects…' }));
 
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('combobox', { name: 'Project for Sales' }));
@@ -1624,7 +1718,8 @@ describe('FlowsPage projects (authz A9)', () => {
   it('renames a project', async () => {
     const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
     await mountFlowsPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+    openMenu(await screen.findByRole('button', { name: 'More workflow actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage projects…' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rename Support' }));
     fireEvent.change(screen.getByLabelText('New name for Support'), { target: { value: 'Customer care' } });
@@ -1639,7 +1734,8 @@ describe('FlowsPage projects (authz A9)', () => {
   it('deletes a project only after confirming', async () => {
     const fetchMock = stubListingApi({ ...projectWorld(), role: 'editor' });
     await mountFlowsPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Projects' }));
+    openMenu(await screen.findByRole('button', { name: 'More workflow actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage projects…' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Delete Support' }));
     expect(await screen.findByText('Delete “Support”?')).toBeTruthy();

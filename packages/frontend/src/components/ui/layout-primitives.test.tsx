@@ -84,13 +84,13 @@ describe('PageHeader', () => {
   });
 
   /* Meridian ships one family, so there is no display face to opt into — the
-     page title is distinguished by size alone. `text-2xl` is --t-display (28px)
-     and the largest step in the system: one per page, nothing above it. */
+     page title is distinguished by size alone: 24px open (7bc63e0c; 28px
+     --t-display was too heavy beside the band), the largest type on a page. */
   it('sets the page title at the scale ceiling', () => {
     router(<PageHeader title="Refund Assistant" />);
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.className).not.toContain('font-display');
-    expect(heading.className).toContain('text-2xl');
+    expect(heading.className).toContain('text-[24px]');
   });
 
   /* The initial is brand-coloured and one step larger. It is split in the tree
@@ -112,12 +112,14 @@ describe('PageHeader', () => {
      record's name. The cap belongs to the name, and the walk gets there by
      descending through `children` only — a tile renders its own initials, so
      nothing the walk can see belongs to it. */
-  /* "Learn more" is small text on the band, so it takes the darker ink step
-     (5.11:1 on --band); the accent itself is 3.01:1 there (T5). */
-  it('sets the docs link in brand ink, not the accent', () => {
+  /* D9: "Learn more" is set in the lede's ink with a quiet underline, not in
+     brand, so it stops competing with the primary button. */
+  it('sets the docs link in the lede ink, underlined, not in brand', () => {
     router(<PageHeader title="Workflows" lede="Wire your agents together." docs="user-guide/workflows" />);
     const link = screen.getByRole('link', { name: 'Learn more about Workflows' });
-    expect(link.className).toContain('text-brand-ink');
+    expect(link.className).toContain('text-ink-2');
+    expect(link.className).toContain('underline');
+    expect(link.className).not.toContain('text-brand');
   });
 
   it('caps the record name, not the identity tile beside it', () => {
@@ -283,7 +285,7 @@ describe('PageHeader', () => {
     // Stuck, but only just. The band exists so that the collapse cannot undo
     // the scroll that caused it, and 171 is inside it.
     await scrollTo(171);
-    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-[24px]');
     expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
     expect(flips()).toBe(0);
   });
@@ -296,7 +298,7 @@ describe('PageHeader', () => {
     expect(header.className).not.toContain('py-3');
     // One step down the scale, not two: 16px is what a card title is set at.
     expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-xl');
-    expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('text-2xl');
+    expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('text-[24px]');
     // Folded, not unmounted: the facts and the prose stay in the DOM and in the
     // a11y tree, so tabbing back into them scrolls the hero open again.
     const fold = (text: string) => screen.getByText(text).closest('.grid')?.className;
@@ -336,7 +338,7 @@ describe('PageHeader', () => {
     await scrollTo(0);
 
     expect(header.className).toContain('py-3');
-    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-[24px]');
     expect(screen.getByText('v3').closest('.grid')?.className).toContain('grid-rows-[1fr]');
     expect(flips()).toBe(2);
   });
@@ -355,7 +357,7 @@ describe('PageHeader', () => {
       scroller.dispatchEvent(new Event('scroll'));
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-2xl');
+    expect(screen.getByRole('heading', { level: 1 }).className).toContain('text-[24px]');
   });
 });
 

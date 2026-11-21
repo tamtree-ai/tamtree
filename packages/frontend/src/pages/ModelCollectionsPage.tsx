@@ -298,19 +298,15 @@ export function ModelCollectionsPage() {
             <EntityCard
               key={collection.id}
               to={`/model-collections/${collection.id}`}
-              tone={collectionTone(collection)}
               leading={
-                <IdentityTile
-                  id={collection.id}
-                  label={collection.name}
-                  tone={collectionTone(collection)}
-                />
+                <IdentityTile id={collection.id} label={collection.name} />
               }
+              /* Sized to its content: the common (Flows) card. */
+              className="min-h-0"
               title={collection.name}
               badge={<Identifier>{collection.slug}</Identifier>}
-              description={
-                collection.description || <span className="italic">No description yet</span>
-              }
+              /* R2-F-012: omit an empty description rather than say so. */
+              description={collection.description}
               chips={collectionChips(collection).map((chip) => (
                 <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
               ))}
@@ -358,23 +354,23 @@ export function ModelCollectionsPage() {
             <thead>
               <tr>
                 <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <Th>Default model</Th>
-                <Th>Purpose</Th>
-                <SortableTh
+                <Th fit>Default model</Th>
+                <Th fit>Purpose</Th>
+                <SortableTh fit
                   label="Models"
                   sortKey="models"
                   sort={colSort}
                   onSort={toggleSort}
                   numeric
                 />
-                <SortableTh
+                <SortableTh fit
                   label="Agents"
                   sortKey="agents"
                   sort={colSort}
                   onSort={toggleSort}
                   numeric
                 />
-                <Th aria-label="Actions" />
+                <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -386,12 +382,7 @@ export function ModelCollectionsPage() {
                 >
                   <TdTitle tone={collectionTone(collection)}>
                     <span className="flex items-center gap-2.5">
-                      <IdentityTile
-                        id={collection.id}
-                        label={collection.name}
-                        size="sm"
-                        tone={collectionTone(collection)}
-                      />
+                      <IdentityTile id={collection.id} label={collection.name} size="sm" />
                       <span className="truncate">{collection.name}</span>
                       {collection.builtin && (
                         <Tooltip content="Predefined — this one can’t be deleted">
@@ -414,25 +405,25 @@ export function ModelCollectionsPage() {
                       )}
                     </span>
                   </TdTitle>
-                  <Td>
+                  <Td fit>
                     {collection.members[0]?.name ?? (
                       <span className="text-warn-ink">none — falls back</span>
                     )}
                   </Td>
-                  <Td>{modalityLabel(collection.modality)}</Td>
+                  <Td fit>{modalityLabel(collection.modality)}</Td>
                   {/* Zero is the honest number — the collection really does hold
                       nothing — and it is also the problem, so it says so. */}
-                  <Td numeric>
+                  <Td fit numeric>
                     {collection.members.length === 0 ? (
                       <span className="text-warn-ink">none</span>
                     ) : (
                       collection.members.length
                     )}
                   </Td>
-                  <Td numeric>
+                  <Td fit numeric>
                     {collection.used_by_agents === 0 ? '—' : collection.used_by_agents}
                   </Td>
-                  <Td numeric onClick={(event) => event.stopPropagation()}>
+                  <Td fit numeric onClick={(event) => event.stopPropagation()}>
                     <CollectionActionsMenu
                       collection={collection}
                       pinned={pinned.has(collection.id)}

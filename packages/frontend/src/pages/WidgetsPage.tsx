@@ -29,8 +29,8 @@ import {
   Td,
   TdTitle,
   Th,
-  Timestamp,
   Tr,
+  TdDate,
 } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { listWidgets, type Widget } from '../lib/widgets';
@@ -112,25 +112,25 @@ function WidgetTable({ widgets }: { widgets: Widget[] }) {
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Mode</Th>
+            <Th fit>Mode</Th>
             <Th>Embedded on</Th>
-            <Th>Status</Th>
-            <Th>Updated</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Status</Th>
+            <Th fit>Updated</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
           {widgets.map((widget) => (
             <Tr key={widget.id} interactive onClick={() => navigate(`/widgets/${widget.id}`)}>
               <TdTitle>{widget.name}</TdTitle>
-              <Td className="text-ink-2">{widget.config.mode ?? 'bubble'}</Td>
+              <Td fit className="text-ink-2">{widget.config.mode ?? 'bubble'}</Td>
               <Td className="text-ink-2">{originsLabel(widget)}</Td>
-              <Td>
+              <Td fit>
                 <Badge tone={widget.is_active ? 'good' : 'neutral'}>
                   {widget.is_active ? 'Active' : 'Paused'}
                 </Badge>
               </Td>
-              <Td className="text-ink-2"><Timestamp iso={widget.updated_at} format="relative" /></Td>
+              <TdDate iso={widget.updated_at} />
               <RowActions>
                 <RowActionButton
                   label={`Edit & embed ${widget.name}`}

@@ -32,7 +32,7 @@ import {
   Th,
   Tr,
   useToast,
-  Timestamp,
+  TdDate,
 } from '../components/ui';
 import { deletePersona, listPersonas, type Persona } from '../lib/personas';
 
@@ -96,9 +96,9 @@ export function PersonasPage() {
             <thead>
               <Tr>
                 <Th>Name</Th>
-                <Th>Version</Th>
-                <Th>Updated</Th>
-                <Th aria-label="Actions" />
+                <Th fit>Version</Th>
+                <Th fit>Updated</Th>
+                <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
@@ -112,8 +112,8 @@ export function PersonasPage() {
                       {persona.name}
                     </Link>
                   </TdTitle>
-                  <Td className="text-ink-2">v{persona.version}</Td>
-                  <Td className="text-ink-2"><Timestamp iso={persona.updated_at} /></Td>
+                  <Td fit className="text-ink-2">v{persona.version}</Td>
+                  <TdDate iso={persona.updated_at} />
                   <RowActions>
                     <RowActionButton
                       label={`Edit ${persona.name}`}

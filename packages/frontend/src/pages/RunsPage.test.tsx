@@ -163,7 +163,7 @@ describe('RunsPage', () => {
   });
 
 
-  it('lists runs with workflow name, status, trigger, steps, and duration', async () => {
+  it('lists runs with workflow name, status, trigger, and duration', async () => {
     stubApi({
       runs: [
         run({}),
@@ -190,6 +190,27 @@ describe('RunsPage', () => {
     expect(screen.getByText('12 s')).toBeTruthy(); // 10:00:01 → 10:00:13
   });
 
+  it('shows only the columns a run history is scanned by', async () => {
+    stubApi({ runs: [run({})] });
+    mount();
+
+    await screen.findByText('Support Assistant');
+    const headers = within(screen.getByRole('table'))
+      .getAllByRole('columnheader')
+      .map((th) => th.textContent?.trim())
+      .filter(Boolean);
+    expect(headers).toEqual(['Workflow', 'Status', 'Started by', 'Started', 'Duration', 'Cost']);
+  });
+
+  it('shows what the checks did beside the status, not in a column of their own', async () => {
+    stubApi({ runs: [run({ status: 'succeeded', trust_status: 'blocked' })] });
+    mount();
+
+    const table = await screen.findByRole('table');
+    expect(within(table).queryByRole('columnheader', { name: 'Checks' })).toBeNull();
+    expect(within(table).getByText('Done').closest('td')?.textContent).toMatch(/Done.*Blocked/);
+  });
+
   it('names the version each run executed, or Draft for a test run (A3)', async () => {
     stubApi({
       runs: [
@@ -201,7 +222,8 @@ describe('RunsPage', () => {
 
     await screen.findAllByText('Support Assistant');
     const table = screen.getByRole('table');
-    expect(within(table).getByRole('columnheader', { name: 'Version' })).toBeInTheDocument();
+    // Under the workflow name, not a column of its own.
+    expect(within(table).queryByRole('columnheader', { name: 'Version' })).toBeNull();
     expect(within(table).getByText('Draft')).toBeInTheDocument();
     expect(within(table).getByText('v3')).toBeInTheDocument();
   });
@@ -462,7 +484,7 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
     expect(row?.lastElementChild?.textContent).toBe('—');
   });
 
-  it('totals a chat’s steps and finished time on its row (N4)', async () => {
+  it('totals a chat’s finished time on its row (N4)', async () => {
     stubApi({
       groups: [
         { kind: 'conversation', conversation: conversation({ step_count: 14, duration_ms: 6500 }) },
@@ -472,7 +494,7 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
 
     const row = (await screen.findByText('Chat · 3 turns')).closest('tr');
     const cells = Array.from(row?.querySelectorAll('td') ?? []).map((td) => td.textContent);
-    expect(cells.slice(-3, -1)).toEqual(['14', '6.5 s']);
+    expect(cells.slice(-2, -1)).toEqual(['6.5 s']);
   });
 
   it('says how many turns matched while a status filter is on (O1)', async () => {

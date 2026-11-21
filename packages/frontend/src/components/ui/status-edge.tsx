@@ -20,8 +20,12 @@ import { cn } from '../../lib/utils';
    radius the container has — 0 for a table cell, which renders as before. */
 export type EdgeTone = 'neutral' | 'good' | 'warn' | 'danger' | 'running' | 'live' | 'brand';
 
+/* `neutral` is transparent (enterprise-ui-polish round 3). A grey bar on every
+   card and row in a calm list read as a stray heavy border, not as a status,
+   and it diluted the coloured edges that do mean something. The 3px is still
+   reserved, so content does not shift when a record's tone changes. */
 const TONE: Record<EdgeTone, string> = {
-  neutral: 'before:border-l-line-2',
+  neutral: 'before:border-l-transparent',
   good: 'before:border-l-good',
   warn: 'before:border-l-warn',
   danger: 'before:border-l-danger',

@@ -23,13 +23,13 @@ import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, P
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast, TdDate } from '../components/ui';
+import { countOrDash } from '../lib/format';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import {
   authTypeLabel,
   serverAttentionItem,
-  serverAttentionTone,
   serverCountChips,
   serverNeverSynced,
   serverStatusLabel,
@@ -325,15 +325,18 @@ function ServerCard({
   approving: boolean;
 }) {
   const navigate = useNavigate();
-  const tone = serverAttentionTone(server);
   const agentsUsing = item?.agents_using ?? 0;
-  const hasCalls = (item?.calls_by_day ?? []).some((v) => v > 0);
+  const calls = item?.calls ?? 0;
+  /* The Flows card's rules (the common card): a sparkline needs calls on 3+
+     days; a resting status is a quiet footer word, a badge only for trouble. */
+  const activeDays = (item?.calls_by_day ?? []).filter((v) => v > 0).length;
+  const trouble = server.status === 'error' || server.status === 'pending_review';
 
   return (
     <EntityCard
       to={`/tools/servers/${server.id}`}
-      tone={tone}
-      leading={<IdentityTile id={server.id} label={server.name} tone={tone === 'warn' ? 'warn' : undefined} neutral />}
+      className="min-h-0"
+      leading={<IdentityTile id={server.id} label={server.name} />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
@@ -342,38 +345,50 @@ function ServerCard({
       description={server.description}
       chips={
         <>
+          {trouble && (
+            <Badge tone={server.status === 'error' ? 'danger' : 'warn'}>
+              {serverStatusLabel(server.status)}
+            </Badge>
+          )}
           {serverCountChips(server, item).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
+          {agentsUsing > 0 && (
+            <CountChip count={agentsUsing} label={agentsUsing === 1 ? 'agent' : 'agents'} />
+          )}
         </>
       }
-      metrics={
-        hasCalls ? (
-          <div className="flex items-center gap-2">
-            <div className="w-14 shrink-0">
-              <Sparkline
-                values={item!.calls_by_day}
-                ariaLabel={`${item!.calls} call${item!.calls === 1 ? '' : 's'} over the last 7 days`}
-                formatValue={(v) => `${v} call${v === 1 ? '' : 's'}`}
-              />
-            </div>
-            <span className="shrink-0 tabular-nums text-sm text-ink-3">
-              {item!.calls} call{item!.calls === 1 ? '' : 's'}
-            </span>
-          </div>
-        ) : undefined
-      }
       footer={
-        <span className="truncate">
-          {agentsUsing} agent{agentsUsing === 1 ? '' : 's'} · {serverStatusLabel(server.status)} ·{' '}
-          {server.last_sync_at ? (
-            <>
-              synced <Timestamp iso={server.last_sync_at} format="relative" />
-            </>
-          ) : (
-            'never synced'
+        <>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {!trouble && <span className="shrink-0">{serverStatusLabel(server.status)} ·</span>}
+            <span className="truncate">
+              {server.last_sync_at ? (
+                <>
+                  synced <Timestamp iso={server.last_sync_at} format="age" />
+                </>
+              ) : (
+                'never synced'
+              )}
+            </span>
+          </span>
+          {calls > 0 && (
+            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+              {activeDays >= 3 && (
+                <span className="w-14">
+                  <Sparkline
+                    values={item?.calls_by_day ?? []}
+                    ariaLabel={`${calls} call${calls === 1 ? '' : 's'} over the last 7 days`}
+                    formatValue={(v) => `${v} call${v === 1 ? '' : 's'}`}
+                  />
+                </span>
+              )}
+              <span>
+                {calls} call{calls === 1 ? '' : 's'} · 7d
+              </span>
+            </span>
           )}
-        </span>
+        </>
       }
       pin={<ServerPinToggle server={server} pinned={pinned} onToggle={onTogglePin} />}
       actions={
@@ -395,6 +410,7 @@ function ServerCard({
 
 function ServersTable({
   servers,
+  rollupById,
   pinned,
   onTogglePin,
   onSync,
@@ -404,6 +420,8 @@ function ServersTable({
   approvingId,
 }: {
   servers: McpServer[];
+  /** For the Agents and Calls columns; `—` while it loads. */
+  rollupById: Map<string, McpServerRollupItem>;
   pinned: Set<string>;
   onTogglePin: (id: string) => void;
   onSync: (id: string) => void;
@@ -419,11 +437,13 @@ function ServersTable({
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Tools</Th>
-            <Th>Status</Th>
-            <Th>Last synced</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Auth</Th>
+            <Th fit numeric>Tools</Th>
+            <Th fit numeric>Agents</Th>
+            <Th fit numeric>Calls · 7d</Th>
+            <Th fit>Status</Th>
+            <Th fit>Last synced</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -434,8 +454,10 @@ function ServersTable({
               >
                 <Td className="font-medium text-ink">
                   <div className="flex items-center gap-2.5">
-                    <IdentityTile id={server.id} label={server.name} size="sm" neutral />
-                    <span className="truncate">{server.name}</span>
+                    <IdentityTile id={server.id} label={server.name} size="sm" />
+                    <span className="truncate" title={server.description || undefined}>
+                      {server.name}
+                    </span>
                     {pinned.has(server.id) && (
                       <>
                         <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -444,13 +466,17 @@ function ServersTable({
                     )}
                   </div>
                 </Td>
-                <Td className="max-w-xs truncate text-ink-3">{server.description}</Td>
-                <Td className="text-ink-2 tabular-nums">{server.tool_count}</Td>
-                <Td className="text-ink-2">{serverStatusLabel(server.status)}</Td>
-                <Td className="text-ink-2">
-                  {server.last_sync_at ? <Timestamp iso={server.last_sync_at} format="relative" /> : 'Never'}
+                <Td fit className="text-ink-2">{authTypeLabel(server.auth_type)}</Td>
+                <Td fit numeric className="text-ink-2">{countOrDash(server.tool_count)}</Td>
+                <Td fit numeric className="text-ink-2">
+                  {countOrDash(rollupById.get(server.id)?.agents_using)}
                 </Td>
-                <Td numeric onClick={(event) => event.stopPropagation()}>
+                <Td fit numeric className="text-ink-2">
+                  {countOrDash(rollupById.get(server.id)?.calls)}
+                </Td>
+                <Td fit className="text-ink-2">{serverStatusLabel(server.status)}</Td>
+                <TdDate iso={server.last_sync_at} empty="Never" />
+                <Td fit numeric onClick={(event) => event.stopPropagation()}>
                   <ServerActionsMenu
                     server={server}
                     pinned={pinned.has(server.id)}
@@ -897,6 +923,7 @@ export function ToolsPage() {
             ) : (
               <ServersTable
                 servers={serverRows}
+                rollupById={rollupById}
                 pinned={pinned}
                 onTogglePin={togglePin}
                 onSync={(id) => sync.mutate(id)}

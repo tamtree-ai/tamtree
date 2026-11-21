@@ -20,6 +20,7 @@ export function SortableTh<K extends string>({
   sort,
   onSort,
   numeric = false,
+  fit = false,
 }: {
   label: string;
   sortKey: K;
@@ -27,6 +28,8 @@ export function SortableTh<K extends string>({
   onSort: (key: K) => void;
   /** Matches `Th`/`Td` — right-aligned, for a column of figures. */
   numeric?: boolean;
+  /** Matches `Th`/`Td` — shrinks the column to its content. */
+  fit?: boolean;
 }) {
   const active = sort?.key === sortKey;
   const Icon = active ? (sort.direction === 'asc' ? ChevronUp : ChevronDown) : ChevronsUpDown;
@@ -35,6 +38,7 @@ export function SortableTh<K extends string>({
     // it is only meaningful on an element with the columnheader role.
     <Th
       numeric={numeric}
+      fit={fit}
       aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
     >
       <button

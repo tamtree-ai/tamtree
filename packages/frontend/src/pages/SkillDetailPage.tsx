@@ -47,7 +47,6 @@ import {
   hasUpdateAvailable,
   provenanceLabel,
   repoLabel,
-  skillAttentionTone,
   skillStatus,
 } from '../lib/skill-card';
 import { checkSkillUpstream, deleteSkill, type Skill } from '../lib/skills';
@@ -176,11 +175,7 @@ export function SkillDetailPage() {
           }
           title={
             <span className="flex items-center gap-3">
-              <IdentityTile
-                id={skill.id}
-                label={draft.name || skill.name}
-                tone={skillAttentionTone(skill) === 'neutral' ? undefined : 'warn'}
-              />
+              <IdentityTile id={skill.id} label={draft.name || skill.name} />
               {draft.name || skill.name}
             </span>
           }

@@ -37,8 +37,9 @@ export function TypeSection() {
       </Stage>
       <StageNote>
         <strong className="font-[640] text-ink">The micro-label is the signature.</strong> Every
-        field label, table header, section eyebrow and stat caption is that one 11px uppercase
-        treatment. It is what keeps a dense screen scannable — at 11px in <code>--ink-3</code> the
+        field label, table header and section eyebrow is that one 11px uppercase treatment. Stat
+        labels and the rail's group labels are the exception: sentence case, no tracking, so a
+        listing carries one row of capitals (its table header) rather than three. It is what keeps a dense screen scannable — at 11px in <code>--ink-3</code> the
         labels read as scaffolding and stop competing with the values they name. All numbers set
         tabular, so a column of figures lines up on the decimal.
       </StageNote>

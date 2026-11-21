@@ -27,33 +27,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Timestamp, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
+import { countOrDash } from '../lib/format';
 import { type Agent, deleteAgent, listAgents } from '../lib/agents';
 import { listModelProfiles, type ModelProfile } from '../lib/models';
 import { usePinned } from '../lib/pinned';
+import { spendVolumeDelta, volumeDelta } from '../lib/stat-delta';
 import { cn } from '../lib/utils';
 
 const nf = new Intl.NumberFormat('en-US');
 const money = (value: string | number) => `$${Number(value).toFixed(2)}`;
 const formatRunTime = (ms: number | null): string => (ms == null ? '—' : `${(ms / 1000).toFixed(1)}s`);
-
-type Delta = { label: string; direction: 'up' | 'down' | 'flat' };
-
-function countDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (diff === 0) return { label: '0', direction: 'flat' };
-  return { label: `${diff > 0 ? '+' : ''}${nf.format(diff)}`, direction: diff > 0 ? 'up' : 'down' };
-}
-
-function spendDelta(current: number, prev: number): Delta {
-  const diff = current - prev;
-  if (Math.abs(diff) < 0.005) return { label: '$0.00', direction: 'flat' };
-  return { label: `${diff > 0 ? '+' : '-'}$${Math.abs(diff).toFixed(2)}`, direction: diff > 0 ? 'up' : 'down' };
-}
 
 type TabKey = 'all' | 'recent' | 'updated' | 'stale';
 
@@ -242,6 +230,7 @@ function PinToggle({
 function AgentCard({
   agent,
   entry,
+  recent,
   pinned,
   onTogglePin,
   onRemove,
@@ -249,6 +238,8 @@ function AgentCard({
 }: {
   agent: Agent;
   entry: AgentRollupEntry | undefined;
+  /** The 30-day rollup: the last run the footer states (as on Flows). */
+  recent?: AgentRollupEntry | undefined;
   pinned: boolean;
   onTogglePin: () => void;
   onRemove: () => void;
@@ -257,42 +248,68 @@ function AgentCard({
   const navigate = useNavigate();
   const tone = agentAttentionTone(agent);
   const runs = entry?.runs ?? 0;
-  const hasRuns = (entry?.runs_by_day ?? []).some((v) => v > 0);
+  /* The Flows card's rules (the common card): a sparkline needs runs on 3+
+     days, and the footer says *when*. */
+  const activeDays = (entry?.runs_by_day ?? []).filter((v) => v > 0).length;
+  /* "Workspace default" on most cards was a repeated mark; a model is named
+     only when the agent picked one. */
+  const model = agent.model_profile_name;
 
   return (
     <EntityCard
       to={`/agents/${agent.id}`}
-      tone={tone}
+      className="min-h-0"
       leading={<AgentInitialTile agent={agent} />}
       title={agent.name}
-      badge={<Identifier>v{agent.version}</Identifier>}
+      /* A version is news once there is a second one: `v1` on every card was
+         a repeated mark. */
+      badge={agent.version > 1 ? <Identifier>v{agent.version}</Identifier> : undefined}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={agent.description}
       chips={
         <>
+          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
           {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
-          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
         </>
       }
       footer={
         <>
-          <span className="truncate">{agent.model_profile_name ?? 'Workspace default'}</span>
-          {hasRuns && (
-            <div className="mx-2 w-14 shrink-0">
-              <Sparkline
-                values={entry?.runs_by_day ?? []}
-                ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
-                formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
-              />
-            </div>
-          )}
-          <span className="shrink-0 tabular-nums">
-            {runs} run{runs === 1 ? '' : 's'}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate" title={model ?? undefined}>
+              {model ? `${model} · ` : ''}
+              {recent?.last_run_at ? (
+                <>
+                  Ran <Timestamp iso={recent.last_run_at} format="age" />
+                </>
+              ) : (
+                <>
+                  {/* Only the 30-day window is known, so not "Never run". */}
+                  {recent ? 'No runs in 30d · ' : ''}updated{' '}
+                  <Timestamp iso={agent.updated_at} format="age" />
+                </>
+              )}
+            </span>
           </span>
+          {runs > 0 && (
+            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+              {activeDays >= 3 && (
+                <span className="w-14">
+                  <Sparkline
+                    values={entry?.runs_by_day ?? []}
+                    ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
+                    formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
+                  />
+                </span>
+              )}
+              <span>
+                {runs} run{runs === 1 ? '' : 's'} · 7d
+              </span>
+            </span>
+          )}
         </>
       }
       pin={<PinToggle agent={agent} pinned={pinned} onToggle={onTogglePin} />}
@@ -315,6 +332,7 @@ function AgentCard({
  *  the two views can never disagree about which agents match the filters. */
 function AgentsTable({
   agents,
+  rollupById,
   modelProfiles,
   pinned,
   onTogglePin,
@@ -322,6 +340,9 @@ function AgentsTable({
   removingId,
 }: {
   agents: Agent[];
+  /** The 7-day rollup, for the Runs and Last run columns. Absent while it
+   *  loads or if it failed — the cells read `—`, never a guessed 0. */
+  rollupById: Map<string, AgentRollupEntry>;
   /** Task 7.8: looked up by `agent.model_profile_id` for the Model column's
    *  provider chip. */
   modelProfiles: ModelProfile[] | undefined;
@@ -337,11 +358,14 @@ function AgentsTable({
         <thead>
           <Tr>
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Model</Th>
-            <Th>Version</Th>
-            <Th>Updated</Th>
-            <Th aria-label="Actions" />
+            <Th fit>Model</Th>
+            <Th fit numeric>Tools</Th>
+            <Th fit numeric>Skills</Th>
+            <Th fit numeric>Runs · 7d</Th>
+            <Th fit>Last run</Th>
+            <Th fit>Version</Th>
+            <Th fit>Updated</Th>
+            <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
@@ -354,7 +378,14 @@ function AgentsTable({
               <TdTitle tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}>
                 <div className="flex items-center gap-2.5">
                   <AgentInitialTile agent={agent} size="sm" />
-                  <span className="truncate">{agent.name}</span>
+                  {/* A cap, so `truncate` has a width to truncate at: an auto-layout
+                      cell grows to its content, and one long crew-member name
+                      ("Order Desk (crew, …) · Order Lookup") pushed Updated past
+                      the frame at 1440 once Tools and Skills became columns. The
+                      model chip below is capped for the same reason. */}
+                  <span className="max-w-[18rem] truncate" title={agent.description || agent.name}>
+                    {agent.name}
+                  </span>
                   {pinned.has(agent.id) && (
                     <>
                       <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -363,16 +394,22 @@ function AgentsTable({
                   )}
                 </div>
               </TdTitle>
-              <Td className="max-w-xs truncate text-ink-3">{agent.description}</Td>
-              <Td className="text-ink-2">
+              <Td fit className="text-ink-2">
                 <ModelChip
                   provider={modelProfiles?.find((p) => p.id === agent.model_profile_id)?.provider}
                   model={agent.model_profile_name}
+                  className="max-w-[11rem]"
                 />
               </Td>
-              <Td className="text-ink-2">v{agent.version}</Td>
-              <Td className="text-ink-2"><Timestamp iso={agent.updated_at} /></Td>
-              <Td numeric onClick={(event) => event.stopPropagation()}>
+              <Td fit numeric className="text-ink-2">{countOrDash(agent.tool_ids.length)}</Td>
+              <Td fit numeric className="text-ink-2">{countOrDash(agent.skill_version_ids.length)}</Td>
+              <Td fit numeric className="text-ink-2">
+                {countOrDash(rollupById.get(agent.id)?.runs)}
+              </Td>
+              <TdDate iso={rollupById.get(agent.id)?.last_run_at} />
+              <Td fit className="text-ink-2">v{agent.version}</Td>
+              <TdDate iso={agent.updated_at} />
+              <Td fit numeric onClick={(event) => event.stopPropagation()}>
                 <AgentActionsMenu
                   agent={agent}
                   pinned={pinned.has(agent.id)}
@@ -425,7 +462,7 @@ function AgentsStatStrip({
       <StatTile
         label="Runs · last 7 days"
         value={totals ? nf.format(totals.runs) : fallback}
-        delta={totals ? countDelta(totals.runs, totals.runs_prev) : undefined}
+        delta={totals ? volumeDelta(totals.runs, totals.runs_prev) : undefined}
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
@@ -433,7 +470,7 @@ function AgentsStatStrip({
         // of succeeded runs, not a mean over every terminal run.
         label={
           <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">
-            Avg run time
+            Median run time
           </span>
         }
         value={totals ? formatRunTime(totals.avg_run_ms) : fallback}
@@ -442,13 +479,13 @@ function AgentsStatStrip({
             ? fallbackDetail
             : totals.avg_run_ms == null
               ? 'No succeeded runs in the last 7 days'
-              : 'Median, succeeded runs only'
+              : 'Succeeded runs only'
         }
       />
       <StatTile
         label="Spend · last 7 days"
         value={totals ? money(totals.spend_usd) : fallback}
-        delta={totals ? spendDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
+        delta={totals ? spendVolumeDelta(Number(totals.spend_usd), Number(totals.spend_prev)) : undefined}
         detail={totals ? `${money(totals.spend_prev)} in the previous 7 days` : fallbackDetail}
       />
     </StatStrip>
@@ -787,6 +824,7 @@ export function AgentsPage() {
                   key={agent.id}
                   agent={agent}
                   entry={rollup7ById.get(agent.id)}
+                  recent={rollup30ById.get(agent.id)}
                   pinned={pinned.has(agent.id)}
                   onTogglePin={() => togglePin(agent.id)}
                   onRemove={() => remove.mutate(agent.id)}
@@ -797,6 +835,7 @@ export function AgentsPage() {
           ) : (
             <AgentsTable
               agents={pageRows}
+              rollupById={rollup7ById}
               modelProfiles={models.data?.items}
               pinned={pinned}
               onTogglePin={togglePin}

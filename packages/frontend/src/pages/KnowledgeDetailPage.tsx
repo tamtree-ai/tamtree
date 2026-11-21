@@ -692,9 +692,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                       <Tr>
                         <Th>Document</Th>
                         <Th>Tags</Th>
-                        <Th>Status</Th>
-                        <Th>Chunks</Th>
-                        <Th />
+                        <Th fit>Status</Th>
+                        <Th fit>Chunks</Th>
+                        <Th fit />
                       </Tr>
                     </thead>
                     <tbody>
@@ -733,11 +733,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                               onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
                             />
                           </Td>
-                          <Td className={cn('font-medium', statusClass(doc.status))}>
+                          <Td fit className={cn('font-medium', statusClass(doc.status))}>
                             <DocumentStatusCell doc={doc} />
                           </Td>
-                          <Td className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
-                          <Td numeric>
+                          <Td fit className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
+                          <Td fit numeric>
                             <Menu>
                               <Tooltip content={`Actions for ${documentLabel(doc)}`}>
                                 <MenuTrigger
@@ -998,32 +998,32 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
           <thead>
             <Tr>
               <Th className="py-1.5 pr-3">Run</Th>
-              <Th className="py-1.5 pr-3">Status</Th>
-              <Th className="py-1.5 pr-3">Took</Th>
-              <Th className="py-1.5 pr-3">Docs</Th>
-              <Th className="py-1.5">Chunks</Th>
+              <Th fit className="py-1.5 pr-3">Status</Th>
+              <Th fit className="py-1.5 pr-3">Took</Th>
+              <Th fit className="py-1.5 pr-3">Docs</Th>
+              <Th fit className="py-1.5">Chunks</Th>
             </Tr>
           </thead>
           <tbody>
             {runs.map((run) => (
               <Tr key={run.run_id}>
-                <Td className="pr-3">
+                <Td fit className="pr-3">
                   <Link to={`/runs/${run.run_id}`} className="text-brand-ink hover:underline">
-                    {run.started_at ? <Timestamp iso={run.started_at} /> : 'not started'}
+                    {run.started_at ? <Timestamp iso={run.started_at} format="relative" /> : 'not started'}
                   </Link>
                 </Td>
-                <Td className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>
+                <Td fit className={cn('py-2 pr-3 font-medium', statusClass(run.status))}>
                   {run.status}
                 </Td>
-                <Td className="pr-3 text-ink-2">
+                <Td fit className="pr-3 text-ink-2">
                   {formatDuration(
                     run.started_at && run.finished_at
                       ? new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
                       : null,
                   )}
                 </Td>
-                <Td className="pr-3 text-ink-2">{run.documents}</Td>
-                <Td className="text-ink-2">{run.chunks}</Td>
+                <Td fit className="pr-3 text-ink-2">{run.documents}</Td>
+                <Td fit className="text-ink-2">{run.chunks}</Td>
               </Tr>
             ))}
           </tbody>

@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import { Workflow } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
 import { hue } from '../../lib/identity';
@@ -18,11 +17,6 @@ describe('IdentityTile', () => {
     expect(container.firstElementChild?.className).toContain(`bg-identity-${bucket}-soft`);
   });
 
-  it('lets a warning tone override the derived hue', () => {
-    const { container } = render(<IdentityTile id="server-1" label="X" tone="warn" />);
-    expect(container.firstElementChild?.className).toContain('bg-warn-soft');
-  });
-
   it('defaults to the 40px card size', () => {
     const { container } = render(<IdentityTile id="server-1" label="X" />);
     expect(container.firstElementChild?.className).toContain('h-10');
@@ -33,24 +27,11 @@ describe('IdentityTile', () => {
     expect(container.firstElementChild?.className).toContain('h-7');
   });
 
-  it('goes neutral on request: grey ground, one letter, no derived hue (D3)', () => {
-    const { container } = render(<IdentityTile id="server-1" label="GitHub connector" neutral />);
+  it('always draws the hued monogram, the one look every list shares (D10)', () => {
+    const { container } = render(<IdentityTile id="server-1" label="GitHub connector" size="sm" />);
     const tile = container.firstElementChild as HTMLElement;
-    expect(tile.textContent).toBe('G');
-    expect(tile.className).toContain('bg-surface-2');
-    expect(tile.className).not.toMatch(/bg-identity-/);
-  });
-
-  it('draws an icon in place of letters, on the neutral ground', () => {
-    const { container } = render(<IdentityTile id="flow-1" label="Support triage" icon={Workflow} />);
-    const tile = container.firstElementChild as HTMLElement;
-    expect(tile.querySelector('svg')).not.toBeNull();
-    expect(tile.textContent).toBe('');
-    expect(tile.className).toContain('bg-surface-2');
-  });
-
-  it('still lets a warning outrank the neutral ground', () => {
-    const { container } = render(<IdentityTile id="flow-1" label="X" icon={Workflow} tone="warn" />);
-    expect(container.firstElementChild?.className).toContain('bg-warn-soft');
+    expect(tile.textContent).toBe('GC');
+    expect(tile.className).toMatch(/bg-identity-\d+-soft/);
+    expect(tile.className).not.toContain('bg-surface-2');
   });
 });

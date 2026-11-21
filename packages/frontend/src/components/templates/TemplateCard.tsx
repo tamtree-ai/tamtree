@@ -11,7 +11,6 @@ import {
   categoryLabel,
   publisherLine,
   readinessLine,
-  readinessTone,
   setupMinutesLabel,
   statsAgeLabel,
   tierBadgeLabel,
@@ -36,7 +35,6 @@ export function TemplateCard({
   return (
     <EntityCard
       to={`/templates/${entry.id}`}
-      tone={readinessTone(entry.readiness)}
       cover={
         /* C3: §2.5 floats the tier badge top-right of the wash; it sits
            top-*left* here because A6 already gave the top-right corner to

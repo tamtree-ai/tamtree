@@ -17,7 +17,6 @@ import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
 import { Skeleton } from './skeleton';
-import { statusEdge, type EdgeTone } from './status-edge';
 
 export interface EntityCardProps {
   /** The whole card navigates here (via the title's stretched `<Link>`). */
@@ -50,19 +49,9 @@ export interface EntityCardProps {
    *  the caller controls (e.g. a pin toggle that stays visible once pinned,
    *  unlike `actions`, which is always hover/focus-only). */
   pin?: ReactNode;
-  /**
-   * The card's status, drawn as a 3px left edge (Meridian rule 05).
-   *
-   * An edge rather than a tinted border, which is what this used to be: a
-   * whole border in warn or danger makes the *card* look like the problem, and
-   * at three-across it turns a grid into a colour field. The edge puts the
-   * signal on one axis so forty records can be scanned down it, and leaves the
-   * border doing its one job of saying where the card ends.
-   *
-   * Never the sole signal (TC-D9) — the caller still surfaces the reason in a
-   * chip, badge or the identity tile.
-   */
-  tone?: EdgeTone;
+  /* No `tone` (2026-11-21, Prasad): a card never draws a coloured left edge.
+     Status is said in words, by a badge or a count chip in `chips`. Table
+     rows keep their edge (`TdTitle tone`). */
   className?: string;
 }
 
@@ -78,21 +67,17 @@ export function EntityCard({
   footer,
   actions,
   pin,
-  tone = 'neutral',
   className,
 }: EntityCardProps) {
   return (
     <div
       className={cn(
         'group relative flex min-h-[128px] flex-col gap-3 rounded border border-line bg-surface',
-        // The extra 3px of left padding is the edge's width, so the content
-        // column still starts 16px from the card's inside face.
-        'py-4 pr-4 pl-[19px]',
+        'p-4',
         // The whole face is a link, so it answers the pointer like one: the
         // border firms up and `.card-emboss` lifts it a pixel on a lit top
         // edge. One clock for both, matching the button's.
         'card-emboss transition-[border-color,box-shadow,transform] duration-[110ms] ease-[cubic-bezier(0.2,0.6,0.3,1)] hover:border-line-strong',
-        statusEdge(tone),
         className,
       )}
     >
@@ -100,7 +85,7 @@ export function EntityCard({
         // Cancels the card's own padding so the cover bleeds to all three
         // free edges and nests into the card's top corners; the status edge
         // (an inset `::before`) still shows through the 3px left strip.
-        <div className="-mr-4 -ml-[19px] -mt-4 overflow-hidden rounded-t-[13px]">{cover}</div>
+        <div className="-mx-4 -mt-4 overflow-hidden rounded-t-[13px]">{cover}</div>
       )}
       <div className="flex items-start gap-3">
         {leading}

@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button, Input, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr, Timestamp } from '../components/ui';
+import { Button, Input, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr, TdDate } from '../components/ui';
 import {
   deleteMemory,
   listMemories,
@@ -106,17 +106,17 @@ export function MemoriesPage() {
           <Table>
             <thead>
               <Tr>
-                <Th>Scope</Th>
+                <Th fit>Scope</Th>
                 <Th>Fact</Th>
-                <Th>Recall</Th>
-                <Th>Updated</Th>
-                <Th aria-label="Actions" />
+                <Th fit>Recall</Th>
+                <Th fit>Updated</Th>
+                <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
               {items.map((memory: Memory) => (
                 <Tr key={memory.id} className="align-top">
-                  <Td>
+                  <Td fit>
                     <div className="font-medium text-ink">{memoryScopeLabel(memory.scope)}</div>
                     <div className="mt-0.5 max-w-[10rem] truncate text-xs text-ink-3">
                       {memory.scope_key}
@@ -159,7 +159,7 @@ export function MemoriesPage() {
                       <span className="block max-w-[32rem]">{memory.text}</span>
                     )}
                   </Td>
-                  <Td>
+                  <Td fit>
                     <span
                       className={cn(
                         'inline-flex rounded-full px-2 py-0.5 text-xs font-medium',
@@ -176,7 +176,7 @@ export function MemoriesPage() {
                       {memory.has_embedding ? 'Recall-able' : 'Text only'}
                     </span>
                   </Td>
-                  <Td className="text-ink-2"><Timestamp iso={memory.updated_at} /></Td>
+                  <TdDate iso={memory.updated_at} />
                   <RowActions>
                     {editing?.id !== memory.id && (
                       <RowActionButton

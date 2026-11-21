@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 import { Button } from './button';
+import { StatTileInStripContext } from './stat-tile';
 
 export interface StatStripProps {
   items?: ReactNode[];
@@ -23,9 +24,22 @@ export interface StatStripProps {
 }
 
 export function StatStrip({ items, className, children, error }: StatStripProps) {
+  /* One bordered row with hairline dividers (T17, F17/F18), not four
+     floating cards. The dividers are the `bg-line` showing through a 1px
+     gap, which draws them correctly in every column count. Below `lg` the
+     tiles sit 2×2 (four stacked tiles filled a phone's first screen before
+     any record); an odd last tile spans the row so no empty cell shows the
+     line colour. From `lg` every tile shares one row, whatever the count. */
   const grid = (
-    <div className={cn('grid gap-3 sm:grid-cols-2 lg:grid-cols-4', !error && className)}>
-      {items ?? children}
+    <div
+      className={cn(
+        'grid grid-cols-2 gap-px overflow-hidden rounded border border-line bg-line',
+        '[&>*:last-child:nth-child(odd)]:col-span-2',
+        'lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none lg:[&>*:last-child:nth-child(odd)]:col-span-1',
+        !error && className,
+      )}
+    >
+      <StatTileInStripContext.Provider value>{items ?? children}</StatTileInStripContext.Provider>
     </div>
   );
   if (!error) return grid;

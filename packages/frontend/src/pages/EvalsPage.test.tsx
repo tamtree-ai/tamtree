@@ -124,8 +124,9 @@ describe('EvalsPage', () => {
     ]);
     mount();
     expect(await screen.findByText('Tests · Invoice reminders')).toBeTruthy();
-    expect(screen.getAllByText('Flow tests')).toHaveLength(1);
-    expect(screen.getByText('Test cases saved from this workflow’s editor')).toBeTruthy();
+    // The kind is a quiet footer word; the boilerplate description is gone.
+    expect(screen.getAllByText(/^Flow tests/)).toHaveLength(1);
+    expect(screen.queryByText('Test cases saved from this workflow’s editor')).toBeNull();
   });
 
   /* An empty suite passes every gate it is attached to, silently — the one

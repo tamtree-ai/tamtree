@@ -22,4 +22,10 @@ describe('StatTile', () => {
     expect(label.parentElement?.className).toContain(toneClass);
     expect(screen.getByText(`${word}:`, { exact: false })).toBeInTheDocument();
   });
+
+  it('frames itself and sets its label in sentence case when standalone', () => {
+    render(<StatTile label="Runs" value="42" detail="all time" />);
+    expect(screen.getByText('42').parentElement?.className).toContain('rounded');
+    expect(screen.getByText('Runs').className).not.toContain('uppercase');
+  });
 });

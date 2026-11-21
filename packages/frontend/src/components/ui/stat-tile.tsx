@@ -1,6 +1,13 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
+
+/**
+ * Set by `StatStrip`: its tiles are cells of one bordered row, so the strip
+ * draws the frame and the dividers and a tile drops its own border, radius and
+ * fill. A `StatTile` rendered on its own keeps its frame.
+ */
+export const StatTileInStripContext = createContext(false);
 
 /** A single hero number with its label and a plain-language detail line —
  * shared by DashboardPage and the Trust page's "recent activity" tiles.
@@ -26,7 +33,13 @@ export interface StatTileProps {
   /** A trend indicator next to the label. `direction` is the caller's
    * semantics, not derived from the sign of a number — e.g. spend going up
    * is not good news — so `StatTile` takes no opinion on which way is good. */
-  delta?: { label: string; direction: 'up' | 'down' | 'flat' };
+  delta?: {
+    label: string;
+    direction: 'up' | 'down' | 'flat';
+    /** A volume (runs, spend), whose direction is no verdict: neutral ink,
+     *  whichever way it moved. The screen-reader word still says which way. */
+    neutral?: boolean;
+  };
 }
 
 const DELTA_TONE: Record<'up' | 'down' | 'flat', string> = {
@@ -42,26 +55,34 @@ const DELTA_WORD: Record<'up' | 'down' | 'flat', string> = {
 };
 
 export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
+  const inStrip = useContext(StatTileInStripContext);
   return (
-    /* `px-4 py-3.5` is the design's `.tile{padding:14px 16px}`, not `p-4`:
-       a tile is wider than it is tall and the vertical padding is the half
-       that shows. */
-    <div className="flex flex-col rounded border border-line bg-surface px-4 py-3.5">
-      <div className="flex h-[18px] items-center justify-between gap-2">
-        {/* The design's `.tile .k` — 11px, 600, `letter-spacing:.06em`,
-            uppercase. This is the product's own micro-label idiom (it is what
-            `RunDetailsFold` already draws its cell headings in); the tile had
-            been setting it in sentence case at 500, which is the same size as
-            the label under the number and so read as a second detail line
-            rather than as the tile's name. */}
-        <span className="whitespace-nowrap text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">
+    /* On its own, `px-4 py-3.5` is the design's `.tile{padding:14px 16px}`.
+       In a `StatStrip` the tile is one cell of a single bordered row (T17,
+       F17/F18): no frame of its own, `py-3`, and a `text-xl` figure, so four
+       numbers cost one short row rather than four floating cards. */
+    <div
+      className={cn(
+        'flex flex-col bg-surface px-4',
+        inStrip ? 'py-3' : 'rounded border border-line py-3.5',
+      )}
+    >
+      {/* Wraps rather than clips: a delta that names its window ("−15 vs
+          prev. 7d") does not always fit beside the label in a 2×2 phone strip. */}
+      <div className="flex min-h-5 flex-wrap items-center justify-between gap-x-2">
+        {/* Sentence case, 500, no tracking (T16, F16). Uppercase letter-spaced
+            labels are kept for table headers only: three tiers of them on one
+            screen (tiles, `Th`, the rail's groups) read as a template. The
+            label is still told apart from the detail line by sitting above the
+            figure, not by its case. */}
+        <span className="whitespace-nowrap text-sm font-medium text-ink-3">
           {label}
         </span>
         {delta && (
           <span
             className={cn(
-              'whitespace-nowrap text-xs font-medium tabular-nums',
-              DELTA_TONE[delta.direction],
+              'whitespace-nowrap text-sm font-medium tabular-nums',
+              delta.neutral ? 'text-ink-3' : DELTA_TONE[delta.direction],
             )}
           >
             <span className="sr-only">{DELTA_WORD[delta.direction]}: </span>
@@ -75,7 +96,8 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
              the label. It had been 26/640 on `leading-none` — a figure a step
              larger sitting a step tighter, which crowds a descender in
              `Stopped at step 4` against the detail line below it. */
-          'mt-[5px] text-[24px] leading-[1.15] font-[650] tracking-[-0.02em] tabular-nums',
+          'mt-[5px] leading-[1.15] font-[650] tracking-[-0.02em] tabular-nums',
+          inStrip ? 'text-xl' : 'text-[24px]',
           tone === 'alert'
             ? 'text-warn-ink'
             : tone === 'danger'

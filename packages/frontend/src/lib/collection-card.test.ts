@@ -50,7 +50,7 @@ describe('collectionTone', () => {
 describe('collectionChips', () => {
   it('says "no models" in words rather than rendering a zero', () => {
     expect(collectionChips(collection({ members: [] }))).toEqual([
-      { label: 'no models', count: 0, tone: 'warn' },
+      { label: 'no models yet', count: '!', tone: 'warn' },
     ]);
   });
 

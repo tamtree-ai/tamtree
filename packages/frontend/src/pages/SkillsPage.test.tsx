@@ -152,7 +152,8 @@ describe('SkillsPage', () => {
     mount();
 
     expect(await screen.findByText('ready-skill')).toBeInTheDocument();
-    expect(screen.getByText('Checked')).toBeInTheDocument();
+    // A clean skill's status is the footer's quiet word; the rest are badges.
+    expect(screen.getByText('Checked ·')).toBeInTheDocument();
     expect(screen.getByText('Checking…')).toBeInTheDocument();
     expect(screen.getByText('Quarantined')).toBeInTheDocument();
     // `CountChip` splits the count from its label across two spans.
@@ -177,7 +178,7 @@ describe('SkillsPage', () => {
     expect(await screen.findByText('wordy-skill')).toBeInTheDocument();
     expect(screen.getByText('to look at')).toBeInTheDocument();
     // Advisory findings never read as blocked.
-    expect(screen.getByText('Checked')).toBeInTheDocument();
+    expect(screen.getByText('Checked ·')).toBeInTheDocument();
     expect(screen.queryByText('problems found')).not.toBeInTheDocument();
     expect(screen.queryByText(/scan_status/)).not.toBeInTheDocument();
   });
@@ -191,9 +192,29 @@ describe('SkillsPage', () => {
     });
     mount();
 
-    expect(await screen.findByText('from Git: github.com/blader/humanizer')).toBeInTheDocument();
+    expect(await screen.findByText(/^from Git: github\.com\/blader\/humanizer ·/)).toBeInTheDocument();
     expect(screen.getByText('Update available')).toBeInTheDocument();
-    expect(screen.getByText('Written here')).toBeInTheDocument();
+    // A skill written here names no source on its card: "Written here" on
+    // most cards said nothing (Flows-card rule).
+    expect(screen.queryByText('Written here')).not.toBeInTheDocument();
+  });
+
+  it('keeps resting marks quiet: no Checked badge, no v1, usage only when there is some', async () => {
+    stubApi({
+      items: [
+        skill({ name: 'quiet-skill', scan_status: 'clean', version: 1, attached_agents: 0 }),
+        skill({ name: 'used-skill', scan_status: 'clean', version: 3, attached_agents: 2 }),
+      ],
+    });
+    mount();
+
+    expect(await screen.findByText('quiet-skill')).toBeInTheDocument();
+    expect(screen.queryByText('v1')).not.toBeInTheDocument();
+    expect(screen.getByText('v3')).toBeInTheDocument();
+    expect(screen.getByText('In 2 agents')).toBeInTheDocument();
+    expect(screen.queryByText(/not attached to a published agent/)).not.toBeInTheDocument();
+    // "Checked" is the footer's quiet word, never a badge.
+    expect(screen.getAllByText('Checked ·')).toHaveLength(2);
   });
 
   it('carries the safety-check explanation above the list', async () => {

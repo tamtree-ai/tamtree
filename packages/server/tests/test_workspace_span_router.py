@@ -15,7 +15,6 @@ from tamtree_kernel.defaults import NoWorkspaceSpanRouter
 from tamtree_kernel.defaults import register as register_defaults
 from tamtree_kernel.registry import _Registrar
 from tamtree_server import telemetry
-from tamtree_server.telemetry_connectors import ConnectorSpanRouter
 
 WS = "11111111-1111-4111-8111-111111111111"
 
@@ -114,10 +113,3 @@ def test_a_second_install_does_not_stack_processors() -> None:
     _emit("once")
     assert len(first.get_finished_spans()) == 1
     assert second.get_finished_spans() == ()
-
-
-def test_the_cores_router_wraps_the_connector_routing_processor() -> None:
-    router = ConnectorSpanRouter()
-    [processor] = router.span_processors()
-    assert type(processor).__name__ == "WorkspaceRoutingSpanProcessor"
-    assert router.wants_content(WS) is False  # no connectors loaded

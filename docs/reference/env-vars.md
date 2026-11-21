@@ -128,7 +128,6 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_WIDGET_MAX_RPM` | `int` | `600` | M2: requests per minute one widget serves across all its visitors — the ceiling above each visitor's own `rate_limit_rpm`. |
 | `TAMTREE_WIDGET_MAX_UPLOAD_BYTES` | `int` | `5242880` | P8.7 (WS6): hard cap on a single widget chat upload (untrusted channel, §6.8). Over this the upload endpoint returns 413 before storing a byte. |
 | `TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES` | `int` | `0` |  |
-| `TAMTREE_WORKSPACE_EXPORT` | `bool` | `False` | OB2-D6: whether *workspaces* may name their own trace destination (`observability_connectors`, OB2-T11). Off by default, which preserves D7 exactly — on a self-hosted install nothing leaves the box unless the operator says so. Turning it on exports nothing by itself: it makes the connector surface available to workspace admins, who must then create and enable one, and the `workspace_observability_export` entitlement can still withhold it on a hosted plan. |
 | `TAMTREE_WS_MAX_CONCURRENT_HEAVY` | `int` | `4` |  |
 
 ## Other variables

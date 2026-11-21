@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { registerEditorExtension, unregisterEditorExtension } from '../ext/registry';
 import type { StepOut } from '../lib/flows';
 import { crewProposalTarget, proposalTarget, RunDetailPage } from './RunDetailPage';
 
@@ -1008,18 +1009,16 @@ describe('RunDetailPage', () => {
   // --- OB2-T14: vendor deep links ---------------------------------------------
 
   it('offers a link to each platform that can address this trace', async () => {
-    stubApi(
-      baseRoutes({
-        [`/api/observability/runs/${RUN_ID}/trace-links`]: [
-          {
-            connector_id: 'c1',
-            name: 'Our Langfuse',
-            preset: 'langfuse',
-            url: 'https://lf.example.com/project/p1/traces/abc123',
-          },
-        ],
-      }),
-    );
+    // The links come from the editor registry (M2-a): per-workspace trace
+    // export is the enterprise edition's, which fills the slot.
+    registerEditorExtension({
+      name: 'trace-links-test',
+      runTraceLinks: async () => [
+        { id: 'c1', name: 'Our Langfuse', url: 'https://lf.example.com/project/p1/traces/abc123' },
+      ],
+    });
+    onTestFinished(() => unregisterEditorExtension('trace-links-test'));
+    stubApi(baseRoutes());
     mount();
 
     /* §4.8 moved these out of the hero cluster and into the fold's Related,
@@ -1033,8 +1032,7 @@ describe('RunDetailPage', () => {
   });
 
   it('shows no link when the workspace exports nowhere addressable', async () => {
-    // The stub 404s unknown paths, which is exactly what an install without
-    // workspace export answers — and it must read as "no links", not an error.
+    // No extension fills the trace-link slot: the community edition's answer.
     stubApi(baseRoutes());
     mount();
 

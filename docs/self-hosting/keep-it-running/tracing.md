@@ -1,6 +1,6 @@
 # Sending traces to another platform
 
-Send a record of every run to an observability platform you already use, such as Grafana Tempo, Langfuse, Datadog or Jaeger, and let workspaces pick their own platform if you allow it.
+Send a record of every run to an observability platform you already use, such as Grafana Tempo, Langfuse, Datadog or Jaeger.
 
 !!! info "Before you start"
     For operators who run a Tamtree instance. You need access to the environment variables of the API and worker processes. Tamtree keeps full run records locally without any of this; users see them as described in [Watching your workflows run](../../user-guide/runs/watching-runs.md). Takes about 15 minutes.
@@ -16,7 +16,6 @@ flowchart LR
     API["API process<br/>(run's closing span)"] --> O["OTLP endpoint"]
     W["Worker process<br/>(steps, model calls)"] --> O
     O --> P["Your platform<br/>Tempo, Langfuse, Datadog…"]
-    W -. "per-workspace connectors<br/>(if you allow them)" .-> Q["A workspace's<br/>own platform"]
 ```
 
 ## Export to one platform for the whole instance
@@ -51,28 +50,6 @@ Things to get right:
 ## Metrics
 
 Every API and worker process serves Prometheus metrics at `/metrics`: runs by status, step counts, token and cost counters, a run-duration histogram, and the health of trace export. Point Prometheus or Grafana at it; [Monitoring](monitoring.md) covers dashboards and alerts. The Jaeger compose file in `deploy/observability/` is the quickest full local setup.
-
-## Let each workspace send to its own platform
-
-Everything above sends every workspace's traces to one place. If your workspaces belong to different teams or customers, you can let each one send its own traces to its own platform, without you holding everyone's credentials.
-
-This is off until you turn it on, because it changes who may send data off your servers:
-
-```sh
-TAMTREE_WORKSPACE_EXPORT=1     # on the API and the worker
-```
-
-The setting exports nothing by itself. It shows the *Your own platforms* section of **Settings → Observability** to workspace admins, who then add a destination of their own; [Watching your workflows run](../../user-guide/runs/watching-runs.md#send-this-workspaces-traces-to-your-own-platform) shows them how. A span only reaches a vendor after three yeses: yours (this setting), the workspace admin's (a saved, enabled connector), and, on a hosted plan, the `workspace_observability_export` entitlement.
-
-What protects you:
-
-- Endpoints are checked as outgoing traffic. Outside development they must use https, and an endpoint that points at a private, loopback, link-local or cloud-metadata address is refused, both when it is saved and again when the exporter starts, because DNS can change in between.
-- One workspace cannot affect another. Each connector has its own queue and thread, so a collector that is down, slow or hostile only delays its own backlog, and never touches the run that produced the span.
-- Your own export is unchanged. The instance-wide pipeline above keeps receiving exactly what it did, including prompt text only under `TAMTREE_OTEL_CONTENT`.
-- Changes take up to a minute to reach every API and worker process.
-- Every change is recorded in the audit log (`observability.connector.created`, `.updated`, `.deleted`).
-
-Unset `TAMTREE_WORKSPACE_EXPORT` and the screen disappears and workspace export stops at once. Saved connectors are kept, and start again if you turn it back on.
 
 ## Next
 

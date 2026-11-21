@@ -63,7 +63,6 @@ ALLOWED: dict[str, set[str]] = {
     "tamtree_server.models_api": {"tamtree_server.v1"},
     "tamtree_server.oauth_api": {"tamtree_server.v1"},
     "tamtree_server.observability_api": {"tamtree_server.v1"},
-    "tamtree_server.observability_connectors_api": {"tamtree_server.v1"},
     "tamtree_server.organization_api": {"tamtree_server.v1"},
     "tamtree_server.personas_api": {"tamtree_server.v1"},
     "tamtree_server.plugin_set_api": {"tamtree_server.v1"},

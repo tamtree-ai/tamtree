@@ -27,7 +27,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Timestamp, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
@@ -230,6 +230,7 @@ function PinToggle({
 function AgentCard({
   agent,
   entry,
+  recent,
   pinned,
   onTogglePin,
   onRemove,
@@ -237,6 +238,8 @@ function AgentCard({
 }: {
   agent: Agent;
   entry: AgentRollupEntry | undefined;
+  /** The 30-day rollup: the last run the footer states (as on Flows). */
+  recent?: AgentRollupEntry | undefined;
   pinned: boolean;
   onTogglePin: () => void;
   onRemove: () => void;
@@ -245,42 +248,69 @@ function AgentCard({
   const navigate = useNavigate();
   const tone = agentAttentionTone(agent);
   const runs = entry?.runs ?? 0;
-  const hasRuns = (entry?.runs_by_day ?? []).some((v) => v > 0);
+  /* The Flows card's rules (the common card): a sparkline needs runs on 3+
+     days, and the footer says *when*. */
+  const activeDays = (entry?.runs_by_day ?? []).filter((v) => v > 0).length;
+  /* "Workspace default" on most cards was a repeated mark; a model is named
+     only when the agent picked one. */
+  const model = agent.model_profile_name;
 
   return (
     <EntityCard
       to={`/agents/${agent.id}`}
       tone={tone}
+      className="min-h-0"
       leading={<AgentInitialTile agent={agent} />}
       title={agent.name}
-      badge={<Identifier>v{agent.version}</Identifier>}
+      /* A version is news once there is a second one: `v1` on every card was
+         a repeated mark. */
+      badge={agent.version > 1 ? <Identifier>v{agent.version}</Identifier> : undefined}
       // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={agent.description}
       chips={
         <>
+          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
           {agentCapabilityChips(agent, entry?.referenced_by_flows).map((chip) => (
             <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
           ))}
-          {tone === 'warn' && <CountChip count="!" label="needs review" tone="warn" />}
         </>
       }
       footer={
         <>
-          <span className="truncate">{agent.model_profile_name ?? 'Workspace default'}</span>
-          {hasRuns && (
-            <div className="mx-2 w-14 shrink-0">
-              <Sparkline
-                values={entry?.runs_by_day ?? []}
-                ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
-                formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
-              />
-            </div>
-          )}
-          <span className="shrink-0 tabular-nums">
-            {runs} run{runs === 1 ? '' : 's'}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate" title={model ?? undefined}>
+              {model ? `${model} · ` : ''}
+              {recent?.last_run_at ? (
+                <>
+                  Ran <Timestamp iso={recent.last_run_at} format="age" />
+                </>
+              ) : (
+                <>
+                  {/* Only the 30-day window is known, so not "Never run". */}
+                  {recent ? 'No runs in 30d · ' : ''}updated{' '}
+                  <Timestamp iso={agent.updated_at} format="age" />
+                </>
+              )}
+            </span>
           </span>
+          {runs > 0 && (
+            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+              {activeDays >= 3 && (
+                <span className="w-14">
+                  <Sparkline
+                    values={entry?.runs_by_day ?? []}
+                    ariaLabel={`${runs} run${runs === 1 ? '' : 's'} over the last 7 days`}
+                    formatValue={(v) => `${v} run${v === 1 ? '' : 's'}`}
+                  />
+                </span>
+              )}
+              <span>
+                {runs} run{runs === 1 ? '' : 's'} · 7d
+              </span>
+            </span>
+          )}
         </>
       }
       pin={<PinToggle agent={agent} pinned={pinned} onToggle={onTogglePin} />}
@@ -795,6 +825,7 @@ export function AgentsPage() {
                   key={agent.id}
                   agent={agent}
                   entry={rollup7ById.get(agent.id)}
+                  recent={rollup30ById.get(agent.id)}
                   pinned={pinned.has(agent.id)}
                   onTogglePin={() => togglePin(agent.id)}
                   onRemove={() => remove.mutate(agent.id)}

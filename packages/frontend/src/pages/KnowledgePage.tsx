@@ -363,19 +363,14 @@ export function KnowledgePage() {
               to={kbHref(kb)}
               tone={kbAttentionTone(kb)}
               leading={
-                <IdentityTile
-                  id={kb.id}
-                  label={kb.name}
-                  tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
-                />
+                <IdentityTile id={kb.id} label={kb.name} />
               }
+              /* Sized to its content: the common (Flows) card. */
+              className="min-h-0"
               title={kb.name}
               badge={kb.status === 'draft' ? <Badge tone="warn">Draft</Badge> : undefined}
-              description={
-                kb.status === 'draft'
-                  ? kbDraftSummary(kb)
-                  : kb.description || <span className="italic">No description yet</span>
-              }
+              /* R2-F-012: omit an empty description rather than say so. */
+              description={kb.status === 'draft' ? kbDraftSummary(kb) : kb.description}
               chips={
                 <>
                   {kbCountChips(kb).map((chip) => (
@@ -436,12 +431,7 @@ export function KnowledgePage() {
                 >
                   <Td className="font-medium text-ink">
                     <span className="flex items-center gap-2">
-                      <IdentityTile
-                        id={kb.id}
-                        label={kb.name}
-                        size="sm"
-                        tone={kbAttentionTone(kb) === 'warn' ? 'warn' : undefined}
-                      />
+                      <IdentityTile id={kb.id} label={kb.name} size="sm" />
                       <span className="truncate" title={kb.description || undefined}>
                         {kb.name}
                       </span>
@@ -533,15 +523,21 @@ function ActivityMark({ kb }: { kb: KnowledgeBase }) {
 }
 
 function CardFooter({ kb }: { kb: KnowledgeBase }) {
+  /* The common (Flows) card's footer: what it runs on, then *when*. The
+     storage name was the same word on every card; the Storage filter and the
+     table carry it. */
   const embedding = kbEmbeddingLabel(kb);
   return (
-    <>
-      <span className="truncate">{embedding ?? 'Not indexed yet'}</span>
-      <span className="shrink-0 text-ink-3">{kb.vector_store}</span>
-      <span className="shrink-0 tabular-nums">
-        {kb.last_synced_at ? <Timestamp iso={kb.last_synced_at} /> : 'Never synced'}
-      </span>
-    </>
+    <span className="truncate" title={embedding ?? undefined}>
+      {embedding ? `${embedding} · ` : 'Not indexed yet · '}
+      {kb.last_synced_at ? (
+        <>
+          synced <Timestamp iso={kb.last_synced_at} format="age" />
+        </>
+      ) : (
+        'never synced'
+      )}
+    </span>
   );
 }
 

@@ -27,7 +27,7 @@ import { MoreVertical, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, FilterChip, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, FilterChip, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   suiteChips,
   suiteMatchesSearch,
@@ -54,10 +54,11 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 /** A flow's own suite has no description of its own; say what it holds. */
+/* The card omits an empty description rather than saying so (R2-F-012).
+   The flow-tests line was the same sentence on most cards; "Flow tests" in
+   the footer says it once. */
 function suiteDescription(suite: EvalSuite) {
-  if (suite.description) return suite.description;
-  if (suite.flow_id) return 'Test cases saved from this workflow’s editor';
-  return <span className="italic">No description yet</span>;
+  return suite.description || undefined;
 }
 
 function matchesTab(suite: EvalSuite, tab: TabKey): boolean {
@@ -340,29 +341,29 @@ export function EvalsPage() {
               to={`/evals/${suite.id}`}
               tone={suiteTone(suite)}
               leading={
-                <IdentityTile
-                  id={suite.id}
-                  label={suite.name}
-                  tone={suiteTone(suite) === 'warn' ? 'warn' : undefined}
-                />
+                <IdentityTile id={suite.id} label={suite.name} />
               }
+              /* Sized to its content: the common (Flows) card. */
+              className="min-h-0"
               title={suite.name}
               description={suiteDescription(suite)}
               chips={
-                /* In the chips row, not the title's badge slot: the pin and
-                   actions overlay the card's top-right corner. */
                 <>
-                  {suite.flow_id && <Badge tone="neutral">Flow tests</Badge>}
                   {suiteChips(suite).map((chip) => (
                     <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
                   ))}
                 </>
               }
               footer={
+                /* Quiet facts only: a suite's kind (a workflow's own tests) and
+                   its grader when it isn't the default one on every card. */
                 <span className="truncate">
-                  {suite.judge_profile_name
-                    ? `Graded by ${suite.judge_profile_name}`
-                    : 'Graded by the workspace default'}
+                  {[
+                    suite.flow_id ? 'Flow tests' : 'Suite',
+                    suite.judge_profile_name && `graded by ${suite.judge_profile_name}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
               }
               pin={
@@ -411,12 +412,7 @@ export function EvalsPage() {
                 <Tr key={suite.id} interactive onClick={() => navigate(`/evals/${suite.id}`)}>
                   <TdTitle tone={suiteTone(suite)}>
                     <span className="flex items-center gap-2.5">
-                      <IdentityTile
-                        id={suite.id}
-                        label={suite.name}
-                        size="sm"
-                        tone={suiteTone(suite) === 'warn' ? 'warn' : undefined}
-                      />
+                      <IdentityTile id={suite.id} label={suite.name} size="sm" />
                       <span className="truncate" title={suite.description || undefined}>
                         {suite.name}
                       </span>

@@ -211,8 +211,11 @@ describe('AgentsPage', () => {
 
     expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.getByText('Billing')).toBeTruthy();
-    expect(screen.getAllByText('Claude Sonnet').length).toBeGreaterThan(0);
+    // The model leads the footer line ("Claude Sonnet · updated …").
+    expect(screen.getAllByText(/^Claude Sonnet ·/).length).toBeGreaterThan(0);
     expect(screen.getByText('v3')).toBeTruthy();
+    // `v1` on every card was a repeated mark (the common card).
+    expect(screen.queryByText('v1')).toBeNull();
   });
 
   it('shows the empty state before any agent exists, with a secondary templates link (D-AI20)', async () => {
@@ -298,7 +301,8 @@ describe('AgentsPage', () => {
 
     expect(await screen.findByText('Support Lead')).toBeTruthy();
     expect(screen.queryByText('No description yet')).toBeNull();
-    expect(screen.getByText('0 runs')).toBeTruthy();
+    // No runs is no footer figure, as on Flows: "0 runs" on every card said nothing.
+    expect(screen.queryByText(/\b0 runs\b/)).toBeNull();
     expect(screen.queryByRole('img')).toBeNull(); // Sparkline renders role="img"; none when all-zero
   });
 

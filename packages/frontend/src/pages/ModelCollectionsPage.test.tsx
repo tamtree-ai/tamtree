@@ -126,7 +126,7 @@ describe('ModelCollectionsPage', () => {
   it('calls an empty collection out in words, never as a zero', async () => {
     stubApi([collection({ members: [], used_by_agents: 0 })]);
     mount();
-    expect(await screen.findByText('no models')).toBeTruthy();
+    expect(await screen.findByText('no models yet')).toBeTruthy();
     expect(screen.getByText('Falls back to the workspace default')).toBeTruthy();
   });
 

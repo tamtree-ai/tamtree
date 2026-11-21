@@ -25,7 +25,7 @@ export function collectionTone(collection: ModelCollection): CollectionTone {
 
 export interface CollectionChip {
   label: string;
-  count: number;
+  count: number | string;
   tone?: 'warn';
 }
 
@@ -36,7 +36,8 @@ export interface CollectionChip {
 export function collectionChips(collection: ModelCollection): CollectionChip[] {
   const chips: CollectionChip[] = [];
   const models = collection.members.length;
-  if (models === 0) return [{ label: 'no models', count: 0, tone: 'warn' }];
+  // "0 no models" said it twice; the warn chip's count is a mark, not a figure.
+  if (models === 0) return [{ label: 'no models yet', count: '!', tone: 'warn' }];
   chips.push({ label: models === 1 ? 'model' : 'models', count: models });
   // Failover only exists where the collection cascades (D7) — counting spares
   // on an embedding collection would advertise a behaviour it does not have.

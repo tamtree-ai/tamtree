@@ -300,17 +300,14 @@ export function ModelCollectionsPage() {
               to={`/model-collections/${collection.id}`}
               tone={collectionTone(collection)}
               leading={
-                <IdentityTile
-                  id={collection.id}
-                  label={collection.name}
-                  tone={collectionTone(collection)}
-                />
+                <IdentityTile id={collection.id} label={collection.name} />
               }
+              /* Sized to its content: the common (Flows) card. */
+              className="min-h-0"
               title={collection.name}
               badge={<Identifier>{collection.slug}</Identifier>}
-              description={
-                collection.description || <span className="italic">No description yet</span>
-              }
+              /* R2-F-012: omit an empty description rather than say so. */
+              description={collection.description}
               chips={collectionChips(collection).map((chip) => (
                 <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
               ))}
@@ -386,12 +383,7 @@ export function ModelCollectionsPage() {
                 >
                   <TdTitle tone={collectionTone(collection)}>
                     <span className="flex items-center gap-2.5">
-                      <IdentityTile
-                        id={collection.id}
-                        label={collection.name}
-                        size="sm"
-                        tone={collectionTone(collection)}
-                      />
+                      <IdentityTile id={collection.id} label={collection.name} size="sm" />
                       <span className="truncate">{collection.name}</span>
                       {collection.builtin && (
                         <Tooltip content="Predefined — this one can’t be deleted">

@@ -64,7 +64,10 @@ function firstGraphemes(text: string, count: number): string {
 export function monogram(label: string): string {
   const name = label.trim();
   if (!name) return '?';
-  const words = name.split(/\s+/).filter(Boolean);
+  /* A punctuation-only word is a separator, not a word: "Tests · bench" was
+     "T·". Emoji are symbols, not punctuation, so "🤖 Support bot" keeps 🤖. */
+  const lettered = name.split(/\s+/).filter((word) => word && !/^\p{P}+$/u.test(word));
+  const words = lettered.length > 0 ? lettered : name.split(/\s+/).filter(Boolean);
   const result =
     words.length >= 2
       ? firstGraphemes(words[0], 1) + firstGraphemes(words[1], 1)

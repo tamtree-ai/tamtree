@@ -413,19 +413,19 @@ export function CredentialsPage() {
             <EntityCard
               key={row.id}
               to={`/credentials/${row.id}/edit`}
-              tone={credentialTone(row)}
+              /* Edges are for trouble (the common card): a green edge on every
+                 connected account was decoration. */
+              tone={credentialTone(row) === 'warn' ? 'warn' : 'neutral'}
+              className="min-h-0"
               leading={
-                <IdentityTile
-                  id={row.id}
-                  label={row.name}
-                  tone={credentialTone(row) === 'warn' ? 'warn' : undefined}
-                />
+                <IdentityTile id={row.id} label={row.name} />
               }
               title={row.name}
               description={typeLabel(row.type)}
               chips={
                 <>
-                  {credentialChips(row).map((chip) => (
+                  {/* Only what needs a look; "connected" is the footer's word. */}
+                  {credentialChips(row).filter((chip) => chip.tone === 'warn').map((chip) => (
                     <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
                   ))}
                   {/* `Test` is offered in both views, so its result has to be
@@ -445,15 +445,12 @@ export function CredentialsPage() {
                 </>
               }
               footer={
-                <>
-                  <span className="truncate">
-                    {isOAuth(row) ? oauthStatusLabel(row.oauth_status) : 'API key'}
-                  </span>
-                  <span className="shrink-0 text-ink-3">
-                    {row.has_secret ? 'Secret saved' : 'No secret'}
-                  </span>
-                  <span className="shrink-0 tabular-nums"><Timestamp iso={row.created_at} /></span>
-                </>
+                /* Status word, then *when* (the common card). The secret's state
+                   is a chip when it is missing, and nothing when it is saved. */
+                <span className="truncate">
+                  {isOAuth(row) ? oauthStatusLabel(row.oauth_status) : 'API key'} · added{' '}
+                  <Timestamp iso={row.created_at} format="age" />
+                </span>
               }
               pin={
                 <button
@@ -500,12 +497,7 @@ export function CredentialsPage() {
                   >
                     <TdTitle tone={credentialTone(row)}>
                       <span className="flex items-center gap-2.5">
-                        <IdentityTile
-                          id={row.id}
-                          label={row.name}
-                          size="sm"
-                          tone={credentialTone(row) === 'warn' ? 'warn' : undefined}
-                        />
+                        <IdentityTile id={row.id} label={row.name} size="sm" />
                         <span className="truncate">{row.name}</span>
                         {pinned.has(row.id) && (
                           <>

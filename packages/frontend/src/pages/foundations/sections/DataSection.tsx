@@ -109,7 +109,7 @@ export function DataSection() {
               key={r.name}
               to="#"
               tone={r.tone}
-              leading={<IdentityTile id={r.name} label={r.name} tone={r.tone === 'neutral' ? undefined : 'warn'} />}
+              leading={<IdentityTile id={r.name} label={r.name} />}
               title={r.name}
               badge={<Identifier>v12</Identifier>}
               description="Answers refund questions from the billing knowledge base, and escalates anything it cannot cite."

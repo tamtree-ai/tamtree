@@ -108,7 +108,6 @@ export function DataSection() {
             <EntityCard
               key={r.name}
               to="#"
-              tone={r.tone}
               leading={<IdentityTile id={r.name} label={r.name} />}
               title={r.name}
               badge={<Identifier>v12</Identifier>}

@@ -413,9 +413,6 @@ export function CredentialsPage() {
             <EntityCard
               key={row.id}
               to={`/credentials/${row.id}/edit`}
-              /* Edges are for trouble (the common card): a green edge on every
-                 connected account was decoration. */
-              tone={credentialTone(row) === 'warn' ? 'warn' : 'neutral'}
               className="min-h-0"
               leading={
                 <IdentityTile id={row.id} label={row.name} />

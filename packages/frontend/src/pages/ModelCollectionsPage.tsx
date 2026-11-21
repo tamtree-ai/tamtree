@@ -298,7 +298,6 @@ export function ModelCollectionsPage() {
             <EntityCard
               key={collection.id}
               to={`/model-collections/${collection.id}`}
-              tone={collectionTone(collection)}
               leading={
                 <IdentityTile id={collection.id} label={collection.name} />
               }

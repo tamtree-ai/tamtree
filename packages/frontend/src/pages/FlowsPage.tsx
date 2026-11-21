@@ -816,9 +816,6 @@ function FlowCard({
   return (
     <EntityCard
       to={`/flows/${flow.id}/edit`}
-      /* Only a state that needs a look paints the edge (round 3): a grey edge
-         on every card read as a stray border, not a status. */
-      tone={attention ? status.tone : 'neutral'}
       /* Sized to its content (round 3): with the tile and the status badge
          gone, a quiet card is a title and a footer, and the 128px floor left
          a hole between them. Grid rows still stretch to their tallest card. */

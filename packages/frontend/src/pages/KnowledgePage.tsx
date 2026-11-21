@@ -36,7 +36,6 @@ import {
 } from '../lib/knowledge';
 import {
   kbActivity,
-  kbAttentionTone,
   kbCountChips,
   kbDraftSummary,
   kbEmbeddingLabel,
@@ -361,7 +360,6 @@ export function KnowledgePage() {
             <EntityCard
               key={kb.id}
               to={kbHref(kb)}
-              tone={kbAttentionTone(kb)}
               leading={
                 <IdentityTile id={kb.id} label={kb.name} />
               }

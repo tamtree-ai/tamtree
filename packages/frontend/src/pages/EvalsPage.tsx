@@ -339,7 +339,6 @@ export function EvalsPage() {
             <EntityCard
               key={suite.id}
               to={`/evals/${suite.id}`}
-              tone={suiteTone(suite)}
               leading={
                 <IdentityTile id={suite.id} label={suite.name} />
               }

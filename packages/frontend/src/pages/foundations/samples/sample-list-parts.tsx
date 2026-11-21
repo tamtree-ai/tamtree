@@ -87,7 +87,6 @@ export function SampleCard({ record }: { record: SampleRecord }) {
   return (
     <EntityCard
       to={SAMPLE_DETAIL}
-      tone={record.tone}
       leading={<IdentityTile id={record.id} label={record.name} />}
       title={record.name}
       badge={<Identifier>v{record.version}</Identifier>}

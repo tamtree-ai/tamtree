@@ -30,7 +30,6 @@ import { useListView } from '../lib/list-view';
 import {
   authTypeLabel,
   serverAttentionItem,
-  serverAttentionTone,
   serverCountChips,
   serverNeverSynced,
   serverStatusLabel,
@@ -326,7 +325,6 @@ function ServerCard({
   approving: boolean;
 }) {
   const navigate = useNavigate();
-  const tone = serverAttentionTone(server);
   const agentsUsing = item?.agents_using ?? 0;
   const calls = item?.calls ?? 0;
   /* The Flows card's rules (the common card): a sparkline needs calls on 3+
@@ -337,7 +335,6 @@ function ServerCard({
   return (
     <EntityCard
       to={`/tools/servers/${server.id}`}
-      tone={tone}
       className="min-h-0"
       leading={<IdentityTile id={server.id} label={server.name} />}
       title={server.name}

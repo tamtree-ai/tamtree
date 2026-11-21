@@ -258,7 +258,6 @@ function AgentCard({
   return (
     <EntityCard
       to={`/agents/${agent.id}`}
-      tone={tone}
       className="min-h-0"
       leading={<AgentInitialTile agent={agent} />}
       title={agent.name}

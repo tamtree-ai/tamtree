@@ -46,7 +46,6 @@ import {
   matchesSkillSearch,
   provenanceLabel,
   sourceKindLabel,
-  skillAttentionTone,
   SKILL_FILTER_OPTIONS,
   type SkillFilter,
 } from '../lib/skill-card';
@@ -222,7 +221,6 @@ function SkillCard({
   removing: boolean;
 }) {
   const navigate = useNavigate();
-  const tone = skillAttentionTone(skill);
   const provenance = provenanceLabel(skill.source);
   const blocking = skill.scan_findings.filter((finding) => finding.severity === 'block').length;
   /* A warn finding tints the card border (`skillAttentionTone`), and a tint on
@@ -239,8 +237,6 @@ function SkillCard({
   return (
     <EntityCard
       to={`/skills/${skill.id}`}
-      /* Edge only for a state that needs a look; neutral is transparent. */
-      tone={tone}
       /* Sized to its content, like the Flows card (round 3). */
       className="min-h-0"
       /* The hued monogram every list shares (D10). The warning is the edge

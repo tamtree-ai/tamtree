@@ -805,11 +805,18 @@ export function ComposerChatPanel({
           {hasProfiles && (
             <>
               <span className="shrink-0">Model</span>
-              <span className="flex h-6 min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-line bg-surface px-1.5">
+              {/* A floor, not `min-w-0`: the cost slot on the right used to
+                  squeeze the chip to "Compo…", which names nothing. The full
+                  name rides in the tooltip for anything longer. */}
+              <span className="flex h-6 min-w-[9rem] items-center gap-1.5 overflow-hidden rounded-md border border-line bg-surface px-1.5">
                 <Route className="h-3 w-3 shrink-0 text-ink-3" />
                 <select
-                  className="min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
+                  className="min-w-0 flex-1 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
                   aria-label="Model"
+                  title={
+                    items.find((item) => item.id === activeProfileId)?.name ??
+                    (composerHead ? `Composer collection · ${composerHead.name}` : 'Composer collection')
+                  }
                   value={activeProfileId ?? ''}
                   disabled={busy}
                   onChange={(event) => setProfileId(event.target.value || null)}

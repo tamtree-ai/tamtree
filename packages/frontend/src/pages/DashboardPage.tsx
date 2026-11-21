@@ -11,7 +11,7 @@ import { Home } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { InsightsBarChart } from '../components/dashboard/InsightsBarChart';
+import { InsightsBarChart, stepDecimals } from '../components/dashboard/InsightsBarChart';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStrip, StatTile, Table, Td, Th, Tr } from '../components/ui';
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
 import {
@@ -272,6 +272,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
               },
               { label: 'Failed', color: 'var(--danger)', values: daily.map((d) => d.failed) },
             ]}
+            integerAxis
             formatAxis={(v) => nf.format(Math.round(v))}
             formatValue={(v) => nf.format(Math.round(v))}
           />
@@ -286,7 +287,9 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
             ariaLabel="Spend per day in US dollars"
             labels={labels}
             series={[{ label: 'Spend', color: 'var(--series-1)', values: daily.map((d) => d.cost_usd) }]}
-            formatAxis={(v) => `$${v.toFixed(0)}`}
+            formatAxis={(v, step) =>
+              `$${v.toFixed(step >= 1 ? stepDecimals(step) : Math.max(2, stepDecimals(step)))}`
+            }
             formatValue={(v) => money(v)}
           />
         </ChartCard>

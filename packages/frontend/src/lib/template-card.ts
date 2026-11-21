@@ -178,6 +178,9 @@ export function statsAgeLabel(
   return age ? `as of ${age}` : null;
 }
 
+/** The server's stand-in when a template names no publisher (`templates_api.py`). */
+const UNKNOWN_AUTHOR = 'Unknown author';
+
 /**
  * The card's footer line under the readiness row (§01 §2.5): publisher plus
  * stat on a registry tier, "Published by Priya · 3 weeks ago" on the workspace
@@ -188,14 +191,16 @@ export function publisherLine(
   now = Date.now(),
 ): string | null {
   if (entry.trust === 'workspace') {
-    const who = entry.author.name && entry.author.name !== 'Unknown author' ? entry.author.name : null;
+    const who = entry.author.name && entry.author.name !== UNKNOWN_AUTHOR ? entry.author.name : null;
     const when = entry.published_at ? coarseAge(entry.published_at, now) : null;
     if (who && when) return `Published by ${who} · ${when}`;
     if (who) return `Published by ${who}`;
     return when ? `Published ${when}` : null;
   }
-  const parts = [entry.author.name, downloadsLabel(entry, now)].filter(
-    (part): part is string => Boolean(part),
-  );
+  // "Unknown author" is the server's placeholder, not a name: beside a tier
+  // badge that already says who published it ("By Tamtree") it reads as a
+  // contradiction, so it never reaches the line.
+  const author = entry.author.name === UNKNOWN_AUTHOR ? null : entry.author.name;
+  const parts = [author, downloadsLabel(entry, now)].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(' · ') : null;
 }

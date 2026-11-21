@@ -467,7 +467,7 @@ function RunRow({
       <Td className="text-right tabular-nums text-ink-2">{run.step_count}</Td>
       <Td className="text-right tabular-nums text-ink-3">{formatDuration(runDurationMs(run))}</Td>
       <Td
-        className="text-right tabular-nums text-ink-3"
+        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
         title={MOVING.has(run.status) ? undefined : costNote(run)}
       >
         {/* The run row's own rollup, written when the run ended —
@@ -556,7 +556,7 @@ function ConversationRow({
         {group.duration_ms === undefined ? '—' : formatDuration(group.duration_ms)}
       </Td>
       <Td
-        className="text-right tabular-nums text-ink-3"
+        className="text-right tabular-nums text-ink-3 whitespace-nowrap"
         title={`Across ${group.turns} ${group.turns === 1 ? 'turn' : 'turns'}. A turn still running adds its cost when it ends.`}
       >
         {/* C3: worded from the turns' summed counts, like a run's row. The bare

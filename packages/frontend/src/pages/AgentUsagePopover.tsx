@@ -60,7 +60,7 @@ export function AgentUsagePopover({ agentId }: { agentId: string }) {
     <Popover>
       <PopoverTrigger className="hover:text-ink hover:underline">
         Used by {items.length} workflow{items.length === 1 ? '' : 's'}
-        {changing > 0 ? ` · ${changing} change${changing === 1 ? 's' : ''} it` : ''} · edits apply
+        {changing > 0 ? ` · ${changing} of them change${changing === 1 ? 's' : ''} it` : ''} · edits apply
         everywhere after you save
       </PopoverTrigger>
       <PopoverContent align="start">

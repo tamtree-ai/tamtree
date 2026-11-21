@@ -891,6 +891,8 @@ class _Installed:
     permissions: tuple[str, ...] = ()
     routes: tuple[tuple[str, str], ...] = ()
     path_params: tuple[str, ...] = ()
+    #: Routes whose handler writes its own audit row (`audited_by_handler`).
+    handler_audited: frozenset[tuple[str, str]] = frozenset()
 
 
 _INSTALLED = _Installed()
@@ -943,11 +945,22 @@ def install_extension_authorization(name: str, spec: ExtensionAuthorization) -> 
     _INSTALLED.permissions = tuple(perm.name for perm in spec.permissions)
     _INSTALLED.routes = tuple(rows)
     _INSTALLED.path_params = tuple(added)
+    _INSTALLED.handler_audited = frozenset(
+        (route.method.upper(), f"{_EXTENSION_PREFIX}/{name}{route.path}")
+        for route in spec.routes
+        if route.audited_by_handler
+    )
 
 
 def installed_extension_name() -> str | None:
     """The extension whose authorization is installed, if any."""
     return _INSTALLED.name
+
+
+def extension_handler_audited() -> frozenset[tuple[str, str]]:
+    """The installed extension's routes that audit themselves, as
+    `(METHOD, path_format)` keys: the audit sweep's `HANDLER_OWNED` for them."""
+    return _INSTALLED.handler_audited
 
 
 def _swap_extension_authorization(name: str | None, spec: ExtensionAuthorization | None) -> None:
@@ -961,6 +974,7 @@ def _swap_extension_authorization(name: str | None, spec: ExtensionAuthorization
     _withdraw_permissions(_INSTALLED.permissions)
     _INSTALLED.name = None
     _INSTALLED.permissions = _INSTALLED.routes = _INSTALLED.path_params = ()
+    _INSTALLED.handler_audited = frozenset()
     if name is None or spec is None:
         return
     with _unfrozen():

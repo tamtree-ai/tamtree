@@ -98,13 +98,16 @@ class ExtensionRoute:
     mount point (`/things/{thing_id}`); the server prefixes `/api/x/{name}`.
     `permission` is a catalogue name (the core's or the extension's own) or
     `"*member"` for any member. `wide` and `partial` mean what they mean on a
-    core route row."""
+    core route row. `audited_by_handler` says the handler writes its own, richer
+    audit row in the same transaction as the change; the core's audit sweep
+    then skips that route's successes rather than writing a second row."""
 
     method: str
     path: str
     permission: str
     wide: bool = False
     partial: Literal["deny", "shared", "handler"] = "deny"
+    audited_by_handler: bool = False
 
 
 @dataclass(frozen=True)

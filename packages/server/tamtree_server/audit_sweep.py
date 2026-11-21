@@ -35,7 +35,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 
-from tamtree_server.authz import ROUTE_TABLE
+from tamtree_server.authz import ROUTE_TABLE, extension_handler_audited
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.telemetry import record_soft_failure
 
@@ -269,7 +269,7 @@ async def _record(request: Request, response: Response) -> None:
     if not isinstance(route, APIRoute):
         return
     key = (request.method, route.path_format)
-    if outcome == "success" and key in HANDLER_OWNED:
+    if outcome == "success" and (key in HANDLER_OWNED or key in extension_handler_audited()):
         return  # the handler wrote the richer row in-transaction
     action, target_type = derive_audit_action(*key)
     params = list(request.path_params.values())

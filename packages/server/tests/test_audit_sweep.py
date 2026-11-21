@@ -184,3 +184,29 @@ async def test_denied_attempt_records_denied_outcome(
     assert len(rows) == 1
     assert rows[0]["outcome"] == "denied"
     assert rows[0]["actor_role"] == "viewer"
+
+
+def test_an_extension_route_can_declare_its_own_audit_row() -> None:
+    """`ExtensionRoute.audited_by_handler` puts the route in the sweep's
+    handler-owned set, under its mounted path; the flag off leaves it generic."""
+    from tamtree_kernel.application import ExtensionAuthorization, ExtensionRoute
+    from tamtree_server.authz import (
+        _swap_extension_authorization,
+        extension_handler_audited,
+        installed_extension_name,
+    )
+
+    assert installed_extension_name() is None
+    spec = ExtensionAuthorization(
+        routes=(
+            ExtensionRoute("POST", "/things", "write:settings", audited_by_handler=True),
+            ExtensionRoute("DELETE", "/things/{thing_id}", "write:settings"),
+        ),
+        path_params={"thing_id": None},
+    )
+    _swap_extension_authorization("fake", spec)
+    try:
+        assert extension_handler_audited() == {("POST", "/api/x/fake/things")}
+    finally:
+        _swap_extension_authorization(None, None)
+    assert extension_handler_audited() == frozenset()

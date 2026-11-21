@@ -464,6 +464,10 @@ A route without a row is refused. With `min_role`, a permission is also held
 by that fixed role and every role above it; without it, only the policy grants
 it.
 
+The core writes a generic audit row for every successful change made through a
+route. A handler that writes its own, richer row in the same transaction sets
+`audited_by_handler=True` on the route's row, and the generic row is skipped.
+
 > The member lists in both tables are checked against the live Protocols by
 > `packages/server/tests/test_docs_interface_reference.py`, so this page fails CI
 > rather than rotting, including when a family or hook is added with no entry

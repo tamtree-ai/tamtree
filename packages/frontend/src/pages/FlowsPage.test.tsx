@@ -1197,6 +1197,39 @@ describe('FlowsPage results', () => {
     expect(screen.getByRole('table')).toBeTruthy();
   });
 
+  it('scans as rows: last run, runs in 30 days and success rate from the rollup (T10)', async () => {
+    localStorage.setItem('tamtree.flows.view', 'table');
+    stubListingApi({
+      flows: [flow({ id: 'f1', name: 'Support triage' }), flow({ id: 'f2', name: 'Quiet one' })],
+      rollup30: {
+        items: [
+          {
+            flow_id: 'f1',
+            runs: 20,
+            runs_by_day: [],
+            last_run_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+            spend_usd: 0,
+            failed_runs: 3,
+          },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByRole('table');
+
+    const busy = (await screen.findByText('Support triage')).closest('tr')!;
+    expect(await within(busy).findByText('20')).toBeTruthy();
+    // 17 of 20 succeeded, and under 90% it reads in warn ink.
+    const rate = within(busy).getByText('85%');
+    expect(rate.className).toContain('text-warn-ink');
+    // A flow with no rollup entry states nothing rather than a 0.
+    const quiet = screen.getByText('Quiet one').closest('tr')!;
+    expect(within(quiet).getAllByText('—').length).toBeGreaterThanOrEqual(3);
+    // Description and Type columns are gone; the tile carries the type.
+    expect(screen.queryByRole('columnheader', { name: 'Description' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Runs · 30d' })).toBeTruthy();
+  });
+
   it('sorts a pinned flow above everything else, under every sort mode — pinning reorders, never filters', async () => {
     stubListingApi({
       flows: [flow({ id: 'f1', name: 'Alpha' }), flow({ id: 'f2', name: 'Zulu' })],

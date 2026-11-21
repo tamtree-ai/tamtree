@@ -890,6 +890,31 @@ function FlowCard({
   );
 }
 
+/** Last run, runs in 30 days and success rate, from the 30-day rollup
+ *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
+ *  (IA10); a flow with no runs has no success rate to state. */
+function FlowRollupCells({ entry, now }: { entry: FlowRollupEntry | undefined; now: number }) {
+  const success =
+    entry && entry.runs > 0 ? Math.round(((entry.runs - entry.failed_runs) / entry.runs) * 100) : null;
+  return (
+    <>
+      <Td className="whitespace-nowrap text-ink-2">
+        {entry?.last_run_at ? <Timestamp iso={entry.last_run_at} format="relative" now={now} /> : '—'}
+      </Td>
+      <Td numeric className="whitespace-nowrap text-ink-2">
+        {entry ? nf.format(entry.runs) : '—'}
+      </Td>
+      <Td
+        numeric
+        className={cn('whitespace-nowrap', success != null && success < 90 ? 'text-warn-ink' : 'text-ink-2')}
+        title={entry && entry.runs > 0 ? `${entry.failed_runs} of ${entry.runs} runs failed` : undefined}
+      >
+        {success == null ? '—' : `${success}%`}
+      </Td>
+    </>
+  );
+}
+
 function FlowsTable({
   flows,
   pinned,
@@ -904,9 +929,12 @@ function FlowsTable({
   removingId,
   nestOf,
   parentsOf,
+  rollupOf,
 }: {
   flows: StudioFlowSummary[];
   pinned: Set<string>;
+  /** The 30-day rollup for a flow; `undefined` while it loads or if it failed. */
+  rollupOf: (flowId: string) => FlowRollupEntry | undefined;
   /** Per-parent nesting state, or `undefined` per row when nesting is off. */
   nestOf?: (flow: StudioFlowSummary) => NestState | undefined;
   /** The parents of a child surfaced at the top level by a search. */
@@ -929,10 +957,15 @@ function FlowsTable({
         <thead>
           <Tr>
             <Th aria-label="Expand" className="w-8" />
+            {/* enterprise-ui-polish T10: the columns an operator scans by.
+                Description wrapped every row, and Type is now the name's
+                tile (T7). Trigger, owner and the last run's outcome are not
+                in the list or rollup payloads yet (T10b). */}
             <Th>Name</Th>
-            <Th>Description</Th>
-            <Th>Type</Th>
             <Th>Status</Th>
+            <Th>Last run</Th>
+            <Th numeric>Runs · 30d</Th>
+            <Th numeric>Success</Th>
             <Th>Updated</Th>
             <Th aria-label="Actions" />
           </Tr>
@@ -982,12 +1015,11 @@ function FlowsTable({
                     )}
                   </div>
                 </Td>
-                <Td className="max-w-xs truncate text-ink-3">{flow.description}</Td>
-                <Td className="text-ink-2">{flowTypeLabel(flow)}</Td>
                 <Td>
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </Td>
-                <Td className="text-ink-2"><Timestamp iso={flow.updated_at} format="relative" now={now} /></Td>
+                <FlowRollupCells entry={rollupOf(flow.id)} now={now} />
+                <Td className="whitespace-nowrap text-ink-2"><Timestamp iso={flow.updated_at} format="relative" now={now} /></Td>
                 <Td numeric onClick={(event) => event.stopPropagation()}>
                   <FlowActionsMenu
                     flow={flow}
@@ -1033,12 +1065,11 @@ function FlowsTable({
                         )}
                       </div>
                     </Td>
-                    <Td className="max-w-xs truncate text-ink-3">{child.flow.description}</Td>
-                    <Td className="text-ink-2">{flowTypeLabel(child.flow)}</Td>
                     <Td>
                       <Badge tone={childStatus.tone}>{childStatus.label}</Badge>
                     </Td>
-                    <Td className="text-ink-2"><Timestamp iso={child.flow.updated_at} format="relative" now={now} /></Td>
+                    <FlowRollupCells entry={rollupOf(child.flow.id)} now={now} />
+                    <Td className="whitespace-nowrap text-ink-2"><Timestamp iso={child.flow.updated_at} format="relative" now={now} /></Td>
                     <Td numeric onClick={(event) => event.stopPropagation()}>
                       <FlowActionsMenu
                         flow={child.flow}
@@ -1640,6 +1671,7 @@ export function FlowsPage() {
             <FlowsTable
               flows={pageRows}
               pinned={pinned}
+              rollupOf={(id) => rollup30ById.get(id)}
               onTogglePin={togglePin}
               onDuplicate={(flow) => duplicate.mutate(flow)}
               duplicatingId={duplicate.isPending ? duplicate.variables?.id : undefined}

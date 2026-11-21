@@ -22,6 +22,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { FlowKindIcon, type FlowKind } from '../components/flows/FlowKindIcon';
+import { FlowStatusDisc } from '../components/flows/FlowStatusIcon';
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
 import {
   RUN_STATUS_CHOICES,
@@ -451,10 +452,8 @@ function RunRow({
                 {name}
               </span>
               {kind && !turnRow && <FlowKindIcon kind={kind} />}
-              {/* A3: which definition ran — a published version or the draft.
-                  Beside the kind icon, as the Flows table shows it (Prasad,
-                  2026-11-22: not on a line of its own). */}
-              <Identifier className="shrink-0">{formatRunVersion(run.flow_version)}</Identifier>
+              {/* A3: which definition ran — a published version or the draft. */}
+              <RunVersionMark version={run.flow_version} />
             </div>
             {/* In the flat list a chat turn still says which turn it is. */}
             {!turnRow && turn && <div className="truncate text-xs text-ink-3">{turn}</div>}
@@ -531,7 +530,7 @@ function ConversationRow({
               {group.flow_name}
             </span>
             {kind && <FlowKindIcon kind={kind} />}
-            <Identifier className="shrink-0">{formatRunVersion(latest.flow_version)}</Identifier>
+            <RunVersionMark version={latest.flow_version} />
             <RowExpander
               expanded={expanded}
               label={`${expanded ? 'Hide' : 'Show'} the ${group.turns} turns of this ${group.flow_name} chat`}
@@ -627,3 +626,15 @@ function ConversationTurns({
   );
 }
 
+/** Which definition a run executed, beside the kind icon as /flows shows a
+ *  workflow (Prasad, 2026-11-22): the D disc for a test run of the draft
+ *  (stored as version 0), the P disc and `v{n}` for a published version. */
+function RunVersionMark({ version }: { version: number }) {
+  if (version <= 0) return <FlowStatusDisc status="draft" label="Ran the draft" />;
+  return (
+    <>
+      <FlowStatusDisc status="published" label={`Ran published ${formatRunVersion(version)}`} />
+      <Identifier className="shrink-0">{formatRunVersion(version)}</Identifier>
+    </>
+  );
+}

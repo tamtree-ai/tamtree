@@ -224,7 +224,8 @@ describe('RunsPage', () => {
     const table = screen.getByRole('table');
     // Beside the workflow name, not a column of its own.
     expect(within(table).queryByRole('columnheader', { name: 'Version' })).toBeNull();
-    expect(within(table).getByText('Draft')).toBeInTheDocument();
+    expect(within(table).getByRole('img', { name: 'Ran the draft' })).toBeInTheDocument();
+    expect(within(table).getByRole('img', { name: 'Ran published v3' })).toBeInTheDocument();
     expect(within(table).getByText('v3')).toBeInTheDocument();
   });
 

@@ -282,8 +282,11 @@ const HERO_FOLD_SHUT = 'grid-rows-[0fr] opacity-0';
  * `1.15em` scales with whatever the title is currently set at, so the cap rides
  * the 28px → 20px condense instead of fighting that font-size transition, and
  * against `leading-tight` (1.25) it stays inside the line box — the hero pays
- * no height for it. `--brand-ink` is brand-as-text; at this size it is far past
- * the 3:1 that large text is held to.
+ * no height for it. It is `--brand`, the accent itself, not `--brand-ink`:
+ * the cap is large bold text (32px at rest, 23px condensed), held to 3:1, and
+ * #ea580c clears that on the band (3.01:1) and the page (3.21:1). The darker
+ * ink step exists for small text (T5) and would have changed the hero's look,
+ * which was settled to stay.
  */
 function withDropCap(title: ReactNode): ReactNode {
   let capped = false;
@@ -304,7 +307,7 @@ function withDropCap(title: ReactNode): ReactNode {
       return (
         <span>
           {node.slice(0, at)}
-          <span className="text-[1.15em] text-brand-ink">{node.charAt(at)}</span>
+          <span className="text-[1.15em] text-brand">{node.charAt(at)}</span>
           {node.slice(at + 1)}
         </span>
       );
@@ -563,7 +566,7 @@ export function PageHeader({
                           aria-label={
                             typeof title === 'string' ? `Learn more about ${title}` : undefined
                           }
-                          className="font-semibold whitespace-nowrap text-brand hover:underline"
+                          className="font-semibold whitespace-nowrap text-brand-ink hover:underline"
                         >
                           Learn more
                           <ExternalLink className="ml-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />

@@ -103,6 +103,8 @@ export { StatStrip } from './stat-strip';
 export type { StatStripProps } from './stat-strip';
 export { StatTile } from './stat-tile';
 export type { StatTileProps } from './stat-tile';
+export { StatusDisc } from './status-disc';
+export type { StatusDiscProps, StatusDiscTone } from './status-disc';
 export { StatusEdge, statusEdge } from './status-edge';
 export type { EdgeTone, StatusEdgeProps } from './status-edge';
 export { StickyActionBar } from './sticky-action-bar';

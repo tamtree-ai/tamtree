@@ -11,7 +11,8 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 - **Immutable once accepted.** A reversal is a new ADR, plus a changed `Status` line on the old
   one (`Superseded by ADR NNNN`). The old record is never edited otherwise, and never archived.
 - **Code citations are pinned** as `path:LINE @ <sha>`, so they stay true after the code moves.
-- **No links out of `docs/`.** The site builds under `mkdocs --strict`, which fails on them.
+- **No links out of `docs/`.** The docs site (`tamtree-ai/tamtree-docs`, which copies this folder
+  in at build time) builds under `mkdocs --strict`, which fails on them.
   Refer to planning material by its folder name in plain text.
 - ADRs are promoted here when the subproject that wrote them merges to `main`.
 

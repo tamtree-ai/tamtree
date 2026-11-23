@@ -2,7 +2,7 @@
 
 `deploy/tofu/` takes a fresh cloud account to a running, TLS-terminated, backed-up Tamtree with
 one `tofu apply`. It provisions the **single-VM tier** described in
-[docs/self-hosting/choose-a-setup/one-server.md](../../docs/self-hosting/choose-a-setup/one-server.md) — the same Compose shape, placed on a
+<https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/> — the same Compose shape, placed on a
 server for you instead of by you.
 
 ```sh
@@ -35,7 +35,7 @@ these stacks** if that is what you already have. We test with OpenTofu.
 > standalone tools an operator installs and runs. OpenTofu links to nothing here: it reads HCL and
 > calls cloud APIs. If your organisation's policy covers operator tooling too, nothing in this
 > directory is required — the stacks provision the same Compose shape you can stand up by hand from
-> `docs/self-hosting/choose-a-setup/one-server.md`.
+> `https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/`.
 
 ## ⚠️ State contains every secret
 
@@ -71,7 +71,7 @@ it is still worth knowing:
 
 If that is not acceptable for your environment, the single-VM tier is the wrong shape: use the
 Kubernetes path with a real secret manager
-([docs/self-hosting/choose-a-setup/kubernetes.md](../../docs/self-hosting/choose-a-setup/kubernetes.md)) and `secrets.existingSecret`.
+(<https://docs.tamtree.io/self-hosting/choose-a-setup/kubernetes/>) and `secrets.existingSecret`.
 
 ## Backends
 

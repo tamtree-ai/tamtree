@@ -71,7 +71,7 @@ x-app-env: &app-env
   # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-  # Cloud Functions' AWS role connections (docs/user-guide/your-code/aws-role.md). The
+  # Cloud Functions' AWS role connections (https://docs.tamtree.io/user-guide/your-code/aws-role/). The
   # identity is the AWS chain above; these only pin the principal shown to
   # customers and publish the one-click template. Both are read by the api and
   # the worker, so .env alone would not reach them.
@@ -128,7 +128,7 @@ x-app-env: &app-env
   # CAP_SYS_ADMIN can use.
   TAMTREE_CODE_EXECUTOR_URL: ${TAMTREE_CODE_EXECUTOR_URL-code-exec:50061}
   # Code-node package cache. Sized per node, not per workspace: up to
-  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/self-hosting/size-and-cost/sizing.md).
+  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/).
   # A named volume (`pkgcache`) the app builds into and `code-exec` reads
   # read-only, so the path must be the same in both.
   TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/var/lib/tamtree/packages}
@@ -152,7 +152,7 @@ x-app-env: &app-env
   TAMTREE_ALLOW_OPEN_SIGNUP: ${TAMTREE_ALLOW_OPEN_SIGNUP:-false}
   TAMTREE_INSTANCE_OPERATORS: ${TAMTREE_INSTANCE_OPERATORS:-}
   # R2: each process's Postgres pool, and activities per worker queue (0 =
-  # twice the pool). Budget: docs/self-hosting/size-and-cost/sizing.md.
+  # twice the pool). Budget: https://docs.tamtree.io/self-hosting/size-and-cost/sizing/.
   TAMTREE_DB_POOL_SIZE: ${TAMTREE_DB_POOL_SIZE:-5}
   TAMTREE_DB_MAX_OVERFLOW: ${TAMTREE_DB_MAX_OVERFLOW:-10}
   TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES: ${TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES:-0}
@@ -163,7 +163,7 @@ x-app-env: &app-env
   # SEC-B2: during `tamtree keys rotate-root`, the previous root key so DEKs
   # still wrapped under it stay decryptable until re-wrapped. Empty otherwise.
   TAMTREE_ROOT_KEY_PREVIOUS: ${TAMTREE_ROOT_KEY_PREVIOUS:-}
-  # Trace export (see docs/user-guide/runs/watching-runs.md). Off unless an exporter is named:
+  # Trace export (see https://docs.tamtree.io/user-guide/runs/watching-runs/). Off unless an exporter is named:
   # nothing leaves the machine by default (D7).
   OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
@@ -469,7 +469,7 @@ services:
   # (plugins/tamtree-vectorstore-qdrant/ is a dev-only dependency). To use it in
   # production, declare the plugin in your plugin set, run `tamtree plugin
   # export-requirements`, and rebuild the image. See
-  # docs/contributing/ship-it/deployment-review.md.
+  # https://docs.tamtree.io/contributing/ship-it/deployment-review/.
   qdrant:
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]

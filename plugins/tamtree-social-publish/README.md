@@ -19,7 +19,7 @@ pip install tamtree-server[social]
 | TikTok | `tiktok.upload_to_inbox` | `tiktok_oauth` | the creator's TikTok inbox, posted from the app |
 
 Step-by-step app and token setup for each platform is in the user guide:
-`docs/user-guide/publishing/` (*Publishing videos*).
+`https://docs.tamtree.io/user-guide/publishing/` (*Publishing videos*).
 
 ## YouTube
 

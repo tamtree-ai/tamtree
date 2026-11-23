@@ -210,7 +210,7 @@ def test_prometheus_rules_are_embedded_from_the_shared_file() -> None:
 _PRESETS = ("values-small.yaml", "values-medium.yaml", "values-large.yaml")
 
 #: Measured per-service idle RSS (MiB) from the six-container `scale` overlay.
-#: docs/self-hosting/size-and-cost/sizing.md carries the method; the presets must
+#: https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ carries the method; the presets must
 #: never request less.
 _MEASURED_IDLE_MIB = {"api": 264, "webhook": 263, "worker": 262}
 
@@ -556,7 +556,8 @@ def test_the_bucket_job_does_not_put_credentials_on_a_command_line() -> None:
 
 
 def test_every_bundled_infra_image_is_pinned() -> None:
-    """docs/contributing/ship-it/deployment-review.md §2: `:latest` in production is not a
+    """https://docs.tamtree.io/contributing/ship-it/deployment-review/ §2: `:latest` in
+    production is not a
     version. P2's pinning pass covered Compose and never came back for the
     chart, which kept two of the images that review lists."""
     for doc in _docs():

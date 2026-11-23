@@ -3,7 +3,7 @@
 Each subdirectory here is a **complete, separately published distribution** that
 Tamtree happens to maintain: a vendor adapter, an optional integration, anything
 the product ships but the kernel does not need. They are plugins in exactly the
-sense `docs/developer-guide/package/extension-contracts.md` describes — discovered through entry points, validated
+sense `https://docs.tamtree.io/developer-guide/package/extension-contracts/` describes — discovered through entry points, validated
 against a `tamtree-plugin.toml` at boot, reaching the platform only through the
 SDK and `registry.host`.
 
@@ -42,7 +42,7 @@ import anything in `plugins/*`. If core code needs it, it is not a plugin.
    Shipping another one in the image is three edits — the extra on the root
    `tamtree-server` line, `uv lock`, and a `COPY plugins/<name>` line before
    the Dockerfile's second `uv sync` — see "Add one of Tamtree's own plugins"
-   in `docs/self-hosting/index.md`.
+   in `https://docs.tamtree.io/self-hosting/`.
 4. **Platform access through the SDK and `registry.host` only.** No import of
    `tamtree_server` internals, no module-level settings reads. Rule 7 forbids the
    other direction; this rule is the half that lint cannot check for you.
@@ -63,5 +63,5 @@ import anything in `plugins/*`. If core code needs it, it is not a plugin.
   extensions: YAML, no Python, installable at runtime on Cloud.
 
 Third-party code plugins are installed into the image at build time — see
-"Add a third-party plugin" in `docs/self-hosting/index.md`. They are never added
+"Add a third-party plugin" in `https://docs.tamtree.io/self-hosting/`. They are never added
 to this directory.

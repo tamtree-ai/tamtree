@@ -75,5 +75,5 @@ A plugin can register another exporter through the `tamtree.telemetry_exporters`
 entry-point group, selected the same way: `OTEL_TRACES_EXPORTER=<plugin-name>`.
 An unknown name disables tracing with a log line rather than failing the boot.
 
-See [docs/user-guide/runs/watching-runs.md](../../docs/user-guide/runs/watching-runs.md) for what any of this
+See <https://docs.tamtree.io/user-guide/runs/watching-runs/> for what any of this
 looks like in the product.

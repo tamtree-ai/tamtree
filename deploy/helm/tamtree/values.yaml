@@ -104,7 +104,7 @@ config:
   webhookPublicUrl: ""
   # R2: each process's Postgres pool, and the activities a worker runs at once
   # per task queue (0 = twice the pool). Budget the total against Postgres
-  # max_connections: docs/self-hosting/size-and-cost/sizing.md.
+  # max_connections: https://docs.tamtree.io/self-hosting/size-and-cost/sizing/.
   db:
     poolSize: 5
     maxOverflow: 10
@@ -313,7 +313,7 @@ networkPolicy:
 
 # -- Resource defaults: where these numbers come from -------------------------
 # Every request/limit below is anchored to a measured per-service idle RSS taken
-# from the six-container `scale` overlay (docs/self-hosting/size-and-cost/sizing.md), not to a guess:
+# from the six-container `scale` overlay (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/), not to a guess:
 #
 #   api 264 MiB · webhook 263 MiB · worker (runs) 262 MiB · worker (system) 269 MiB
 #
@@ -521,7 +521,7 @@ minio:
   # S3/GCS/R2 (+ credentials via existingSecret).
   enabled: true
   # Pinned (P5.4). Both were `:latest` — the chart kept the two images
-  # `docs/contributing/ship-it/deployment-review.md` §2 lists, because P2's pinning pass covered
+  # `https://docs.tamtree.io/contributing/ship-it/deployment-review/` §2 lists, because P2's pinning pass covered
   # Compose and never came back for the chart.
   image: minio/minio:RELEASE.2025-09-07T16-13-09Z
   clientImage: minio/mc:RELEASE.2025-08-13T08-35-41Z

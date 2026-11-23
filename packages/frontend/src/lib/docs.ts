@@ -10,7 +10,7 @@
  *
  * The docs are hosted at `https://docs.tamtree.io/` (decided 2026-11-16), which
  * is the production default. In dev the default is `mkdocs serve` on
- * `127.0.0.1:8001`. `VITE_DOCS_BASE` overrides it, which is how a
+ * `127.0.0.1:8001` (`make serve` in the tamtree-docs repo). `VITE_DOCS_BASE` overrides it, which is how a
  * deployed instance points at a hosted copy without a code change — and when
  * the domain is registered, that value is all that has to be set.
  *

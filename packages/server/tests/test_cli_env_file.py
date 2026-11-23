@@ -2,7 +2,8 @@
 
 Nothing did, before this: `Settings` declares no `env_file`, the `Makefile`
 never sourced one and `uv run` does not load one by default -- while
-`.env.example` and `docs/get-started/try-it.md` both tell an operator to create it. A
+`.env.example` and `https://docs.tamtree.io/get-started/try-it/` both tell an operator to
+create it. A
 bare-metal `TAMTREE_ROOT_KEY` therefore went unread, `resolve_root_key` fell
 through to its ephemeral dev branch, and every restart silently orphaned every
 stored credential (the api and worker holding *different* keys meanwhile).

@@ -98,7 +98,7 @@ inert alert reads as coverage:
    SQL to detect it is in `postgres-queries.yaml` and works (verified: 35 days
    of runway on a fresh instance) — but postgres_exporter v0.20 no longer loads
    custom `queries.yaml`, so there is no path into Prometheus yet. Manual check:
-   [Running on one server](../../docs/self-hosting/choose-a-setup/one-server.md#check-partition-coverage).
+   [Running on one server](https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/#check-partition-coverage).
 2. **Backup freshness.** `backup.sh` writes a `last_success` marker, but turning
    a file into a metric needs node_exporter's textfile collector, which this
    profile does not ship.

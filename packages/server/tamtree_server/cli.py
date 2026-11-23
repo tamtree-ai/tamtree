@@ -788,7 +788,7 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
     provisions nothing and derives no address, so it parks the row at
     `provisioning` saying *"this deployment does not provision App Runtimes and
     none is registered"* — and until now nothing could register one. That is the
-    documented self-host shape (`docs/reference/env-vars.md`), where Compose, an
+    documented self-host shape (`https://docs.tamtree.io/reference/env-vars/`), where Compose, an
     operator or another controller owns the pod's lifecycle.
 
     **Operator-side on purpose, not a tenant route.** Where a workspace's code
@@ -3531,7 +3531,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     Separate from `main` so it can be *inspected* rather than only executed:
     `scripts/gen_docs_reference.py` walks it to generate
-    `docs/reference/cli.md`, which is what keeps the published CLI reference
+    `https://docs.tamtree.io/reference/cli/`, which is what keeps the published CLI reference
     from drifting away from the parser. Tests can also parse argv without
     running a command."""
     parser = argparse.ArgumentParser(prog="tamtree")
@@ -4111,7 +4111,8 @@ def _load_env_file(path: str = ENV_FILE) -> bool:
     """Load a working-directory `.env` into the environment, filling in only
     what the environment left unset (`override=False`).
 
-    `.env.example` and `docs/get-started/try-it.md` both tell an operator to create this
+    `.env.example` and `https://docs.tamtree.io/get-started/try-it/` both tell an operator
+    to create this
     file, and until this existed nothing read it: `Settings` declares no
     `env_file`, the `Makefile` never sourced one, and `uv run` does not load one
     by default. A bare-metal `TAMTREE_ROOT_KEY` therefore went unseen and

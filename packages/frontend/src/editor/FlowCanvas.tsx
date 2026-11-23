@@ -6745,7 +6745,7 @@ function FlowCanvasInner({
      flow plus one Loop step that runs it once per item. The ramp from the
      implicit item loop (invisible, all-or-nothing) to the explicit Loop node
      (per-item failure isolation, per-pass retries, visible progress) — see
-     docs/user-guide/workflows/pipelines-and-crews.md. The rule and the rewrite are pure (`extract-loop.ts`);
+     https://docs.tamtree.io/user-guide/workflows/pipelines-and-crews/. The rule and the rewrite are pure (`extract-loop.ts`);
      everything React or server-side lives here. */
   const extraction = useMemo(() => {
     if (definition.flow_type !== 'pipeline') {

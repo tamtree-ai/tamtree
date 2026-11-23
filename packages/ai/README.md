@@ -26,7 +26,7 @@ litellm. 26 source files, 8,607 lines.
 - `models.py` — `ModelProfile`, `build_router` (LiteLLM `Router`).
 - `checkpointer.py` — `TenantCheckpointer`, Postgres-backed LangGraph thread
   state (the `threads` schema carve-out — see
-  [docs/contributing/deep-dives/data-model.md](../../docs/contributing/deep-dives/data-model.md)).
+  <https://docs.tamtree.io/contributing/deep-dives/data-model/>).
 - `composer.py`/`composer_runner.py`/`composer_prompt.py` — the flow-editing
   agent.
 - `cascade.py` — model-fallback cascade.

@@ -30,7 +30,7 @@ no gate.
 
 The check runs at the step boundary and at admission, so a single expensive step
 can still overshoot: read a cap as "± one step", which is what
-`docs/user-guide/models/model-prices.md` tells operators.
+`https://docs.tamtree.io/user-guide/models/model-prices/` tells operators.
 """
 
 from dataclasses import dataclass

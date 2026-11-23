@@ -187,7 +187,7 @@ class Settings(BaseSettings):
     # R2 (architecture review F2): each engine's connection pool, per process.
     # The API holds two engines (owner and runtime) and the worker one, so a
     # process can open up to 2 x (size + overflow) connections. The budget for a
-    # whole deployment is in docs/self-hosting/size-and-cost/sizing.md.
+    # whole deployment is in https://docs.tamtree.io/self-hosting/size-and-cost/sizing/.
     db_pool_size: int = Field(default=5, ge=1, validation_alias="TAMTREE_DB_POOL_SIZE")
     db_max_overflow: int = Field(default=10, ge=0, validation_alias="TAMTREE_DB_MAX_OVERFLOW")
     db_pool_timeout_s: float = Field(default=30, gt=0, validation_alias="TAMTREE_DB_POOL_TIMEOUT_S")

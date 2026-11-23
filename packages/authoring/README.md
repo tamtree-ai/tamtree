@@ -1,7 +1,7 @@
 # `packages/authoring` (`tamtree_authoring`)
 
 DP-B: the code-first authoring SDK behind `tamtree compile` and
-[docs/developer-guide/build-in-code/code-first.md](../../docs/developer-guide/build-in-code/code-first.md).
+<https://docs.tamtree.io/developer-guide/build-in-code/code-first/>.
 Typed Python builders (`Pipeline`, `Crew`, `node()`, `nodes.*`) that
 `.compile()` to the canonical §17.10 `FlowDefinition` YAML — the same artifact
 the visual editor saves, checked by the same single function,

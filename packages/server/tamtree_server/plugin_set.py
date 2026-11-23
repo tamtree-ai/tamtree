@@ -349,7 +349,7 @@ def render_requirements_file(declared: DeclaredPluginSet) -> str:
     when nothing changed makes every diff unreviewable and every cache miss.
 
     The prose G10's hand-written file carried moves to
-    `docs/developer-guide/package/extension-contracts.md`; what
+    `https://docs.tamtree.io/developer-guide/package/extension-contracts/`; what
     stays here is the part a reader needs *while looking at this file*: where it
     came from, what its hash is, and the allowlist rule that makes being
     installed insufficient.
@@ -366,8 +366,9 @@ def render_requirements_file(declared: DeclaredPluginSet) -> str:
         "#",
         "# Declare the desired state with `POST /api/admin/plugin-set` (owner-only),",
         "# then re-export, rebuild the image, and roll the deployments —",
-        "# `make plugins-recycle` on Compose. See docs/developer-guide/package/publishing.md and",
-        '# docs/self-hosting/index.md ("Updating plugins without downtime").',
+        "# `make plugins-recycle` on Compose. See",
+        "# https://docs.tamtree.io/developer-guide/package/publishing/ and",
+        '# https://docs.tamtree.io/self-hosting/ ("Updating plugins without downtime").',
         "#",
         "# Being installed is necessary but not sufficient: every plugin must also",
         "# be named in `TAMTREE_PLUGINS_ALLOWED` or the boot refuses it. That is the",

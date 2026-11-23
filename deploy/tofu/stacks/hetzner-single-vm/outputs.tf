@@ -51,6 +51,6 @@ output "next_steps" {
 
     4. Save the restic password somewhere other than state:
          tofu output -raw restic_password
-       ${var.enable_backup && var.restic_repository != "" ? "Backups run ${var.backup_schedule}. Rehearse a restore before you need one: docs/self-hosting/keep-it-running/backup-restore.md" : "NOTE: no restic_repository set, so NOTHING IS BEING BACKED UP."}
+       ${var.enable_backup && var.restic_repository != "" ? "Backups run ${var.backup_schedule}. Rehearse a restore before you need one: https://docs.tamtree.io/self-hosting/keep-it-running/backup-restore/" : "NOTE: no restic_repository set, so NOTHING IS BEING BACKED UP."}
   EOT
 }

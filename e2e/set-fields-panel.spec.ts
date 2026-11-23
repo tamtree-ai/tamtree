@@ -96,7 +96,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
   // The Code node's contract is "set `items` to what the next step receives",
-  // not a `return` — docs/reference/node-types.md says so, and a `return` at
+  // not a `return` — https://docs.tamtree.io/reference/node-types/ says so, and a `return` at
   // top level is a SyntaxError the run surfaces plainly.
   await page.keyboard.type('items = [{"email": "ada@acme.io", "number1": 12, "roles": ["admin"]}]');
   await page.waitForTimeout(400);

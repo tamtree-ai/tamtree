@@ -4,7 +4,7 @@
 # a `runbook` annotation — an alert without a next action is a notification.
 #
 # Thresholds are starting points, not truth. The queue-backlog and latency
-# numbers come from P1's measurements on one machine (docs/self-hosting/size-and-cost/sizing.md);
+# numbers come from P1's measurements on one machine (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/);
 # adjust them to your own once you have a week of data.
 
 groups:
@@ -16,7 +16,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "Tamtree API has been unreachable for 2 minutes"
-          runbook: "docs/self-hosting/choose-a-setup/one-server.md — check `docker compose ps` and the app logs."
+          runbook: "https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/ — check `docker compose ps` and the app logs."
 
       - alert: TamtreeRunFailureRatioHigh
         # Ratio rather than a count: ten failures matter at 20 runs/min and are
@@ -36,7 +36,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "p95 run duration above 5 minutes for 15 minutes"
-          runbook: "docs/self-hosting/size-and-cost/sizing.md — check whether the box is at its measured knee."
+          runbook: "https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ — check whether the box is at its measured knee."
 
   - name: tamtree-trace-pipeline
     rules:
@@ -50,7 +50,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "More than 10% of span-export batches are failing"
-          runbook: "docs/user-guide/runs/watching-runs.md — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
+          runbook: "https://docs.tamtree.io/user-guide/runs/watching-runs/ — check OTEL_EXPORTER_OTLP_ENDPOINT and the backend."
 
       # R8 (architecture review F9): failures the code swallows on purpose
       # (an audit or cost row not written, a rate limit failing open). Each one
@@ -62,7 +62,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Swallowed failures at {{ $labels.site }} for 15 minutes"
-          runbook: "docs/self-hosting/keep-it-running/monitoring.md — audit.* and money.* mean rows are missing; limits.* mean Redis is unreachable and limits are per process."
+          runbook: "https://docs.tamtree.io/self-hosting/keep-it-running/monitoring/ — audit.* and money.* mean rows are missing; limits.* mean Redis is unreachable and limits are per process."
 
       # REMOVED, deliberately: TamtreePartitionRunwayShort.
       #
@@ -75,7 +75,7 @@ groups:
       #
       # It is left out rather than left in-and-inert, because an alert that
       # cannot fire is worse than an absent one — it reads as coverage. The
-      # partition-coverage check in docs/self-hosting/choose-a-setup/one-server.md is the manual
+      # partition-coverage check in https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/ is the manual
       # stand-in until this has a real source. Tracked as a P4 follow-up.
 
   - name: tamtree-infrastructure
@@ -93,7 +93,7 @@ groups:
         annotations:
           summary: "Postgres databases total more than 20 GB"
           runbook: >-
-            docs/self-hosting/size-and-cost/sizing.md — growth is ~13.7 MB per 1000 runs and
+            https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ — growth is ~13.7 MB per 1000 runs and
             Temporal's database is the largest share. Check disk headroom and
             trace retention (trace_retention_days) before it becomes urgent.
 
@@ -112,7 +112,7 @@ groups:
         annotations:
           summary: "Redis is above 85% of its memory limit"
           runbook: >-
-            Redis is transport, never system-of-record (docs/self-hosting/keep-it-running/backup-restore.md).
+            Redis is transport, never system-of-record (https://docs.tamtree.io/self-hosting/keep-it-running/backup-restore/).
             Eviction costs live-tail continuity, not data — but check stream
             trimming before raising the limit.
 

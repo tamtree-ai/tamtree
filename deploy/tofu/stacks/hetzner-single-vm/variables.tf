@@ -18,7 +18,7 @@ variable "location" {
 }
 
 variable "server_type" {
-  description = "Hetzner server type. The default is the `team` band from docs/self-hosting/size-and-cost/sizing.md (4 vCPU / 8 GB): CPX31. CPX21 (3 vCPU / 4 GB) fits the hobby band and is tight — the app alone idles at ~1.1 GiB."
+  description = "Hetzner server type. The default is the `team` band from https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ (4 vCPU / 8 GB): CPX31. CPX21 (3 vCPU / 4 GB) fits the hobby band and is tight — the app alone idles at ~1.1 GiB."
   type        = string
   default     = "cpx31"
 }
@@ -30,7 +30,7 @@ variable "os_image" {
 }
 
 variable "data_volume_size_gb" {
-  description = "Separate volume for /var/lib/docker — images, named volumes, the database. 0 keeps everything on the root disk. Size it from the growth formula in docs/self-hosting/size-and-cost/sizing.md (~13.7 MB per 1 000 runs, Temporal being the largest grower). Hetzner volumes start at 10 GB."
+  description = "Separate volume for /var/lib/docker — images, named volumes, the database. 0 keeps everything on the root disk. Size it from the growth formula in https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ (~13.7 MB per 1 000 runs, Temporal being the largest grower). Hetzner volumes start at 10 GB."
   type        = number
   default     = 40
 

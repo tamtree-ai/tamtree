@@ -28,7 +28,7 @@ maintainers:
 # documented escape hatch (override the image to a maintained upstream one) does
 # not work, because the charts are contracts against the Bitnami *filesystem*
 # (`/opt/bitnami/scripts/...`, uid 1001) rather than against the software.
-# See docs/self-hosting/choose-a-setup/kubernetes.md and docs/contributing/ship-it/deployment-review.md §8.
+# See https://docs.tamtree.io/self-hosting/choose-a-setup/kubernetes/ and https://docs.tamtree.io/contributing/ship-it/deployment-review/ §8.
 #
 # So bundled infra ships as first-class templates: the chart lints and templates
 # offline, with no `helm dependency build` and no third-party catalog policy in

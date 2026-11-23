@@ -1,7 +1,7 @@
 # Module: `cloud-init-compose`
 
 Renders the cloud-config that turns a bare Ubuntu server into the production Compose shape from
-[docs/self-hosting/choose-a-setup/one-server.md](../../../../docs/self-hosting/choose-a-setup/one-server.md): Docker, a non-root operator,
+<https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/>: Docker, a non-root operator,
 file-backed secrets, the prod overlay behind Caddy, ufw, and the backup sidecar.
 
 **It touches no cloud API.** The module has one output that matters — a string — so the same code

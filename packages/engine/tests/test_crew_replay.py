@@ -15,7 +15,7 @@ Record a missing scenario with:
 Recording never overwrites a file. A fixture is added, never regenerated: when
 behaviour changes on purpose, gate the change on `workflow.patched` so the old
 histories still replay, and record the new behaviour under a new scenario name.
-See "Rules for workflow code" in docs/contributing/deep-dives/temporal.md."""
+See "Rules for workflow code" in https://docs.tamtree.io/contributing/deep-dives/temporal/."""
 
 import contextlib
 import json

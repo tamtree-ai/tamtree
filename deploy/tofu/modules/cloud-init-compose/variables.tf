@@ -102,7 +102,7 @@ variable "backup_schedule" {
 }
 
 variable "memory_limit" {
-  description = "mem_limit for the application container. The default matches the prod overlay; lower it with postgres together on a 4 GB box (docs/self-hosting/size-and-cost/sizing.md)."
+  description = "mem_limit for the application container. The default matches the prod overlay; lower it with postgres together on a 4 GB box (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/)."
   type        = string
   default     = "2560m"
 }

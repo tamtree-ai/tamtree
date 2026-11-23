@@ -3,7 +3,7 @@
 DP-C: a pytest plugin (`[project.entry-points.pytest11] tamtree_testkit =
 "tamtree_testkit.plugin"`) that runs a compiled flow against an ephemeral
 engine with scripted fake models. Backs
-[docs/developer-guide/build-in-code/testing.md](../../docs/developer-guide/build-in-code/testing.md). `run_flow()` executes
+<https://docs.tamtree.io/developer-guide/build-in-code/testing/>. `run_flow()` executes
 a pipeline on a DB-less, API-key-free, in-memory Temporal test environment
 (`tamtree_engine.local.run_flow_locally` +
 `temporalio.testing.WorkflowEnvironment.start_time_skipping`).
@@ -38,7 +38,7 @@ Depends on `tamtree-kernel`, `tamtree-engine`, `tamtree-ai`, `tamtree-nodes`,
 
 `runner.py`. Scope is **pipelines only** — the `PipelineWorkflow` path. Crews
 need a conversation/thread store and cannot run through `run_flow`; per
-`docs/developer-guide/build-in-code/testing.md`, crew flows are exercised end to end instead. A
+`https://docs.tamtree.io/developer-guide/build-in-code/testing/`, crew flows are exercised end to end instead. A
 custom node must be `pip install -e`'d before compiling, since node
 resolution happens at compile time via the registry. This is distinct from
 `packages/evals`: testkit asserts mechanics (did the flow run, what came out);

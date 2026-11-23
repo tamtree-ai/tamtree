@@ -18,7 +18,7 @@ variable "region" {
 }
 
 variable "droplet_size" {
-  description = "Droplet slug. The default is the `team` band from docs/self-hosting/size-and-cost/sizing.md (4 vCPU / 8 GB). `s-2vcpu-4gb` is the hobby band and tight — the app idles at ~1.1 GiB before serving anything."
+  description = "Droplet slug. The default is the `team` band from https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ (4 vCPU / 8 GB). `s-2vcpu-4gb` is the hobby band and tight — the app idles at ~1.1 GiB before serving anything."
   type        = string
   default     = "s-4vcpu-8gb"
 }

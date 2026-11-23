@@ -72,3 +72,6 @@ packages/frontend/design-shots*/
 examples/packages/*/demo/widget.js
 cloud-functions
 
+
+# Old local mkdocs builds (the docs site now builds in tamtree-ai/tamtree-docs); never committed.
+site/

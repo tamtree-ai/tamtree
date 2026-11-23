@@ -58,7 +58,7 @@ Which identity to use depends on where Tamtree runs:
 | Tamtree runs on | Identity | What to do |
 |---|---|---|
 | EC2, ECS or EKS | The instance, task or service-account role | Add the policy from step 1 to that role. Set no keys. |
-| Anywhere else: a laptop, a plain VM, Lightsail, Docker Compose | An IAM user with an access key | Steps 1 to 3 below. A Lightsail instance does come with a role, `AmazonLightsailInstanceRole`, but it belongs to AWS and you cannot give it permissions, so Lightsail needs a key too. If you host Tamtree for others, also put a [broker role](#put-a-broker-role-in-front-of-the-key) in front of the key. |
+| Anywhere else: a laptop, a plain VM, Docker Compose | An IAM user with an access key | Steps 1 to 3 below. Some hosts give every server a role of their own that you cannot give permissions to; such a server needs a key too. If you host Tamtree for others, also put a [broker role](#put-a-broker-role-in-front-of-the-key) in front of the key. |
 
 ## 1. Create an IAM user for Tamtree
 
@@ -125,7 +125,7 @@ Tamtree's principal.
     user as its principal. No `TAMTREE_AWS_PRINCIPAL_ARN` is needed: with the
     profile set, AWS reports `tamtree-server` anyway.
 
-=== "Docker Compose (any server, Lightsail included)"
+=== "Docker Compose (any server)"
 
     The containers cannot see your `~/.aws` folder, so give them the key
     itself. Add it to `deploy/docker/.env`, the file the [quickstart](../../get-started/try-it.md)
@@ -139,18 +139,16 @@ Tamtree's principal.
     Then `docker compose up -d` again. The shared `x-app-env` block already
     passes both variables to the api and the workers. Leave
     `TAMTREE_AWS_PRINCIPAL_ARN` unset: Tamtree asks AWS and gets the same ARN.
-    On a server, `scripts/deploy_remote.sh` never copies `.env`, so edit the
-    host's copy by hand. Then check what the container runs as:
+    On a server, edit the host's copy of `.env`. Then check what the container runs as:
 
     ```sh
     docker compose exec tamtree python -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])"
     ```
 
-    It should print your IAM user. On Lightsail,
-    `…:assumed-role/AmazonLightsailInstanceRole/…` means the key did not reach
-    the container, so it fell back to the role AWS gives every instance.
-    Tamtree never shows that role as its principal, and a role's Test says
-    what is wrong. Fix the host's `.env`, then run
+    It should print your IAM user. An `…:assumed-role/…` ARN for a role you
+    did not create means the key did not reach the container, so it fell back
+    to a role the host gives the server itself. Tamtree never shows such a
+    role as its principal, and a role's Test says what is wrong. Fix the host's `.env`, then run
     `docker compose up -d --force-recreate tamtree`.
 
     **Check first that these two variables are free.** Cloud Functions shares
@@ -185,7 +183,7 @@ off it. What differs is the identity you give it, and how you look after it:
 
 | | A role (EC2, ECS, EKS) | A key on its own | A key behind a broker role |
 |---|---|---|---|
-| Where it fits | Tamtree runs on AWS | Lightsail, a VM, anywhere else | Lightsail, a VM, anywhere else |
+| Where it fits | Tamtree runs on AWS | A VM, anywhere else | A VM, anywhere else |
 | Credential | Short-lived; AWS replaces it | Long-lived; you replace it | Long-lived; you replace it |
 | A leaked key can assume | Nothing that works off the host | Any customer role it is allowed | Only the broker role, and only from your server once you [lock it](#lock-the-key-to-the-servers-address) |
 | Principal ARN | From AWS; pin it if the role has a path | `…:user/tamtree-server` | `…:role/tamtree-broker` |
@@ -332,9 +330,9 @@ that holds `tamtree-server`.
     docker compose up -d --no-deps tamtree
     ```
 
-    `scripts/deploy_remote.sh` sets the same permissions on every deploy, and
-    it never copies or overwrites `.env`, `docker-compose.aws.yml` or
-    `secrets/*.txt`.
+    If you deploy with a script that syncs `deploy/docker`, have it set the
+    same permissions on every deploy and leave `.env`,
+    `docker-compose.aws.yml` and `secrets/*.txt` alone.
 
     If systemd starts Tamtree with `tamtree.service`, its commands name the
     compose files with `-f`, and `-f` overrides `COMPOSE_FILE`. Remove the two
@@ -365,19 +363,13 @@ a role's keys before they expire, so users see no difference.
 
 With a broker in place, a leaked key reaches only the broker. You can go
 further and refuse the key from every address except your server's. This
-needs an address that never changes. On Lightsail, that is a static IP:
-
-```sh
-aws lightsail allocate-static-ip --profile my-aws --static-ip-name tamtree-ip
-aws lightsail attach-static-ip --profile my-aws --static-ip-name tamtree-ip \
-  --instance-name <your instance>
-aws lightsail get-static-ip --profile my-aws --static-ip-name tamtree-ip \
-  --query staticIp.ipAddress --output text
-```
+needs an address that never changes: reserve a static IP (some hosts call
+it a reserved or elastic IP) in your host's console and attach it to the
+server.
 
 !!! warning
-    Attaching a static IP gives the instance a new public address, and the
-    old one is released. Point your domain's A records at the new address
+    Attaching a static IP usually gives the server a new public address, and
+    the old one is released. Point your domain's A records at the new address
     straight away: users cannot reach Tamtree until DNS has caught up. Caddy
     keeps its certificates, because the hostnames do not change.
 
@@ -405,7 +397,7 @@ trust each other, and it needs a **per-workspace App Runtime**:
   `TAMTREE_APP_RUNTIME_CA_FILE`, `TAMTREE_APP_RUNTIME_CERT_FILE` and
   `TAMTREE_APP_RUNTIME_KEY_FILE`.
 
-A single server, Lightsail included, has no per-workspace runtimes, so it
+A single server has no per-workspace runtimes, so it
 stays at `self_host`. For role connections, that changes one thing: roles in
 Tamtree's own account are allowed (see
 [below](#roles-in-tamtrees-own-account)), unless the broker's `Deny`
@@ -500,8 +492,7 @@ Without the key, returned files stay plain links under the item's
 
     === "Docker Compose"
 
-        Add it to the host's `deploy/docker/.env`. `scripts/deploy_remote.sh`
-        never copies `.env`, so edit the host's copy:
+        Add it to the host's copy of `deploy/docker/.env`:
 
         ```sh
         TAMTREE_BINARY_SOURCE_KEY=<the key>

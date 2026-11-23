@@ -434,11 +434,11 @@ async def _own_account_id() -> str | None:
 
 _ASSUMED = re.compile(r"^arn:(aws[\w-]*):sts::(\d{12}):assumed-role/([^/]+)/.+$")
 
-#: Roles AWS attaches to a service's instances from an account of its own.
-#: Lightsail gives every instance one, so boto3 falls back to it whenever the
-#: operator's keys do not reach the process. No operator can grant it
-#: `sts:AssumeRole`, and it is not this Tamtree's alone: shown as the principal,
-#: it would have customers trust a role AWS shares across Lightsail instances.
+#: Roles a hosting service attaches to every server from an account of its own,
+#: by the name AWS gives them. boto3 falls back to one whenever the operator's
+#: keys do not reach the process. No operator can grant it `sts:AssumeRole`,
+#: and it is not this Tamtree's alone: shown as the principal, it would have
+#: customers trust a role shared across every server on that service.
 _PROVIDER_ROLES = frozenset({"AmazonLightsailInstanceRole"})
 
 NOT_OUR_IDENTITY = (

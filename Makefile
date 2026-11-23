@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -224,15 +224,6 @@ plugins-recycle: ## O2/H12: install the declared plugin set into running process
 plugins-requirements-check: ## fail if the committed requirements file disagrees with the declared plugin set (needs a DB)
 	$(PLUGIN_CLI) plugin export-requirements > /tmp/tamtree-declared-plugins.txt
 	diff -u $(PLUGIN_REQUIREMENTS) /tmp/tamtree-declared-plugins.txt
-
-deploy: ## build HEAD and roll it out to DEPLOY_HOST over ssh (ARGS="--check" to preview; scripts/deploy_remote.sh --help)
-	scripts/deploy_remote.sh $(ARGS)
-
-deploy-rollback: ## put DEPLOY_HOST back on the previously deployed app image (database untouched)
-	scripts/deploy_remote.sh --rollback $(ARGS)
-
-deploy-docs: docs-build ## build the docs (strict) and publish site/ to DEPLOY_HOST; the app is untouched
-	scripts/deploy_remote.sh --docs $(ARGS)
 
 monitoring-sync: ## mirror the canonical alert rules into the chart (Helm cannot read outside its directory)
 	cp deploy/monitoring/alerts/tamtree.rules.yml deploy/helm/tamtree/files/alerts/tamtree.rules.yml

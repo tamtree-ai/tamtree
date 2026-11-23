@@ -206,7 +206,7 @@ async def test_the_principal_is_reported_as_the_role_not_the_session(
     )
 
 
-LIGHTSAIL = "arn:aws:sts::852566774854:assumed-role/AmazonLightsailInstanceRole/i-04afb68f53111e94e"
+PROVIDER_ROLE = "arn:aws:sts::111122223333:assumed-role/AmazonLightsailInstanceRole/i-0123456789"
 
 
 def _sts_as(monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
@@ -223,19 +223,19 @@ def _sts_as(monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
     monkeypatch.setattr("boto3.client", lambda service, **kw: FakeSts())
 
 
-async def test_a_lightsail_instance_role_is_never_shown_as_the_principal(
+async def test_a_provider_instance_role_is_never_shown_as_the_principal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The keys never reached the box, so boto3 fell back to the role AWS gives
-    # every Lightsail instance. Customers must not be told to trust it.
-    _sts_as(monkeypatch, LIGHTSAIL)
+    # The keys never reached the box, so boto3 fell back to the role the host
+    # gives every server. Customers must not be told to trust it.
+    _sts_as(monkeypatch, PROVIDER_ROLE)
     assert await aws_identity.caller_principal_arn() is None
 
 
-async def test_a_refusal_under_a_lightsail_role_blames_the_identity_not_the_trust_policy(
+async def test_a_refusal_under_a_provider_role_blames_the_identity_not_the_trust_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _sts_as(monkeypatch, LIGHTSAIL)
+    _sts_as(monkeypatch, PROVIDER_ROLE)
     ok, message = await aws_identity.probe_role(
         role_arn=ROLE, external_id="tamtree-abc", region="us-east-1"
     )

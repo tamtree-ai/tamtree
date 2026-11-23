@@ -68,7 +68,7 @@ FASTMCP_HOST=127.0.0.1 FASTMCP_PORT=8765 delivery-ops-mcp
 
 # 2. Preprocess plugin (install into the Tamtree image / venv, then recycle)
 cd ../plugin && pip install -e .
-# recycle plugins per docs/self-hosting/index.md (e.g. make plugins-recycle)
+# recycle plugins per https://docs.tamtree.io/self-hosting/ (e.g. make plugins-recycle)
 
 # 3. Template
 cd ../template

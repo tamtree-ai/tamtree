@@ -9,11 +9,11 @@ helm install tamtree deploy/helm/tamtree -f deploy/helm/tamtree/values-medium.ya
 ```
 
 Full operator guide — upgrades, rollback, plugin rollouts, network posture:
-[docs/self-hosting/choose-a-setup/kubernetes.md](../../../docs/self-hosting/choose-a-setup/kubernetes.md).
+<https://docs.tamtree.io/self-hosting/choose-a-setup/kubernetes/>.
 
 ## Sizing presets
 
-Three preset files map the measured bands in [`docs/self-hosting/size-and-cost/sizing.md`](../../../docs/self-hosting/size-and-cost/sizing.md)
+Three preset files map the measured bands in <https://docs.tamtree.io/self-hosting/size-and-cost/sizing/>
 onto chart values. Each is a **complete overlay** for the roles it names — pass exactly one
 with `-f`, on top of the chart's defaults.
 
@@ -29,7 +29,7 @@ label: single-replica infra on one PVC each, and one replica of every applicatio
 any voluntary eviction is a brief outage. Note that it needs the *team* band's hardware
 (~4 vCPU / 8 GB), not the hobby band's — the 2 vCPU / 4 GB row in `sizing.md` was measured
 against Docker Compose, which carries no kubelet, CNI or control plane. At 4 GB, run
-[single-server.md](../../../docs/self-hosting/choose-a-setup/one-server.md) instead; Compose is the better shape
+[single-server.md](https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/) instead; Compose is the better shape
 at that size rather than the lesser one.
 
 **medium** is the first preset that is honestly production-shaped. Bundled infra is off and
@@ -61,7 +61,7 @@ six-container `scale` overlay, not to estimates:
 The rule is **request ≥ measured idle, with margin**: a pod idling above its own request is
 a first-choice eviction candidate exactly when the node is under pressure. Limits carry the
 load headroom. Per-service behaviour *under load* is still unmeasured — see
-`docs/self-hosting/size-and-cost/sizing.md` § "What is not measured".
+`https://docs.tamtree.io/self-hosting/size-and-cost/sizing/` § "What is not measured".
 
 ## Disruption budgets
 
@@ -97,7 +97,7 @@ directory did not.)
 Known limitation, and not a chart one. The sandbox applies `RLIMIT_NPROC = 64` (SEC-D1), which is
 below what Deno needs to create its worker threads, so a JavaScript Code node fails at startup on
 **any Linux host** — Compose included. Python Code nodes are unaffected. Tracked as §26 of
-[deployment-review.md](../../../docs/contributing/ship-it/deployment-review.md); the fix belongs to the sandbox
+[deployment-review.md](https://docs.tamtree.io/contributing/ship-it/deployment-review/); the fix belongs to the sandbox
 owners, since the limit is a security control.
 
 ## NetworkPolicy and your CNI
@@ -114,7 +114,7 @@ network boundary with none of the enforcement. Confirm enforcement before relyin
 `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` integrate with
 kube-prometheus-stack. Both are additionally gated on the Prometheus Operator CRDs existing,
 so leaving them on cannot break an install on a cluster with no operator. See
-[docs/self-hosting/keep-it-running/monitoring.md](../../../docs/self-hosting/keep-it-running/monitoring.md).
+<https://docs.tamtree.io/self-hosting/keep-it-running/monitoring/>.
 
 Alert rules under `files/alerts/` are a **mirror** of `deploy/monitoring/alerts/` — Helm
 cannot read outside its own directory. `make monitoring-sync` refreshes the copy;

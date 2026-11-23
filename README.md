@@ -20,7 +20,7 @@ See [docs/architecture.md](docs/architecture.md) §12. In short:
 - `deploy/` — Docker Compose and Helm; `deploy/observability/` connects a trace
   backend.
 - `docs/architecture.md` — the authoritative spec (behavior).
-- `docs/user-guide/runs/watching-runs.md` — seeing what a run did: timeline, agent trace,
+- `https://docs.tamtree.io/user-guide/runs/watching-runs/` — seeing what a run did: timeline, agent trace,
   prompts, and exporting traces to an external platform.
 - `ROADMAP.md` — the authoritative task tracker (sequencing + progress).
 

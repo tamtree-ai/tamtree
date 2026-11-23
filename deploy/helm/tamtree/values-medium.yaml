@@ -10,7 +10,7 @@
 # being optional. A single-replica in-cluster Postgres on a PVC is one node
 # failure away from an outage and one `helm uninstall` away from data loss. Point
 # externalDatabase.*, externalRedis.url and config.objectStore at managed
-# services — docs/self-hosting/size-and-cost/costs.md prices the difference, and it is smaller than an
+# services — https://docs.tamtree.io/self-hosting/size-and-cost/costs/ prices the difference, and it is smaller than an
 # afternoon of recovery. Temporal likewise moves to the official Temporal chart
 # (config.temporal.address); the bundled auto-setup container is a demo artifact.
 #

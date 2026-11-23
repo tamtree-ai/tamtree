@@ -1,7 +1,7 @@
 # Contributing to Tamtree
 
-> User-facing docs live in [`docs/`](docs/) (built with MkDocs — `mkdocs serve`);
-> architecture is [docs/architecture.md](docs/architecture.md); the task tracker
+> User-facing docs live in their own repo, `tamtree-ai/tamtree-docs`, published at
+> <https://docs.tamtree.io/>; architecture is [docs/architecture.md](docs/architecture.md); the task tracker
 > is [ROADMAP.md](ROADMAP.md). This page is the contributor quickstart: the
 > from-source product loop, the gates, and plugin live-dev.
 
@@ -66,8 +66,8 @@ tamtree plugin test .               # validate the manifest and run the SDK cont
 ```
 
 `tamtree new plugin` renders the whole distribution with the two silent traps
-already avoided ([docs/developer-guide/package/plugins.md](docs/developer-guide/package/plugins.md) walks it
-end to end; [docs/developer-guide/package/extension-contracts.md](docs/developer-guide/package/extension-contracts.md) is the contract
+already avoided ([Building a plugin](https://docs.tamtree.io/developer-guide/package/plugins/) walks it
+end to end; [Extension contracts](https://docs.tamtree.io/developer-guide/package/extension-contracts/) is the contract
 detail); or copy
 [`examples/plugins/tamtree-guardrail-example/`](examples/plugins/tamtree-guardrail-example)
 by hand — a complete `GuardrailDetector` with manifest, entry

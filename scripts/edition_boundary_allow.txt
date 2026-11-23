@@ -8,10 +8,6 @@
 # entry is reviewed in.
 docs/adr/0004-kernel-never-published.md:folder
 docs/architecture.md:folder
-docs/contributing/find-your-way/where-a-change-goes.md:folder
-docs/contributing/ship-it/gates.md:folder
-docs/developer-guide/package/extension-contracts.md:folder
-docs/developer-guide/package/migrating-to-2.0.md:folder
 packages/ai/tests/test_catalog_snapshot_guard.py:folder
 packages/kernel/README.md:folder
 packages/kernel/tamtree_kernel/defaults.py:folder

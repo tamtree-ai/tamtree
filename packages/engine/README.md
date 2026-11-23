@@ -28,7 +28,7 @@ largest single-purpose non-server package: 27 source files, 11,073 lines.
   function every compiler (visual editor, `tamtree_authoring`) is checked
   against.
 - `expressions/` — the `{{ }}` expression evaluator and its allowlisted
-  scope (source of `docs/reference/expression-scope.md`).
+  scope (source of `https://docs.tamtree.io/reference/expression-scope/`).
 - `runtime.py` — `RuntimeContext`, task queues `TQ_DEFAULT`/`TQ_CREW`/
   `TQ_HEAVY`/`TQ_IO`.
 - `temporal.py` — worker/client bootstrap, the pydantic data converter.

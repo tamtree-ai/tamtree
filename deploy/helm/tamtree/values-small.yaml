@@ -4,18 +4,18 @@
 #   Assumes:   one node pool, ~4 vCPU / 8 GB allocatable, bundled infra ON.
 #   Not for:   anything with a recovery-time expectation. Read the caveat below.
 #
-# ⚠️ This is NOT the 2 vCPU / 4 GB hobby row from docs/self-hosting/size-and-cost/sizing.md. That row
+# ⚠️ This is NOT the 2 vCPU / 4 GB hobby row from https://docs.tamtree.io/self-hosting/size-and-cost/sizing/. That row
 # was measured against Docker Compose, where there is no kubelet, no CNI, no
 # CoreDNS and no control-plane overhead competing for the same box. The smallest
 # *honest* Kubernetes footprint is the hardware of the band above: this preset's
 # memory requests alone total ~2.4 GiB before the bundled Postgres, Temporal,
-# Redis and MinIO. If you have 4 GB, run docs/self-hosting/choose-a-setup/one-server.md instead —
+# Redis and MinIO. If you have 4 GB, run https://docs.tamtree.io/self-hosting/choose-a-setup/one-server/ instead —
 # Compose is the better shape at this size, not the lesser one.
 #
 # ⚠️ Bundled infra is single-replica and backed by one PVC each. That is a demo
 # posture with a production label on it: no Postgres replica, no Redis failover,
 # and a Temporal auto-setup container. It is here so a small install works out of
-# the box, not because it is durable. Take backups (docs/self-hosting/keep-it-running/backup-restore.md).
+# the box, not because it is durable. Take backups (https://docs.tamtree.io/self-hosting/keep-it-running/backup-restore/).
 
 api:
   replicas: 1

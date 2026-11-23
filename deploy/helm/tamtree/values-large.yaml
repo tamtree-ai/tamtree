@@ -5,7 +5,7 @@
 #              Postgres/Redis/object storage, and Temporal on its own chart or
 #              Temporal Cloud.
 #
-# ⚠️ **This band is extrapolated, not measured.** docs/self-hosting/size-and-cost/sizing.md says so for
+# ⚠️ **This band is extrapolated, not measured.** https://docs.tamtree.io/self-hosting/size-and-cost/sizing/ says so for
 # the hardware row and it is equally true here. The largest level ever measured
 # was 200 concurrent users against a single Docker host, which saturated at ~150
 # — 250 concurrent runs is past the edge of the evidence. The replica counts and

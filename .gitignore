@@ -72,5 +72,3 @@ packages/frontend/design-shots*/
 examples/packages/*/demo/widget.js
 cloud-functions
 
-# `make docs-build` output (mkdocs); never committed.
-site/

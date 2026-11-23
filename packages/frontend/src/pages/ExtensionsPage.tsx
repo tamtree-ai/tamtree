@@ -694,17 +694,18 @@ function DeclaredTab({
  *  "available"), and `mkdocs.yml` has no `site_url`, so there is no live base
  *  this app can honestly link to. An exact, checkable repo path beats a link
  *  that may 404 — and it works for an operator on an air-gapped instance or
- *  reading a fork, where a hosted-docs link never would anyway. */
+ *  reading a fork, where a hosted-docs link never would anyway. The docs moved
+ *  to their own repo (tamtree-ai/tamtree-docs), so each path names that repo. */
 const DOCS: { title: string; blurb: string; path: string }[] = [
   {
     title: 'Authoring nodes & tools',
     blurb: 'The code tier end to end: the SDK Protocols, the manifest, entry points, contract tests.',
-    path: 'docs/developer-guide/add-capabilities/nodes-and-tools.md',
+    path: 'tamtree-docs/docs/developer-guide/add-capabilities/nodes-and-tools.md',
   },
   {
     title: 'Declarative extensions (YAML)',
     blurb: 'The declarative tier: the resource schema, how it ships in a template package, what it can express.',
-    path: 'docs/developer-guide/package/declarative-extensions.md',
+    path: 'tamtree-docs/docs/developer-guide/package/declarative-extensions.md',
   },
 ];
 

@@ -50,7 +50,7 @@ def pin_catalog() -> None:
     is the half of the trade this deployment answers elsewhere: `tamtree
     pricing refresh` writes today's catalog rates into `model_pricing` as
     `catalog`-sourced rows, so the effective book is inspectable in the UI and
-    refreshable without a release. See `docs/self-hosting/size-and-cost/costs.md`.
+    refreshable without a release. See `https://docs.tamtree.io/self-hosting/size-and-cost/costs/`.
 
     `setdefault`, so an operator who wants the fetch can still ask for it by
     setting the variable to anything else. Must run **before** litellm is

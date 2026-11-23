@@ -71,7 +71,7 @@ such as UFW. Do not widen them to `0.0.0.0` — the bundled Qdrant has no API ke
 
 For **AWS Bedrock**, add the worker's `AWS_*` credentials to the `x-app-env`
 anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — see
-[Using AWS Bedrock](../../docs/self-hosting/index.md#using-aws-bedrock).
+[Using AWS Bedrock](https://docs.tamtree.io/self-hosting/#using-aws-bedrock).
 
 **BYO-external:** point `TAMTREE_DATABASE_URL` / `TAMTREE_REDIS_URL` /
 `TAMTREE_TEMPORAL_ADDRESS` at your own managed services

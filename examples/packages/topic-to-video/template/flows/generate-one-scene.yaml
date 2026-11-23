@@ -3,7 +3,7 @@
 # A loop body is an ordinary published pipeline that starts with a Sub-workflow
 # Trigger; the Loop node in `topic-to-video-loop` runs it once per scene. The
 # graph stays a strict DAG — iteration lives in the runtime, not in a loop-back
-# edge (see docs/user-guide/workflows/pipelines-and-crews.md).
+# edge (see https://docs.tamtree.io/user-guide/workflows/pipelines-and-crews/).
 #
 # Publish this flow BEFORE the parent can run: a Loop resolves its body's
 # published version at plan time, and installed flows arrive as drafts (§17.9).

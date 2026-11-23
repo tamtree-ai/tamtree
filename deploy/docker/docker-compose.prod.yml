@@ -8,7 +8,7 @@
 #   * No published app ports — Caddy is the only thing on 80/443. The app's
 #     8000/8001 stay on the compose network.
 #   * Restart policies, so a reboot brings the box back without a human.
-#   * Memory limits from measured numbers (docs/self-hosting/size-and-cost/sizing.md), not guesses.
+#   * Memory limits from measured numbers (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/), not guesses.
 #   * Log rotation, so a busy month cannot fill the disk with json-file logs.
 #   * Secrets as files, so `docker inspect` stops printing the root key.
 #
@@ -127,7 +127,7 @@ services:
       TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-0}
     secrets: *app-secrets
     # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
-    # (docs/self-hosting/size-and-cost/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.
+    # (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/). 2.5 GiB is that p95 with the stated 1.5x headroom.
     # On a 4 GB "hobby" box, lower this and postgres, but not temporal — see
     # .env.example for the tested values.
     mem_limit: ${TAMTREE_MEM_LIMIT:-2560m}

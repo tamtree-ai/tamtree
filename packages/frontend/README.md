@@ -37,7 +37,7 @@ Enforced, not just conventional — two Claude Code skills (`detail-page`,
 yet — `KnowledgeDetailPage`, `PolicyDetailPage`, `RunDetailPage`,
 `SkillDetailPage` are the named non-conforming detail pages; most listing
 pages besides `AgentsPage` are partial or unmigrated. See
-[docs/contributing/deep-dives/frontend.md](../../docs/contributing/deep-dives/frontend.md) for the fuller
+<https://docs.tamtree.io/contributing/deep-dives/frontend/> for the fuller
 design-system writeup.
 
 Shared primitives live in `src/components/ui/` and are re-exported from

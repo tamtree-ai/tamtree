@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs-reference docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -193,14 +193,12 @@ schemas: ## DP-B/B6: regenerate JSON Schema for every §17.10 resource kind into
 schemas-check: schemas ## fail if the committed schemas/ are stale (CI determinism gate)
 	git diff --exit-code schemas/
 
-docs-reference: ## regenerate docs/reference/ from the code it describes (manifests, expression allowlists, settings, RunEvent, schemas, CLI)
-	uv run python scripts/gen_docs_reference.py
+# The docs site lives in tamtree-ai/tamtree-docs. Its build runs this generator
+# against a core checkout; these targets assume that repo sits beside this one.
+DOCS ?= ../tamtree-docs
 
-docs-check: docs-reference ## fail if the committed docs/reference/ are stale (CI determinism gate)
-	git diff --exit-code docs/reference/
-
-docs-lint: ## check docs/ prose against docs/contributing/ship-it/writing-docs.md (dashes, internal codes, Before-you-start box)
-	python3 scripts/docs_lint.py
+docs-reference: ## regenerate the docs site's reference/ pages from the code they describe, into $(DOCS)
+	uv run python scripts/gen_docs_reference.py --out $(abspath $(DOCS))/docs/reference
 
 plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
 	@echo "== 1/4 render the build input from the declared plugin set =========="
@@ -234,20 +232,12 @@ monitoring-sync-check: ## fail if the chart's copy of the alert rules has drifte
 journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `make worker`)
 	pnpm --filter @tamtree/e2e journey
 
-# mkdocs is not a project dependency — `uv run --with` fetches it per-invocation,
-# exactly as the P10.6 docs job in CI does. Port 8001 because `make dev` owns 8000.
-docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
-	uv run --with mkdocs-material --with mkdocs-redirects mkdocs serve -a 127.0.0.1:8001
-
-docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
-	uv run --with mkdocs-material --with mkdocs-redirects mkdocs build --strict
-
 # Not a CI gate — needs a live `make dev` + `make provision-roles` + `tamtree
 # seed --dev` first, same as `make journey`. Regenerate on UI change, never
 # hand-retouch: an image that no longer matches the app is a bug in the app
 # or the doc, and a hand-edit would hide that instead of catching it.
-docs-shots: ## regenerate docs/assets/screenshots/ from the seeded dev stack (needs `make dev`)
-	SHOT_DIR=$(CURDIR)/docs/assets/screenshots pnpm --filter @tamtree/e2e exec playwright test docs-shots.spec.ts
+docs-shots: ## regenerate the docs site's assets/screenshots/ in $(DOCS) from the seeded dev stack (needs `make dev`)
+	SHOT_DIR=$(abspath $(DOCS))/docs/assets/screenshots pnpm --filter @tamtree/e2e exec playwright test docs-shots.spec.ts
 
 lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run ruff check .
@@ -285,7 +275,7 @@ test: ## pytest + the JS test suites
 # manual GitHub workflows: Actions -> ci / live-smoke -> Run workflow.
 COV_GATES := engine:90 kernel:85 ai:85 guardrails:85 evals:85 server:80 nodes:80 runner:80
 
-ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build, licenses, kernel/wheels, generated files, docs
+ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build, licenses, kernel/wheels, generated files
 	$(MAKE) --no-print-directory lint
 	$(MAKE) --no-print-directory coverage
 	pnpm test
@@ -298,9 +288,6 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory studio-types-check
 	$(MAKE) --no-print-directory schemas-check
 	$(MAKE) --no-print-directory migration-heads-check
-	$(MAKE) --no-print-directory docs-check
-	$(MAKE) --no-print-directory docs-build
-	$(MAKE) --no-print-directory docs-lint
 	$(MAKE) --no-print-directory monitoring-sync-check
 	$(MAKE) --no-print-directory community-check
 

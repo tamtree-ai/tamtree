@@ -54,7 +54,7 @@ output "next_steps" {
     4. Save the restic password somewhere other than state:
          tofu output -raw restic_password
 
-    ${var.use_managed_pg ? "Managed Postgres is ON: the database is DigitalOcean's to keep alive, and its PITR window is your recovery story for it. The backup sidecar still captures the object store, and still takes a pg_dump — belt and braces, per docs/self-hosting/keep-it-running/backup-restore.md." : "Managed Postgres is OFF: the database is a container on this droplet, and the backup sidecar is the only thing standing between you and losing it. Rehearse a restore."}
+    ${var.use_managed_pg ? "Managed Postgres is ON: the database is DigitalOcean's to keep alive, and its PITR window is your recovery story for it. The backup sidecar still captures the object store, and still takes a pg_dump — belt and braces, per https://docs.tamtree.io/self-hosting/keep-it-running/backup-restore/." : "Managed Postgres is OFF: the database is a container on this droplet, and the backup sidecar is the only thing standing between you and losing it. Rehearse a restore."}
     ${var.enable_backup && (var.use_spaces_backup || var.restic_repository != "") ? "Backups run ${var.backup_schedule}." : "⚠️ NOTHING IS BEING BACKED UP — set use_spaces_backup or restic_repository."}
   EOT
 }

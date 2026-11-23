@@ -1,7 +1,8 @@
 """Project scaffolds emitted by `tamtree new` (§18.2, DP-A/R2).
 
 `new tool --mcp` renders a standalone MCP-server project. MCP is Tamtree's
-official custom-tool path on Cloud (docs/developer-guide/package/what-runs-where.md): the
+official custom-tool path on Cloud
+(https://docs.tamtree.io/developer-guide/package/what-runs-where/): the
 developer's code runs as its own process — a workspace binds the server as a `requires.mcp`
 slot (§17.9 v2) and never runs the code in-process. Rendering is pure (a path→
 content map) so it is trivially testable; the CLI writes the map to disk.
@@ -244,7 +245,7 @@ _README = """\
 A standalone [MCP](https://modelcontextprotocol.io) server exposing custom tools
 to Tamtree. Your code runs as its own process — Tamtree binds this server as a
 `requires.mcp` slot and never runs your code in-process (see
-`docs/developer-guide/package/what-runs-where.md`).
+`https://docs.tamtree.io/developer-guide/package/what-runs-where/`).
 
 ## Develop
 
@@ -402,7 +403,7 @@ tamtree push --dir dist         # deploy the compiled YAML as drafts
 
 `tamtree compile` is local-only: no Tamtree service runs your Python — only the
 compiled YAML in `dist/` ever crosses the API (see
-`docs/developer-guide/package/what-runs-where.md`).
+`https://docs.tamtree.io/developer-guide/package/what-runs-where/`).
 The repo is the source of truth for this crew; edits go through code, not the
 canvas.
 

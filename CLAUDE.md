@@ -19,10 +19,13 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
   is reverse-chronological, newest first. Historical record: **grep it, never
   read it whole** (~54K tokens). Keep notes short; see *Writing a session note*.
 - Executor protocol: §19 of the architecture doc.
-- Writing or editing anything under `docs/`: follow
-  `docs/contributing/ship-it/writing-docs.md` (one top tab per reader, the
-  "Before you start" box, the humanizer skill in `.claude/skills/humanizer/`),
-  then run `make docs-lint` and `make docs-build`.
+- The docs site (docs.tamtree.io) lives in its own repo, `tamtree-ai/tamtree-docs`
+  (checked out beside this one as `../tamtree-docs`); write and lint pages there.
+  Only the spec stays here: `docs/architecture.md`, `docs/adr/`, `docs/contracts/`.
+  The docs build copies `architecture.md` and `adr/` in and generates its
+  `reference/` pages from this repo (`scripts/gen_docs_reference.py`), so a
+  change here can break the docs build: renaming a "Learn more" slug, a Protocol
+  member or a CLI flag shows up in that repo's CI (nightly against `main`).
 
 ## Reading budget (do not skip)
 

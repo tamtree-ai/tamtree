@@ -41,7 +41,7 @@ data:
   TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES: {{ .Values.config.workerMaxConcurrentActivities | quote }}
   # Code-node package cache: up to this many MB per package set, under an
   # unsized /tmp emptyDir. Size the node's ephemeral disk accordingly
-  # (docs/self-hosting/size-and-cost/sizing.md).
+  # (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/).
   TAMTREE_PKG_CACHE: {{ .Values.config.codePackages.cacheDir | quote }}
   TAMTREE_CODE_PKG_SET_MAX_MB: {{ .Values.config.codePackages.setMaxMb | quote }}
   TAMTREE_BINARY_GC_TTL_DAYS: {{ .Values.config.binaryGcTtlDays | quote }}

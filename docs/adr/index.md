@@ -10,6 +10,8 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
   identity. A planning subproject's local label (`D1`, `D2`, …) never appears here.
 - **Immutable once accepted.** A reversal is a new ADR, plus a changed `Status` line on the old
   one (`Superseded by ADR NNNN`). The old record is never edited otherwise, and never archived.
+  The one exception is redacting the name of a particular deployment or private repository, which
+  the core may not name (see the architecture, §8); the decision itself stays word for word.
 - **Code citations are pinned** as `path:LINE @ <sha>`, so they stay true after the code moves.
 - **No links out of `docs/`.** The docs site (`tamtree-ai/tamtree-docs`, which copies this folder
   in at build time) builds under `mkdocs --strict`, which fails on them.

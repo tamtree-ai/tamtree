@@ -43,7 +43,7 @@ topic-to-video/
 ```
 
 No `plugin/` directory and no wheel to build: the whole package installs at
-runtime, with no restart and no operator. It works on Tamtree Cloud up to the
+runtime, with no restart and no operator. It works on a hosted, multi-tenant install up to the
 video step — see "Known gaps".
 
 ## Reading the two flows

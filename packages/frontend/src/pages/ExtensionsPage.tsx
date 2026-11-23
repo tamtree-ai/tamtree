@@ -805,7 +805,7 @@ function DevelopTab({ scaffolds }: { scaffolds: UseQueryResult<ScaffoldFamilyPag
             <dd className="mt-1.5 text-sm text-ink-2">
               A spec the core runtime interprets, shipped inside a template package and installed
               through the ordinary template-import pipeline. No tenant code executes, so it is the
-              one authoring path that works on Tamtree Cloud.
+              one authoring path that works on a hosted, multi-tenant install.
             </dd>
           </div>
           <div className="px-4.5 py-3.5">

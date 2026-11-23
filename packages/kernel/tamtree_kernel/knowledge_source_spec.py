@@ -5,7 +5,7 @@ worth of config declaration, plus an `HttpOperationSpec` (§17.3) the generic
 runtime interprets, plus a mapping from a fetched record to an indexable
 document. No Python, no wheel, no boot restart — it ships inside a template
 package and installs at runtime, which is what makes it the one extension path
-that works on Tamtree Cloud.
+that works on a hosted, multi-tenant install.
 
 The `params` / `credentials` / `display_name` block **is** an `ExtensionManifest`
 in YAML form; `extension_manifest()` materializes one so the inventory and the

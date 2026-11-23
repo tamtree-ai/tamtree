@@ -55,7 +55,7 @@ actually lives here.
 | D1 | Backend stack | **Python 3.12 core + Temporal (Python SDK)** | Best AI ecosystem: LiteLLM is Python-only, LangGraph-Python leads LangGraph-JS; Temporal provides the durable-execution spine that agent workloads demand |
 | D2 | Prior code | **Fresh start** | Earlier prototypes are inputs/reference only; proven designs (expression sandbox, NodeTestKit, declarative connectors) are re-implemented, not ported wholesale |
 | D3 | Deployment posture | **Compose-first, Helm for production/SaaS** | `docker compose up` in <5 min is the OSS adoption wedge; Kubernetes is the scale & SaaS path, never a prerequisite |
-| D4 | Licensing | **Open-core: Apache-2.0 core + commercial `ee/` module** | GitLab/Cal.com model; Apache-2.0 core stays a hard differentiator vs n8n's fair-code license; the `ee/` seam is built from day one |
+| D4 | Licensing | **Apache-2.0 core, complete and self-hostable on its own** | Extensions fill the core's hooks (§17.7) from a separate package and repository; the core never names them and builds, tests and ships without them (§8) |
 | D5 | Multi-tenancy | **Provisions in core from the first migration** | `workspace_id` everywhere, RLS, quotas, envelope encryption — OSS single-workspace runs the same code path; SaaS activates without rewrite |
 | D6 | Skills | **In v1** | Versioned SKILL.md prompt modules attachable to agents, quarantine-until-scanned lifecycle (spec §9 WS3, tasks in P4/P7) |
 | D7 | Telemetry | **None in v0.1** | No phone-home of any kind; an opt-in mechanism may be added post-v1 without architectural change |
@@ -67,7 +67,7 @@ actually lives here.
 | D13 | Authoring model | **UI-first; no code-first DSL in v1** | Visual editor + templates + portable YAML (§17.10, WS9) are the content-tier authoring story — matching the n8n benchmark (§21, which ships no workflow DSL either); CLI scaffolding (`tamtree new` / `tamtree validate`, §18.2) closes the local dev loop; a Python DSL is explicitly post-v1 (§16) |
 | D14 | Deployment decomposition | **Six services, one monorepo, per-service images, Temporal task queues as the transport** (supersedes the v1.4 "modular monolith with role-based startup" deployment shape) | Day-one microservices without new infrastructure: a service = a subset of `packages/` + an entry point + a queue set + a DB grant set (§4, §6.11, §10.1). No sync inter-service RPC, no service mesh — Temporal activity dispatch is the only east–west transport, and it already solves retries, timeouts, and exactly-once composition. Compose still runs one image (`tamtree all` supervisor), preserving the <5-min quickstart (D3) |
 | D15 | Local development loops | **Two supported, release-tested shapes: the product loop (infra-in-Docker + app-from-source with reload — `make bootstrap` / `make dev`) and the builder loop (full Compose stack + CLI/Git-sync round-trip)** | Contributor onboarding is an OSS adoption surface equal to the user quickstart (D3); an unspecified dev loop gets improvised by the executor — the same AX1 risk WS9 closes for authoring. Normative spec: §9 WS8 *Local development shapes*; verified at §19.5 steps 1 and 10 |
-| D16 | Tenant code execution (**App Runtime**) | **Per-workspace external runtime — out of process, out of repo.** Tenant Python/Node executes in a per-workspace pod (gVisor, default-deny network, scoped secret) reached over mTLS gRPC; the pod ships from an independent product repo (`tamtree-runtime`) and is consumed as **versioned artifacts** — the proto package and a signed agent image — never as a source import. Tamtree keeps the control plane, the `App` resource, the nodes, and the client driver `GrpcWorkspaceRuntime` (§17.6) | The subprocess sandbox is a boundary *within* a workspace, never between hostile tenants (SEC-D1/SEC-D3), so hosted multi-tenant Code nodes need a kernel boundary and a network boundary — that is an execution *substrate*, not a Tamtree service, which is why edge ⑦ is a named exception to the §4 no-service-RPC invariant rather than a hole in it. The repo boundary makes the trust boundary structural: the runtime *cannot* import `tamtree_server` and grow a dependency on platform state, and a sandbox-escape fix ships on its own release train instead of a product one. **Licence posture (D-RT7, closed 2026-08-24, option C):** the agent, its charts and its escape suite are **proprietary** and their repository is private; the contract package `tamtree-runtime-proto` that Tamtree pins is **Apache-2.0**. D4's open-core rule is unaffected — the runtime is neither `packages/` nor `ee/`, it is a separate product reached over a socket (see §18.3). Plan, risk register and open decisions: `changes/2026-08-21-external-runtime/` (planning repo) |
+| D16 | Tenant code execution (**App Runtime**) | **Per-workspace external runtime — out of process, out of repo.** Tenant Python/Node executes in a per-workspace pod (gVisor, default-deny network, scoped secret) reached over mTLS gRPC; the pod ships from an independent product repo (`tamtree-runtime`) and is consumed as **versioned artifacts** — the proto package and a signed agent image — never as a source import. Tamtree keeps the control plane, the `App` resource, the nodes, and the client driver `GrpcWorkspaceRuntime` (§17.6) | The subprocess sandbox is a boundary *within* a workspace, never between hostile tenants (SEC-D1/SEC-D3), so hosted multi-tenant Code nodes need a kernel boundary and a network boundary — that is an execution *substrate*, not a Tamtree service, which is why edge ⑦ is a named exception to the §4 no-service-RPC invariant rather than a hole in it. The repo boundary makes the trust boundary structural: the runtime *cannot* import `tamtree_server` and grow a dependency on platform state, and a sandbox-escape fix ships on its own release train instead of a product one. **Licence posture (D-RT7, closed 2026-08-24, option C):** the agent, its charts and its escape suite are **proprietary** and their repository is private; the contract package `tamtree-runtime-proto` that Tamtree pins is **Apache-2.0**. D4's open-core rule is unaffected — the runtime is neither `packages/` nor an application extension, it is a separate product reached over a socket (see §18.3). Plan, risk register and open decisions: `changes/2026-08-21-external-runtime/` (planning repo) |
 
 ---
 
@@ -220,7 +220,7 @@ What is deliberately **absent** from this picture: internal REST endpoints betwe
 
 No scheduler role — cron triggers are **Temporal Schedules**. No queue service — Temporal task queues. Redis is streams/pub-sub + cache only — **never system-of-record** (§19.4).
 
-**Microkernel packages (D10):** `engine`, `ai`, `knowledge`, `evals`, `guardrails`, `nodes` are Python packages; boundaries are enforced at the package level (import-linter in CI). Allowed dependency direction: `server → engine|ai|nodes|guardrails|evals → sdk`; nothing imports `server`; nothing in `packages/` imports `ee/`. The **kernel** (`engine` + `sdk`) must boot and run with zero extension packages installed; the full import-linter rule set and the Open/Closed enforcement live in §20.
+**Microkernel packages (D10):** `engine`, `ai`, `knowledge`, `evals`, `guardrails`, `nodes` are Python packages; boundaries are enforced at the package level (import-linter in CI). Allowed dependency direction: `server → engine|ai|nodes|guardrails|evals → sdk`; nothing imports `server`; nothing in `packages/` imports an application extension (§8). The **kernel** (`engine` + `sdk`) must boot and run with zero extension packages installed; the full import-linter rule set and the Open/Closed enforcement live in §20.
 
 ### BYO / local for every dependency
 
@@ -262,7 +262,7 @@ Rule for all workstreams: services are consumed only through config-driven URLs/
 | Connectors | MCP-first + curated native connectors (declarative manifest or programmatic class); community nodes via `tamtree.nodes` entry points (registry §17.8) | Ecosystem over moat-digging |
 | Secrets | Encrypted credential store with **envelope encryption** (root key → per-workspace DEKs, AES-256-GCM); External Secrets/Vault providers post-v1 | SaaS-safe key isolation & rotation from day one |
 | Observability | OpenTelemetry (GenAI semconv) + Prometheus; token/cost as first-class span attrs. **No telemetry/phone-home (D7)** | Runs are traces; reliability is observable |
-| Monorepo | `uv` workspaces (Python) + `pnpm` workspaces (JS); `packages/` (Apache-2.0) + `ee/` (commercial, D4) | Single repo, enforced license boundary |
+| Monorepo | `uv` workspaces (Python) + `pnpm` workspaces (JS); `packages/` (Apache-2.0) | Single repo; application extensions live in their own repositories (§8) |
 
 **Dependency version policy:** do not hard-pin versions in this document (they go stale). At P0.1 the executor resolves the **latest stable** of: `temporalio`, `langgraph`, `langgraph-checkpoint-postgres`, `langchain` (core), `deepagents`, `litellm`, `fastapi`, `sqlalchemy`, `pydantic`, `alembic`, `asyncpg`, `redis`, `httpx`, and records the chosen versions in ROADMAP session notes; lockfiles (`uv.lock`, `pnpm-lock.yaml`) pin exactly thereafter. Any later upgrade is its own commit.
 
@@ -673,21 +673,21 @@ A workflow can collect items from many runs and act on them once (one email per 
 
 ## 7. Multi-Tenant SaaS Provisions (core, day one)
 
-> **Requirement:** the OSS release is single-workspace by default, but the core must support multi-tenant SaaS later **without rewrite**. These provisions ship in core from the first migration; `ee/` adds management, not mechanics.
+> **Requirement:** the OSS release is single-workspace by default, but the core must support multi-tenant SaaS later **without rewrite**. These provisions ship in core from the first migration; an application extension (§8) adds management, not mechanics.
 
 | Provision | Implementation (core, v1) | SaaS activation (later) |
 |-----------|---------------------------|--------------------------|
 | Tenant key | `workspace_id` (FK to `workspaces`) on **every** row from migration 0001; OSS creates one default workspace at bootstrap | Create N workspaces; nothing changes |
 | Row isolation | **Postgres RLS on from day one** (template §10.3); every request/activity DB session runs `SET LOCAL app.workspace_id = :id`; the runtime connects as a non-owner, `NOBYPASSRLS` role (`tamtree_app` for api/webhook, `tamtree_engine` for the worker), while only migrations + first-boot bootstrap use the owner/admin URL — so RLS actually enforces in deployment, not just in tests, and a boot guard refuses a superuser/`BYPASSRLS` runtime URL in prod | Already enforced — the non-owner path is exercised continuously in OSS |
-| Identity | `users` ↔ `workspace_memberships` (many-to-many) + roles from day one; email/password + OIDC hook-point in core | SSO/SAML/SCIM via `ee/` `AuthProvider` |
-| Access control | One permission catalogue; the four fixed roles are permission sets; one evaluator decides every `/api` and `/v1` request (**Access control** below) | Custom roles and per-project grants via `ee/` `AuthorizationPolicy` (§17.7) |
+| Identity | `users` ↔ `workspace_memberships` (many-to-many) + roles from day one; email/password + OIDC hook-point in core | SSO/SAML/SCIM via an application extension's `AuthProvider` (§8) |
+| Access control | One permission catalogue; the four fixed roles are permission sets; one evaluator decides every `/api` and `/v1` request (**Access control** below) | Custom roles and per-project grants via an application extension's `AuthorizationPolicy` (§17.7) |
 | Request context | `WorkspaceResolver` middleware (§17.7) resolves `{workspace_id, principal, scopes}` from session JWT or API key on every request — never implicit/global. Workers receive `workspace_id` in every activity input and set it on their DB sessions | Same middleware, JWT carries tenant claims |
 | Secrets | **Envelope encryption**: instance root key (`TAMTREE_ROOT_KEY`) wraps per-workspace DEKs (`workspace_keys` table); credentials encrypted AES-256-GCM with the workspace DEK — the default `CredentialProvider` (§17.8) | Root key moves to KMS; Vault/External Secrets register via `tamtree.credential_providers`; per-tenant rotation already supported |
 | Compute isolation | Shared Temporal task queues with worker-side per-workspace concurrency caps (§6.5); **per-workspace concurrent-run quota** checked at run creation against **Postgres** — `SELECT count(*) FROM runs WHERE workspace_id=:ws AND status IN ('running','awaiting_human')` (already indexed by workspace). An optional Redis counter may cache the hot path, corrected by a scheduled reconciliation sweep (tamtree-system) — a crashed worker must never leak the quota permanently (TD2); Redis is never system-of-record (§19.4). Per-API-key rate limits | Dedicated task-queue/namespace per tenant as a paid isolation tier |
 | Vector/RAG isolation | `workspace_id` + RLS on `knowledge_bases`/`kb_documents`, `agent_memories`; every `VectorStoreAdapter` method and every `KnowledgeProvider` request **requires** `workspace_id` + `kb_id` (§17.5); tenant-leakage tests in both conformance suites | External vector stores partitioned per workspace (collection/namespace per tenant) |
 | Storage | Object keys prefixed `ws/{workspace_id}/…`; Redis keys prefixed `ws:{workspace_id}:` where workspace-scoped | Per-tenant buckets if required |
 | Cost & limits | `usage_ledger`, `budgets`, kill-switch keyed by workspace from day one | Metered billing reads the ledger directly |
-| Control-plane seam | `/api/workspaces` provisioning API + **`EntitlementGate`** interface (§17.7; OSS default: everything allowed) | `ee/` control plane (billing, plans, org hierarchy) implements the gate |
+| Control-plane seam | `/api/workspaces` provisioning API + **`EntitlementGate`** interface (§17.7; OSS default: everything allowed) | An application extension's control plane (billing, plans, org hierarchy) implements the gate |
 | Privacy | GDPR erase spans runs, thread store, memories, KB chunks, feedback — per subject, per workspace | Same endpoint, per-tenant scope |
 | Widgets | Signed visitor tokens + origin allowlists already scoped by workspace | No change |
 
@@ -815,17 +815,14 @@ Each control becomes a Build/Accept task in its ROADMAP phase:
 
 ---
 
-## 8. Open-Core Boundary (`ee/`)
+## 8. Core Boundary
 
-| | Core — Apache-2.0 (`packages/`) | Commercial — `ee/` (separate license) |
-|---|---|---|
-| Contents | Everything needed to self-host a **complete single-workspace instance**: engine, editor, crews/AI, skills, knowledge/RAG, guardrails, eval suites + gates, widgets, connectors + SDK, REST API, basic RBAC (owner/admin/editor/viewer), audit log, **multi-tenant data model & enforcement** (RLS, quotas, envelope encryption) | Multi-workspace **admin console & control plane** (billing, entitlements, plans, org hierarchy) · SSO/SAML/LDAP/SCIM · advanced RBAC (custom roles, project-level policies) · audit export / log streaming (Datadog, SIEM) · canary/shadow rollout of flow versions · advanced insights/auto-optimization |
-| Mechanism | Defines hook interfaces (§17.7): `AuthProvider`, `WorkspaceResolver`, `EntitlementGate`, `AuditSink` — with default OSS implementations | Registers implementations + routers via the **same entry-point plugin architecture as community nodes** (`tamtree.plugins`, loaded through the §17.8 registry) |
-| Boundary enforcement | Core **never imports** `ee/` (import-linter CI rule); license-audit CI verifies `ee/` files carry the commercial header and `packages/` stay Apache-2.0 | `ee/` builds as an optional wheel; absent = clean OSS build |
+The core (`packages/`, Apache-2.0) is a **complete, self-hostable product on its own**: engine, editor, crews/AI, skills, knowledge/RAG, guardrails, eval suites + gates, widgets, connectors + SDK, REST API, roles and permissions, audit log, and the **multi-tenant data model & enforcement** (RLS, quotas, envelope encryption). Nothing it needs to run lives anywhere else.
 
-Principle: **the moat is hosted convenience and enterprise management, not agent capability.** Everything that makes agents good (RAG, guardrails, evals, memory, skills) stays open — that is the wedge against n8n's fair-code positioning.
-
-> ⚠ The specific commercial license text for `ee/` needs legal review before the first release; this document only fixes the boundary.
+| | Rule |
+|---|---|
+| Mechanism | The core defines hook interfaces (§17.7): `AuthProvider`, `WorkspaceResolver`, `EntitlementGate`, `AuditSink`, `AuthorizationPolicy`, each with an open default. Code that ships apart from the core fills them through **at most one application extension**, found through the `tamtree.application` entry-point group (§17.7). |
+| Boundary enforcement | The core never imports, names or points at an application extension: import-linter forbids the import, and `scripts/check_edition_boundary.py` fails CI on any name, path or package of one, and on any reference to a particular hosted deployment of Tamtree. An install with no extension is the normal, fully supported build. |
 
 ---
 
@@ -951,7 +948,7 @@ Resources use a K8s-style `apiVersion/kind/metadata/spec` shape (forward-compati
 | Flow/agent/policy definitions, skill `.md`, model-profile config (refs only), triggers | Credentials & API keys, run history & cost, users/memberships, scan results, thread state |
 
 ### WS8 — Deployment (`deploy/`)
-**Compose (flagship):** `docker compose up` → postgres (+pgvector), redis, temporal (`temporalio/server` with a `temporal-schema` init job, own DBs on the shared PG, fairness on for `tamtree-runs`), tamtree (**`tamtree all`** — all six services as supervised child processes in one container, §4/§18.2) — **4 containers, <5 min**. Profiles: `scale` (six services split into separate containers of the same image; **requires an S3-compatible object store — startup refuses `file://` in any multi-node shape**, A5/§18.1; MinIO is one Compose service away), `local-ai` (Ollama pre-wired as a model profile), `chroma|qdrant|opensearch`, BYO-external (any bundled service skipped via env). **Helm:** **six Deployments from six slim per-service images** (uv workspaces make per-service dependency sets buildable; every pod runs exactly one service; the orchestrator runs as a fixed HA pair), official Temporal chart (dedicated PG), worker HPA/KEDA on task-queue backlog, `securityContext` on every pod per **SEC-D2** (runAsNonRoot, readOnlyRootFilesystem + writable emptyDirs for `/tmp`/sandbox, no privilege escalation, drop ALL capabilities — asserted by a `helm template` snapshot test), TLS at ingress required (SEC-H3), optional per-tool pod isolation (NetworkPolicy, gVisor runtimeClass), external-service switches, existing-secret refs. **Terraform** post-v0.1. **CI:** lint/type/test matrix, coverage gates, license audit (§18.3 + `ee/` boundary + no-n8n-package grep), **security gates per SEC-G2** (gitleaks; bandit + semgrep fail-on-high; pip-audit + pnpm audit fail on high/critical with a known fix; syft SBOM on releases; cosign deferred to v1.1), Compose smoke, kind Helm smoke, trivy, image/chart publish.
+**Compose (flagship):** `docker compose up` → postgres (+pgvector), redis, temporal (`temporalio/server` with a `temporal-schema` init job, own DBs on the shared PG, fairness on for `tamtree-runs`), tamtree (**`tamtree all`** — all six services as supervised child processes in one container, §4/§18.2) — **4 containers, <5 min**. Profiles: `scale` (six services split into separate containers of the same image; **requires an S3-compatible object store — startup refuses `file://` in any multi-node shape**, A5/§18.1; MinIO is one Compose service away), `local-ai` (Ollama pre-wired as a model profile), `chroma|qdrant|opensearch`, BYO-external (any bundled service skipped via env). **Helm:** **six Deployments from six slim per-service images** (uv workspaces make per-service dependency sets buildable; every pod runs exactly one service; the orchestrator runs as a fixed HA pair), official Temporal chart (dedicated PG), worker HPA/KEDA on task-queue backlog, `securityContext` on every pod per **SEC-D2** (runAsNonRoot, readOnlyRootFilesystem + writable emptyDirs for `/tmp`/sandbox, no privilege escalation, drop ALL capabilities — asserted by a `helm template` snapshot test), TLS at ingress required (SEC-H3), optional per-tool pod isolation (NetworkPolicy, gVisor runtimeClass), external-service switches, existing-secret refs. **Terraform** post-v0.1. **CI:** lint/type/test matrix, coverage gates, license audit (§18.3 + core boundary §8 + no-n8n-package grep), **security gates per SEC-G2** (gitleaks; bandit + semgrep fail-on-high; pip-audit + pnpm audit fail on high/critical with a known fix; syft SBOM on releases; cosign deferred to v1.1), Compose smoke, kind Helm smoke, trivy, image/chart publish.
 
 **K8s profile detail:** worker pools scale via the KEDA Temporal scaler on task-queue backlog (one `ScaledObject` per pool; `minReplicas ≥ 1` warm pool for latency-sensitive sync/stream queues, scale-to-zero allowed for async-only pools). Optional per-tool pod isolation (`K8sPodToolRuntime`, §17.6, post-v1): each isolated tool gets its own Deployment + Service + default-deny NetworkPolicy with a per-tool egress allowlist + its own scoped Secret (never the workspace model keys) + resource limits + optional gVisor/Kata `runtimeClassName` — all behind the same `ToolRuntime` contract, so flows don't change.
 
@@ -1168,7 +1165,7 @@ This carve-out is recorded as the sole exception to the "no table without `works
 ### 10.4 Data lifecycle (retention, partitioning, pruning — A4/TD5)
 
 - **Partitioning (in migration 0001, non-negotiable):** `run_steps`, `guardrail_events`, `usage_ledger`, `online_eval_samples` are declaratively partitioned by month (`PARTITION BY RANGE (created_at)`). A tamtree-system scheduled workflow pre-creates next month's partitions and detaches/drops expired ones. At 100 runs/min × 20 steps these tables grow ~2.9 M rows/day — partition pruning is what keeps the shared OLTP instance healthy next to pgvector HNSW builds.
-- **Retention:** `workspaces.settings.retention_days` (default **365** in OSS; `null` = keep forever) — `RetentionPurgeWorkflow` (tamtree-system, monthly Temporal Schedule) drops expired partitions and deletes the corresponding object-store prefixes (`ws/{id}/runs/…`). Retention is also the natural first paid lever: the seam (`settings.retention_days` + `EntitlementGate` §17.7) ships now; billing-grade enforcement UI can live in `ee/` later.
+- **Retention:** `workspaces.settings.retention_days` (default **365** in OSS; `null` = keep forever) — `RetentionPurgeWorkflow` (tamtree-system, monthly Temporal Schedule) drops expired partitions and deletes the corresponding object-store prefixes (`ws/{id}/runs/…`). Retention is also the natural first paid lever: the seam (`settings.retention_days` + `EntitlementGate` §17.7) ships now; billing-grade enforcement UI can live in an application extension later.
 - **Checkpoint pruning:** keep the last **20** checkpoints per thread (LangGraph needs only the latest to resume); pruning runs inside the same purge workflow via `TenantCheckpointer.prune` (§10.3).
 - **Capture opt-out:** `settings.capture_prompts=false` stops writing `prompt_ref`/`raw_completion_ref` (usage metadata still recorded) — the compliance answer for prompt-shy workspaces (WS3).
 - **Idempotency-key sweep:** expired `idempotency_keys` rows (§10.2) are deleted by the same workflow.
@@ -1240,7 +1237,7 @@ GET  /api/conversations/{id}          one chat as a transcript: totals, 20 turns
 
 P0.1 creates a **new repo** (`tamtree/`); this planning repo stays behind as the archive. This document is copied to `docs/architecture.md` in the new repo; `ROADMAP.md` goes to its root.
 
-> **The Tamtree kernel (D10, normative)** = `packages/engine` + `packages/kernel`. The kernel must compile, boot, and run a trivial pipeline with **zero** extension packages installed — verified at every release by the `tamtree-kernel-smoke` CI test (§13). Everything else — nodes, guardrail detectors, eval judges, memory stores, knowledge sources, `ee/` — is an extension loaded through the plugin registry (§17.8). Full extensibility rules in §20.
+> **The Tamtree kernel (D10, normative)** = `packages/engine` + `packages/kernel`. The kernel must compile, boot, and run a trivial pipeline with **zero** extension packages installed — verified at every release by the `tamtree-kernel-smoke` CI test (§13). Everything else — nodes, guardrail detectors, eval judges, memory stores, knowledge sources, the application extension — is an extension loaded through the plugin registry (§17.8). Full extensibility rules in §20.
 
 ```
 tamtree/
@@ -1257,7 +1254,6 @@ tamtree/
 │   ├── runner/          # sandboxed code/tool execution (ToolRuntime impls)
 │   ├── frontend/        # React editor SPA
 │   └── widget/          # embeddable widgets (Preact)
-├── ee/                  # commercial license — control plane, SSO, advanced RBAC/audit
 ├── deploy/              # docker/ (Compose), helm/, terraform/ (post-v0.1)
 ├── docs/                # architecture.md (this file), guides
 ├── examples/            # sample flows — each is a valid template package (§17.9); doubles as golden-file + import-path corpus
@@ -1332,19 +1328,19 @@ The prior reviews' headline advice was "ship a small, sharp v0.1"; this cut line
 | Protocol churn breaks community plugins | SDK contracts are semver'd; deprecation policy (§20): old + new Protocol coexist ≥ 1 minor release with `DeprecationWarning`, removal only at a major; contract tests ship in `tamtree-plugin-sdk` so authors catch breaks before users do |
 | Malicious or broken template imports | Templates carry references, never secrets/data (scanned at export **and** import); manifest validation fails fast; imported skills quarantined until scanned; Code nodes flagged for review; triggers arrive disabled; everything installs as drafts behind the publish + promotion-gate path |
 | Core accretes special cases ("Big Ball of Mud") | Named kernel + `tamtree-kernel-smoke` release gate; every swappable capability behind an SDK Protocol + registry; OCP rule enforced by import-linter, not review (§20) |
-| Open-core backlash / license ambiguity | Everything agent-capability-related stays Apache-2.0; `ee/` is management/enterprise only; commercial license text → legal review before release |
+| License ambiguity | The core is Apache-2.0 and complete on its own (§8); nothing in it depends on code under another license |
 | Scope creep (ambitious v1 surface) | **v1.0/v1.1 cut line (§14.1)** inside P0–P10: template pipeline, policy compilation, online evals, 2 of 4 vector adapters, declarative executor, form/button widgets all deferred to v1.1 on frozen v1.0 seams. Explicitly **post-v1**: insights auto-mining, channel adapters, canary/shadow rollouts, external secrets providers, Terraform, marketplace, K8s per-tool pod isolation, schema-per-tenant options |
 | Solo/small-team bus factor | ROADMAP resumability protocol; every phase leaves a shippable, tested state |
 
 ## 16. Explicit Non-Goals (v1) & Post-v1 Roadmap
 
-Connector-count parity with n8n · multi-main HA · SAML/LDAP in core (that's `ee/`) · **plugin/template marketplace & hosted registry** (post-v1 — but both manifest formats (§17.8, §17.9) accommodate distribution from day one, so the marketplace is an additive service, not a format migration) · billing · mobile · voice · auto-insights (post-v1; the Composer shipped 2026-08-01, §6.13) · per-end-user OAuth-on-behalf-of (post-v1) · **any telemetry/phone-home (D7)**. Interfaces are kept open; none of these require core changes later.
+Connector-count parity with n8n · multi-main HA · SAML/LDAP in core (an application extension, §8) · **plugin/template marketplace & hosted registry** (post-v1 — but both manifest formats (§17.8, §17.9) accommodate distribution from day one, so the marketplace is an additive service, not a format migration) · billing · mobile · voice · auto-insights (post-v1; the Composer shipped 2026-08-01, §6.13) · per-end-user OAuth-on-behalf-of (post-v1) · **any telemetry/phone-home (D7)**. Interfaces are kept open; none of these require core changes later.
 
 **Post-v1 roadmap** (sequenced after v1; nearly all are additive plugins/services on existing seams, not core changes):
 
 - **Channel adapters** — Slack/Teams/WhatsApp/email ingress; each maps a channel event → a run/conversation, reusing the SSE/Signal plumbing (§6.9–6.10) and `end_users` identity (WS3).
 - **Human approval inbox** — a cross-run queue of pending `escalate_to_human`/approval items with assignment and SLA, approvable from Slack/email — sits on the existing `interrupt()` + Signal mechanism (§6.8).
-- **Canary / shadow / A-B rollout** of flow versions + instant rollback, decision-driven by the `quality_rollups` online-eval readout (WS4; `ee/`).
+- **Canary / shadow / A-B rollout** of flow versions + instant rollback, decision-driven by the `quality_rollups` online-eval readout (WS4; an application extension).
 - **Playground** — interactive test harness (arbitrary input → live trace → tweak), pairs with simulate mode.
 - **Per-end-user OAuth-on-behalf-of** — credential vault so an agent can act as end-user X (their Google/GitHub token) for user-scoped tool calls.
 - **Semantic tool selection (tool RAG)** — for large tool catalogs, retrieve the relevant subset per task instead of prompting with all tools (reuses the pgvector substrate).
@@ -1355,7 +1351,7 @@ Connector-count parity with n8n · multi-main HA · SAML/LDAP in core (that's `e
 - **Python authoring DSL** (code-first flow/agent definition) — explicitly deferred by D13; the content tier ships UI + templates + portable YAML (§17.10) in v1, with the code framework existing only at the node/plugin tier (§20.5), matching the n8n benchmark. *(Was "revisit alongside Composer"; the Composer shipped 2026-08-01 and, by authoring through the canvas draft rather than through a text format, weakens rather than strengthens the case for a DSL — the natural-language surface now covers much of what a code-first author wanted. Still deferred, now on its own merits.)*
 - **Hosted plugin/template marketplace & registry** — additive service on the §17.8/§17.9 manifest formats.
 - **External secrets providers** — Vault / AWS Secrets Manager / Doppler via `tamtree.credential_providers` (§4 BYO table, §17.8).
-- **Log streaming / audit export** — webhook/Datadog/SIEM sinks (`AuditSink`, §17.7 — `ee/`).
+- **Log streaming / audit export** — webhook/Datadog/SIEM sinks (`AuditSink`, §17.7 — an application extension).
 - **Terraform modules** — AWS/GCP/Azure one-`apply` stacks (WS8).
 - **K8s per-tool pod isolation profile** — `K8sPodToolRuntime` (§17.6, WS8).
 
@@ -1637,7 +1633,7 @@ Implementations: `SubprocessToolRuntime` (v1 default — resource/time-limited s
 
 **Idempotency (TD2/A2):** side-effecting tools require a key; the runtime deduplicates via the `IdempotencyStore` (§17.8; **v1 default: Postgres** — table `idempotency_keys(workspace_id, key, result_ref, expires_at)` with RLS, §10.2; TTL 24 h enforced by `expires_at` + the §10.4 sweep; Redis usable as an optional read-through cache only) and returns the stored result with `deduplicated=True` on replay. The dedup key matters precisely in the ugly window — tool executed, checkpoint write failed, activity retries — and the infrastructure incident that causes the retry is exactly the incident that empties a cache-grade store, so the write goes to Postgres: one small row per side-effecting call, OLTP-trivial next to the `run_steps` write that already happens per step. The runtime refuses `side_effecting=True` without a key.
 
-### 17.7 `ee/` hook interfaces
+### 17.7 Hook interfaces
 
 ```python
 class WorkspaceContext(BaseModel):
@@ -1707,7 +1703,7 @@ class ApplicationExtension(Protocol):          # tamtree_kernel.application
 
 An extension is always an **`ExtensionManifest` plus an implementation**. The tiers differ only in what "implementation" means:
 
-- **Declarative tier** — the implementation is a **spec interpreted by a generic core runtime**. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, **this is the one extension path that works on Tamtree Cloud** (`package/cloud-extensibility.md`), and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.
+- **Declarative tier** — the implementation is a **spec interpreted by a generic core runtime**. It ships as YAML inside a template package (§17.9), so it installs at runtime through the existing template-import pipeline: no pip, no wheel, no boot restart. Because nothing tenant-authored executes, **this is the one extension path that works on a hosted, multi-tenant install**, and it inherits the trust machinery templates already have — secret scan, draft install, promotion gate.
 - **Code tier** — the implementation is a **Python class behind an SDK Protocol**, discovered via entry points at boot and run in-process. SEC-G1 applies unchanged: self-host / R7-verified-image only. The rest of this section specifies this tier.
 
 Both tiers share the same manifest, the same inventory endpoint, the same config form and the same resolution point. Consequently **a family can gain the declarative tier later without disturbing its code tier** — what the platform consumes is the manifest, not the implementation shape.
@@ -1927,7 +1923,7 @@ tamtree.credential_setup       CredentialSetupProvider implementations (ADR 0008
 tamtree.model_providers        RESERVED — not implemented in v1 (D9: LiteLLM is the only
                                provider layer; the group exists so the manifest format
                                never changes if that decision is revisited)
-tamtree.plugins                ee/ hook implementations (§17.7)
+tamtree.application            the application extension (§17.7); not a plugin family
 ```
 
 **Plugin manifest** — every plugin package ships a `tamtree-plugin.toml`:
@@ -2393,7 +2389,7 @@ Settings are loaded once via a Pydantic `Settings` class in `packages/server`; n
 
 ### 19.2 Definition of Done (every task)
 
-Code + tests written · all gates green · coverage not below the package's gate (§13) · no new dependency outside the license allowlist (§18.3) · lockfiles updated when deps change · no `packages/` → `ee/` import · no import-linter violation of the §20 rule set (kernel never imports extension packages directly) · secrets never logged, committed, or returned by APIs · ROADMAP checkbox ticked in the completing commit.
+Code + tests written · all gates green · coverage not below the package's gate (§13) · no new dependency outside the license allowlist (§18.3) · lockfiles updated when deps change · no `packages/` import of an application extension · no import-linter violation of the §20 rule set (kernel never imports extension packages directly) · secrets never logged, committed, or returned by APIs · ROADMAP checkbox ticked in the completing commit.
 
 ### 19.3 Decision defaults (when the spec is silent)
 
@@ -2443,7 +2439,7 @@ The smoke builds its own venv and runs nowhere else, so a break in it survives u
 Enforced mechanically, not by code review. Full import-linter rule set (CI):
 
 1. Dependency direction: `server → engine|ai|nodes|guardrails|evals → kernel → plugin-sdk | exec`; nothing imports `server`, and the two published leaves import neither each other nor anything above them.
-2. Nothing in `packages/` imports `ee/` (§8).
+2. Nothing in `packages/` imports or names an application extension (§8).
 3. Nothing outside `packages/ai` imports `deepagents` or `langchain` (§5.1).
 4. `packages/engine` and `packages/ai` import extension families **only** through the `PluginRegistry` (`packages/kernel`) and the Protocols (`packages/plugin-sdk`); never a concrete extension package — first-party or third-party.
 5. `packages/plugin-sdk` (`tamtree_plugin_sdk`, the plugin contract) imports no other Tamtree package: it is what a third-party plugin installs, alone, from a public index (D17). The kernel imports it and re-exports none of it.
@@ -2464,7 +2460,7 @@ Enforced mechanically, not by code review. Full import-linter rule set (CI):
 
 | Tier | Unit | Manifest | Extends |
 |------|------|----------|---------|
-| **Plugins** (code-level) | pip package via entry points (§17.8) | `tamtree-plugin.toml` | What the platform *can do*: nodes, detectors, judges, memory stores, knowledge/skill sources, credential providers, `ee/` hooks |
+| **Plugins** (code-level) | pip package via entry points (§17.8) | `tamtree-plugin.toml` | What the platform *can do*: nodes, detectors, judges, memory stores, knowledge/skill sources, credential providers; **not** the §17.7 hooks, which only the application extension fills |
 | **Templates** (content-level) | directory/zip/git repo of Git-sync YAML (§17.9, WS7) | `template.yaml` | What users *have built*: flows, agents, skills, personas, policies, widgets — shareable and importable across instances |
 
 Both are manifest-validated and fail fast; both are distribution-ready (a post-v1 marketplace is an additive service, never a format migration). Workspace **mandatory policies (WS3) sit above both tiers** — neither a plugin nor an imported template can bypass them.

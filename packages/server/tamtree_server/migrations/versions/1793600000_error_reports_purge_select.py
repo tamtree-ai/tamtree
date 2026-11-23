@@ -1,5 +1,5 @@
 """`error_reports`: the worker roles may read `ref` and `created_at` (planning
-`2026-11-05-crew-chat-answer-delivery`, follow-up seen on `tamtree-app`).
+`2026-11-05-crew-chat-answer-delivery`, follow-up seen on a production deployment).
 
 0083 granted the workers INSERT and DELETE but never SELECT, so that a worker
 could not read a traceback back. But Postgres asks for SELECT on every column a

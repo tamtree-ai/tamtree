@@ -3,7 +3,7 @@
 The trigger ingress alone (webhooks, test captures and a suspended step's
 resume URL): no session auth, no studio, no `/v1`. It used to be built in
 `app.py` and to share the api's lifespan, so serving one route loaded every
-router, discovered every plugin and carried litellm (~250 MB on `tamtree-app`).
+router, discovered every plugin and carried litellm (~250 MB on a production deployment).
 What its routes read off `app.state.v1` is the runtime engine, the Temporal runs
 client, the event stream, the object store and the credential crypto, and
 `app.state.rate_limiter` for the resume route. The lifespan here builds those

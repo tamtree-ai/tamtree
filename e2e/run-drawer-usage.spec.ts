@@ -56,8 +56,18 @@ async function busyRun(page: Page): Promise<{ id: string; flow_id: string }> {
   const busy = runs
     .filter((r) => r.status === 'succeeded' && (r.step_count ?? 0) > 2)
     .sort((a, b) => (b.step_count ?? 0) - (a.step_count ?? 0));
-  expect(busy[0], 'the dev DB holds no succeeded run with steps').toBeTruthy();
-  return busy[0];
+  /* The busiest runs can be crew or chat runs, whose every row sits under a
+     `:` node id and which open on a thread instead of the tree, or runs whose
+     definition is no longer kept, which open with no canvas and no tree. Take
+     the busiest run that draws and has a step of its own flow to inject into. */
+  for (const run of busy) {
+    if (!(await page.request.get(`/api/runs/${run.id}/definition`)).ok()) continue;
+    const steps = await page.request.get(`/api/runs/${run.id}/steps`);
+    if (!steps.ok()) continue;
+    const { items } = (await steps.json()) as { items: Array<Record<string, unknown>> };
+    if (topLevel(items) >= 0) return run;
+  }
+  throw new Error('the dev DB holds no drawable succeeded run with top-level steps');
 }
 
 /**

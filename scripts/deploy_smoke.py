@@ -119,9 +119,15 @@ def main() -> int:
         # behaviour rather than working around the server's: it keeps this smoke
         # pointed at the shipped default (prod) instead of quietly re-testing a
         # dev configuration nobody ships.
-        session = reg.cookies.get("tamtree_session") or client.cookies.get("tamtree_session")
-        if session:
-            studio["Cookie"] = f"tamtree_session={session}"
+        #
+        # Under prod the cookie is also named `__Host-tamtree_session` (SEC8,
+        # `auth.SECURE_SESSION_COOKIE`); dev keeps `tamtree_session`. Look for
+        # either and send it back under the name it was issued with.
+        for cookie_name in ("__Host-tamtree_session", "tamtree_session"):
+            session = reg.cookies.get(cookie_name) or client.cookies.get(cookie_name)
+            if session:
+                studio["Cookie"] = f"{cookie_name}={session}"
+                break
 
         # 2. Mint a /v1 API key (studio-session authenticated, one-time plaintext).
         key_resp = client.post(

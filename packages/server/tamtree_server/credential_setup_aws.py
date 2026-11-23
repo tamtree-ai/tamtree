@@ -311,7 +311,7 @@ class AwsRoleSetupProvider:
                     body=(
                         "Its operator must give it one before a role can trust it: an IAM "
                         "user's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or an EC2, ECS "
-                        "or EKS role. A Lightsail instance's own role does not count."
+                        "or EKS role. A role the host gives every server does not count."
                     ),
                 )
             )

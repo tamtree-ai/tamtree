@@ -4,7 +4,7 @@ name: ci
 # PR, to save Actions minutes. The same gates run locally with `make ci` (no
 # Docker) and `make ci-smoke` (the Compose and restore smokes, trivy). This
 # workflow is for what is awkward on a laptop: kind/Helm, OpenTofu, and a
-# clean-runner pass before a release. Deploying is deploy.yml.
+# clean-runner pass before a release.
 on:
   workflow_dispatch:
 

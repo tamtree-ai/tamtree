@@ -31,7 +31,7 @@ A **contributed** type has no way to say any of this. A plugin whose credential 
 
 Three constraints shape the answer:
 
-- **Credential types arrive by two carriers** (§17.8 tier matrix): `spec.credential_types` on a template package (declarative, which also works on Tamtree Cloud), or the `tamtree.credential_types` entry point (code tier). Anything added to the spec must stay **data**.
+- **Credential types arrive by two carriers** (§17.8 tier matrix): `spec.credential_types` on a template package (declarative, which also works on a hosted, multi-tenant install), or the `tamtree.credential_types` entry point (code tier). Anything added to the spec must stay **data**.
 - **The entry-point groups are a closed set.** `groups.py:1 @ 854112b3` says "the complete set; no ad-hoc groups", and §17.8 says it again. Computed setup content needs code, so it needs either a new group or a built-in-only seam.
 - **Setup content is shown in the browser.** Whatever produces it must never be handed a secret field, and must not be able to inject markup.
 

@@ -7,7 +7,6 @@
 # A stale entry fails the check, so this list only ever shrinks unless a new
 # entry is reviewed in.
 docs/adr/0004-kernel-never-published.md:folder
-docs/architecture.md:folder
 packages/ai/tests/test_catalog_snapshot_guard.py:folder
 packages/kernel/README.md:folder
 packages/kernel/tamtree_kernel/defaults.py:folder
@@ -21,3 +20,8 @@ packages/frontend/eslint.config.js:folder
 packages/frontend/eslint.config.js:js-package
 packages/widget/eslint.config.js:folder
 packages/widget/eslint.config.js:js-package
+# AWS's own name for the role every Lightsail instance gets. The core refuses
+# to present it as its identity, which protects any operator on that host; it
+# says nothing about how Tamtree itself is hosted.
+packages/nodes/tamtree_nodes/functions/aws_identity.py:hosted-deployment
+packages/nodes/tests/test_aws_identity.py:hosted-deployment

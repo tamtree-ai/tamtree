@@ -116,7 +116,7 @@ checkbox in the same commit (executor protocol, §19).
 - Coverage gates (§13): engine ≥ 90 %, ai/guardrails/evals/sdk ≥ 85 %,
   server/nodes ≥ 80 %, frontend ≥ 70 % (from P0.8 CI).
 - Import boundaries (§20.2): `uv run lint-imports` — **7 contracts**: e.g.
-  nothing imports `ee/`, only `packages/ai` touches deepagents/langchain, the
+  nothing imports an application extension, only `packages/ai` touches deepagents/langchain, the
   kernel never imports a concrete extension, and no core package imports
   anything under [`plugins/`](plugins/) (Rule 7 — vendor neutrality).
 - License policy (§18.3): MIT/Apache-2.0/BSD/ISC/PSF-family only; GPL/LGPL/

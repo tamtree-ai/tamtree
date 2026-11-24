@@ -1914,7 +1914,7 @@ def render_declarative_extension_scaffold(name: str, *, family: str) -> dict[str
 
     No Python and no wheel: a YAML resource that ships inside a template package
     and installs at runtime through the normal import pipeline — which is what
-    makes this the one authoring path that works on Tamtree Cloud.
+    makes this the one authoring path that works on a hosted, multi-tenant install.
     """
     group = family_group(family)
     _require_tier(family, group, "declarative")
@@ -1998,7 +1998,7 @@ spec:
 _DECLARATIVE_README = """\
 # __NAME__ — a declarative __FAMILY__ extension
 
-YAML, no Python. This is the tier that installs **at runtime, on Tamtree Cloud,
+YAML, no Python. This is the tier that installs **at runtime, on a hosted install,
 with no operator involvement** — because it is data, not code.
 
 ## Install it

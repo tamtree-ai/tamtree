@@ -98,7 +98,7 @@ failed, because the retry is a new run and a member's thread is keyed by its run
 - **Queues (O13).** Steps on `tq-crew`, `run_tool` on its own `tq-tool` from S3 on, same names on every deployment.
   Each queue's workers scale on their own backlog, so a slow plugin tool never blocks a lead's model call.
 - **Fairness.** Activities set Temporal's `fairness_key` to the workspace id, and `priority_key` puts interactive
-  chat turns ahead of scheduled crews. The hosted Temporal server's support is checked in S3.
+  chat turns ahead of scheduled crews. A production Temporal server's support is checked in S3.
 - **Provider rate limits (O15, built 2026-11-09, `ddc338a3`).** `provider_rate_buckets` (migration
   `1793500000`): one global row per provider key, named by a hash of the provider and key, with no secret and no
   workspace. A 429 parks the key for every worker for its `Retry-After`. `TAMTREE_CREW_PROVIDER_RPM` adds an
@@ -117,7 +117,7 @@ failed, because the retry is a new run and a member's thread is keyed by its run
 - **Upgrades.** Temporal Worker Versioning: runs pin to the build they started on, and `continue_as_new` moves
   them to the current one. `workflow.patched` is the fallback.
 - **One path, now (O9, 2026-11-09).** The in-process path is removed on this branch, before the merge, not 4
-  weeks after a hosted default. Rollback is redeploying the previous image. The workflow's in-process branch can
+  weeks after a production default. Rollback is redeploying the previous image. The workflow's in-process branch can
   go only once no run replays through it (O16: drain first, or pin with Worker Versioning).
 - **The merge is gated by a load test (S5):** a scripted FakeModel run of 50 crews at once, each with
   4 members and 3 tools per step, across 5 workspaces. It must show bounded queue wait, no workspace starved,
@@ -234,11 +234,11 @@ A tool call in flight at that moment can run twice, once per key.
 ## Open after acceptance
 
 - **O16: retiring the workflow's in-process branch.** It goes once no open run on a deployment has `step_mode`
-  unset. Recommended: drain first, since `tamtree-app` is a single box with few open runs; Worker Versioning
-  (above) is the long-term answer once the hosted Temporal's support is checked. Removing the branch is a code
+  unset. Recommended: drain first, since a small deployment has few open runs; Worker Versioning
+  (above) is the long-term answer once a production Temporal's support is checked. Removing the branch is a code
   change, not a change to this decision.
-- **Hosted evidence.** Every number above is local. The hosted run against the subproject's success criteria
-  follows the deploy.
+- **Production evidence.** Every number above is local. A run on a production deployment against the success
+  criteria follows the deploy.
 
 ## How it was decided
 
@@ -246,7 +246,7 @@ A tool call in flight at that moment can run twice, once per key.
   L11, and both facts are in Context. The verdict is **go** on the recommended O8 threshold. The worst step
   (0.25 s at p95 at 10×) is under 1 s, and the p50 of about 0.12 s is under 10 % of the evidence run's 5–20 s
   lead calls.
-- **Caveats on S0.** Postgres was a local container, so the hosted network adds latency per round trip. The
+- **Caveats on S0.** Postgres was a local container, so a production network adds latency per round trip. The
   dev Temporal's round trip was a flat 100 ms, which looks like a fixed scheduling delay. Worth checking
   eager activity execution in S4.
 - **O8 is confirmed (2026-11-08).** O10, O13 and O14 were confirmed 2026-11-08, and O15 (Postgres) on 2026-11-09.

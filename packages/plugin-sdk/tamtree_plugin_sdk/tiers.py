@@ -5,7 +5,7 @@ differ only in what "implementation" means:
 
 - **declarative** — a spec interpreted by a generic core runtime, shipped as YAML
   inside a template package (§17.9). Installable at runtime through the existing
-  template-import pipeline; no tenant code executes, so it works on Tamtree Cloud.
+  template-import pipeline; no tenant code executes, so it works on a hosted, multi-tenant install.
 - **code** — a Python class behind an SDK Protocol, discovered via entry points at
   boot and run in-process. Self-host / R7-verified-image only (SEC-G1).
 

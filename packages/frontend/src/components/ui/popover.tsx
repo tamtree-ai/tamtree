@@ -1,6 +1,6 @@
 /**
  * Popover — a thin shadcn-style wrapper over Radix Popover (do not hand-roll
- * overlays; see planning/frontend-design-alignment.md). The content rides the warm
+ * overlays). The content rides the warm
  * `--shadow-pop` token and hairline border so it matches the Select popover.
  */
 

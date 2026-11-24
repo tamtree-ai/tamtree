@@ -40,7 +40,6 @@ workspace's App Runtime was "lifted" (SEC-D3); otherwise it was refused.
   namespace (SEC-D1). That is defence-in-depth, **not hostile-tenant isolation**, and the risk is accepted. A
   stronger built-in sandbox (gVisor or nsjail class) is future work, and it stays inside the main app.
 - A self-host with `TAMTREE_APP_RUNTIME_ENDPOINT` set now runs Code steps locally and gains `code_run`.
-- The hosted deployment at tamtree-app runs the `self_host` profile with no App Runtime, so its behaviour is
-  unchanged.
+- A deployment on the `self_host` profile with no App Runtime behaves as before.
 - This supersedes, for code execution, D16's "Code and App on one driver" and its SEC-D3 lift. App steps keep the
   D16 design unchanged.

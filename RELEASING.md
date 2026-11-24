@@ -57,7 +57,7 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
 ## Private pre-releases
 
 A pre-release is a **private, internal** build of the core. It exists so
-`tamtree-ee` can build and test against a fixed core version before the first
+downstream builds can test against a fixed core version before the first
 public release. It is not a release: nothing about it is public, and the tag
 does not appear in the public repository.
 
@@ -89,20 +89,20 @@ bump `pyproject.toml`, the chart or `CHANGELOG.md` for one.
    ```
 3. Check that only the **prerelease** workflow ran, and that the package
    `tamtree-prerelease` is still **Private**.
-4. Re-pin `tamtree-ee`: set its `CORE_VERSION` file to the new tag.
+4. Re-pin any downstream build that tracks pre-releases to the new tag.
 
-Cut one whenever `tamtree-ee` needs a core change to build against (for
-example after each enterprise-separation move), not on a schedule.
+Cut one whenever a downstream build needs a core change to build against,
+not on a schedule.
 
 **Rules:**
 
-- The `tamtree-prerelease` package stays private. Only `tamtree-ee` has read
-  access (Package settings → *Manage Actions access*).
+- The `tamtree-prerelease` package stays private. Only the team's downstream
+  repositories have read access (Package settings → *Manage Actions access*).
 - Never give a pre-release image to anyone outside the team. It is internal
   and may carry licence terms that predate the public release.
 - At the public switchover these tags and the package stay with the private
-  history (`tamtree-archive`), and `tamtree-ee` re-pins to the public
-  `vX.Y.Z`.
+  history (`tamtree-archive`), and downstream builds re-pin to the
+  public `vX.Y.Z`.
 
 ## Publishing the public wheels
 

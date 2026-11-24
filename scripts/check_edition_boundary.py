@@ -1,4 +1,5 @@
-"""Edition boundary check: the core never names an application extension.
+"""Edition boundary check: the core never names an application extension,
+nor any particular hosted deployment of Tamtree.
 
 The core offers hooks with open defaults. It may not import, name or point at
 the code that fills them, so that code can live in another repository and the
@@ -20,7 +21,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOTS = ("packages", "plugins", "docs", "clients", "schemas", "examples", "e2e", "deploy")
+ROOTS = (
+    "packages",
+    "plugins",
+    "docs",
+    "clients",
+    "schemas",
+    "examples",
+    "e2e",
+    "deploy",
+    ".github",
+    "README.md",
+    "RELEASING.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+)
 SKIP_DIRS = {
     ".git",
     ".mypy_cache",
@@ -43,7 +58,7 @@ ALLOW_FILE = Path("scripts/edition_boundary_allow.txt")
 # rule name -> pattern. A rule name is what the allow-list cites.
 RULES: dict[str, re.Pattern[str]] = {
     # The extension's Python package.
-    "python-package": re.compile(r"tamtree_ee"),
+    "python-package": re.compile(r"tamtree[_-]ee\b"),
     # The extension's JavaScript packages.
     "js-package": re.compile(r"@tamtree/ee-"),
     # A path into the extension's folder: `ee/` as a whole path segment.
@@ -52,6 +67,16 @@ RULES: dict[str, re.Pattern[str]] = {
     # mount point. The bare word is ordinary English ("help desk") and stays
     # allowed; these three forms are not.
     "feature-name": re.compile(r"knowledge[ _\-]?desk|\bdesk_[a-z]|/x/desk\b", re.IGNORECASE),
+    # A particular hosted deployment of Tamtree: its host, bucket, role,
+    # private repository or product name, or the provider it runs on. The
+    # core is a self-hostable product; how one operator hosts it is not its
+    # business. `tamtree-cloud-functions` (an AWS policy name for the
+    # Functions feature) and `tamtree-app-runtime` are not deployments.
+    "hosted-deployment": re.compile(
+        r"tamtree-app(?![\w-])|tamtree-app-assets|tamtree-broker"
+        r"|tamtree[-_ ]cloud(?!-functions)|lightsail",
+        re.IGNORECASE,
+    ),
 }
 
 
@@ -78,6 +103,9 @@ def _files() -> list[Path]:
 def _walked_files() -> list[Path]:
     found: list[Path] = []
     for root in ROOTS:
+        if Path(root).is_file():
+            found.append(Path(root))
+            continue
         if not Path(root).is_dir():
             continue
         for directory, subdirs, names in os.walk(root):
@@ -130,7 +158,10 @@ def main(argv: list[str]) -> int:
     stale = sorted(key for key in allowed if key not in hits)
 
     if errors:
-        print("edition boundary check FAILED: the core names an application extension.")
+        print(
+            "edition boundary check FAILED: "
+            "the core names an application extension or a deployment."
+        )
         for path, rule in errors:
             lines = ", ".join(str(n) for n in hits[(path, rule)][:8])
             print(f"  {path}: rule `{rule}` at line {lines}")

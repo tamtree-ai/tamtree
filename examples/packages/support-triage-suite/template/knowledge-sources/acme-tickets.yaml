@@ -6,7 +6,7 @@
 # package and installs through the normal import pipeline — secret-scanned,
 # draft-installed, slot-bound, promotion-gated. No `pip install`, no restart, no
 # operator: that is the whole claim of the declarative tier, and it is why this
-# tier is the one that works on Tamtree Cloud.
+# tier is the one that works on a hosted, multi-tenant install.
 #
 # It reads the package's own fixture API (`fixture-api/tickets_api.py`), so the
 # example runs in CI with zero external credentials — the E1 constraint every

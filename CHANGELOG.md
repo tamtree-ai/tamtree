@@ -399,7 +399,7 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   extension <name> --declarative --family <family>` renders the YAML equivalent.
   Asking for a tier a family does not support is refused with the reason.
 - **A per-protocol interface reference** in the plugin guide: every extension
-  family and `ee/` hook with its members, signatures, registry key and
+  family and application hook with its members, signatures, registry key and
   contract-test base — checked against the live Protocols by a drift test.
 - **Better plugin boot errors** — a refused registration now names the protocol
   member that is missing, rather than only the protocol.

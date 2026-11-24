@@ -1,6 +1,6 @@
 /**
  * Select — a thin shadcn-style wrapper over Radix Select (do not hand-roll
- * overlays; see planning/frontend-design-alignment.md). The trigger mirrors the
+ * overlays). The trigger mirrors the
  * demo `.select` (hairline border, 8px radius, 13px ink); the popover rides
  * the `--shadow-pop` token so it reads like the rest of the chrome.
  */

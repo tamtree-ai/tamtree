@@ -1,6 +1,6 @@
 name: prerelease
 
-# R0 (ee-separation): private core pre-releases for tamtree-ee's CI to pin.
+# Private core pre-releases, for downstream CI to pin.
 # Tag vX.Y.Z-pre.N -> ghcr.io/tamtree-ai/tamtree-prerelease:vX.Y.Z-pre.N.
 # See RELEASING.md, "Private pre-releases".
 # Never the public package name, never a chart, never a GitHub Release.

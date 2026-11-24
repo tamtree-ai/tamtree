@@ -1,7 +1,6 @@
 /**
- * Tabs — a thin shadcn-style wrapper over Radix Tabs (see
- * planning/frontend-design-alignment.md — add Radix rather than hand-roll
- * roving-focus/arrow-key logic). `TabsList` renders `role="tablist"`;
+ * Tabs — a thin shadcn-style wrapper over Radix Tabs (add Radix rather than
+ * hand-roll roving-focus/arrow-key logic). `TabsList` renders `role="tablist"`;
  * `TabsTrigger` gets roving `tabIndex` and arrow-key navigation for free
  * from the primitive. Only the active `TabsContent` is mounted, matching
  * `role="tabpanel"` semantics (one panel in the a11y tree at a time).

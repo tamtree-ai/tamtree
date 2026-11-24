@@ -4,8 +4,8 @@
  * `display_options.show` (a field appears only when a sibling param holds one
  * of the listed values), turns `load_options_method` into a dynamic dropdown,
  * and offers an expression stub: for text/code fields it lists the upstream
- * step names you can reference with `{{ }}`. Overlay primitives are Radix (see
- * planning/frontend-design-alignment.md — do not hand-roll selects).
+ * step names you can reference with `{{ }}`. Overlay primitives are Radix (do not hand-roll
+ * selects).
  *
  * The panel is controlled: it reads the node's current `params` and reports
  * every edit up via `onChange`; the canvas owns the draft state.

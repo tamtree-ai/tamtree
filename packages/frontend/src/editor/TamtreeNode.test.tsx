@@ -409,7 +409,7 @@ describe('state precedence', () => {
     failed.unmount();
 
     const succeeded = renderNode({ runStatus: 'succeeded', lintMessage: 'x' });
-    expect(tile(succeeded.container).className).toContain('var(--good)_55%');
+    expect(tile(succeeded.container).className).toContain('var(--good)_38%');
     succeeded.unmount();
   });
 });

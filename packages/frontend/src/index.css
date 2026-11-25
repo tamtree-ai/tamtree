@@ -151,18 +151,18 @@
   --mode-run-frame: #0e6f7c;
   --mode-run-wash: #e9f3f4;
   --mode-run-dot: #8fbcc2;
-  --mode-data: #fb923c;
+  --mode-data: #ec9a62;
   --mode-data-on: #3b1500;
   --mode-data-accent: #9a3412;
-  --mode-data-frame: #fb923c;
-  --mode-data-wash: #fdf1e7;
-  --mode-data-dot: #eab48a;
-  --mode-case: #f59e0b;
+  --mode-data-frame: #ec9a62;
+  --mode-data-wash: #f8efe7;
+  --mode-data-dot: #e5a479;
+  --mode-case: #e3a83a;
   --mode-case-on: #3b1f00;
   --mode-case-accent: #8a3b0b;
-  --mode-case-frame: #f59e0b;
-  --mode-case-wash: #fdf6e6;
-  --mode-case-dot: #e3c27c;
+  --mode-case-frame: #e3a83a;
+  --mode-case-wash: #f8f2e4;
+  --mode-case-dot: #d9b35e;
 
   /* ── Focus ─────────────────────────────────────────────────────────────────
      Focus is not a brand moment. It is a blue that no other token in this file
@@ -455,16 +455,16 @@
     --mode-run-frame: #2a9aa8;
     --mode-run-wash: #152427;
     --mode-run-dot: #2d4c51;
-    --mode-data: #fb923c;
+    --mode-data: #ec9a62;
     --mode-data-on: #3b1500;
     --mode-data-accent: #9a3412;
-    --mode-data-frame: #fb923c;
+    --mode-data-frame: #ec9a62;
     --mode-data-wash: #241a12;
     --mode-data-dot: #553923;
-    --mode-case: #f59e0b;
+    --mode-case: #e3a83a;
     --mode-case-on: #3b1f00;
     --mode-case-accent: #8a3b0b;
-    --mode-case-frame: #f59e0b;
+    --mode-case-frame: #e3a83a;
     --mode-case-wash: #221d10;
     --mode-case-dot: #524220;
 
@@ -608,16 +608,16 @@
   --mode-run-frame: #2a9aa8;
   --mode-run-wash: #152427;
   --mode-run-dot: #2d4c51;
-  --mode-data: #fb923c;
+  --mode-data: #ec9a62;
   --mode-data-on: #3b1500;
   --mode-data-accent: #9a3412;
-  --mode-data-frame: #fb923c;
+  --mode-data-frame: #ec9a62;
   --mode-data-wash: #241a12;
   --mode-data-dot: #553923;
-  --mode-case: #f59e0b;
+  --mode-case: #e3a83a;
   --mode-case-on: #3b1f00;
   --mode-case-accent: #8a3b0b;
-  --mode-case-frame: #f59e0b;
+  --mode-case-frame: #e3a83a;
   --mode-case-wash: #221d10;
   --mode-case-dot: #524220;
 

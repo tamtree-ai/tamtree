@@ -621,12 +621,12 @@
   --canvas-bg: var(--mode-run-wash);
   --canvas-dot: var(--mode-run-dot);
 }
+/* The two orange modes tint only the dot grid and keep the plain ground: a
+   warm wash under a warm band read as too loud (owner, 2026-11-25). */
 [data-canvas-mode='run-data'] {
-  --canvas-bg: var(--mode-data-wash);
   --canvas-dot: var(--mode-data-dot);
 }
 [data-canvas-mode='case'] {
-  --canvas-bg: var(--mode-case-wash);
   --canvas-dot: var(--mode-case-dot);
 }
 

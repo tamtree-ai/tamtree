@@ -444,7 +444,7 @@ export const STATE_CLASS: Record<TileState, string> = {
      would be three classes that `cn` can merge apart. */
   selected: `border-2 ${TILE_EDGE_CLASS} [outline:3px_solid_var(--brand)] [outline-offset:3px]`,
   succeeded:
-    'border-2 [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
+    'border-2 [border-color:color-mix(in_srgb,var(--good)_38%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_10%,transparent)]',
   /* E1: both are *absences*, and both say so by going dashed and quiet rather
      than by taking a colour — a colour would claim something happened here.
      Queued keeps the tile's own ink (it is still going to run, and which step

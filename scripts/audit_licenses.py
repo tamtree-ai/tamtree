@@ -1,15 +1,50 @@
-"""§18.3 dependency license audit (CI-enforced).
+"""License audit (CI-enforced): §18.3 dependencies and the §8 license boundary.
 
 Usage: audit_licenses.py <pip-licenses.json> <pnpm-licenses.json>
 
-Fails (exit 1) on any forbidden or unknown license. Exceptions are explicit
-per-package pins recorded below — each needs legal sign-off before v0.1
-(tracked in ROADMAP session notes).
+Two checks, both run every time:
+
+1. **Dependencies (§18.3).** Fails (exit 1) on any forbidden or unknown license
+   among third-party packages. Exceptions are explicit per-package pins recorded
+   below — each needs legal sign-off before v0.1.
+2. **Our own files (§8, ADR 0030).** Every first-party manifest and LICENSE file
+   in the repository matches its folder: FSL-1.1-ALv2 by default, Apache-2.0 in
+   the perimeter. Our own packages are skipped by check 1, because FSL is not
+   a license we accept from a dependency — only one we grant.
 """
 
 import json
+import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+CORE_LICENSE = "FSL-1.1-ALv2"
+PERIMETER_LICENSE = "Apache-2.0"
+# The Apache-2.0 perimeter (architecture §8). Everything else is the core.
+PERIMETER = (
+    "packages/plugin-sdk/",
+    "packages/widget/",
+    "clients/python/",
+    "clients/typescript/",
+    "examples/",
+    "plugins/",
+    "schemas/",
+)
+# Folders that must ship their own LICENSE, and what it must be.
+LICENSE_FILES = {
+    "LICENSE": CORE_LICENSE,
+    "packages/kernel/LICENSE": CORE_LICENSE,
+    "packages/exec/LICENSE": CORE_LICENSE,
+    **{f"{folder}LICENSE": PERIMETER_LICENSE for folder in PERIMETER},
+}
+LICENSE_HEADINGS = {
+    CORE_LICENSE: "# Functional Source License, Version 1.1, ALv2 Future License",
+    PERIMETER_LICENSE: "Apache License",
+}
 
 ALLOWED = {
     "MIT",
@@ -129,22 +164,83 @@ def check(name: str, expression: str, violations: list[str]) -> None:
     violations.append(f"UNKNOWN    {name}: {expression} (not in allowlist, no exception pin)")
 
 
-def main(py_report: Path, js_report: Path) -> int:
+def canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def expected_license(path: str) -> str:
+    """What a manifest at `path` must declare."""
+    if path.startswith(PERIMETER):
+        return PERIMETER_LICENSE
+    return CORE_LICENSE
+
+
+def read_manifest(path: Path) -> tuple[str | None, str | None]:
+    """(name, license) of a pyproject.toml or package.json; (None, None) if it names no package."""
+    if path.name == "package.json":
+        data = json.loads(path.read_text())
+        return data.get("name"), data.get("license")
+    project = tomllib.loads(path.read_text()).get("project")
+    if not project:
+        return None, None
+    license_value = project.get("license")
+    if isinstance(license_value, dict):  # legacy `{text = ...}` / `{file = ...}` form
+        license_value = license_value.get("text")
+    return project.get("name"), license_value
+
+
+def tracked(root: Path, *patterns: str) -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files", "--", *patterns], cwd=root, check=True, capture_output=True, text=True
+    )
+    return sorted(line for line in out.stdout.splitlines() if line)
+
+
+def audit_repository(root: Path, violations: list[str]) -> set[str]:
+    """§8 license boundary check over our own files. Returns the first-party package names."""
+    first_party: set[str] = set()
+    patterns = ("pyproject.toml", "*/pyproject.toml", "package.json", "*/package.json")
+    manifests = tracked(root, *patterns)
+    for rel in manifests:
+        name, declared = read_manifest(root / rel)
+        if name is None:
+            continue
+        first_party.add(canonical(name))
+        want = expected_license(rel)
+        if declared != want:
+            violations.append(f"BOUNDARY   {rel}: declares {declared!r}, its folder is {want} (§8)")
+
+    for rel, want in LICENSE_FILES.items():
+        path = root / rel
+        if not path.is_file():
+            violations.append(f"BOUNDARY   {rel}: missing, its folder is {want} (§8)")
+        elif LICENSE_HEADINGS[want] not in path.read_text()[:400]:
+            violations.append(f"BOUNDARY   {rel}: is not the {want} text (§8)")
+    for folder in PERIMETER:
+        if not (root / folder / "NOTICE").is_file():
+            violations.append(f"BOUNDARY   {folder}NOTICE: missing (perimeter copyright notice)")
+    return first_party
+
+
+def main(py_report: Path, js_report: Path, root: Path = REPO_ROOT) -> int:
     violations: list[str] = []
+    first_party = audit_repository(root, violations)
 
     for dist in json.loads(py_report.read_text()):
-        check(dist["Name"], dist["License"], violations)
+        if canonical(dist["Name"]) not in first_party:
+            check(dist["Name"], dist["License"], violations)
 
     for license_expr, packages in json.loads(js_report.read_text()).items():
         for package in packages:
-            check(package["name"], license_expr, violations)
+            if canonical(package["name"]) not in first_party:
+                check(package["name"], license_expr, violations)
 
     if violations:
-        print("License audit FAILED (§18.3):")
+        print("License audit FAILED (§18.3 dependencies, §8 license boundary):")
         for violation in sorted(set(violations)):
             print(f"  {violation}")
         return 1
-    print("License audit passed (§18.3 allowlist).")
+    print("License audit passed (§18.3 allowlist, §8 license boundary).")
     return 0
 
 

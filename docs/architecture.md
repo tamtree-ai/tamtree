@@ -1,6 +1,6 @@
 # Tamtree — Unified Architecture (v1.7)
 
-**Agent-first workflow orchestrator · open-source first · multi-tenant-ready core**
+**Agent-first workflow orchestrator · free to self-host · multi-tenant-ready core**
 
 > Name: **Tamtree** (decided — supersedes the earlier "Loom" placeholder, which had a fatal trademark collision). Trademark/domain/PyPI/npm/GitHub availability checks remain a pre-release gate, tracked at P0.2.
 >
@@ -55,7 +55,7 @@ actually lives here.
 | D1 | Backend stack | **Python 3.12 core + Temporal (Python SDK)** | Best AI ecosystem: LiteLLM is Python-only, LangGraph-Python leads LangGraph-JS; Temporal provides the durable-execution spine that agent workloads demand |
 | D2 | Prior code | **Fresh start** | Earlier prototypes are inputs/reference only; proven designs (expression sandbox, NodeTestKit, declarative connectors) are re-implemented, not ported wholesale |
 | D3 | Deployment posture | **Compose-first, Helm for production/SaaS** | `docker compose up` in <5 min is the OSS adoption wedge; Kubernetes is the scale & SaaS path, never a prerequisite |
-| D4 | Licensing | **Apache-2.0 core, complete and self-hostable on its own** | Extensions fill the core's hooks (§17.7) from a separate package and repository; the core never names them and builds, tests and ships without them (§8) |
+| D4 | Licensing | **FSL-1.1-ALv2 core, Apache-2.0 perimeter; the core complete and self-hostable on its own** *(license changed from Apache-2.0 on 2026-11-13, [ADR 0030](adr/0030-fsl-core-apache-perimeter.md))* | Apache-2.0 alone let anyone take the whole product and sell it; FSL stops competing offerings while every release still becomes Apache-2.0 after two years. Extensions fill the core's hooks (§17.7) from a separate package and repository; the core never names them and builds, tests and ships without them (§8) |
 | D5 | Multi-tenancy | **Provisions in core from the first migration** | `workspace_id` everywhere, RLS, quotas, envelope encryption — OSS single-workspace runs the same code path; SaaS activates without rewrite |
 | D6 | Skills | **In v1** | Versioned SKILL.md prompt modules attachable to agents, quarantine-until-scanned lifecycle (spec §9 WS3, tasks in P4/P7) |
 | D7 | Telemetry | **None in v0.1** | No phone-home of any kind; an opt-in mechanism may be added post-v1 without architectural change |
@@ -112,9 +112,9 @@ visual editor → `{{ }}` expressions → code nodes (sandboxed Python/JS) → P
 5. **Memory beyond the thread** — per-end-user identity + long-term semantic memory across conversations
 6. **Cost governance** — token/cost per step → ledger → budgets → kill-switch; model routing & cascades
 7. **MCP-native** — consume any MCP server as tools; expose workflows as MCP tools; register n8n/Zapier *as tools* rather than rebuilding their connector libraries
-8. **Truly open source core** — Apache-2.0 (vs n8n's Sustainable Use License)
+8. **Free to self-host, opening on a schedule** — the core is FSL-1.1-ALv2: free to install, modify and run in production, including commercially, with nothing capped or locked; each release becomes Apache-2.0 two years after publication. The SDKs, clients and widget are Apache-2.0 from day one (§8). Tamtree does not call its core open source
 
-**Clean-room constraint:** n8n is referenced strictly as a *behavioral benchmark* (summarized in §21). Nothing from n8n is used directly: no n8n source code (its Sustainable Use License is not open source and is incompatible with Apache-2.0 licensing), no `@n8n/*` or `n8n-*` packages (e.g., not `@n8n/chat` — the widget is written from scratch), no forked schemas, UI assets, or node definitions. Wherever this document says "n8n-style" or "n8n parity", it means independently implemented equivalent behavior. Every dependency must be permissively licensed (allowlist in §18.3), enforced by a license-audit CI gate that fails the build on SUL/fair-code/copyleft-incompatible dependencies.
+**Clean-room constraint:** n8n is referenced strictly as a *behavioral benchmark* (summarized in §21). Nothing from n8n is used directly: no n8n source code (its Sustainable Use License is incompatible with Tamtree's own licensing, §8), no `@n8n/*` or `n8n-*` packages (e.g., not `@n8n/chat` — the widget is written from scratch), no forked schemas, UI assets, or node definitions. Wherever this document says "n8n-style" or "n8n parity", it means independently implemented equivalent behavior. Every dependency must be permissively licensed (allowlist in §18.3), enforced by a license-audit CI gate that fails the build on SUL/fair-code/copyleft-incompatible dependencies.
 
 ---
 
@@ -262,7 +262,7 @@ Rule for all workstreams: services are consumed only through config-driven URLs/
 | Connectors | MCP-first + curated native connectors (declarative manifest or programmatic class); community nodes via `tamtree.nodes` entry points (registry §17.8) | Ecosystem over moat-digging |
 | Secrets | Encrypted credential store with **envelope encryption** (root key → per-workspace DEKs, AES-256-GCM); External Secrets/Vault providers post-v1 | SaaS-safe key isolation & rotation from day one |
 | Observability | OpenTelemetry (GenAI semconv) + Prometheus; token/cost as first-class span attrs. **No telemetry/phone-home (D7)** | Runs are traces; reliability is observable |
-| Monorepo | `uv` workspaces (Python) + `pnpm` workspaces (JS); `packages/` (Apache-2.0) | Single repo; application extensions live in their own repositories (§8) |
+| Monorepo | `uv` workspaces (Python) + `pnpm` workspaces (JS); license per folder (§8) | Single repo; application extensions live in their own repositories (§8) |
 
 **Dependency version policy:** do not hard-pin versions in this document (they go stale). At P0.1 the executor resolves the **latest stable** of: `temporalio`, `langgraph`, `langgraph-checkpoint-postgres`, `langchain` (core), `deepagents`, `litellm`, `fastapi`, `sqlalchemy`, `pydantic`, `alembic`, `asyncpg`, `redis`, `httpx`, and records the chosen versions in ROADMAP session notes; lockfiles (`uv.lock`, `pnpm-lock.yaml`) pin exactly thereafter. Any later upgrade is its own commit.
 
@@ -817,12 +817,14 @@ Each control becomes a Build/Accept task in its ROADMAP phase:
 
 ## 8. Core Boundary
 
-The core (`packages/`, Apache-2.0) is a **complete, self-hostable product on its own**: engine, editor, crews/AI, skills, knowledge/RAG, guardrails, eval suites + gates, widgets, connectors + SDK, REST API, roles and permissions, audit log, and the **multi-tenant data model & enforcement** (RLS, quotas, envelope encryption). Nothing it needs to run lives anywhere else.
+The core (`packages/`) is a **complete, self-hostable product on its own**: engine, editor, crews/AI, skills, knowledge/RAG, guardrails, eval suites + gates, widgets, connectors + SDK, REST API, roles and permissions, audit log, and the **multi-tenant data model & enforcement** (RLS, quotas, envelope encryption). Nothing it needs to run lives anywhere else.
 
 | | Rule |
 |---|---|
 | Mechanism | The core defines hook interfaces (§17.7): `AuthProvider`, `WorkspaceResolver`, `EntitlementGate`, `AuditSink`, `AuthorizationPolicy`, each with an open default. Code that ships apart from the core fills them through **at most one application extension**, found through the `tamtree.application` entry-point group (§17.7). |
 | Boundary enforcement | The core never imports, names or points at an application extension: import-linter forbids the import, and `scripts/check_edition_boundary.py` fails CI on any name, path or package of one, and on any reference to a particular hosted deployment of Tamtree. An install with no extension is the normal, fully supported build. |
+| License | The core is **FSL-1.1-ALv2** ([ADR 0030](adr/0030-fsl-core-apache-perimeter.md)): anyone may install, modify and run it, including commercially; nobody may offer it, or a fork, as a competing product or service; each release becomes Apache-2.0 two years after it is published (release log in `RELEASING.md`). A **perimeter** is Apache-2.0 from the start, each folder with its own `LICENSE` and `NOTICE`: `packages/plugin-sdk`, `packages/widget`, `clients/python`, `clients/typescript`, `examples/`, `plugins/`, `schemas/`. `packages/exec` is core, under FSL, although it ships as a public wheel. `scripts/audit_licenses.py` fails CI on any manifest or `LICENSE` file that does not match its folder. The name and logo are trademarks, independent of any code license. |
+| Wording | The core is not open source in the OSI sense and is never called that: say *fair source*, *source-available* or *free to self-host*. The perimeter may be called open source. |
 
 ---
 
@@ -1241,7 +1243,7 @@ P0.1 creates a **new repo** (`tamtree/`); this planning repo stays behind as the
 
 ```
 tamtree/
-├── packages/            # Apache-2.0
+├── packages/            # FSL-1.1-ALv2, except plugin-sdk/ and widget/ (Apache-2.0, §8)
 │   ├── engine/          # KERNEL: workflows, activities, graph model, expressions (no HTTP deps)
 │   ├── sdk/             # KERNEL: contracts (§17), PluginRegistry, manifest schemas, contract-test bases (tamtree-kernel)
 │   ├── plugin-sdk/      # published as tamtree-plugin-sdk: re-exported Protocols + manifest schema +
@@ -1328,7 +1330,7 @@ The prior reviews' headline advice was "ship a small, sharp v0.1"; this cut line
 | Protocol churn breaks community plugins | SDK contracts are semver'd; deprecation policy (§20): old + new Protocol coexist ≥ 1 minor release with `DeprecationWarning`, removal only at a major; contract tests ship in `tamtree-plugin-sdk` so authors catch breaks before users do |
 | Malicious or broken template imports | Templates carry references, never secrets/data (scanned at export **and** import); manifest validation fails fast; imported skills quarantined until scanned; Code nodes flagged for review; triggers arrive disabled; everything installs as drafts behind the publish + promotion-gate path |
 | Core accretes special cases ("Big Ball of Mud") | Named kernel + `tamtree-kernel-smoke` release gate; every swappable capability behind an SDK Protocol + registry; OCP rule enforced by import-linter, not review (§20) |
-| License ambiguity | The core is Apache-2.0 and complete on its own (§8); nothing in it depends on code under another license |
+| License backlash / ambiguity | Nothing in the core is capped or locked, and it is complete on its own (§8); each release opens to Apache-2.0 after two years; the core is never called open source; license texts get legal review before the first public release |
 | Scope creep (ambitious v1 surface) | **v1.0/v1.1 cut line (§14.1)** inside P0–P10: template pipeline, policy compilation, online evals, 2 of 4 vector adapters, declarative executor, form/button widgets all deferred to v1.1 on frozen v1.0 seams. Explicitly **post-v1**: insights auto-mining, channel adapters, canary/shadow rollouts, external secrets providers, Terraform, marketplace, K8s per-tool pod isolation, schema-per-tenant options |
 | Solo/small-team bus factor | ROADMAP resumability protocol; every phase leaves a shippable, tested state |
 

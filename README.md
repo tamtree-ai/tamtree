@@ -2,14 +2,14 @@
 
 **Tamtree** is an agent-first workflow orchestrator: durable pipelines
 (Temporal), AI crews with human-in-the-loop, a trust layer (guardrails +
-eval gates), and embeddable widgets — open source, self-hostable, multi-tenant
-from day one.
+eval gates), and embeddable widgets — free to self-host, multi-tenant from day
+one. Fair source: see [License](#license).
 
 ## Repository layout
 
 See [docs/architecture.md](docs/architecture.md) §12. In short:
 
-- `packages/` — Apache-2.0 monorepo (`uv` + `pnpm` workspaces). The **kernel**
+- `packages/` — the monorepo (`uv` + `pnpm` workspaces). The **kernel**
   is `packages/engine` + `packages/kernel`; everything else is an extension
   loaded through the plugin registry (§17.8).
 - The core is complete on its own. It also exposes hooks (architecture §17.7) that an
@@ -39,4 +39,17 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 
 ## License
 
-- `packages/`, `deploy/`, `docs/`, `examples/`, `e2e/`: [Apache-2.0](LICENSE)
+Tamtree is **fair source**: free to install, modify and run, including in
+production and for commercial work, with nothing capped or locked. You may not
+offer it, or a fork of it, as a competing product or service. Every release
+becomes Apache-2.0 two years after it is published. It is not open source in
+the OSI sense, and we do not call it that.
+
+| Part | License |
+|---|---|
+| Everything not listed below (engine, server, editor, AI, nodes, `deploy/`, `docs/`) | [FSL-1.1-ALv2](LICENSE) |
+| `packages/plugin-sdk/`, `packages/widget/`, `clients/`, `examples/`, `plugins/`, `schemas/` | Apache-2.0 (a `LICENSE` in each folder) |
+
+The name and logo are trademarks. Design:
+[architecture §8](docs/architecture.md) and
+[ADR 0030](docs/adr/0030-fsl-core-apache-perimeter.md).

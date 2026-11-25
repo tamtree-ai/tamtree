@@ -39,7 +39,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
             controls built in, not bolted on.
           </p>
           <div className="mt-3.5 text-sm opacity-75">
-            Open source · Runs anywhere · Your data stays yours
+            Free to self-host · Runs anywhere · Your data stays yours
           </div>
         </div>
       </div>

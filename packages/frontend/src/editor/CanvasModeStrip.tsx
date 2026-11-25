@@ -12,7 +12,7 @@
  * The plain draft has neither: the normal state should not look special, so
  * any frame at all reads as "this is not the editor as usual".
  */
-import { FlaskConical, History, X } from 'lucide-react';
+import { FlaskConical, Lock, Pencil, X } from 'lucide-react';
 
 import { cn } from '../lib/utils';
 import { formatDayMonth } from '../lib/format';
@@ -62,15 +62,16 @@ export interface CanvasModeActions {
   resumeFrom?: string;
 }
 
-/* Each mode wears its own band (tokens: index.css, Canvas modes). Viewing a
-   run is espresso: dark and quiet, because nothing on it takes an edit. The
-   draft on a run's data is tangerine and on a test case amber: bright, because
-   edits there change the workflow. Three hues, so the three never pass for one
-   another — and none is the ember of the editor's own controls. */
+/* Each mode wears its own band (tokens: index.css, Canvas modes), and the
+   same hue runs on round the canvas as the frame and under it as the ground
+   (`data-canvas-mode`, editor/tokens.css), so the mode is said where the work
+   is, not only above it. Viewing a run is petrol, cool against a warm app,
+   because nothing on it takes an edit. The draft on a run's data is tangerine
+   and on a test case amber, because edits there change the workflow.
+   canvas-mode-salience: read-only was espresso until 2026-11-25, and was missed. */
 const TONE = {
   view: {
     strip: 'bg-mode-run text-mode-run-on',
-    badge: 'bg-white/20 text-mode-run-on',
     group: 'border-black/10 bg-black/20',
     active: 'bg-white text-mode-run-accent shadow-sm',
     idle: 'text-mode-run-on/85 hover:bg-white/10 hover:text-mode-run-on',
@@ -79,7 +80,6 @@ const TONE = {
   },
   data: {
     strip: 'bg-mode-data text-mode-data-on',
-    badge: 'bg-mode-data-on text-mode-data',
     group: 'border-black/10 bg-black/10',
     active: 'bg-white text-mode-data-accent shadow-sm',
     idle: 'text-mode-data-on hover:bg-white/25',
@@ -88,7 +88,6 @@ const TONE = {
   },
   case: {
     strip: 'bg-mode-case text-mode-case-on',
-    badge: 'bg-mode-case-on text-mode-case',
     group: 'border-black/10 bg-black/10',
     active: 'bg-white text-mode-case-accent shadow-sm',
     idle: 'text-mode-case-on hover:bg-white/25',
@@ -97,7 +96,7 @@ const TONE = {
   },
 } as const;
 
-/* A viewed version wears the viewed run's espresso: it is read-only for the
+/* A viewed version wears the viewed run's petrol: it is read-only for the
    same reason — it is not the draft — and a fourth hue would ask the reader to
    learn a difference that does not matter to what they can do. */
 const toneOf = (mode: CanvasMode) =>
@@ -120,37 +119,38 @@ function publishedLine(at: string | null, by: string | null): string {
 export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & CanvasModeActions) {
   if (mode.kind === 'draft') return null;
   const tone = toneOf(mode);
-  const { Icon, title, badges } =
+  /* canvas-mode-salience S3: the title says what you can do here (Read-only,
+     Editing the draft), and the detail says on what. The two used to arrive
+     the other way round ("Viewing Run #…", "Draft on Run #…'s data") with what
+     mattered in a small badge. */
+  const { Icon, title, detail } =
     mode.kind === 'version-view'
       ? {
-          Icon: History,
-          title: `Viewing v${mode.version}`,
-          badges: [publishedLine(mode.publishedAt, mode.publishedBy), 'Read-only'].filter(Boolean),
+          Icon: Lock,
+          title: 'Read-only',
+          detail: [`v${mode.version}`, publishedLine(mode.publishedAt, mode.publishedBy)].filter(Boolean).join(', '),
         }
       : mode.kind === 'run-view'
       ? {
-          Icon: History,
-          title: `Viewing ${mode.runLabel}`,
-          badges: [mode.version ? `${mode.version} as it ran` : 'as it ran', 'Read-only'],
+          Icon: Lock,
+          title: 'Read-only',
+          detail: `${mode.runLabel}, as it ran${mode.version ? ` on ${mode.version === 'draft' ? 'the draft' : mode.version}` : ''}`,
         }
       : mode.kind === 'run-data'
         ? {
-            Icon: History,
-            /* resume-plan D9: the canvas is the draft, fed by a run, not a test. */
-            title: `Draft on ${mode.runLabel}’s data`,
+            Icon: Pencil,
+            title: 'Editing the draft',
             /* A4: the canvas is the draft, and the run may have used another
                definition — say both, so an edit here is never mistaken for an
                edit to the version that ran. */
-            badges: [
-              mode.version
-                ? `Editing the draft · run used ${mode.version === 'draft' ? 'the draft' : mode.version}`
-                : 'Editing the draft',
-            ],
+            detail: `with data from ${mode.runLabel}${
+              mode.version ? ` (which ran ${mode.version === 'draft' ? 'the draft' : mode.version})` : ''
+            }`,
           }
         : {
             Icon: FlaskConical,
             title: `Testing with “${mode.caseName}”`,
-            badges: [],
+            detail: '',
           };
 
   /* A run has two faces, so it gets a switch; a test case has one, so it gets
@@ -173,15 +173,12 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Icon size={17} aria-hidden className="shrink-0" />
-        <span className="min-w-0 truncate font-semibold">{title}</span>
-        {badges.map((badge) => (
-          <span
-            key={badge}
-            className={cn('hidden shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold sm:inline', tone.badge)}
-          >
-            {badge}
+        <span className="shrink-0 font-semibold">{title}</span>
+        {detail && (
+          <span className="hidden min-w-0 truncate font-medium opacity-90 sm:inline" data-testid="canvas-mode-detail">
+            · {detail}
           </span>
-        ))}
+        )}
       </div>
       {(mode.kind === 'run-data' || mode.kind === 'run-view') && Boolean(mode.stepsDiffer) && (
         <div className="hidden shrink-0 items-center gap-1 text-xs font-[650] md:flex">
@@ -293,7 +290,7 @@ export function CanvasModeFrame({ mode }: { mode: CanvasMode }) {
     <div
       aria-hidden
       data-testid="canvas-mode-frame"
-      className={cn('pointer-events-none absolute inset-0 z-[60] border-2', toneOf(mode).frame)}
+      className={cn('pointer-events-none absolute inset-0 z-[60] border-[3px]', toneOf(mode).frame)}
     />
   );
 }

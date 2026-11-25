@@ -27,9 +27,9 @@ describe('CanvasModeStrip', () => {
         <CanvasModeFrame mode={{ kind: 'run-view', runLabel: 'Run #99c43e', version: 'draft' }} />
       </>,
     );
-    expect(screen.getByTestId('canvas-mode-strip')).toHaveTextContent('Viewing Run #99c43e');
-    expect(screen.getByText('draft as it ran')).toBeInTheDocument();
+    // canvas-mode-salience S3: what you can do leads, what you are on follows.
     expect(screen.getByText('Read-only')).toBeInTheDocument();
+    expect(screen.getByTestId('canvas-mode-detail')).toHaveTextContent('Run #99c43e, as it ran on the draft');
     expect(screen.getByTestId('canvas-mode-frame')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'As it ran' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Edit with this data' }));
@@ -42,17 +42,18 @@ describe('CanvasModeStrip', () => {
     const { rerender } = render(
       <CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'v2' }} />,
     );
-    expect(screen.getByText('Editing the draft · run used v2')).toBeInTheDocument();
+    expect(screen.getByText('Editing the draft')).toBeInTheDocument();
     expect(screen.queryByText('Live edits')).toBeNull();
     // resume-plan D9: a run's data is not a test.
-    expect(screen.getByText('Draft on Run #99c43e’s data')).toBeInTheDocument();
+    const detail = () => screen.getByTestId('canvas-mode-detail');
+    expect(detail()).toHaveTextContent('with data from Run #99c43e (which ran v2)');
 
     rerender(<CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'draft' }} />);
-    expect(screen.getByText('Editing the draft · run used the draft')).toBeInTheDocument();
+    expect(detail()).toHaveTextContent('with data from Run #99c43e (which ran the draft)');
 
     // Before the run's record loads, nothing is claimed about what it used.
     rerender(<CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: '' }} />);
-    expect(screen.getByText('Editing the draft')).toBeInTheDocument();
+    expect(detail()).toHaveTextContent(/^· with data from Run #99c43e$/);
   });
 
   it('says how many steps differ from the run, and offers its version (B4)', () => {
@@ -126,7 +127,7 @@ describe('CanvasModeStrip', () => {
     );
     const strip = screen.getByTestId('canvas-mode-strip');
     expect(strip).toHaveAttribute('data-mode', 'version-view');
-    expect(strip).toHaveTextContent('Viewing v3');
+    expect(strip).toHaveTextContent('v3, published');
     expect(strip).toHaveTextContent(/published .*12.* by Alice/);
     expect(strip).toHaveTextContent('Read-only');
     // D3 (toolbar-modes): Run tests on vN and Restore to draft are the

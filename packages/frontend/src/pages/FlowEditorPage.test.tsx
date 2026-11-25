@@ -11,6 +11,9 @@ import type { StudioFlow } from '../lib/flows';
 import { FlowEditorPage } from './FlowEditorPage';
 import { withPermissions } from '../test/permissions';
 
+/** The band's own words, now that the read-only pill says "Read-only" too. */
+const STRIP_TEXT = '[data-testid="canvas-mode-strip"] span';
+
 const MANIFESTS: NodeManifest[] = [
   {
     name: 'tamtree.agent',
@@ -863,7 +866,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   it('views a linked run read-only: no Save, no Data from', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1');
-    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(await screen.findByText('Read-only', { selector: STRIP_TEXT })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByTestId('save-status')).toBeNull();
     expect(screen.queryByText('Data from')).toBeNull();
@@ -873,7 +876,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   it('goes from viewing to the draft with the run’s data, and back', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1');
-    await screen.findByText('Read-only');
+    await screen.findByText('Read-only', { selector: STRIP_TEXT });
 
     // TB6: run view is read-only — the mode chip, no live chip, no ⋯.
     expect(await screen.findByTestId('mode-chip')).toHaveTextContent(/Run #\w+ · .*read-only/);
@@ -892,7 +895,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'As it ran' }));
     await waitFor(() => expect(search()).toBe('?run=run-1'));
-    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(await screen.findByText('Read-only', { selector: STRIP_TEXT })).toBeInTheDocument();
   });
 
   it('offers Save as test case in Save’s place while viewing a finished run (W1)', async () => {
@@ -907,7 +910,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   it('offers no Save as test case for a run still going', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-live-1');
-    await screen.findByText('Read-only');
+    await screen.findByText('Read-only', { selector: STRIP_TEXT });
     expect(screen.queryByRole('button', { name: 'Save as test case' })).toBeNull();
   });
 
@@ -1036,7 +1039,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     stubApi(flow('crew'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
     await waitFor(() => expect(search()).toBe('?run=run-1'));
-    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(await screen.findByText('Read-only', { selector: STRIP_TEXT })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit with this data' })).toBeNull();
     expect(screen.queryByTestId('toolbar-edit-with-data')).toBeNull();
     expect(screen.queryByRole('button', { name: 'As it ran' })).toBeNull();

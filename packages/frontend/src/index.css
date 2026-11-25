@@ -131,25 +131,38 @@
   --compose-rgb: 124, 58, 237;
 
   /* ── Canvas modes ──────────────────────────────────────────────────────────
-     The band and frame CanvasModeStrip draws when the canvas is not the plain
-     draft. Each mode owns a hue no other token claims, so the three never read
-     as one another: espresso for a past run as it ran (read-only, the quiet
-     one), tangerine for the draft on a run's data, amber for the draft on a
-     test case. -on is the text on the band (≥7:1 on all three), -accent the
-     active segment's text on its white pill. Dark keeps the two bright bands as they are and lifts espresso a step so it
-     still separates from the page. */
-  --mode-run: #3b2a20;
+     The band, frame and canvas ground CanvasModeStrip and the canvas wrapper
+     (`data-canvas-mode`) draw when the canvas is not the plain draft. Each mode
+     owns a hue no other token claims: petrol for a past run or a published
+     version (read-only), tangerine for the draft on a run's data, amber for
+     the draft on a test case. -on is the text on the band (≥5.5:1), -accent
+     the active segment's text on its white pill, -frame the 3px border, and
+     -wash / -dot the canvas ground and grid under the mode.
+
+     canvas-mode-salience (2026-11-25): read-only was espresso #3b2a20 with a
+     taupe frame. A dark, unsaturated brown read as more header and was missed.
+     Petrol is cool against a warm, ember-led app, and it collides with none of
+     the canvas's other meanings: ember is selection, violet is proposals,
+     azure is running, green and red are status, gold is warning. The frame is
+     now the band's own colour, so the band and frame read as one boundary. */
+  --mode-run: #0e6f7c;
   --mode-run-on: #ffffff;
-  --mode-run-accent: #3b2a20;
-  --mode-run-frame: #a89282;
+  --mode-run-accent: #0e6f7c;
+  --mode-run-frame: #0e6f7c;
+  --mode-run-wash: #e9f3f4;
+  --mode-run-dot: #8fbcc2;
   --mode-data: #fb923c;
   --mode-data-on: #3b1500;
   --mode-data-accent: #9a3412;
   --mode-data-frame: #fb923c;
+  --mode-data-wash: #fdf1e7;
+  --mode-data-dot: #eab48a;
   --mode-case: #f59e0b;
   --mode-case-on: #3b1f00;
   --mode-case-accent: #8a3b0b;
   --mode-case-frame: #f59e0b;
+  --mode-case-wash: #fdf6e6;
+  --mode-case-dot: #e3c27c;
 
   /* ── Focus ─────────────────────────────────────────────────────────────────
      Focus is not a brand moment. It is a blue that no other token in this file
@@ -436,18 +449,24 @@
     --compose-ring: rgba(167, 139, 250, 0.42);
     --compose-rgb: 167, 139, 250;
 
-    --mode-run: #4a3629;
+    --mode-run: #0e6f7c;
     --mode-run-on: #ffffff;
-    --mode-run-accent: #3b2a20;
-    --mode-run-frame: #8c7362;
+    --mode-run-accent: #0e6f7c;
+    --mode-run-frame: #2a9aa8;
+    --mode-run-wash: #152427;
+    --mode-run-dot: #2d4c51;
     --mode-data: #fb923c;
     --mode-data-on: #3b1500;
     --mode-data-accent: #9a3412;
     --mode-data-frame: #fb923c;
+    --mode-data-wash: #241a12;
+    --mode-data-dot: #553923;
     --mode-case: #f59e0b;
     --mode-case-on: #3b1f00;
     --mode-case-accent: #8a3b0b;
     --mode-case-frame: #f59e0b;
+    --mode-case-wash: #221d10;
+    --mode-case-dot: #524220;
 
     --focus: #007fd4;
     --focus-ring: rgba(0, 127, 212, 0.35);
@@ -583,18 +602,24 @@
   --compose-ring: rgba(167, 139, 250, 0.42);
   --compose-rgb: 167, 139, 250;
 
-  --mode-run: #4a3629;
+  --mode-run: #0e6f7c;
   --mode-run-on: #ffffff;
-  --mode-run-accent: #3b2a20;
-  --mode-run-frame: #8c7362;
+  --mode-run-accent: #0e6f7c;
+  --mode-run-frame: #2a9aa8;
+  --mode-run-wash: #152427;
+  --mode-run-dot: #2d4c51;
   --mode-data: #fb923c;
   --mode-data-on: #3b1500;
   --mode-data-accent: #9a3412;
   --mode-data-frame: #fb923c;
+  --mode-data-wash: #241a12;
+  --mode-data-dot: #553923;
   --mode-case: #f59e0b;
   --mode-case-on: #3b1f00;
   --mode-case-accent: #8a3b0b;
   --mode-case-frame: #f59e0b;
+  --mode-case-wash: #221d10;
+  --mode-case-dot: #524220;
 
   --focus: #007fd4;
   --focus-ring: rgba(0, 127, 212, 0.35);

@@ -139,6 +139,7 @@ import {
   writeInspectorWidth,
 } from './editor-prefs';
 import { isEditableTarget, useEscapeChain } from './keyboard';
+import { ReadOnlyCanvasPill, type ReadOnlyPillContent } from './ReadOnlyCanvasPill';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
@@ -1933,6 +1934,11 @@ export interface FlowCanvasProps {
    *  not offered. The page withholds `onDefinitionChange` alongside this, so the
    *  run's graph can never reach the draft. */
   readOnly?: boolean;
+  /** canvas-mode-salience S4: on a read-only *view* (a run as it ran, a
+   *  published version), the pill that stands where the edit cluster was. Not
+   *  given when the canvas is read-only for another reason (an edit lock, which
+   *  has its own band). */
+  readOnlyPill?: ReadOnlyPillContent;
   /** flow-test-management R5: the run drawer offers **Save as test case** for
    *  a finished pinned run. The page turns it off where its header carries the
    *  button instead (viewing a run, W1) and for a crew. Not tied to `readOnly`:
@@ -1983,6 +1989,7 @@ function FlowCanvasInner({
   restoreViewport,
   canvasOverlay,
   readOnly = false,
+  readOnlyPill,
   saveRunAsCase = false,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
@@ -7428,7 +7435,14 @@ function FlowCanvasInner({
             stacking below the pill — that is where canvas controls sit by
             convention (React Flow's own `<Controls>` shipped there), and the
             bottom-left is the one corner nothing else in this editor claims. */}
-        {/* Every control here edits the draft; a viewed run has none (V2). */}
+        {/* Every control here edits the draft; a viewed run has none (V2).
+            Its place goes to the pill that says so (canvas-mode-salience S4). */}
+        {readOnly && readOnlyPill && (
+          <ReadOnlyCanvasPill
+            content={readOnlyPill}
+            className={focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`}
+          />
+        )}
         {!readOnly && (
           <div
             className={cn(

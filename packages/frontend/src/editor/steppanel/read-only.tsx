@@ -61,6 +61,16 @@ export function ReadOnlyBand({ note }: { note: ReactNode }) {
   );
 }
 
+/** Fired on `window` when the guard holds back an edit, so the canvas's
+ *  read-only pill (ReadOnlyCanvasPill) can say why where the person is looking.
+ *  Only a read-only *view* mounts a listener; during a Composer turn the same
+ *  refusal stays silent, as before. */
+export const READ_ONLY_REFUSED = 'tamtree:read-only-refused';
+
+export function announceReadOnlyRefusal() {
+  window.dispatchEvent(new Event(READ_ONLY_REFUSED));
+}
+
 /** Opt a control in as a view switch the heuristics below would not catch. */
 export const READ_ONLY_OK = { 'data-readonly-ok': '' } as const;
 
@@ -130,12 +140,28 @@ export function useReadOnlyGuard(ref: RefObject<HTMLElement | null>, readOnly: b
     const refuse = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
+      announceReadOnlyRefusal();
     };
     const onPointer = (event: Event) => {
       if (blockedControl(event.target, root)) refuse(event);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (ACTIVATING_KEYS.has(event.key) && blockedControl(event.target, root)) refuse(event);
+      if (ACTIVATING_KEYS.has(event.key) && blockedControl(event.target, root)) {
+        refuse(event);
+        return;
+      }
+      /* Typing into a field the guard made `readonly`: the browser already
+         drops the keystroke, so it is not refused here — only answered. */
+      const typed = event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete';
+      if (
+        typed &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        event.target instanceof HTMLElement &&
+        'readonlyGuard' in event.target.dataset
+      ) {
+        announceReadOnlyRefusal();
+      }
     };
     /* Whatever still reaches an editable surface — a contentEditable this
        module was not told about, a drop, a paste. */

@@ -608,3 +608,42 @@
   background: color-mix(in srgb, var(--facet-accent) 14%, var(--surface));
   color: var(--facet-accent);
 }
+
+/* ── Canvas modes on the ground (canvas-mode-salience S1) ──────────────────
+   The canvas wrapper in FlowEditorPage carries `data-canvas-mode`. Outside the
+   plain draft, the ground and its dot grid take the mode's wash and dot, so
+   the canvas itself says which canvas this is, not just the band above it.
+   Only the canvas reads `--canvas-bg` and `--canvas-dot`, so re-pointing them
+   here tints nothing else. Theme-independent: the -wash and -dot tokens carry
+   their own dark values (index.css, Canvas modes). */
+[data-canvas-mode='run-view'],
+[data-canvas-mode='version-view'] {
+  --canvas-bg: var(--mode-run-wash);
+  --canvas-dot: var(--mode-run-dot);
+}
+[data-canvas-mode='run-data'] {
+  --canvas-bg: var(--mode-data-wash);
+  --canvas-dot: var(--mode-data-dot);
+}
+[data-canvas-mode='case'] {
+  --canvas-bg: var(--mode-case-wash);
+  --canvas-dot: var(--mode-case-dot);
+}
+
+/* The read-only pill's nudge when an edit is refused (S6): one short swell,
+   so the pill answers "why didn't that work?" where the eye already is. */
+@keyframes tamtree-read-only-nudge {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.tamtree-read-only-nudge {
+  animation: tamtree-read-only-nudge 320ms var(--ease-standard, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tamtree-read-only-nudge {
+    animation: none;
+    outline: 2px solid var(--mode-run-on);
+    outline-offset: 2px;
+  }
+}

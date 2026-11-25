@@ -1,6 +1,6 @@
 /**
  * Canvas mode strip + frame: the canvas says which mode it is in — the plain
- * draft (nothing), a run as it ran (espresso, read-only), the draft on a run’s
+ * draft (nothing), a run as it ran (petrol, read-only), the draft on a run’s
  * data (tangerine) or a test case’s (amber) — and switches between them in one click.
  * Drives a running dev stack. FLOW_ID / RUN_ID name a flow with a finished run
  * and at least one test case of its own.
@@ -36,9 +36,13 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
 
   await page.goto(`/flows/${FLOW}/edit?run=${RUN}`);
   await expect(strip(page)).toHaveAttribute('data-mode', 'run-view');
-  await expect(strip(page)).toContainText(/Viewing Run #\w+/);
   await expect(strip(page)).toContainText('Read-only');
+  await expect(strip(page)).toContainText(/Run #\w+, as it ran/);
   await expect(frame(page)).toBeVisible();
+  // canvas-mode-salience: the ground says it too, and the edit cluster's place
+  // goes to the read-only pill.
+  await expect(page.locator('[data-canvas-mode="run-view"]')).toBeVisible();
+  await expect(page.getByTestId('read-only-pill')).toBeVisible();
   // The bar keeps only what acts on the run; the draft's controls wait for Exit.
   await expect(runDraftButton(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);

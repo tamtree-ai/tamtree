@@ -2318,7 +2318,9 @@ export function FlowEditorPage() {
           onTakeOver={() => void editLock.takeOver()}
         />
       )}
-      <div className="relative min-h-0 flex-1">
+      {/* `data-canvas-mode` re-points the canvas ground and dots at the mode's
+          wash (editor/tokens.css, canvas-mode-salience S1). */}
+      <div className="relative min-h-0 flex-1" data-canvas-mode={canvasMode.kind}>
         <CanvasModeFrame mode={canvasMode} />
         {/* V2: a viewed run whose definition is gone (or still loading) has no
             canvas to draw — its results are shown without one, never refused. */}
@@ -2373,6 +2375,19 @@ export function FlowEditorPage() {
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
             readOnly={readOnlyView || lockedOut}
+            readOnlyPill={
+              viewingVersion
+                ? { reason: `v${viewedVersionNumber} is a published version, so it can’t be edited here` }
+                : viewing
+                  ? {
+                      reason: 'this is a past run, as it ran',
+                      action:
+                        crewFlow
+                          ? undefined
+                          : { label: 'Edit with this data', onSelect: () => editorRun.setMode('edit') },
+                    }
+                  : undefined
+            }
             /* W1: viewing a run, the header carries Save as test case. */
             saveRunAsCase={!readOnlyView}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"

@@ -11,7 +11,7 @@
  *   - the run control: **Plan run** (it was Run draft; toolbar-modes TB4);
  *   - the drawer's list and `/runs`: a `Version` column — `v1` for the `/v1`
  *     run, `Draft` for the test run;
- *   - the draft on the v1 run's data: `Editing the draft · run used v1`.
+ *   - the draft on the v1 run's data: `Editing the draft · with data from Run #… (which ran v1)`.
  *
  * A run with a real `flow_version` only comes from `/v1` (a key, a trigger, a
  * schedule), so this mints a key, as `run-detail-version.spec.ts` does.
@@ -119,7 +119,8 @@ test('the editor names the draft, the live version, and what each run executed',
   await page.goto(`/flows/${flowId}/edit?run=${v1Run}&mode=edit`);
   const strip = page.getByTestId('canvas-mode-strip');
   await expect(strip).toHaveAttribute('data-mode', 'run-data');
-  await expect(strip).toContainText('Editing the draft · run used v1');
+  await expect(strip).toContainText('Editing the draft');
+  await expect(strip).toContainText('(which ran v1)');
 
   // -- A3: and so does `/runs` ----------------------------------------------
   await page.goto('/runs');
@@ -333,7 +334,8 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   // -- the deep link opens it, read-only ---------------------------------------
   await page.goto(`/flows/${flowId}/edit?version=1`);
   await expect(strip).toHaveAttribute('data-mode', 'version-view');
-  await expect(strip).toContainText('Viewing v1');
+  await expect(strip).toContainText('Read-only');
+  await expect(strip).toContainText('v1, published');
   await expect(strip).toContainText('Read-only');
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
   await page.waitForTimeout(3_000); // longer than the autosave debounce

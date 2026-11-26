@@ -2,6 +2,7 @@
 name = "tamtree"
 version = "0.1.0.dev0"
 description = "Tamtree monorepo root (not published)"
+license = "FSL-1.1-ALv2"
 requires-python = ">=3.12"
 dependencies = [
     "tamtree-engine",

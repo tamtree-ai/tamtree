@@ -6,7 +6,7 @@
 # Tool versions are pinned so regeneration is byte-identical across machines:
 #   - openapi-python-client (MIT) + its ruff formatter (MIT) — §18.3
 #   - openapi-typescript (MIT) — §18.3
-# Both emit MIT-compatible code; the generated packages are standalone (not
+# Both emit MIT-compatible code, published by us under Apache-2.0 (§8); the generated packages are standalone (not
 # Tamtree workspace members), so they carry their own pyproject/package.json.
 set -euo pipefail
 
@@ -32,6 +32,18 @@ uvx --with "ruff==$PY_RUFF_VERSION" "openapi-python-client==$PY_CLIENT_VERSION" 
   generate --path "$SCHEMA" --output-path "$OUT/python" --overwrite --meta pdm >/dev/null
 # The formatter leaves a machine-local cache that must not be committed.
 rm -rf "$OUT/python/.ruff_cache"
+# The clients are in the Apache-2.0 perimeter (architecture §8): the generator
+# writes no license, so add the same LICENSE, NOTICE and SPDX field the other
+# perimeter folders carry.
+cp "$REPO_ROOT/packages/plugin-sdk/LICENSE" "$REPO_ROOT/packages/plugin-sdk/NOTICE" "$OUT/python/"
+python3 - "$OUT/python/pyproject.toml" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+line = 'description = "A client library for accessing Tamtree"\n'
+assert line in text, "gen_clients: generated pyproject.toml changed shape"
+open(path, "w").write(text.replace(line, line + 'license = "Apache-2.0"\n', 1))
+PY
 
 echo "gen_clients: typescript client -> clients/typescript/index.d.ts"
 mkdir -p "$OUT/typescript"

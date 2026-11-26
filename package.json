@@ -1,5 +1,6 @@
 {
   "name": "tamtree-monorepo",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.10.0",

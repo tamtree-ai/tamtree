@@ -3,7 +3,7 @@ name = "tamtree-guardrails"
 version = "0.1.0.dev0"
 description = "Tamtree built-in guardrail detector pack (first-party plugin)"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "FSL-1.1-ALv2"
 dependencies = ["tamtree-kernel", "jsonschema>=4.21"]
 
 [project.entry-points."tamtree.guardrails"]

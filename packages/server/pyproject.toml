@@ -3,7 +3,7 @@ name = "tamtree-server"
 version = "0.1.0.dev0"
 description = "Tamtree FastAPI app: REST, auth, webhook role, SSE, template import/export"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "FSL-1.1-ALv2"
 dependencies = [
     "alembic>=1.18.5",
     "argon2-cffi>=23",

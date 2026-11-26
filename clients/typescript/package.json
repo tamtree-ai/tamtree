@@ -2,7 +2,7 @@
   "name": "@tamtree/client",
   "version": "0.1.0",
   "description": "Typed definitions for the Tamtree /v1 API, generated from OpenAPI.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "types": "index.d.ts",
   "files": ["index.d.ts"],
   "sideEffects": false,

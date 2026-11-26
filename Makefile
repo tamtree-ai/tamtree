@@ -300,7 +300,7 @@ coverage: ## pytest per package with the §13 coverage floors (runs them all, th
 	done; \
 	if [ -n "$$failed" ]; then echo "== coverage FAILED:$$failed"; exit 1; fi
 
-license-audit: ## licence allowlist + n8n package ban (§18.3, §19.4)
+license-audit: ## licence allowlist + license boundary (FSL core, Apache-2.0 perimeter) + n8n package ban (§18.3, §8, §19.4)
 	uv run pip-licenses --from=mixed --format=json --output-file=/tmp/tamtree-py-licenses.json
 	pnpm licenses list --json > /tmp/tamtree-js-licenses.json
 	uv run python scripts/audit_licenses.py /tmp/tamtree-py-licenses.json /tmp/tamtree-js-licenses.json

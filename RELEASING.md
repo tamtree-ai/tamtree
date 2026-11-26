@@ -44,6 +44,29 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
    git push origin vX.Y.Z
    ```
    Pushing the tag is the release action — the workflow publishes from there.
+6. Add the release to the **release log** below, with the date it became
+   publicly available. Commit that on `main` the same day.
+
+## Release log (license conversion dates)
+
+The core is FSL-1.1-ALv2 (architecture §8, ADR 0030). Each release carries a
+grant of Apache-2.0 that takes effect **on the second anniversary of the date
+we make that release available**, so every release converts on its own date.
+This log is the record of those dates; keep it accurate and never rewrite a
+past row.
+
+- **Published** is the first day the release was publicly available: the
+  public repository tag, the public image or chart on GHCR, or a public wheel,
+  whichever came first. A tag in a private repository or a private package is
+  not publication.
+- **Apache-2.0 from** is the same calendar date two years later.
+- The Apache-2.0 perimeter (`packages/plugin-sdk/`, `packages/widget/`,
+  `clients/`, `examples/`, `plugins/`, `schemas/`) is Apache-2.0 from the start
+  and needs no row.
+
+| Version | Published | Apache-2.0 from | Notes |
+|---|---|---|---|
+| — | — | — | No public release yet |
 
 ## Notes
 

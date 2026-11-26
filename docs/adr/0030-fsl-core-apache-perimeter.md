@@ -1,7 +1,7 @@
 # ADR 0030 — The core is licensed FSL-1.1-ALv2; a perimeter is Apache-2.0
 
-**Status** Accepted · **Decided** 2026-11-13, confirmed 2026-11-25 · **Accepted** when `feat/licensing` merges
-to `main` (merge commit recorded then)
+**Status** Accepted · **Decided** 2026-11-13, confirmed 2026-11-25 · **Accepted** 2026-11-27 (merged to `main` as
+`1ae42845`)
 
 *Planned in the `2026-11-10-licensing` planning subproject. It replaces the license half of architecture decision
 D4; the other half (the core is complete and self-hostable on its own) stands.*

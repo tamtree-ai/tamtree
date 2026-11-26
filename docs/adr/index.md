@@ -51,4 +51,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0027](0027-authorization-grants.md) | Access is decided from one permission catalogue; a policy supplies grants and only the core evaluates them | Accepted (amended by 0028) | 2026-11-16 |
 | [0028](0028-project-scoped-access.md) | Flows and runs belong to projects; a partial holder is checked on every target, listing and body | Accepted | 2026-11-16 |
 | [0029](0029-search-index-table.md) | Global search reads one trigger-maintained index table in Postgres, with access applied at read time | Accepted | 2026-11-18 |
-| [0030](0030-fsl-core-apache-perimeter.md) | The core is licensed FSL-1.1-ALv2; a perimeter (SDK, clients, widget, examples, plugins, schemas) is Apache-2.0 | Accepted | on merge |
+| [0030](0030-fsl-core-apache-perimeter.md) | The core is licensed FSL-1.1-ALv2; a perimeter (SDK, clients, widget, examples, plugins, schemas) is Apache-2.0 | Accepted | 2026-11-27 |

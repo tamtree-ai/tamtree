@@ -50,6 +50,8 @@ the OSI sense, and we do not call it that.
 | Everything not listed below (engine, server, editor, AI, nodes, `deploy/`, `docs/`) | [FSL-1.1-ALv2](LICENSE) |
 | `packages/plugin-sdk/`, `packages/widget/`, `clients/`, `examples/`, `plugins/`, `schemas/` | Apache-2.0 (a `LICENSE` in each folder) |
 
-The name and logo are trademarks. Design:
+The name and logo are trademarks. Plain-language answers for companies,
+agencies, plugin authors and embedders:
+[Licensing FAQ](https://docs.tamtree.io/get-started/licensing/). Design:
 [architecture §8](docs/architecture.md) and
 [ADR 0030](docs/adr/0030-fsl-core-apache-perimeter.md).

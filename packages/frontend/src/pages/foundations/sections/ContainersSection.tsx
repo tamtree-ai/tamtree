@@ -32,7 +32,7 @@ export function ContainersSection() {
               </p>
             </CardContent>
             <CardFooter>
-              <span className="text-xs text-ink-3">Last changed 6 days ago by Malith D.</span>
+              <span className="text-xs text-ink-3">Last changed 6 days ago by Sam Rivera</span>
             </CardFooter>
           </Card>
 

@@ -240,8 +240,8 @@ function apiPayload(url) {
   if (url.startsWith('/api/auth/me')) {
     return {
       id: 'u1',
-      email: 'malith@example.com',
-      name: 'Malith D.',
+      email: 'sam@example.com',
+      name: 'Sam Rivera',
       workspace_id: 'ws-1',
       workspace_name: 'Acme',
       role: 'admin',

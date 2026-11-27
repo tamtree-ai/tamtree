@@ -27,9 +27,6 @@ Images or Stability is editing two params. (Earlier versions of this package
 shipped a `falai.generate_image` plugin. It became unnecessary when the HTTP
 Request node learned to send a saved API key — see "What made this possible".)
 
-Planning history and the gaps this example ran into live in the planning repo,
-`changes/2026-08-04-topic-to-image-workflow/`.
-
 ## What's inside
 
 ```
@@ -205,9 +202,7 @@ to a schedule trigger.
 
 ## Known gaps
 
-The full list, with more context, is in the planning repo at
-`changes/2026-08-04-topic-to-image-workflow/gaps.md`. The short version, as it
-stands after this rebuild:
+As they stand after this rebuild:
 
 - **Resolved here — no stills→video preset.** The `slideshow` preset now ships
   in core (`packages/nodes`). The deeper gap behind it stands: **curated tool

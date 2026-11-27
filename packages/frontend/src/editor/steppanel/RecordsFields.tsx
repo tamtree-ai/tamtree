@@ -285,7 +285,7 @@ export function RecordsListRow({
   );
 }
 
-/** "docs.google.com/spreadsheets/d/1jC966…" — the link without its scheme,
+/** "docs.google.com/spreadsheets/d/1AbCdE…" — the link without its scheme,
  *  its id cut, and nothing after it. */
 export function shortLink(url: string): string {
   const bare = url.replace(/^https?:\/\//, '').split(/[?#]/)[0] ?? '';

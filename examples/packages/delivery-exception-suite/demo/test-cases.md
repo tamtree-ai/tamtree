@@ -33,14 +33,8 @@ phrasing: **is_exception**, **resolution**, **escalated**, and **tone**.
 4. **The reply never claims a message was sent** — draft-only language,
    per the no-unsupervised-send policy.
 
-## Known blocker at the time this was written
+## Not yet checked live
 
-Live testing against the running dev stack failed on **every** shipment: the
-registered `delivery-ops` MCP server pointed at a `trycloudflare.com` tunnel
-from an earlier session that had since died (DNS resolution failure). A local
-`delivery-ops-mcp` process was reachable at `127.0.0.1:8765`, but re-exposing
-it over a fresh public tunnel needs explicit sign-off (publishing a local
-server to the internet), so this table was validated against the **notebook's
-own run**, not a fresh live run of the Tamtree crew. See
-`changes/2026-08-08-regression-test/run-05-shipping-assistant/` in the
-planning repo for the full account and what to do once the tunnel is back.
+This table holds the **notebook's own run**, not a live run of the Tamtree
+crew. To check it live, run `delivery-ops-mcp` locally and register it as
+the `delivery-ops` MCP server before chatting the shipment ids in.

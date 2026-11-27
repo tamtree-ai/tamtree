@@ -2,8 +2,7 @@
 
 Chat each shipment id into the widget (or `POST .../message` directly) and
 compare against the row below. These are the notebook's own validated
-reference outcomes (`Project 3 - Full-code Notebook - Dilhan V3.ipynb`,
-its own LangGraph run against `gpt-4o-mini`/`gpt-4o`) — not a spec the
+reference outcomes (from its own LangGraph run against `gpt-4o-mini`/`gpt-4o`) — not a spec the
 crew must match byte-for-byte, since a different model and a single-agent
 crew will phrase things differently. What should hold regardless of
 phrasing: **is_exception**, **resolution**, **escalated**, and **tone**.

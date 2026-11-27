@@ -146,7 +146,7 @@ reconstruct one from a headline.
 
 ## Verified, and not yet verified
 
-Checked against the product contracts (`~/sites/tamtree`), all green: manifest
+Checked against the product contracts in this repository, all green: manifest
 and resource parse, the package secret scan, the external-slot lint,
 `validate_flow` on both flows against the live node registry, and a zip
 round-trip through `parse_package_zip` — the same path a Templates → Import

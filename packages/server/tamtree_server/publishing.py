@@ -175,7 +175,7 @@ async def stage_publish(
     if issues := check_crew_agents(definition):
         raise FlowValidationApiError(issues)
     # SEC-D3: refuse to publish a Code-node flow the workspace tier forbids
-    # before it can be triggered on shared compute (OSS default allows all).
+    # before it can be triggered on shared compute (core default allows all).
     await check_compute_entitlements(db, ctx, registry=registry, definition=definition)
     # A skill scan may have flipped since the draft was saved (P4.8).
     await _check_skill_attachments(conn, definition, registry)

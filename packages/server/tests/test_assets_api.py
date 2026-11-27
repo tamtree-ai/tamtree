@@ -325,7 +325,7 @@ async def test_storage_gate_denies_upload(
 
 async def test_oss_default_gate_allows_upload(api: httpx.AsyncClient) -> None:
     # The discover()-default AllowAllEntitlementGate lets uploads through, so
-    # single-tenant/OSS sees no behavior change.
+    # single-tenant/core sees no behavior change.
     assert (await _upload(api)).status_code == 201
 
 

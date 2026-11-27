@@ -2,7 +2,7 @@
 
 Plugins register implementations via entry-point group `tamtree.plugins`;
 core resolves at startup through the §17.8 registry (last registration wins;
-OSS defaults otherwise — see P0.6 `tamtree_kernel.registry`).
+Core defaults otherwise — see P0.6 `tamtree_kernel.registry`).
 """
 
 from datetime import UTC, datetime
@@ -26,7 +26,7 @@ class WorkspaceContext(BaseModel):
 
 
 class AuditEntry(BaseModel):
-    """One audit-log record (§7 audit trail; OSS default sink = audit_log table)."""
+    """One audit-log record (§7 audit trail; core default sink = audit_log table)."""
 
     ts: datetime = Field(default_factory=_utcnow)
     workspace_id: str | None = None
@@ -51,12 +51,12 @@ class AuthProvider(Protocol):
 
 @runtime_checkable
 class EntitlementGate(Protocol):
-    async def check(self, workspace_id: str, feature: str) -> bool: ...  # OSS default: True
+    async def check(self, workspace_id: str, feature: str) -> bool: ...  # Core default: True
 
 
 @runtime_checkable
 class AuditSink(Protocol):
-    async def record(self, entry: AuditEntry) -> None: ...  # OSS default: audit_log table
+    async def record(self, entry: AuditEntry) -> None: ...  # Core default: audit_log table
 
 
 class Grants(BaseModel):
@@ -77,7 +77,7 @@ class Grants(BaseModel):
 
 @runtime_checkable
 class AuthorizationPolicy(Protocol):
-    """Supplies a member's grants (authz-framework). OSS default: the server's
+    """Supplies a member's grants (authz-framework). Core default: the server's
     fixed-role table. An application hook, never a plugin one."""
 
     #: False when grants never vary by project: the core then skips every

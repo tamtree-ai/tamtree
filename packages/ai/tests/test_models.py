@@ -290,15 +290,15 @@ def test_sanitize_error_keeps_the_provider_sentence_and_masks_the_account() -> N
     and resource — what the IAM policy has to name — stay."""
     error = Exception(
         'litellm.APIConnectionError: BedrockException - {"Message":"User:'
-        " arn:aws:iam::436826771266:user/tamtree-server is not authorized to perform:"
-        " bedrock:InvokeModel on resource: arn:aws:bedrock:us-west-2:436826771266:"
+        " arn:aws:iam::123456789012:user/tamtree-server is not authorized to perform:"
+        " bedrock:InvokeModel on resource: arn:aws:bedrock:us-west-2:123456789012:"
         "inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0 because no"
         ' identity-based policy allows the bedrock:InvokeModel action"}. Received Model'
         " Group=Bedrock_Haiku\nAvailable Model Group Fallbacks=None LiteLLM Retried: 2 times,"
         " LiteLLM Max Retries: 2"
     )
     message = _sanitize_error(error)
-    assert "436826771266" not in message
+    assert "123456789012" not in message
     assert message.startswith("User: arn:aws:iam::[account]:user/tamtree-server is not")
     assert "bedrock:InvokeModel" in message
     assert "inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0" in message
@@ -521,7 +521,7 @@ def test_provider_failure_reads_the_incident_403_through_litellms_500() -> None:
 def test_provider_failure_uses_body_markers_when_no_status_survives() -> None:
     """An `APIConnectionError` with nothing under it has only its words."""
     error = litellm_exceptions.APIConnectionError(
-        message='BedrockException - {"Message":"User: arn:aws:iam::436826771266:user/x is'
+        message='BedrockException - {"Message":"User: arn:aws:iam::123456789012:user/x is'
         ' not authorized to perform: bedrock:InvokeModel"}',
         llm_provider="bedrock",
         model="Bedrock_Haiku",
@@ -535,7 +535,7 @@ def test_provider_failure_uses_body_markers_when_no_status_survives() -> None:
 
 def test_provider_failure_masks_a_bare_account_id() -> None:
     error = litellm_exceptions.PermissionDeniedError(
-        message="BedrockException - account 436826771266 has no access to this model",
+        message="BedrockException - account 123456789012 has no access to this model",
         llm_provider="bedrock",
         model="Bedrock_Haiku",
         response=httpx.Response(403, request=httpx.Request("POST", "https://x.invalid")),

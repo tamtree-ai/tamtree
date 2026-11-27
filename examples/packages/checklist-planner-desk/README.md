@@ -51,7 +51,7 @@ A running dev loop (`make infra`, `uv run tamtree db upgrade`, `make dev`)
 and the runs-namespace Temporal worker:
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make worker
 ```
 
@@ -70,7 +70,7 @@ Same reasoning as `medical-knowledge-assistant` step 1: `POST
 installer doesn't.
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 python3 - <<'PY'
 import base64, io, pathlib, zipfile, httpx
 

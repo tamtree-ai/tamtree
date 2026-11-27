@@ -49,7 +49,7 @@ A running dev loop (`make infra`, `uv run tamtree db upgrade`, `make dev`) and
 the `tamtree-system` worker executes `KbIngestWorkflow` (KB ingestion):
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make worker   # runs + tamtree-system, foreground; Ctrl-C stops both
 ```
 
@@ -98,7 +98,7 @@ since every sibling example's README (`delivery-exception-suite`,
 `support-triage-suite`) tells you to use it too.
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 python3 - <<'PY'
 import base64, io, pathlib, zipfile, httpx
 

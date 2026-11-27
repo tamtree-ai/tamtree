@@ -2,7 +2,7 @@
 the session-authenticated /api studio surface (P2.2, SEC-A1…A4).
 
 Boot: plugin discovery fails fast (a refused plugin must stop the boot,
-§17.8); the session auth hooks replace the OSS defaults (last registration
+§17.8); the session auth hooks replace the core defaults (last registration
 wins, §17.7); the default-workspace bootstrap and the Temporal connection
 are best-effort in dev so the API can start before `make infra`. Tests
 inject `V1Deps` / `AuthDeps` directly and skip the lifespan wiring.
@@ -329,7 +329,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # P9.5 OTel exporter (D7: off by default). After the registry, because
     # OB-D3 lets a plugin supply the exporter `OTEL_TRACES_EXPORTER` names.
     configure_telemetry(settings, component="api", registry=registry)
-    # Session auth replaces the OSS default hooks (P2.2, §17.7).
+    # Session auth replaces the core default hooks (P2.2, §17.7).
     registry.register_hook("auth_provider", SessionAuthProvider())
     registry.register_hook("workspace_resolver", SessionWorkspaceResolver())
     # authz-framework A2: the fixed-role table, unless an extension's boot

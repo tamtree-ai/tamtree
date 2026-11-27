@@ -1,4 +1,4 @@
-"""OSS-default-shaped dummies through the §17.7 ee/ hook contract bases."""
+"""Core-default-shaped dummies through the §17.7 ee/ hook contract bases."""
 
 from fastapi import APIRouter, Request
 from tamtree_kernel import AuditEntry, WorkspaceContext

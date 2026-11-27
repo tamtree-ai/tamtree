@@ -166,7 +166,7 @@
   --node-member: #7857f0;
 
   /* The capability strip's per-facet icon inks (`mock/agent-rail-footer`
-     option 1a, agent-orchestrator repo), lifted from the mock's own three
+     option 1a, in the planning designs), lifted from the mock's own three
      configured tiles (Model/Tools/Memory). The mock never shows Skills,
      Knowledge, Persona or Guardrails configured — only their shared empty-
      chip hover accent — so those four share `--facet-accent`, the mock's own

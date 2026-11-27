@@ -1,7 +1,7 @@
 # Tamtree Helm chart (P10.3, WS8)
 
 Kubernetes deployment for Tamtree — the scale/SaaS path (D3; Compose stays the
-<5 min OSS wedge). The app tier runs as **one Deployment per role** from the
+<5 min self-hosted wedge). The app tier runs as **one Deployment per role** from the
 single production image (role selected by command, §18.2), with **KEDA**
 autoscaling worker pools on Temporal task-queue backlog.
 

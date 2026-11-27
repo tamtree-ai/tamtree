@@ -17,7 +17,7 @@
   never reads cookies.
 
 `SessionAuthProvider` / `SessionWorkspaceResolver` implement the §17.7 hooks
-and replace the OSS `NullAuthProvider` / `DefaultWorkspaceResolver`
+and replace the core `NullAuthProvider` / `DefaultWorkspaceResolver`
 registrations at boot (last registration wins).
 """
 

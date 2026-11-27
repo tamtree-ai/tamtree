@@ -2,7 +2,7 @@
 `/api/tags` — the CRUD surface for the tables that have existed since
 migration 0002 with zero API.
 
-OSS semantics (§8): purely organizational — no project-level ACLs (ee/).
+Core semantics (§8): purely organizational — no project-level ACLs (ee/).
 Folders nest (`parent_id`, cycle-guarded) and optionally belong to a
 project; tags are unique per workspace by name.
 

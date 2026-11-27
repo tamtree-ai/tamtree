@@ -3437,7 +3437,7 @@ async def test_run(
         definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
     )
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
-    # gate Code nodes here too (OSS default allows all).
+    # gate Code nodes here too (core default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
     options, plan, steps, _ = await _plan_test_run(deps, ctx, flow_id, definition, body)
     start_node_id = options.start_node_id

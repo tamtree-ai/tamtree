@@ -767,7 +767,7 @@ class PluginGate(Protocol):
     already started; the worker checks this at the step boundary so an
     in-flight run stops using a node whose plugin was turned off. Returns the
     set of plugin manifest names explicitly disabled for the workspace (core
-    OSS plugins are never listed)."""
+    plugins are never listed)."""
 
     async def disabled_plugins(self, workspace_id: str) -> frozenset[str]: ...
 

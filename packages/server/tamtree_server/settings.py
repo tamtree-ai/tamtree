@@ -155,7 +155,7 @@ class Settings(BaseSettings):
     binary_gc_ttl_days: int = Field(default=30, validation_alias="TAMTREE_BINARY_GC_TTL_DAYS")
     # P14 T9.4: when on (SaaS S3 deployments opt in), asset downloads redirect
     # to a short-TTL presigned S3 URL instead of proxying bytes through the API.
-    # Default OFF so OSS/self-hosted and `file://` keep the proxy-stream path and
+    # Default OFF so self-hosted and `file://` keep the proxy-stream path and
     # no bearer URL is ever minted. The URL is a bearer capability, so the TTL is
     # deliberately short (seconds).
     asset_presign: bool = Field(default=False, validation_alias="TAMTREE_ASSET_PRESIGN")
@@ -473,7 +473,7 @@ class Settings(BaseSettings):
     max_poll_response_bytes: int = Field(
         default=10 * 1024 * 1024, validation_alias="TAMTREE_MAX_POLL_RESPONSE_BYTES"
     )
-    # WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS
+    # WM4 (D-WM2): the self-hosted core lets any member create workspaces; a SaaS
     # deployment flips this off (and meters/gates via EntitlementGate, §17.7).
     # Off also makes sign-up invite-only: `POST /api/auth/register` without an
     # invite returns 403 (M9).

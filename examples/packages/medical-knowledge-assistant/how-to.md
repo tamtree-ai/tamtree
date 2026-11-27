@@ -7,7 +7,7 @@ own verification pass actually ran, in order.
 ## 0. Prerequisites
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make infra                      # Postgres + Redis + Temporal + MailPit
 uv run tamtree db upgrade
 uv run tamtree seed --dev       # prints the /v1 key ONCE — copy it
@@ -43,7 +43,7 @@ installer, but only the API path records `template_installs` (powers
 See README step 1 for why and for the full inline script; short version:
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 python3 - <<'PY'
 import base64, io, pathlib, zipfile, httpx
 

@@ -6,7 +6,7 @@ tags). Flows and their organization are written on the studio control
 plane, which runs under the engine role (0027/0029 precedent), so the
 three organization tables gain engine DML alongside their 0002 app grants.
 
-OSS scope note (§8): projects/folders/tags are organizational only —
+Core scope note (§8): projects/folders/tags are organizational only —
 project-level ACLs are ee/.
 """
 

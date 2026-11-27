@@ -31,8 +31,8 @@ they do not answer identically — kind drops a refused connection where k3s's
 kube-router rejects it. Every assertion here treats those as the same fact, on
 purpose, because they are.
 
-    export TAMTREE_APP_RUNTIME_CHART=~/sites/tamtree-runtime/deploy/charts/workspace-runtime
-    export TAMTREE_APP_RUNTIME_EGRESS_CHART=~/sites/tamtree-runtime/deploy/charts/egress-gateway
+    export TAMTREE_APP_RUNTIME_CHART=<tamtree-runtime checkout>/deploy/charts/workspace-runtime
+    export TAMTREE_APP_RUNTIME_EGRESS_CHART=<tamtree-runtime checkout>/deploy/charts/egress-gateway
     uv run pytest packages/server/tests/test_app_runtime_cluster.py
 
 ⚠️ **This file leaves the cluster holding the policy the control plane
@@ -77,7 +77,7 @@ NAMESPACE = os.environ.get("TAMTREE_ESCAPE_NAMESPACE", "tamtree-runtimes")
 CONTROL_PLANE_NS = os.environ.get("TAMTREE_APP_RUNTIME_CONTROL_PLANE_NAMESPACE", "tamtree")
 EGRESS_CHART = os.environ.get("TAMTREE_APP_RUNTIME_EGRESS_CHART", "")
 RUNTIME_CHART = os.environ.get("TAMTREE_APP_RUNTIME_CHART", "")
-IMAGE = os.environ.get("TAMTREE_RUNTIME_IMAGE", "ghcr.io/checkolo/tamtree-runtime-agent:dev")
+IMAGE = os.environ.get("TAMTREE_RUNTIME_IMAGE", "ghcr.io/tamtree-ai/tamtree-runtime-agent:dev")
 ISSUER = os.environ.get("TAMTREE_RUNTIME_ISSUER", "")
 
 #: The two tenants `up.sh` installed runtimes for. The database rows below carry

@@ -88,7 +88,7 @@ def _fixture_nodes() -> list[object]:
 
 async def _boot_api() -> None:
     """Boot the API exactly as production does (lifespan: plugin discovery,
-    OSS default hooks, best-effort infra) and hit /api/health."""
+    Core default hooks, best-effort infra) and hit /api/health."""
     import httpx
     from tamtree_server.app import create_app
 

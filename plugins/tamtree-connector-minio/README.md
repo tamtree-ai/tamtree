@@ -91,7 +91,7 @@ install. On a self-hosted instance that means the image; on a dev instance,
 point `TAMTREE_DEV_PLUGINS_DIR` at the directory holding this one:
 
 ```bash
-TAMTREE_DEV_PLUGINS_DIR=~/sites/tamtree-plugins docker compose --profile minio up
+TAMTREE_DEV_PLUGINS_DIR=/path/to/your-plugins docker compose --profile minio up
 ```
 
 A production boot refuses that variable, deliberately.
@@ -176,7 +176,7 @@ ruff format --check . && ruff check .
 Or, without installing, against a Tamtree checkout's venv:
 
 ```bash
-PYTHONPATH=. ~/sites/tamtree/.venv/bin/python -m pytest
+PYTHONPATH=. uv run python -m pytest
 ```
 
 `tests/conftest.py` holds `FakeS3`, an in-memory bucket that answers

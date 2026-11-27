@@ -1,4 +1,4 @@
-"""Test plugin: tries to override the EntitlementGate OSS default via tamtree.plugins.
+"""Test plugin: tries to override the EntitlementGate core default via tamtree.plugins.
 
 Contracts 1.x allowed it; 2.0 refuses it (D17 S7): application hooks are the
 application's to register, and a plugin's registrar says so by name."""

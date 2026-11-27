@@ -42,7 +42,7 @@ runs *inside* Tamtree.
   extension contracts.
 - `testing/` — contract-test bases (`contracts.py`, `fakes.py`,
   `node_test_kit.py`) that every implementation is checked against.
-- `defaults.py` — the OSS default `AuthProvider`/`WorkspaceResolver`,
+- `defaults.py` — the core default `AuthProvider`/`WorkspaceResolver`,
   registered through the kernel's own `tamtree.plugins` entry point.
 
 ## Contracts

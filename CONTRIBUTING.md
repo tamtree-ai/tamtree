@@ -1,9 +1,28 @@
 # Contributing to Tamtree
 
 > User-facing docs live in their own repo, `tamtree-ai/tamtree-docs`, published at
-> <https://docs.tamtree.io/>; architecture is [docs/architecture.md](docs/architecture.md); the task tracker
-> is [ROADMAP.md](ROADMAP.md). This page is the contributor quickstart: the
-> from-source product loop, the gates, and plugin live-dev.
+> <https://docs.tamtree.io/>; architecture is [docs/architecture.md](docs/architecture.md).
+> This page is the contributor quickstart: the from-source product loop, the
+> gates, and plugin live-dev.
+
+## Before you start
+
+- **Contributor License Agreement.** Before your first pull request can merge,
+  accept the [Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md).
+  The CLA check comments on your pull request with the sentence to reply with;
+  you only do it once. You keep the copyright in your work. If you contribute
+  for your employer, check that you are allowed to (section 7).
+- **Code of Conduct.** Everyone taking part follows the
+  [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Talk first about big changes.** A new public API, a change to plugin
+  contracts, a database migration or a new dependency starts as an issue, so
+  the design is agreed before you write it ([GOVERNANCE.md](GOVERNANCE.md)).
+  Small fixes can go straight to a pull request.
+- **Security problems** are reported privately, never in an issue or pull
+  request: see [SECURITY.md](SECURITY.md).
+- **Dependencies** must be under a license the policy below allows, and
+  generated or copied code needs its source and license named in the pull
+  request (CLA section 6).
 
 ## Prerequisites
 
@@ -100,7 +119,9 @@ to either tier:
   in the same commit (`tests/test_tiers.py` fails otherwise), and each ❌ carries
   its one-line reason.
 
-## Gates — run before every commit
+## Gates
+
+Run these before every commit:
 
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
@@ -108,8 +129,9 @@ uv run lint-imports                                  # §20.2 Open/Closed rules
 pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 ```
 
-Or `make gates`. `main` is always green; every task ticks its ROADMAP
-checkbox in the same commit (executor protocol, §19).
+Or `make gates`. `main` is always green: a pull request merges only with
+every gate passing. A change in behavior updates
+[docs/architecture.md](docs/architecture.md) in the same pull request.
 
 ## Rules that are enforced mechanically
 

@@ -1,41 +1,80 @@
 # Tamtree
 
-**Tamtree** is an agent-first workflow orchestrator: durable pipelines
-(Temporal), AI crews with human-in-the-loop, a trust layer (guardrails +
-eval gates), and embeddable widgets — free to self-host, multi-tenant from day
-one. Fair source: see [License](#license).
+**Tamtree** is an agent-first workflow orchestrator. Build durable pipelines
+and AI agent crews in a visual editor, keep a person in the loop where it
+matters, check every run with guardrails and evaluation gates, and embed the
+result in your own product as a widget or an API. Free to self-host, with
+nothing capped or locked. Fair source: see [License](#license).
 
-## Repository layout
+> **Status:** before 1.0. Expect breaking changes between minor releases until
+> then; [CHANGELOG.md](CHANGELOG.md) lists them.
 
-See [docs/architecture.md](docs/architecture.md) §12. In short:
+## Quickstart
 
-- `packages/` — the monorepo (`uv` + `pnpm` workspaces). The **kernel**
-  is `packages/engine` + `packages/kernel`; everything else is an extension
-  loaded through the plugin registry (§17.8).
-- The core is complete on its own. It also exposes hooks (architecture §17.7) that an
-  optional application extension, installed as a separate package, can fill
-  through the `tamtree.application` entry point.
-- `deploy/` — Docker Compose and Helm; `deploy/observability/` connects a trace
-  backend.
-- `docs/architecture.md` — the authoritative spec (behavior).
-- `https://docs.tamtree.io/user-guide/runs/watching-runs/` — seeing what a run did: timeline, agent trace,
-  prompts, and exporting traces to an external platform.
-- `ROADMAP.md` — the authoritative task tracker (sequencing + progress).
-
-## Status
-
-Pre-v0.1 scaffold. Progress is tracked task-by-task in
-[ROADMAP.md](ROADMAP.md); `main` is always green.
-
-## Development
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) (lands at P0.7) for the local
-development loop. Gates for every commit:
+You need Docker with Compose v2, and `openssl`.
 
 ```sh
-uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
-pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
+git clone https://github.com/tamtree-ai/tamtree.git
+cd tamtree/deploy/docker
+cp .env.example .env
+printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
+  "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
+docker compose up -d --build
 ```
+
+The first run builds the Tamtree image, which takes a few minutes. When the
+containers are healthy, open <http://localhost:8000/register> and create an
+account. The first account on an instance becomes its owner; after that,
+people join by invitation.
+
+Keep `.env` safe: `TAMTREE_ROOT_KEY` encrypts every credential you store, and
+they cannot be recovered without it. Running Tamtree for real, behind a
+domain, with backups and secrets in files:
+[deploy/docker/README.md](deploy/docker/README.md). On Kubernetes:
+[deploy/helm/README.md](deploy/helm/README.md).
+
+## What is in it
+
+- **Workflows** that survive restarts and run for as long as they need to,
+  on [Temporal](https://temporal.io/): triggers, schedules, webhooks, retries,
+  waits and approvals.
+- **AI agents and crews** with tools, knowledge bases, memory and skills,
+  using the model provider you choose, including local models.
+- **People in the loop**: approval steps, and runs that pause for a person and
+  carry on when they answer.
+- **Trust**: guardrails on inputs and outputs, test cases, evaluation suites,
+  and gates that stop a version from going live when its evaluations fail.
+- **Embedding**: a chat widget, a REST API with generated Python and
+  TypeScript clients, and an MCP server.
+- **Extensions**: nodes, connectors, guardrails, vector stores and more,
+  built with the [plugin SDK](packages/plugin-sdk/) and installed as ordinary
+  Python packages.
+- **Operations**: multi-workspace with row-level isolation, roles and API keys,
+  an audit log, budgets and usage, Git sync, Prometheus metrics and
+  OpenTelemetry traces.
+
+## Documentation
+
+- **User and developer guides:** <https://docs.tamtree.io/>
+- **How it works:** [docs/architecture.md](docs/architecture.md), the
+  specification, and the decision records in [docs/adr/](docs/adr/).
+- **Repository layout:** `packages/` holds the server, workers, editor and
+  libraries; `plugins/` the bundled plugins; `clients/` the API clients;
+  `examples/` example templates and plugins; `deploy/` Docker Compose, Helm and
+  monitoring.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run Tamtree from source and
+which checks a change has to pass. Contributors accept the
+[Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md) once, on
+their first pull request. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md); how the project is run is in
+[GOVERNANCE.md](GOVERNANCE.md).
+
+**Found a security problem?** Please report it privately, as
+[SECURITY.md](SECURITY.md) describes, not in a public issue.
 
 ## License
 
@@ -50,8 +89,8 @@ the OSI sense, and we do not call it that.
 | Everything not listed below (engine, server, editor, AI, nodes, `deploy/`, `docs/`) | [FSL-1.1-ALv2](LICENSE) |
 | `packages/plugin-sdk/`, `packages/widget/`, `clients/`, `examples/`, `plugins/`, `schemas/` | Apache-2.0 (a `LICENSE` in each folder) |
 
-The name and logo are trademarks. Plain-language answers for companies,
-agencies, plugin authors and embedders:
+The name and logo are trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
+Plain-language answers for companies, agencies, plugin authors and embedders:
 [Licensing FAQ](https://docs.tamtree.io/get-started/licensing/). Design:
 [architecture §8](docs/architecture.md) and
 [ADR 0030](docs/adr/0030-fsl-core-apache-perimeter.md).

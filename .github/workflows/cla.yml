@@ -1,0 +1,45 @@
+# Contributor License Agreement check (CONTRIBUTOR_LICENSE_AGREEMENT.md).
+#
+# On a pull request, the bot asks each new contributor to accept the CLA by
+# commenting the sentence below. Acceptances are recorded in
+# `signatures/cla-v1.json` on the `cla-signatures` branch, which this workflow
+# creates on first use. That record is section 10.3's "record of who accepted".
+#
+# `pull_request_target` runs this workflow from the base branch with a token
+# that can write. That is safe here only because no step checks out or runs
+# the pull request's code. Do not add one.
+name: CLA
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  actions: write
+  contents: write # commit the acceptance record to the cla-signatures branch
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    if: >-
+      (github.event.comment.body == 'recheck'
+       || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
+      || github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: contributor-assistant/github-action@v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/${{ github.repository }}/blob/main/CONTRIBUTOR_LICENSE_AGREEMENT.md
+          path-to-signatures: signatures/cla-v1.json
+          branch: cla-signatures
+          allowlist: dependabot[bot],github-actions[bot]
+          custom-notsigned-prcomment: >-
+            Thank you for your pull request. Before we can merge it, please read the
+            [Contributor License Agreement](https://github.com/${{ github.repository }}/blob/main/CONTRIBUTOR_LICENSE_AGREEMENT.md)
+            and accept it by commenting the sentence below. You only need to do this once.
+          lock-pullrequest-aftermerge: false

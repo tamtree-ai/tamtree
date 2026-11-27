@@ -35,6 +35,11 @@ ROOTS = (
     "RELEASING.md",
     "CONTRIBUTING.md",
     "CHANGELOG.md",
+    "SECURITY.md",
+    "CODE_OF_CONDUCT.md",
+    "GOVERNANCE.md",
+    "TRADEMARKS.md",
+    "CONTRIBUTOR_LICENSE_AGREEMENT.md",
 )
 SKIP_DIRS = {
     ".git",

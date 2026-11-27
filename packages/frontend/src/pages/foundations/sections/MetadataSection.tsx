@@ -3,7 +3,7 @@ import { FSection, Stage } from '../chrome';
 
 const META = [
   ['Created', '19 Jul 2026'],
-  ['Owner', 'Malith D.'],
+  ['Owner', 'Sam Rivera'],
   ['Model', 'claude-sonnet-5'],
   ['Version', 'v7 · published'],
   ['Last run', '4 minutes ago'],

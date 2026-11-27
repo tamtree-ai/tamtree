@@ -133,7 +133,7 @@ describe('the list', () => {
 });
 
 describe('the linked spreadsheet (redesign S4)', () => {
-  const link = 'https://docs.google.com/spreadsheets/d/1jC966dJ6QqNVpKvo5lx/edit#gid=0';
+  const link = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrS/edit#gid=0';
 
   it('shows a sheet that answered as the resource, with the link behind Change', () => {
     wrap(
@@ -147,7 +147,7 @@ describe('the linked spreadsheet (redesign S4)', () => {
     );
     const card = screen.getByTestId('linked-spreadsheet');
     expect(card).toHaveTextContent('Google Sheet · Videos');
-    expect(card).toHaveTextContent('docs.google.com/spreadsheets/d/1jC966dJ6Q…');
+    expect(card).toHaveTextContent('docs.google.com/spreadsheets/d/1AbCdEfGhI…');
     expect(screen.getByRole('link', { name: /Open/ })).toHaveAttribute('href', link);
     expect(screen.queryByLabelText('Spreadsheet link')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Change' }));

@@ -1,7 +1,7 @@
 """P9.3 flow-organization accept suite: projects/folders/tags CRUD (the
 0002 tables finally get an API) plus flow assignment and list filtering.
 
-OSS semantics under test (§8): organizational only. Folder nesting is
+Core semantics under test (§8): organizational only. Folder nesting is
 cycle-guarded; tag names are unique per workspace; deleting a folder
 unfiles its flows (FK SET NULL) and deleting a tag detaches it everywhere
 (flow_tags cascade). Assignment is full-set: `PUT

@@ -136,7 +136,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
 
-# This package's import root: where the OSS defaults' entry point lives.
+# This package's import root: where the core defaults' entry point lives.
 _KERNEL_ROOT = __name__.split(".", 1)[0]
 
 
@@ -377,7 +377,7 @@ class PluginRegistry:
         provider: Callable[[], Iterable[importlib.metadata.EntryPoint]] | None = None,
     ) -> None:
         entry_points = list((provider or _default_entry_point_provider)())
-        # Deterministic order; the kernel's OSS defaults first so any other
+        # Deterministic order; the kernel's core defaults first so any other
         # registration wins (last registration wins, §17.7). The kernel's root is
         # this module's, computed rather than spelled: a string here once meant a
         # rename would silently let the defaults override a plugin (T0.3 R3).
@@ -895,7 +895,7 @@ class _Registrar:
 
 def unwrap_registrar(registrar: PluginRegistrar) -> PluginRegistry:
     """The full registry behind a registrar, for the application's own
-    `tamtree.plugins` callables (the OSS defaults, `tamtree_server`'s adapters),
+    `tamtree.plugins` callables (the core defaults, `tamtree_server`'s adapters),
     which register hooks or need lookups a plugin may not make.
 
     It lives in the kernel, which a plugin cannot import (it is never

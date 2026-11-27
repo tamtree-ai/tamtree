@@ -2,9 +2,7 @@
 # NOT a platform contract — same role as support-triage-suite/suite.yaml.
 name: delivery-exception-suite
 version: 1.0.0
-source_notebook: >-
-  agent-orchestrator/marketing/2026-08-09-real-world-use-cases/
-  Project 3 - Full-code Notebook - Dilhan V3.ipynb
+source_notebook: Project 3 last-mile delivery exception notebook (not included)
 parts:
   plugin: plugin/
   mcp: mcp-tool/

@@ -1,7 +1,7 @@
 /**
  * Workbench redesign UX1–UX4: the step drawer on a Google Sheets · Find records
  * step, tested once, in light and dark. Needs the dev DB's Google service
- * account and a sheet it can read (TAMTREE_E2E_SHEET overrides the default).
+ * account and a sheet it can read (set TAMTREE_E2E_SHEET).
  * `SHOT_DIR=… npx playwright test workbench-redesign-shots.spec.ts`
  */
 import { expect, type Page, test } from '@playwright/test';
@@ -10,15 +10,15 @@ const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT_DIR = process.env.SHOT_DIR;
 const STUDIO = { 'X-Tamtree-Client': 'studio' };
-const SHEET =
-  process.env.TAMTREE_E2E_SHEET ??
-  'https://docs.google.com/spreadsheets/d/1jC966dJ6QqNVpKvvo5lx_ppb4GmuBQYzexzVV_-qObE/edit?usp=sharing';
+/** A sheet the e2e service account can read; the test skips without one. */
+const SHEET = process.env.TAMTREE_E2E_SHEET;
 
 async function shot(page: Page, name: string) {
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${name}.png` });
 }
 
 test('the redesigned workbench on Find records, light and dark', async ({ page }) => {
+  test.skip(!SHEET, 'set TAMTREE_E2E_SHEET to a sheet the service account can read');
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.goto('/login');

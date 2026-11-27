@@ -68,7 +68,7 @@ half-wired agent.
 A running dev loop and a CLI context. If you have neither:
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make infra                      # Postgres + Redis + Temporal + MailPit
 uv run tamtree db upgrade
 uv run tamtree seed --dev       # prints the /v1 key ONCE — copy it
@@ -107,7 +107,7 @@ tamtree use local
 ### 1. Preview what the push will change
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 tamtree diff --dir examples/packages/expense-review-kit --context local
 ```
 

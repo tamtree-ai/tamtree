@@ -43,7 +43,7 @@ NO_KERNEL_BOUNDARY: dict[str, Any] = {**FLOOR, "runtime_class": ""}
 
 class Gate:
     """An `EntitlementGate` that answers from a set, like a SaaS control plane's
-    would. The OSS default allows everything, which is why the interesting tests
+    would. The core default allows everything, which is why the interesting tests
     are the ones that do not."""
 
     def __init__(self, *features: str) -> None:

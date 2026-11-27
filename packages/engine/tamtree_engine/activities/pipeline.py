@@ -2214,7 +2214,7 @@ class PipelineActivities:
     async def _ensure_plugin_enabled(self, workspace_id: str, node_type: str) -> None:
         """Refuse a step whose owning plugin was disabled for the workspace
         after the run started (§17.8). One indexed read per step, only when a
-        plugin gate is wired and the node maps to a plugin (core OSS nodes map
+        plugin gate is wired and the node maps to a plugin (core nodes map
         to a plugin never listed as disabled, so the check is a fast miss)."""
         if self._ctx.plugins is None:
             return

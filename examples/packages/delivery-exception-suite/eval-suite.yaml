@@ -11,8 +11,7 @@
 # live model slot and a live delivery-ops MCP connection, which this suite
 # does not have. See demo/test-cases.md for the notebook's validated
 # resolution/tone/escalation per shipment to check by hand against the
-# widget, and changes/2026-08-08-regression-test/run-05-shipping-assistant/
-# (agent-orchestrator repo) for why full-crew eval scoring isn't wired up yet.
+# widget. Full-crew eval scoring is not wired up yet.
 name: delivery-exception
 version: 1.0.0
 flow: exception-intake

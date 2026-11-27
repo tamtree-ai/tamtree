@@ -330,7 +330,7 @@ async def upload_asset(
     asked — the clock is the folder's rule, not an option (ADR D1)."""
     target_folder = _folder_or_422(folder)
     # P14 T9.3: consult the storage EntitlementGate before spending any
-    # bandwidth on the (up to 500 MB) body. OSS resolves the default
+    # bandwidth on the (up to 500 MB) body. Core resolves the default
     # `AllowAllEntitlementGate` (always True), so single-tenant is unchanged; a
     # SaaS control plane swaps in a gate that weighs the plan against the
     # workspace's current storage rollup (§17.7). Node-side `Save Asset` writes

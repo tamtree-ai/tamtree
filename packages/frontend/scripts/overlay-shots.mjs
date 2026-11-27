@@ -23,7 +23,7 @@ for (const colorScheme of ['light', 'dark']) {
   });
   const page = await context.newPage();
   await page.goto(`${APP}/register`, { waitUntil: 'networkidle' });
-  await page.fill('#name', 'Malith D.');
+  await page.fill('#name', 'Sam Rivera');
   await page.fill('#email', `${colorScheme}-${email}`);
   await page.fill('#password', 'correct horse ok');
   await page.click('button[type=submit]');

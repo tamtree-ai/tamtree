@@ -5,8 +5,7 @@ multi-agent notebook onto the product surfaces: a deterministic preprocess
 **plugin**, fixture-backed **MCP tools**, and an installable **template**
 (pipeline + crew).
 
-Source guide:
-`agent-orchestrator/marketing/2026-08-09-real-world-use-cases/Project 3 - Full-code Notebook - Dilhan V3.ipynb`
+The source notebook (LangChain + LangGraph) is not included in this repository.
 
 | Part | What it is | Notebook counterpart |
 |------|-----------|----------------------|

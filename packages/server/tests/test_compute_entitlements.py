@@ -1,6 +1,6 @@
 """SEC-D3 (§7.1.D) compute-isolation entitlement gate: a hosted deployment
 refuses Code nodes / network egress on the shared `SubprocessToolRuntime` via
-the `EntitlementGate`; OSS (`AllowAllEntitlementGate`) is unaffected. A denial
+the `EntitlementGate`; core (`AllowAllEntitlementGate`) is unaffected. A denial
 leaves an `entitlement.denied` audit row committed independently of the aborted
 publish/run transaction."""
 
@@ -98,7 +98,7 @@ async def _denied_features(engine: AsyncEngine, workspace_id: str) -> list[str]:
 @pytest.mark.asyncio
 async def test_allow_all_permits_code_node(app_engine: AsyncEngine) -> None:
     ws = await _seed_ws(app_engine)
-    # OSS default gate allows even a network-enabled Code node — no raise, no row.
+    # Core default gate allows even a network-enabled Code node — no raise, no row.
     await check_compute_entitlements(
         app_engine,
         _ctx(ws),

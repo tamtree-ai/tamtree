@@ -643,7 +643,7 @@ async def check_compute_entitlements(
 ) -> None:
     """Plan gate for compute steps, consulted before a flow that has them is
     published or test-run. Code steps need `code_node` (and `network_egress`
-    when they ask for the network); App steps need `app_runtime`. The OSS
+    when they ask for the network); App steps need `app_runtime`. The core
     default (`AllowAllEntitlementGate`) allows everything; a SaaS control plane
     swaps in its own gate via the hook registry (§17.7). A denial fails
     **closed** with 403 + an `entitlement.denied` audit row.
@@ -662,7 +662,7 @@ async def check_compute_entitlements(
     # runtime, so a deployment without that runtime cannot run it in a weaker
     # sandbox — it cannot run it at all. `app_runtime` is therefore the whole
     # question, and a denial is the upgrade prompt the tier is sold on rather
-    # than a security refusal. The OSS default gate allows it, so self-host is
+    # than a security refusal. The core default gate allows it, so self-host is
     # unaffected, exactly as with `code_node`.
     if app_nodes and not await gate.check(ctx.workspace_id, APP_RUNTIME_FEATURE):
         await _audit_entitlement_denied(engine, ctx, feature=APP_RUNTIME_FEATURE)

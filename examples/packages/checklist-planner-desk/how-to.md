@@ -9,7 +9,7 @@ Checkolo tool calls do not currently reach the real server.**
 ## 0. Prerequisites
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make infra
 uv run tamtree db upgrade
 uv run tamtree seed --dev       # prints the /v1 key ONCE — copy it
@@ -24,7 +24,7 @@ connected** in the target workspace — this package assumes both exist.
 ## 1. Install the template — via the API (for provenance)
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 python3 - <<'PY'
 import base64, io, pathlib, zipfile, httpx
 

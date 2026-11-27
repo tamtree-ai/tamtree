@@ -1,4 +1,4 @@
-"""OSS default implementations of the §17.7 ee/ hooks.
+"""Core default implementations of the §17.7 ee/ hooks.
 
 Registered via the `tamtree.plugins` entry point declared by tamtree-kernel
 itself; any later registration by the application wins (§17.7). Only the

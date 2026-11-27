@@ -1,9 +1,7 @@
 # medical-knowledge-assistant
 
 A **template package**: a RAG clinical-reference assistant grounded in the
-Merck Manual, ported from the `MLS_Week_2_Medical_Assistant.ipynb` notebook
-(`changes/2026-08-08-regression-test/run-06-ai-medical-assistant/` in the
-planning repo) onto Tamtree's Agent + KnowledgeBase + Policy primitives.
+Merck Manual, ported from the `MLS_Week_2_Medical_Assistant.ipynb` notebook onto Tamtree's Agent + KnowledgeBase + Policy primitives.
 
 ## Why this shape
 
@@ -49,7 +47,7 @@ A running dev loop (`make infra`, `uv run tamtree db upgrade`, `make dev`) and
 the `tamtree-system` worker executes `KbIngestWorkflow` (KB ingestion):
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 make worker   # runs + tamtree-system, foreground; Ctrl-C stops both
 ```
 
@@ -88,8 +86,7 @@ You need two model profiles in the target workspace before installing:
 call the same installer underneath, but only the API path records
 provenance (`template_installs` / `template_install_resources`, migration
 `0089` — this is what powers `/templates`' "Installed packages" section and
-the "From template · X vY" chip on every imported resource, shipped by
-`archive/2026-08-11-extensions-and-provenance` in the planning repo).
+the "From template · X vY" chip on every imported resource).
 Verified live: installing this exact package via the CLI left zero rows in
 `template_installs` for the workspace; re-installing the identical package
 via the API immediately produced one. The CLI command still exists and
@@ -98,7 +95,7 @@ since every sibling example's README (`delivery-exception-suite`,
 `support-triage-suite`) tells you to use it too.
 
 ```bash
-cd ~/sites/tamtree
+cd tamtree    # your clone of this repository
 python3 - <<'PY'
 import base64, io, pathlib, zipfile, httpx
 

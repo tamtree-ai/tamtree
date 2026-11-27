@@ -8,7 +8,8 @@
  * by side at the same width and read `getComputedStyle` off both rather than
  * off the source.
  *
- *   RUN_ID=<a run with a published version> npx playwright test run-detail-parity
+ *   RUN_ID=<a run with a published version> PROTO_URL=file:///…/tamtreerundetail.html \
+ *     npx playwright test run-detail-parity
  *
  * Writes screenshots and a `parity.json` of matched element measurements to
  * `SHOT_DIR` (default /tmp/parity). Nothing here asserts: it is a measuring
@@ -22,9 +23,8 @@ const EMAIL = 'dev@tamtree.local';
 const PASSWORD = 'tamtree dev sandbox';
 const DIR = process.env.SHOT_DIR ?? '/tmp/parity';
 const RUN = process.env.RUN_ID;
-const PROTO =
-  process.env.PROTO_URL ??
-  'file:///Users/prasad/sites/multiagent/changes/2026-08-19-run-detail-parity/tamtreerundetail.html';
+/** A `file://` URL of the design's `tamtreerundetail.html`, which is not in this repo. */
+const PROTO = process.env.PROTO_URL;
 
 /** Runs in the page. Matches elements by their *text*, because the two pages
  *  share no class names — that is the whole point of the comparison. */
@@ -121,8 +121,9 @@ test('run detail — the shipped page', async ({ page }) => {
 });
 
 test('run detail — the design', async ({ page }) => {
+  test.skip(!PROTO, 'set PROTO_URL to the design file');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(PROTO);
+  await page.goto(PROTO!);
   await page.waitForTimeout(1200);
   fs.mkdirSync(DIR, { recursive: true });
   await page.screenshot({ path: `${DIR}/design.png` });

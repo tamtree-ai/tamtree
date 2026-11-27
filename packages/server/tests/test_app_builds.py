@@ -40,7 +40,7 @@ from tamtree_server.app_builds import (
 )
 from tamtree_server.settings import Settings
 
-BASE = "ghcr.io/checkolo/tamtree-runtime-agent@sha256:" + "a" * 64
+BASE = "ghcr.io/tamtree-ai/tamtree-runtime-agent@sha256:" + "a" * 64
 DIGEST = "sha256:" + "e" * 64
 
 

@@ -62,7 +62,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "historySizeBytes": "1051",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "2"
       }
     },
@@ -72,7 +72,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "binaryChecksum": "07ea9ec85d41651dc8e54a653d5b5f79",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "meteringMetadata": {},
         "scheduledEventId": "2",
         "sdkMetadata": {
@@ -129,7 +129,7 @@
     {
       "activityTaskStartedEventAttributes": {
         "attempt": 1,
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "5"
       },
       "eventId": "6",
@@ -138,7 +138,7 @@
     },
     {
       "activityTaskCompletedEventAttributes": {
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "result": {
           "payloads": [
             {
@@ -175,7 +175,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "historySizeBytes": "2992",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "8"
       }
     },
@@ -185,7 +185,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "binaryChecksum": "07ea9ec85d41651dc8e54a653d5b5f79",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "meteringMetadata": {},
         "scheduledEventId": "8",
         "sdkMetadata": {}
@@ -234,7 +234,7 @@
     {
       "activityTaskStartedEventAttributes": {
         "attempt": 1,
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "11"
       },
       "eventId": "12",
@@ -243,7 +243,7 @@
     },
     {
       "activityTaskCompletedEventAttributes": {
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "result": {
           "payloads": [
             {
@@ -280,7 +280,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "historySizeBytes": "4271",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "14"
       }
     },
@@ -290,7 +290,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "binaryChecksum": "07ea9ec85d41651dc8e54a653d5b5f79",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "meteringMetadata": {},
         "scheduledEventId": "14",
         "sdkMetadata": {}
@@ -339,7 +339,7 @@
     {
       "activityTaskStartedEventAttributes": {
         "attempt": 1,
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "17"
       },
       "eventId": "18",
@@ -348,7 +348,7 @@
     },
     {
       "activityTaskCompletedEventAttributes": {
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "result": {
           "payloads": [
             {
@@ -385,7 +385,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "historySizeBytes": "5816",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "scheduledEventId": "20"
       }
     },
@@ -395,7 +395,7 @@
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "binaryChecksum": "07ea9ec85d41651dc8e54a653d5b5f79",
-        "identity": "37615@Mac.nbn",
+        "identity": "37615@tamtree-dev",
         "meteringMetadata": {},
         "scheduledEventId": "20",
         "sdkMetadata": {}

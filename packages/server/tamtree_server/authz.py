@@ -2,7 +2,7 @@
 
 **One vocabulary.** Every decision is about a permission from
 `permissions.CATALOGUE`. A member's grants come from the registered
-`AuthorizationPolicy` hook (OSS default: `RoleTablePolicy`, the four fixed
+`AuthorizationPolicy` hook (core default: `RoleTablePolicy`, the four fixed
 roles as permission sets); an API key's grants are its creator's narrowed to
 its scopes (`key_scopes.key_grants`). `Authz` is the only code that turns
 grants into a yes or no.
@@ -289,7 +289,7 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     # conversation-debugging L1: try a crew turn on the draft.
     ("POST", "/api/runs/{run_id}/try-on-draft"): Rule("run:flow"),
     ("GET", "/api/runs/{run_id}/tries"): Rule("read:runs"),
-    # -- flow organization: projects/folders/tags (P9.3, §8 OSS = no ACLs) ----
+    # -- flow organization: projects/folders/tags (P9.3, §8 core = no ACLs) ----
     ("GET", "/api/folders"): Rule("read:workspace"),
     ("POST", "/api/folders"): Rule("write:flows"),
     ("DELETE", "/api/folders/{folder_id}"): Rule("write:flows"),
@@ -1168,7 +1168,7 @@ async def enforce_studio_authz(
 
 
 class RoleTablePolicy:
-    """The OSS policy: a member holds their fixed role's permissions on the
+    """The core policy: a member holds their fixed role's permissions on the
     whole workspace. No I/O, and grants never vary by project."""
 
     resource_scoped = False

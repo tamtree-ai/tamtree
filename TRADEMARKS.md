@@ -1,8 +1,7 @@
 # Trademark policy
 
 "Tamtree" and the Tamtree logo are trademarks of the partners of the
-partnership trading as "Tamtree" (ABN 13 506 987 156). This page explains how
-you may use them.
+partnership trading as "Tamtree". This page explains how you may use them.
 
 The software licenses in this repository (see [LICENSE](LICENSE) and the
 `LICENSE` file in each Apache-2.0 folder) cover the code. **They do not grant

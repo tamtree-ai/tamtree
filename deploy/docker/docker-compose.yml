@@ -473,6 +473,9 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]
+    environment:
+      # D7: no phone-home. Qdrant sends anonymous usage telemetry by default.
+      QDRANT__TELEMETRY_DISABLED: "true"
     volumes:
       - qdrant:/qdrant/storage
     # S6: loopback only — Qdrant runs with no API key here, so a port on every

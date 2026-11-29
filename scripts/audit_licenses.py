@@ -42,7 +42,7 @@ LICENSE_FILES = {
     **{f"{folder}LICENSE": PERIMETER_LICENSE for folder in PERIMETER},
 }
 LICENSE_HEADINGS = {
-    CORE_LICENSE: "# Functional Source License, Version 1.1, ALv2 Future License",
+    CORE_LICENSE: "Functional Source License, Version 1.1, ALv2 Future License",
     PERIMETER_LICENSE: "Apache License",
 }
 

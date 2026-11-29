@@ -6,8 +6,10 @@ matters, check every run with guardrails and evaluation gates, and embed the
 result in your own product as a widget or an API. Free to self-host, with
 nothing capped or locked. Fair source: see [License](#license).
 
-> **Status:** before 1.0. Expect breaking changes between minor releases until
-> then; [CHANGELOG.md](CHANGELOG.md) lists them.
+> **Status:** before 1.0. The `/v1` API and plugin contracts change only by
+> addition, with a deprecation release before anything is removed; see
+> [docs/compatibility.md](docs/compatibility.md). [CHANGELOG.md](CHANGELOG.md)
+> lists every change.
 
 ## Quickstart
 

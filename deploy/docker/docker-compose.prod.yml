@@ -398,7 +398,9 @@ services:
     image: grafana/loki:3.6.13
     profiles: ["logs"]
     restart: unless-stopped
-    command: ["-config.file=/etc/loki/local-config.yaml"]
+    # D7: no phone-home. The image's bundled config sends anonymous usage
+    # reports to Grafana Labs unless reporting is turned off.
+    command: ["-config.file=/etc/loki/local-config.yaml", "-reporting.enabled=false"]
     volumes:
       - loki-data:/loki
     mem_limit: ${LOKI_MEM_LIMIT:-512m}

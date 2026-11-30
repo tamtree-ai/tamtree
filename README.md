@@ -86,6 +86,14 @@ offer it, or a fork of it, as a competing product or service. Every release
 becomes Apache-2.0 two years after it is published. It is not open source in
 the OSI sense, and we do not call it that.
 
+You can run Tamtree for your business, build workflows for paying clients, and
+use it as the engine behind a product you sell. You can't host it so that your
+customers build their own workflows, and you can't resell it. The examples in
+`LICENSE` that say "non-commercial" are examples only, not the full list of
+what is allowed. Allowed and not-allowed uses are listed in the
+[Licensing FAQ](https://docs.tamtree.io/get-started/licensing/#what-you-can-and-cant-do);
+for anything else, email tamtreeio@gmail.com.
+
 | Part | License |
 |---|---|
 | Everything not listed below (engine, server, editor, AI, nodes, `deploy/`, `docs/`) | [FSL-1.1-ALv2](LICENSE) |

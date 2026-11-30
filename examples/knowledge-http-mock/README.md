@@ -34,8 +34,9 @@ Optional environment:
 1. In Studio, add a **Knowledge service (HTTP)** credential with the URL
    `http://host.docker.internal:8088` (or wherever it runs), plus the token or
    signing secret if you set one.
-2. Create a knowledge base with backing **Provider → http**, that credential, and
-   capabilities `{"filters": true, "ingest": true}`.
+2. Create a knowledge base. At **Where should it live?**, choose **A knowledge
+   provider**, then **Your own service (HTTP)**, pick that credential, and turn on
+   **Accepts uploads** (filters are on by default).
 3. Upload a document; it is indexed here, and Tamtree keeps no copy.
 
 Search is term overlap, one chunk per paragraph. It exercises the contract; it is

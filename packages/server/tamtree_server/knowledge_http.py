@@ -23,6 +23,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import ValidationError
 from tamtree_kernel.ids import uuid7
+from tamtree_plugin_sdk import CredentialRequirement, ExtensionManifest, ParamField
 from tamtree_plugin_sdk.knowledge_provider import (
     IngestDocument,
     IngestOutcome,
@@ -51,6 +52,12 @@ _MAX_CHUNKS = 50
 
 HttpFactory = Callable[[], Any]
 
+#: The capabilities the Studio offers as switches. Each one changes what Tamtree
+#: does: `filters` and `acl` decide what a search request carries, and `ingest`
+#: opens the upload screens and the document routes. The form stores them as flat
+#: keys of `provider_config`, next to `credential_id`.
+_SWITCHES = ("filters", "ingest", "acl")
+
 
 class HttpKnowledgeProvider:
     """`KnowledgeProvider` over the knowledge HTTP contract.
@@ -62,6 +69,44 @@ class HttpKnowledgeProvider:
     """
 
     name: ClassVar[str] = "http"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="http",
+        display_name="Your own service (HTTP)",
+        description=(
+            "Searches a service you run that speaks Tamtree's knowledge HTTP contract. "
+            "Tamtree keeps no copy of the knowledge."
+        ),
+        group_label="Bring your own",
+        docs_url="https://docs.tamtree.io/developer-guide/add-capabilities/knowledge-service/",
+        credentials=[CredentialRequirement(type="knowledge_http")],
+        params=[
+            ParamField(
+                name="filters",
+                label="Supports metadata filters",
+                type="boolean",
+                default=True,
+                description="Send each search's metadata filters to the service.",
+            ),
+            ParamField(
+                name="ingest",
+                label="Accepts uploads",
+                type="boolean",
+                default=False,
+                description=(
+                    "The service answers POST /documents and DELETE /documents, so "
+                    "documents uploaded here are sent to it."
+                ),
+            ),
+            ParamField(
+                name="acl",
+                label="Checks the end user's permissions",
+                type="boolean",
+                default=False,
+                description="Send the end user with each search, for the service to filter by.",
+            ),
+        ],
+    )
 
     def __init__(
         self,
@@ -81,15 +126,23 @@ class HttpKnowledgeProvider:
     def for_config(
         self, *, config: dict[str, Any], credential: dict[str, str]
     ) -> KnowledgeProvider:
-        """Bound to one KB. `config["capabilities"]` is what the KB says its
-        service can do (Studio fills it from `GET /capabilities` at setup)."""
+        """Bound to one KB. What the service can do comes from
+        `config["capabilities"]` (a KB made through the API) with the Studio's
+        flat switches (`_SWITCHES`) laid over it, and each switch's manifest
+        default where neither says."""
         url = str(credential.get("url") or config.get("url") or "")
         if not url.startswith("https://") and not url.startswith("http://"):
             raise KnowledgeProviderError(
                 "the knowledge HTTP credential needs a URL starting with https://"
             )
         try:
-            declared = ProviderCapabilities.model_validate(config.get("capabilities") or {})
+            raw = dict(config.get("capabilities") or {})
+            raw.update({key: config[key] for key in _SWITCHES if key in config})
+            # The Studio shows a switch's default but saves only a switch the
+            # user touched, so an absent one means its default.
+            for field in self.manifest.params:
+                raw.setdefault(field.name, field.default)
+            declared = ProviderCapabilities.model_validate(raw)
         except ValidationError as error:
             raise KnowledgeProviderError(f"invalid capabilities: {error}") from error
         cls = _IngestingHttpKnowledgeProvider if declared.ingest else HttpKnowledgeProvider

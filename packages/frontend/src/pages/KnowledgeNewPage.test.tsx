@@ -639,4 +639,35 @@ describe('KnowledgeNewPage — what it is for, where it lives (knowledge-plugins
     );
     expect(bodies.some((b) => b.backing === 'provider' && b.provider === 'websearch')).toBe(true);
   });
+
+  it('lets an ingest switch decide whether a provider takes documents', async () => {
+    stubFamilies({
+      knowledge_providers: [
+        extension('knowledge_providers', 'http', {
+          capabilities: { filters: true },
+          manifest: {
+            name: 'http',
+            display_name: 'Your own service (HTTP)',
+            description: '',
+            icon: null,
+            tier: 'code',
+            group_label: 'Bring your own',
+            badges: [],
+            params: [{ name: 'ingest', label: 'Accepts uploads', type: 'boolean', default: false }],
+            credentials: [],
+            supports_probe: false,
+            docs_url: null,
+          },
+        }),
+      ],
+    });
+    mount();
+    await saveName('Our search');
+    fireEvent.click(await screen.findByRole('button', { name: /None of these/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'A knowledge provider' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Your own service/ }));
+    expect(await screen.findByText(/Not needed/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Accepts uploads' }));
+    await vi.waitFor(() => expect(screen.queryByText(/Not needed/)).not.toBeInTheDocument());
+  });
 });

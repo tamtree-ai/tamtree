@@ -117,6 +117,49 @@ def test_declared_ingest_picks_the_ingesting_variant(tmp_path: Path) -> None:
     assert not isinstance(_bound(app, ingest=False), Ingestable)
 
 
+def test_the_studio_switches_set_the_capabilities() -> None:
+    """The Studio stores the manifest's switches as flat keys next to
+    `credential_id`; they must reach the bound provider."""
+    provider = HttpKnowledgeProvider().for_config(
+        config={"credential_id": "c1", "filters": False, "ingest": True, "acl": True},
+        credential={"url": "https://kb.example.com"},
+    )
+    assert isinstance(provider, Ingestable)
+    assert (provider.capabilities.filters, provider.capabilities.acl) == (False, True)
+
+
+def test_an_untouched_switch_means_its_default() -> None:
+    """The Studio shows a switch's default but saves only the switches the user
+    changed; an untouched "filters" switch shows on, so it must be on."""
+    provider = HttpKnowledgeProvider().for_config(
+        config={"credential_id": "c1"}, credential={"url": "https://kb.example.com"}
+    )
+    assert provider.capabilities.filters
+    assert not isinstance(provider, Ingestable)
+
+
+def test_a_switch_overrides_the_capabilities_object() -> None:
+    provider = HttpKnowledgeProvider().for_config(
+        config={"capabilities": {"filters": True, "ingest": True}, "ingest": False},
+        credential={"url": "https://kb.example.com"},
+    )
+    assert not isinstance(provider, Ingestable)
+    assert provider.capabilities.filters
+
+
+def test_the_manifest_asks_for_the_credential_and_the_switches() -> None:
+    """Without a manifest the Studio synthesizes a bare one, with no credential
+    field, and a knowledge base on `http` cannot be finished there."""
+    manifest = HttpKnowledgeProvider.manifest
+    assert manifest.name == HttpKnowledgeProvider.name
+    assert [c.type for c in manifest.credentials] == ["knowledge_http"]
+    assert {(f.name, f.type) for f in manifest.params} == {
+        ("filters", "boolean"),
+        ("ingest", "boolean"),
+        ("acl", "boolean"),
+    }
+
+
 def test_a_credential_without_a_url_is_refused() -> None:
     with pytest.raises(KnowledgeProviderError, match="URL"):
         HttpKnowledgeProvider().for_config(config={}, credential={"token": "x"})

@@ -1,7 +1,7 @@
 """knowledge-plugins A5: the core `http` knowledge provider.
 
 A knowledge base backed by `http` searches any service that implements
-`docs/contracts/knowledge-http.yaml`. That is the declarative answer to "my
+`schemas/knowledge-http.yaml`. That is the declarative answer to "my
 knowledge lives in my own service": no plugin, just an endpoint and a
 `knowledge_http` credential holding its URL, an optional bearer token and an
 optional Standard Webhooks signing secret. It is also how a cloud-only provider

@@ -5,12 +5,13 @@ Guidance for Claude Code sessions in this repository.
 ## What this repo is
 
 The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
-- `docs/architecture.md` — authoritative spec (wins on **behavior**). **The only
-  one, since 2026-08-02.** The planning repo's `UNIFIED-ARCHITECTURE.md` used to
-  make the same claim; two authoritative specs for one product drifted in both
-  directions across 49 hunks, and both fell behind the code. That copy is now
-  frozen as history and everything it held has been merged here. Record every
-  behavior change in this file — there is no counterpart to reconcile against.
+- **The code wins on behavior.** The full internal spec and the ADRs left this
+  repo on 2026-11-30 so the product never publishes them: they are in the
+  planning repo at `~/sites/multiagent/spec/` (`architecture.md`, `adr/`), design
+  intent and history. The public description is `../tamtree-docs/docs/architecture.md`
+  (docs.tamtree.io/architecture/), which matches the code and never mentions
+  ADRs, the enterprise edition or hosted Tamtree. A change in how the parts fit
+  together updates that page; record design decisions in the planning repo.
 - `ROADMAP.md` — task tracker with per-task Build/Accept lines (wins on
   **sequencing**); tick each task's checkbox **in the same commit** as the
   work. ~524 lines; safe to read whole.
@@ -18,11 +19,11 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
   2026-08-24** (they were 61% of it). **Prepend** one note per batch — the file
   is reverse-chronological, newest first. Historical record: **grep it, never
   read it whole** (~54K tokens). Keep notes short; see *Writing a session note*.
-- Executor protocol: §19 of the architecture doc.
+- Executor protocol: §19 of the planning repo's `spec/architecture.md`.
 - The docs site (docs.tamtree.io) lives in its own repo, `tamtree-ai/tamtree-docs`
   (checked out beside this one as `../tamtree-docs`); write and lint pages there.
-  Only the spec stays here: `docs/architecture.md`, `docs/adr/`, `docs/contracts/`.
-  The docs build copies `architecture.md` and `adr/` in and generates its
+  No `docs/` folder remains here: the knowledge HTTP contract is
+  `schemas/knowledge-http.yaml` (Apache-2.0). The docs build generates its
   `reference/` pages from this repo (`scripts/gen_docs_reference.py`), so a
   change here can break the docs build: renaming a "Learn more" slug, a Protocol
   member or a CLI flag shows up in that repo's CI (nightly against `main`).
@@ -30,7 +31,7 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
 ## Reading budget (do not skip)
 
 **Never read these in full — grep them, or read a named `§`/phase range with
-`sed -n`:** `docs/architecture.md` (~77K tokens), `ROADMAP-SESSIONS.md` (~54K).
+`sed -n`:** `~/sites/multiagent/spec/architecture.md` (~77K tokens), `ROADMAP-SESSIONS.md` (~54K).
 e.g. `grep -n 'P10.14' ROADMAP-SESSIONS.md`, then `sed -n` the hit; for the
 architecture doc, grep the `§N` heading and read that section only. `ROADMAP.md`
 is the tracker and is safe to read whole.

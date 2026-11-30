@@ -1,7 +1,7 @@
 # Contributing to Tamtree
 
 > User-facing docs live in their own repo, `tamtree-ai/tamtree-docs`, published at
-> <https://docs.tamtree.io/>; architecture is [docs/architecture.md](docs/architecture.md).
+> <https://docs.tamtree.io/>; how the parts fit together is [Architecture](https://docs.tamtree.io/architecture/).
 > This page is the contributor quickstart: the from-source product loop, the
 > gates, and plugin live-dev.
 
@@ -130,8 +130,9 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 ```
 
 Or `make gates`. `main` is always green: a pull request merges only with
-every gate passing. A change in behavior updates
-[docs/architecture.md](docs/architecture.md) in the same pull request.
+every gate passing. A change in behavior updates the docs page it affects, in
+`tamtree-ai/tamtree-docs`, alongside the pull request; a change in how the parts
+fit together updates [Architecture](https://docs.tamtree.io/architecture/).
 
 ## Rules that are enforced mechanically
 

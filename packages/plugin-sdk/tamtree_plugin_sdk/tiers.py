@@ -124,7 +124,7 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # Code-only, on the function providers' reasoning (knowledge-plugins). "Search
     # my endpoint" is already declarative without being an extension: a KB on
     # core's `http` provider reaches any service that speaks
-    # `docs/contracts/knowledge-http.yaml`. A provider plugin exists for what that
+    # `schemas/knowledge-http.yaml`. A provider plugin exists for what that
     # contract cannot say — a vendor's own API, SigV4, a graph query language.
     GROUP_KNOWLEDGE_PROVIDERS: frozenset({"code"}),
     # Code-only (ADR D2). A stage is a transformation of a document or a query —

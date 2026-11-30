@@ -23,12 +23,11 @@ part of the project.
   one maintainer's approval and green checks before it merges.
 - **Larger changes**, such as a new public API, a change to the plugin
   contracts, a database schema change, or a new dependency with a different
-  license, start as an issue so the design can be discussed first. A decision
-  that should outlast the discussion is recorded as an architecture decision
-  record in [`docs/adr/`](docs/adr/).
-- **The specification** in [`docs/architecture.md`](docs/architecture.md)
-  describes how Tamtree behaves. A change in behavior updates it in the same
-  pull request.
+  license, start as an issue so the design can be discussed first. The
+  outcome is recorded on the issue.
+- **The documentation** at <https://docs.tamtree.io/> describes how Tamtree
+  behaves, and [Architecture](https://docs.tamtree.io/architecture/) how its parts fit together. A change in
+  behavior updates the page it affects.
 - Maintainers aim for agreement. When there is none, the Tamtree team decides
   and says why in the issue or pull request.
 

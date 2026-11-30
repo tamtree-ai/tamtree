@@ -1,6 +1,6 @@
 # Knowledge HTTP → Amazon Bedrock Knowledge Base
 
-A Lambda that speaks Tamtree's [knowledge HTTP contract](../../docs/contracts/knowledge-http.yaml)
+A Lambda that speaks Tamtree's [knowledge HTTP contract](../../schemas/knowledge-http.yaml)
 in front of a Bedrock Knowledge Base. The knowledge stays in Bedrock: Tamtree sends
 a query to the function URL and reads back chunks, with page citations where
 Bedrock records them.

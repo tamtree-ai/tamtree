@@ -119,7 +119,7 @@ class KbRetrievalConfig:
 
 def register(registry: PluginRegistrar) -> None:
     """Core's two generic providers (A5): `http` for any service speaking
-    `docs/contracts/knowledge-http.yaml`, `mcp` for one tool on an MCP server.
+    `schemas/knowledge-http.yaml`, `mcp` for one tool on an MCP server.
     Every vendor-specific provider is a plugin."""
     host = registry.host
     registry.register(

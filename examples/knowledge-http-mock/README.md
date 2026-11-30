@@ -1,7 +1,7 @@
 # Knowledge HTTP mock
 
 A knowledge service over a JSON file that speaks Tamtree's
-[knowledge HTTP contract](../../docs/contracts/knowledge-http.yaml). Use it to:
+[knowledge HTTP contract](../../schemas/knowledge-http.yaml). Use it to:
 
 - try a knowledge base on the core `http` provider with nothing else installed;
 - develop against a cloud-only knowledge provider (Bedrock, Vertex, Vectara) locally;

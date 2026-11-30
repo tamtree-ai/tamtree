@@ -1,6 +1,6 @@
 """A knowledge service over a JSON file, speaking Tamtree's knowledge HTTP contract.
 
-The reference implementation of `docs/contracts/knowledge-http.yaml`, and the
+The reference implementation of `schemas/knowledge-http.yaml`, and the
 local stand-in for any cloud-only knowledge provider: point a knowledge base on
 the core `http` provider at it and develop against it with no cloud account.
 

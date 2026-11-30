@@ -8,7 +8,7 @@ schema, and the plugin registry itself live here — everything else in the
 monorepo (`engine`, `ai`, `server`, `nodes`, the built-in extension packs, and
 every third-party plugin) compiles against this package, and this package
 compiles against nothing else in the workspace. That asymmetry *is* the
-microkernel claim (D10) — `docs/architecture.md` §20.
+microkernel claim (D10).
 
 Not to be confused with `https://docs.tamtree.io/developer-guide/connect/client-sdks/`, which documents the
 generated REST clients in `clients/` (`tamtree-client` / `@tamtree/client`).

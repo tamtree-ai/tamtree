@@ -8,7 +8,7 @@ nothing capped or locked. Fair source: see [License](#license).
 
 > **Status:** before 1.0. The `/v1` API and plugin contracts change only by
 > addition, with a deprecation release before anything is removed; see
-> [docs/compatibility.md](docs/compatibility.md). [CHANGELOG.md](CHANGELOG.md)
+> [Compatibility promises](https://docs.tamtree.io/self-hosting/keep-it-running/compatibility/). [CHANGELOG.md](CHANGELOG.md)
 > lists every change.
 
 ## Quickstart
@@ -58,8 +58,8 @@ domain, with backups and secrets in files:
 ## Documentation
 
 - **User and developer guides:** <https://docs.tamtree.io/>
-- **How it works:** [docs/architecture.md](docs/architecture.md), the
-  specification, and the decision records in [docs/adr/](docs/adr/).
+- **How it works:** [Architecture](https://docs.tamtree.io/architecture/): the parts, the APIs and the
+  ways to extend Tamtree, on one page.
 - **Repository layout:** `packages/` holds the server, workers, editor and
   libraries; `plugins/` the bundled plugins; `clients/` the API clients;
   `examples/` example templates and plugins; `deploy/` Docker Compose, Helm and
@@ -101,6 +101,4 @@ for anything else, email tamtreeio@gmail.com.
 
 The name and logo are trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
 Plain-language answers for companies, agencies, plugin authors and embedders:
-[Licensing FAQ](https://docs.tamtree.io/get-started/licensing/). Design:
-[architecture §8](docs/architecture.md) and
-[ADR 0030](docs/adr/0030-fsl-core-apache-perimeter.md).
+[Licensing FAQ](https://docs.tamtree.io/get-started/licensing/).

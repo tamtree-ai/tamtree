@@ -12,8 +12,8 @@ largest single-purpose non-server package: 27 source files, 11,073 lines.
 ## What's here
 
 - `workflows.py` (1,778 lines) — every `@workflow.defn` class, doc-commented
-  as "the normative pseudocode, implemented exactly" against
-  [docs/architecture.md](../../docs/architecture.md) §6.
+  as "the normative pseudocode, implemented exactly" against §6 of the
+  planning repo's spec (see the root `CLAUDE.md`).
 - `activities/` — `pipeline.py`, `crew.py`, `composer.py`, `evals.py`,
   `guardrails.py`, `knowledge.py`, `promotions.py`, `skillscan.py`,
   `codepackages.py`: class-based `@activity.defn` implementations, the only

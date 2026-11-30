@@ -6,7 +6,6 @@
 # architecture document, the hook definitions and the gates' own documentation.
 # A stale entry fails the check, so this list only ever shrinks unless a new
 # entry is reviewed in.
-docs/adr/0004-kernel-never-published.md:folder
 packages/ai/tests/test_catalog_snapshot_guard.py:folder
 packages/kernel/README.md:folder
 packages/kernel/tamtree_kernel/defaults.py:folder

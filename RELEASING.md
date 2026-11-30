@@ -49,7 +49,7 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
 
 ## Release log (license conversion dates)
 
-The core is FSL-1.1-ALv2 (architecture §8, ADR 0030). Each release carries a
+The core is FSL-1.1-ALv2 (see the README's License section). Each release carries a
 grant of Apache-2.0 that takes effect **on the second anniversary of the date
 we make that release available**, so every release converts on its own date.
 This log is the record of those dates; keep it accurate and never rewrite a

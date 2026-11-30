@@ -6,8 +6,8 @@ info:
   description: |
     A knowledge base whose backing is the core `http` provider searches a service
     that implements this contract. The service owns storage and retrieval; Tamtree
-    keeps no chunk text, no vectors and no original files (ADR: knowledge lives
-    only in the store the customer brings).
+    keeps no chunk text, no vectors and no original files: the knowledge lives
+    only in the store you bring.
 
     Only `POST /search` is required. `POST /documents` and
     `DELETE /documents/{document_id}` are needed for Studio's upload screens and

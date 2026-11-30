@@ -22,7 +22,8 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
 - Executor protocol: §19 of the planning repo's `spec/architecture.md`.
 - The docs site (docs.tamtree.io) lives in its own repo, `tamtree-ai/tamtree-docs`
   (checked out beside this one as `../tamtree-docs`); write and lint pages there.
-  Only `docs/contracts/` stays here. The docs build generates its
+  No `docs/` folder remains here: the knowledge HTTP contract is
+  `schemas/knowledge-http.yaml` (Apache-2.0). The docs build generates its
   `reference/` pages from this repo (`scripts/gen_docs_reference.py`), so a
   change here can break the docs build: renaming a "Learn more" slug, a Protocol
   member or a CLI flag shows up in that repo's CI (nightly against `main`).

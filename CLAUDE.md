@@ -12,13 +12,16 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
   (docs.tamtree.io/architecture/), which matches the code and never mentions
   ADRs, the enterprise edition or hosted Tamtree. A change in how the parts fit
   together updates that page; record design decisions in the planning repo.
-- `ROADMAP.md` — task tracker with per-task Build/Accept lines (wins on
-  **sequencing**); tick each task's checkbox **in the same commit** as the
-  work. ~524 lines; safe to read whole.
-- `ROADMAP-SESSIONS.md` — the session notes, **split out of `ROADMAP.md` on
-  2026-08-24** (they were 61% of it). **Prepend** one note per batch — the file
-  is reverse-chronological, newest first. Historical record: **grep it, never
-  read it whole** (~54K tokens). Keep notes short; see *Writing a session note*.
+- The roadmap is planning data and is **not in this repo** (moved 2026-11-30):
+  the task tracker and its session notes are in the planning repo at
+  `~/sites/multiagent/spec/core-roadmap/`. Never add a `ROADMAP*.md` here.
+  - `ROADMAP.md` — task tracker with per-task Build/Accept lines (wins on
+    **sequencing**); tick each task's checkbox there, in a planning-repo
+    commit, once the task's commit lands. ~524 lines; safe to read whole.
+  - `ROADMAP-SESSIONS.md` — the session notes. **Prepend** one note per batch —
+    the file is reverse-chronological, newest first. Historical record: **grep
+    it, never read it whole** (~54K tokens). Keep notes short; see *Writing a
+    session note*.
 - Executor protocol: §19 of the planning repo's `spec/architecture.md`.
 - The docs site (docs.tamtree.io) lives in its own repo, `tamtree-ai/tamtree-docs`
   (checked out beside this one as `../tamtree-docs`); write and lint pages there.
@@ -31,10 +34,11 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
 ## Reading budget (do not skip)
 
 **Never read these in full — grep them, or read a named `§`/phase range with
-`sed -n`:** `~/sites/multiagent/spec/architecture.md` (~77K tokens), `ROADMAP-SESSIONS.md` (~54K).
-e.g. `grep -n 'P10.14' ROADMAP-SESSIONS.md`, then `sed -n` the hit; for the
-architecture doc, grep the `§N` heading and read that section only. `ROADMAP.md`
-is the tracker and is safe to read whole.
+`sed -n`:** `~/sites/multiagent/spec/architecture.md` (~77K tokens),
+`~/sites/multiagent/spec/core-roadmap/ROADMAP-SESSIONS.md` (~54K).
+e.g. `grep -n 'P10.14' …/ROADMAP-SESSIONS.md`, then `sed -n` the hit; for the
+architecture doc, grep the `§N` heading and read that section only. The tracker `ROADMAP.md`
+is safe to read whole.
 
 ## Writing a session note (do not skip)
 
@@ -111,7 +115,8 @@ task needs a click.
    **stop and ask** (use the AskUserQuestion tool when available) with
    exactly two choices:
    - **Proceed** — continue with the next batch of roadmap tasks.
-   - **Stop & hand over** — prepend a note to `ROADMAP-SESSIONS.md` (format
+   - **Stop & hand over** — prepend a note to the planning repo's
+     `spec/core-roadmap/ROADMAP-SESSIONS.md` (format
      below), commit, push, end the session.
 3. When asking, summarize what the batch delivered and name the next few
    tasks (e.g. "P1.3–P1.5 done, gates green. Next batch: P1.6–P1.8.
@@ -227,7 +232,7 @@ of a batch, with the user's go-ahead.
    those, never unprompted. Clear the ledger once the narrow run passes.
 6. **Never lose a deferred test.** The scratchpad dies with the session. If a
    session ends with the ledger non-empty, copy the outstanding commands into
-   ROADMAP.md Session notes under an explicit **"Tests not yet run"** heading
+   the planning repo's `spec/core-roadmap/ROADMAP-SESSIONS.md` under an explicit **"Tests not yet run"** heading
    before committing — the next session runs them first.
 7. **Commits.** Commit per task as usual, but a commit made with tests deferred
    says so in its body (`tests deferred: see ROADMAP session notes`).

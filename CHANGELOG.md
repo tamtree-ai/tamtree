@@ -537,7 +537,7 @@ First public release: an agent-first workflow orchestrator you can self-host.
 - Crew member LLM spend inside subagents is not separately metered in this
   release (the ledger, per-key quotas, and the budget kill-switch account for
   the lead segment's spend); the subagent-visibility fix is an early v0.1.x
-  item. See `ROADMAP.md`.
+  item.
 - Form & button widgets, template import/export pipelines, and online-quality
   sampling are v1.1 (the formats are frozen in v1.0). See `UNIFIED-ARCHITECTURE.md`
   §14.1.

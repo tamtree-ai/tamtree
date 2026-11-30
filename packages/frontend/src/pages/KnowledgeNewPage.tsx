@@ -337,8 +337,12 @@ export function KnowledgeNewPage() {
     (extension) => extension.name === providerChoice.provider,
   );
   // A provider that does not take documents from Tamtree fills itself (O5).
+  // A provider whose uploads depend on the service behind it (core `http`)
+  // offers an `ingest` switch instead, and that switch decides.
   const takesDocuments =
-    backing === 'vector_store' || Boolean(chosenProvider?.capabilities?.ingest);
+    backing === 'vector_store' ||
+    Boolean(chosenProvider?.capabilities?.ingest) ||
+    providerChoice.config.config.ingest === true;
   const hasHome =
     backing === 'provider'
       ? providerChoice.provider !== null

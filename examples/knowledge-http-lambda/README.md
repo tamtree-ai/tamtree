@@ -23,8 +23,9 @@ prints `ServiceUrl`.
 
 1. In Studio, add a **Knowledge service (HTTP)** credential: the `ServiceUrl`, and
    the same token as `KnowledgeToken`.
-2. Create a knowledge base with backing **Provider → http** and that credential.
-   Leave `ingest` off: Bedrock's own data sources fill the index.
+2. Create a knowledge base. At **Where should it live?**, choose **A knowledge
+   provider**, then **Your own service (HTTP)**, and pick that credential. Leave
+   **Accepts uploads** off: Bedrock's own data sources fill the index.
 3. Optionally set `AllowedKbIds` to that Tamtree knowledge base's id.
 
 ## Develop locally

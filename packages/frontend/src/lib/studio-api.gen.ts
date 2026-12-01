@@ -4742,6 +4742,13 @@ export interface paths {
          *     turns, on `runs_workspace_conversation_idx`. Still newest first: the
          *     caller that wants a transcript order reverses one page, and the cursor
          *     stays the plain run id every other caller passes.
+         *
+         *     `order` (list-sort-filter LS5) is `started`, `duration` or `cost`, `-`
+         *     for largest first; `-started` is the default. A run with no figure (still
+         *     going) sorts last either way. Ordering by `started` keeps the plain run-id
+         *     cursor; the other two page on an opaque `(figure, id)` cursor, valid only
+         *     with the `order` that made it. Without `since` they read the last
+         *     `SORT_WINDOW_DAYS` days, since no index serves them.
          */
         get: operations["list_runs_api_runs_get"];
         put?: never;
@@ -4793,6 +4800,12 @@ export interface paths {
          *     while searching. No index serves the match: each candidate conversation's
          *     messages and its runs' `said` events are scanned, which the other filters
          *     (`since` above all) keep small.
+         *
+         *     **`order` is the flat list's (LS5).** `started` keeps the two indexed
+         *     streams in either direction. `cost` and `duration` rank a run by its own
+         *     figure and a conversation by its totals over every turn — what its row
+         *     shows — so both streams are read whole within the window (`since`,
+         *     `SORT_WINDOW_DAYS` when absent), merged, and paged on `(figure, kind, id)`.
          */
         get: operations["list_runs_grouped_api_runs_grouped_get"];
         put?: never;
@@ -24782,6 +24795,7 @@ export interface operations {
                 conversation_id?: string | null;
                 limit?: number;
                 cursor?: string | null;
+                order?: string;
             };
             header?: never;
             path?: never;
@@ -24820,6 +24834,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 q?: string | null;
+                order?: string;
             };
             header?: never;
             path?: never;

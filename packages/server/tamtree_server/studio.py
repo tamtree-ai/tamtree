@@ -153,7 +153,14 @@ from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.flow_refs import check_flow_references
-from tamtree_server.keyset import decode_cursor, encode_cursor
+from tamtree_server.keyset import (
+    after_predicate,
+    decode_cursor,
+    decode_numeric_cursor,
+    encode_cursor,
+    encode_numeric_cursor,
+    keyset,
+)
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_admission import NewRun, RunAudit, admit_run, start_run
@@ -4976,6 +4983,36 @@ def _studio_run_filters(
     return where, params
 
 
+# list-sort-filter LS5: what the executions list can be ordered by. `started`
+# is the run id (uuid7, so time order) for a run and `last_active_at` for a
+# chat; the two figures are the ones the row shows, null where the row shows
+# `—`. A run still going has no duration yet and has not totalled its cost.
+_RUN_SORT_KEYS: dict[str, str | None] = {
+    "started": None,
+    "duration": (
+        "CASE WHEN r.started_at IS NULL OR r.completed_at IS NULL THEN NULL ELSE"
+        " (EXTRACT(EPOCH FROM (r.completed_at - r.started_at)) * 1000)::bigint END"
+    ),
+    "cost": ("CASE WHEN r.status IN ('queued', 'running') THEN NULL ELSE r.total_cost_usd END"),
+}
+
+#: No index serves an order by cost or duration, so those read a window of
+#: `created_at` (on `runs_workspace_id_created_at_idx`) and sort it: this many
+#: days when the caller names none (decision O1).
+SORT_WINDOW_DAYS = 30
+
+
+def _run_order(order: str) -> tuple[str, bool]:
+    """`order` as `(key, descending)`: `-cost` is the most expensive first.
+    An unknown key is a 422, never a silently unsorted list."""
+    descending = order.startswith("-")
+    key = order[1:] if descending else order
+    if key not in _RUN_SORT_KEYS:
+        allowed = ", ".join(f"{name}, -{name}" for name in _RUN_SORT_KEYS)
+        raise ApiError(422, "validation_error", f"unknown order: {order} (one of {allowed})")
+    return key, descending
+
+
 @studio_flows_router.get("/runs")
 async def list_runs(
     ctx: WorkspaceDep,
@@ -4989,6 +5026,7 @@ async def list_runs(
     conversation_id: str | None = None,
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
+    order: str = "-started",
 ) -> StudioRunPage:
     """The executions list (P2.7): the workspace's runs newest first (uuid7
     run ids are time-ordered), optionally narrowed.
@@ -5009,8 +5047,22 @@ async def list_runs(
     turns, on `runs_workspace_conversation_idx`. Still newest first: the
     caller that wants a transcript order reverses one page, and the cursor
     stays the plain run id every other caller passes.
+
+    `order` (list-sort-filter LS5) is `started`, `duration` or `cost`, `-`
+    for largest first; `-started` is the default. A run with no figure (still
+    going) sorts last either way. Ordering by `started` keeps the plain run-id
+    cursor; the other two page on an opaque `(figure, id)` cursor, valid only
+    with the `order` that made it. Without `since` they read the last
+    `SORT_WINDOW_DAYS` days, since no index serves them.
     """
-    limit, cursor = _page_query(limit, cursor)
+    sort_key, descending = _run_order(order)
+    sort_sql = _RUN_SORT_KEYS[sort_key]
+    if sort_sql is not None and since is None:
+        since = SORT_WINDOW_DAYS
+    if sort_sql is None:
+        limit, cursor = _page_query(limit, cursor)
+    else:
+        limit = max(1, min(limit, MAX_PAGE_LIMIT))
     shared, params = _studio_run_filters(
         "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
     )
@@ -5020,23 +5072,38 @@ async def list_runs(
     if conversation_id is not None:
         where.append("r.conversation_id = :conversation_id")
         params["conversation_id"] = _uuid_param(conversation_id, "conversation_id")
-    if cursor is not None:
-        where.append("r.id < :cursor")
-        params["cursor"] = cursor
+    direction = "DESC" if descending else "ASC"
+    if sort_sql is None:
+        if cursor is not None:
+            where.append(f"r.id {'<' if descending else '>'} :cursor")
+            params["cursor"] = cursor
+        async with _tx(deps, ctx.workspace_id) as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        f"{_STUDIO_RUN_SELECT} WHERE {' AND '.join(where)}"
+                        f" ORDER BY r.id {direction} LIMIT :limit"
+                    ),
+                    params,
+                )
+            ).all()
+        return StudioRunPage(
+            items=[_studio_run_out(row) for row in rows],
+            next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+        )
+    ks = keyset(cursor, limit, key=sort_sql, row_id="r.id", descending=descending, numeric_key=True)
+    # The figure rides along as `sort_key` so the cursor is the value the
+    # database compared, not one recomputed in Python.
+    select = _STUDIO_RUN_SELECT.replace("SELECT ", f"SELECT {sort_sql} AS sort_key, ", 1)
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
-                text(
-                    f"{_STUDIO_RUN_SELECT} WHERE {' AND '.join(where)}"
-                    " ORDER BY r.id DESC LIMIT :limit"
-                ),
-                params,
+                text(f"{select} WHERE {' AND '.join(where)}{ks.where}{ks.order}"),
+                params | ks.params,
             )
         ).all()
-    return StudioRunPage(
-        items=[_studio_run_out(row) for row in rows],
-        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
-    )
+    page, next_cursor = ks.page(rows, "sort_key")
+    return StudioRunPage(items=[_studio_run_out(row) for row in page], next_cursor=next_cursor)
 
 
 def _uuid_param(value: str, field: str) -> str:
@@ -5068,18 +5135,37 @@ def _decode_group_cursor(cursor: str) -> tuple[datetime, str, str]:
         raise ApiError(422, "validation_error", "invalid cursor") from error
 
 
-def _stream_after(kind: str, ts_col: str, id_col: str, cursor: tuple[datetime, str, str]) -> str:
-    """One stream's half of "after the cursor" in `(ts, kind, id)` DESC order.
+def _stream_after(
+    kind: str,
+    ts_col: str,
+    id_col: str,
+    cursor: tuple[datetime, str, str],
+    *,
+    descending: bool = True,
+) -> str:
+    """One stream's half of "after the cursor" in `(ts, kind, id)` order.
     `kind` is constant within a stream, so the triple collapses to a predicate
     on `(ts, id)` that its index can serve — a row comparison with a literal in
     the middle could not."""
     _, cursor_kind, _ = cursor
+    op = "<" if descending else ">"
     if kind == cursor_kind:
-        return f"({ts_col}, {id_col}) < (CAST(:c_ts AS timestamptz), CAST(:c_id AS uuid))"
-    if _GROUP_KINDS.index(kind) < _GROUP_KINDS.index(cursor_kind):
-        # This stream sorts below the cursor's at an equal ts: ties are after.
-        return f"{ts_col} <= CAST(:c_ts AS timestamptz)"
-    return f"{ts_col} < CAST(:c_ts AS timestamptz)"
+        return f"({ts_col}, {id_col}) {op} (CAST(:c_ts AS timestamptz), CAST(:c_id AS uuid))"
+    # At an equal ts this stream's rows come after the cursor's when its kind
+    # is further along the order: below it descending, above it ascending.
+    ties_after = (_GROUP_KINDS.index(kind) < _GROUP_KINDS.index(cursor_kind)) == descending
+    return f"{ts_col} {op}{'=' if ties_after else ''} CAST(:c_ts AS timestamptz)"
+
+
+# LS5: a conversation's figure under a cost or duration order is its total,
+# the one its row shows (`_conversation_rollups` sums the same way).
+_CONVERSATION_SORT_TOTALS = {
+    "cost": "COALESCE(sum(r2.total_cost_usd), 0)",
+    "duration": (
+        "COALESCE(sum((EXTRACT(EPOCH FROM (r2.completed_at - r2.started_at)) * 1000)::bigint)"
+        " FILTER (WHERE r2.started_at IS NOT NULL AND r2.completed_at IS NOT NULL), 0)"
+    ),
+}
 
 
 async def _conversation_rollups(
@@ -5186,6 +5272,7 @@ async def list_runs_grouped(
     limit: int = DEFAULT_PAGE_LIMIT,
     cursor: str | None = None,
     q: str | None = None,
+    order: str = "-started",
 ) -> StudioRunGroupPage:
     """The executions list with each conversation's turns folded into one row
     (chat run grouping A2). A separate route rather than a `group=` flag on
@@ -5219,9 +5306,19 @@ async def list_runs_grouped(
     while searching. No index serves the match: each candidate conversation's
     messages and its runs' `said` events are scanned, which the other filters
     (`since` above all) keep small.
+
+    **`order` is the flat list's (LS5).** `started` keeps the two indexed
+    streams in either direction. `cost` and `duration` rank a run by its own
+    figure and a conversation by its totals over every turn — what its row
+    shows — so both streams are read whole within the window (`since`,
+    `SORT_WINDOW_DAYS` when absent), merged, and paged on `(figure, kind, id)`.
     """
     limit = max(1, min(limit, MAX_PAGE_LIMIT))
-    after = _decode_group_cursor(cursor) if cursor is not None else None
+    sort_key, descending = _run_order(order)
+    sort_sql = _RUN_SORT_KEYS[sort_key]
+    if sort_sql is not None and since is None:
+        since = SORT_WINDOW_DAYS
+    after = _decode_group_cursor(cursor) if cursor is not None and sort_sql is None else None
     filters, params = _studio_run_filters(
         "r", flow_id=flow_id, status=status, trust_status=trust_status, since=since, until=until
     )
@@ -5254,33 +5351,65 @@ async def list_runs_grouped(
             " AND e.event = 'think' AND e.member IS NULL AND e.payload->>'said' = 'true'"
             " AND e.payload->>'summary' ILIKE :q))"
         )
+    direction = "DESC" if descending else "ASC"
     if after is not None:
         params |= {"c_ts": after[0], "c_id": after[2]}
-        run_where.append(_stream_after("run", "r.created_at", "r.id", after))
-        conversation_where.append(_stream_after("conversation", "c.last_active_at", "c.id", after))
+        run_where.append(_stream_after("run", "r.created_at", "r.id", after, descending=descending))
+        conversation_where.append(
+            _stream_after("conversation", "c.last_active_at", "c.id", after, descending=descending)
+        )
+    if sort_sql is None:
+        page_sql = (
+            "SELECT ts, kind, id FROM ("
+            " (SELECT r.created_at AS ts, 'run' AS kind, r.id FROM runs r"
+            f" WHERE {' AND '.join(run_where)}"
+            f" ORDER BY r.created_at {direction}, r.id {direction} LIMIT :limit)"
+            " UNION ALL"
+            " (SELECT c.last_active_at AS ts, 'conversation' AS kind, c.id"
+            f" FROM conversations c WHERE {' AND '.join(conversation_where)}"
+            f" ORDER BY c.last_active_at {direction}, c.id {direction} LIMIT :limit)"
+            f") merged ORDER BY ts {direction}, kind {direction}, id {direction} LIMIT :limit"
+        )
+    else:
+        merged_where = "true"
+        if cursor is not None:
+            number, (after_kind, after_id) = decode_numeric_cursor(cursor, parts=3)
+            if after_kind not in _GROUP_KINDS:
+                raise ApiError(422, "validation_error", "invalid cursor")
+            params |= {"c_kind": after_kind, "c_id": _uuid_param(after_id, "cursor")}
+            if number is not None:
+                params["c_key"] = number
+            merged_where = after_predicate(
+                "sort_key",
+                [("kind", ":c_kind"), ("id", "CAST(:c_id AS uuid)")],
+                key_param="CAST(:c_key AS numeric)",
+                key_is_null=number is None,
+                descending=descending,
+            )
+        page_sql = (
+            "SELECT sort_key, kind, id FROM ("
+            f" SELECT {sort_sql} AS sort_key, 'run' AS kind, r.id FROM runs r"
+            f" WHERE {' AND '.join(run_where)}"
+            " UNION ALL"
+            " SELECT totals.sort_key, 'conversation' AS kind, c.id FROM conversations c"
+            f" CROSS JOIN LATERAL (SELECT {_CONVERSATION_SORT_TOTALS[sort_key]} AS sort_key"
+            " FROM runs r2 WHERE r2.workspace_id = c.workspace_id"
+            " AND r2.conversation_id = c.id) totals"
+            f" WHERE {' AND '.join(conversation_where)}"
+            f") merged WHERE {merged_where}"
+            f" ORDER BY sort_key {direction} NULLS LAST, kind {direction}, id {direction}"
+            " LIMIT :limit"
+        )
     matched = " AND ".join(filters) or "true"
     async with _tx(deps, ctx.workspace_id) as conn:
-        page = (
-            await conn.execute(
-                text(
-                    "SELECT ts, kind, id FROM ("
-                    " (SELECT r.created_at AS ts, 'run' AS kind, r.id FROM runs r"
-                    f" WHERE {' AND '.join(run_where)}"
-                    " ORDER BY r.created_at DESC, r.id DESC LIMIT :limit)"
-                    " UNION ALL"
-                    " (SELECT c.last_active_at AS ts, 'conversation' AS kind, c.id"
-                    f" FROM conversations c WHERE {' AND '.join(conversation_where)}"
-                    " ORDER BY c.last_active_at DESC, c.id DESC LIMIT :limit)"
-                    ") merged ORDER BY ts DESC, kind DESC, id DESC LIMIT :limit"
-                ),
-                params,
-            )
-        ).all()
+        page = (await conn.execute(text(page_sql), params)).all()
         run_ids = [str(row.id) for row in page if row.kind == "run"]
         conversation_ids = [str(row.id) for row in page if row.kind == "conversation"]
         groups: dict[str, Any] = {}
         if conversation_ids:
-            group_params = {k: v for k, v in params.items() if k not in ("c_ts", "c_id")}
+            group_params = {
+                k: v for k, v in params.items() if k not in ("c_ts", "c_id", "c_kind", "c_key")
+            }
             groups = await _conversation_rollups(
                 conn, ctx.workspace_id, conversation_ids, matched=matched, params=group_params
             )
@@ -5335,10 +5464,14 @@ async def list_runs_grouped(
             )
         )
     last = page[-1] if len(page) == limit else None
-    return StudioRunGroupPage(
-        items=items,
-        next_cursor=_encode_group_cursor(last.ts, last.kind, str(last.id)) if last else None,
-    )
+    next_cursor = None
+    if last is not None:
+        next_cursor = (
+            _encode_group_cursor(last.ts, last.kind, str(last.id))
+            if sort_sql is None
+            else encode_numeric_cursor(last.sort_key, last.kind, str(last.id))
+        )
+    return StudioRunGroupPage(items=items, next_cursor=next_cursor)
 
 
 @studio_flows_router.get("/runs/{run_id}")

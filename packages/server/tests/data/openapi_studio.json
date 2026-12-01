@@ -38357,7 +38357,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "The executions list (P2.7): the workspace's runs newest first (uuid7\nrun ids are time-ordered), optionally narrowed.\n\nThe OB-T7 filters are all `AND`ed and all narrowing \u2014 none of them can\nwiden the query past the tenant, which stays pinned by `workspace_id` plus\nRLS. `status` is a comma list so \"only the failures\" is one request;\nan unknown value is a 422 rather than a silently unfiltered list.\n`trust_status` (OB2-T8) has the same shape over a different question \u2014\nwhat the guardrails did to the run, which is independent of how it ended.\n\n`since`/`until` are **days ago**, bounding `created_at` \u2014 the column\n`runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query\nstays on the index. (`runs` is not partitioned, so there is no pruning\nrequirement here, unlike `run_events`.)\n\n`conversation_id` (chat run grouping A1) narrows to one conversation's\nturns, on `runs_workspace_conversation_idx`. Still newest first: the\ncaller that wants a transcript order reverses one page, and the cursor\nstays the plain run id every other caller passes.",
+        "description": "The executions list (P2.7): the workspace's runs newest first (uuid7\nrun ids are time-ordered), optionally narrowed.\n\nThe OB-T7 filters are all `AND`ed and all narrowing \u2014 none of them can\nwiden the query past the tenant, which stays pinned by `workspace_id` plus\nRLS. `status` is a comma list so \"only the failures\" is one request;\nan unknown value is a 422 rather than a silently unfiltered list.\n`trust_status` (OB2-T8) has the same shape over a different question \u2014\nwhat the guardrails did to the run, which is independent of how it ended.\n\n`since`/`until` are **days ago**, bounding `created_at` \u2014 the column\n`runs_workspace_id_created_at_idx` is keyed on, so a date-ranged query\nstays on the index. (`runs` is not partitioned, so there is no pruning\nrequirement here, unlike `run_events`.)\n\n`conversation_id` (chat run grouping A1) narrows to one conversation's\nturns, on `runs_workspace_conversation_idx`. Still newest first: the\ncaller that wants a transcript order reverses one page, and the cursor\nstays the plain run id every other caller passes.\n\n`order` (list-sort-filter LS5) is `started`, `duration` or `cost`, `-`\nfor largest first; `-started` is the default. A run with no figure (still\ngoing) sorts last either way. Ordering by `started` keeps the plain run-id\ncursor; the other two page on an opaque `(figure, id)` cursor, valid only\nwith the `order` that made it. Without `since` they read the last\n`SORT_WINDOW_DAYS` days, since no index serves them.",
         "operationId": "list_runs_api_runs_get",
         "parameters": [
           {
@@ -38481,6 +38481,16 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "-started",
+              "title": "Order",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -38510,7 +38520,7 @@
     },
     "/api/runs/grouped": {
       "get": {
-        "description": "The executions list with each conversation's turns folded into one row\n(chat run grouping A2). A separate route rather than a `group=` flag on\n`/api/runs`: one route answering two shapes would make its response\nmodel a union for every caller.\n\n**Two keyset streams, merged.** Runs with no conversation, newest\n`created_at` first, on `runs_workspace_id_created_at_idx`; and\nconversations with at least one matching run, newest `last_active_at`\nfirst, on `conversations_workspace_id_last_active_at_idx`. Each stream\nyields at most `limit` ids and the outer query keeps the top `limit` of\nboth. `GROUP BY COALESCE(conversation_id, id)` would aggregate every run\nin the workspace before the `LIMIT`, with no index able to serve the sort.\n\n**Filters are the flat list's, and any turn matches (O1).** A conversation\nis listed when one of its runs matches, and `matching_turns` counts those.\nA conversation created but never written to has no run and never appears.\n\n**Moving rows.** Routing bumps `last_active_at` on every message, so a\nchat written to while someone pages jumps above their cursor: it is out\nof their view until they refresh, and never shown twice.\n\nTotals, the turn counts and `latest` are computed only for the page's\nconversations, each a pass over its runs on\n`runs_workspace_conversation_idx`.\n\n**`q` searches what was said (conversation debugging F5).** A\nconversation is listed when a person's message in it, or a reply the lead\ngave in any of its turns, contains `q` (case-insensitive; `%` and `_` are\nliteral). A run outside any conversation has neither, so it is left out\nwhile searching. No index serves the match: each candidate conversation's\nmessages and its runs' `said` events are scanned, which the other filters\n(`since` above all) keep small.",
+        "description": "The executions list with each conversation's turns folded into one row\n(chat run grouping A2). A separate route rather than a `group=` flag on\n`/api/runs`: one route answering two shapes would make its response\nmodel a union for every caller.\n\n**Two keyset streams, merged.** Runs with no conversation, newest\n`created_at` first, on `runs_workspace_id_created_at_idx`; and\nconversations with at least one matching run, newest `last_active_at`\nfirst, on `conversations_workspace_id_last_active_at_idx`. Each stream\nyields at most `limit` ids and the outer query keeps the top `limit` of\nboth. `GROUP BY COALESCE(conversation_id, id)` would aggregate every run\nin the workspace before the `LIMIT`, with no index able to serve the sort.\n\n**Filters are the flat list's, and any turn matches (O1).** A conversation\nis listed when one of its runs matches, and `matching_turns` counts those.\nA conversation created but never written to has no run and never appears.\n\n**Moving rows.** Routing bumps `last_active_at` on every message, so a\nchat written to while someone pages jumps above their cursor: it is out\nof their view until they refresh, and never shown twice.\n\nTotals, the turn counts and `latest` are computed only for the page's\nconversations, each a pass over its runs on\n`runs_workspace_conversation_idx`.\n\n**`q` searches what was said (conversation debugging F5).** A\nconversation is listed when a person's message in it, or a reply the lead\ngave in any of its turns, contains `q` (case-insensitive; `%` and `_` are\nliteral). A run outside any conversation has neither, so it is left out\nwhile searching. No index serves the match: each candidate conversation's\nmessages and its runs' `said` events are scanned, which the other filters\n(`since` above all) keep small.\n\n**`order` is the flat list's (LS5).** `started` keeps the two indexed\nstreams in either direction. `cost` and `duration` rank a run by its own\nfigure and a conversation by its totals over every turn \u2014 what its row\nshows \u2014 so both streams are read whole within the window (`since`,\n`SORT_WINDOW_DAYS` when absent), merged, and paged on `(figure, kind, id)`.",
         "operationId": "list_runs_grouped_api_runs_grouped_get",
         "parameters": [
           {
@@ -38633,6 +38643,16 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "-started",
+              "title": "Order",
+              "type": "string"
             }
           }
         ],

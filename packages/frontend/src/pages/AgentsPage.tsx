@@ -23,12 +23,14 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Timestamp, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, SortableTh, SortChip, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Timestamp, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortState, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
 import { getAgentsRollup, type AgentRollupEntry, type AgentRollupTotals } from '../lib/agent-rollup';
@@ -115,20 +117,36 @@ function matchesSearch(agent: Agent, needle: string): boolean {
   return hay.includes(needle);
 }
 
-type SortKey = 'name' | 'updated' | 'used' | 'spend';
+/** Sort keys are the table's columns, plus spend, which only the cards show.
+ *  Run figures come from the 7-day rollup, the window the table shows. */
+type SortKey = 'name' | 'model' | 'tools' | 'skills' | 'runs' | 'last_run' | 'updated' | 'spend';
 
-/** `FilterChip`'s `defaultValue`: sort always *has* a value, so without this it
- *  sits permanently brand-lit beside genuinely inactive filters — the one
- *  control you have not touched, styled as the one you have. */
-const DEFAULT_SORT: SortKey = 'updated';
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'model', label: 'Model', natural: 'asc' },
+  { value: 'tools', label: 'Tools', natural: 'desc' },
+  { value: 'skills', label: 'Skills', natural: 'desc' },
+  { value: 'runs', label: 'Runs · 7d', natural: 'desc' },
+  { value: 'last_run', label: 'Last run', natural: 'desc' },
+  { value: 'spend', label: 'Spend · 7d', natural: 'desc' },
+];
+
 const PAGE_SIZE = 24;
 
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'used', label: 'Most used' },
-  { value: 'spend', label: 'Highest spend' },
-];
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'model' | 'capability' | 'usage' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'updated', direction: 'desc' },
+  },
+  filters: {
+    model: { default: ANY_MODEL },
+    capability: { default: 'all', values: CAPABILITY_OPTIONS.map((o) => o.value) },
+    usage: { default: 'all', values: USAGE_OPTIONS.map((o) => o.value) },
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
 
 /** Task 7.2: the one action-menu surface for both the card and table views,
  *  so they can't drift. `triggerClassName` differs by context (the card
@@ -338,8 +356,12 @@ function AgentsTable({
   onTogglePin,
   onRemove,
   removingId,
+  sort,
+  onSort,
 }: {
   agents: Agent[];
+  sort: SortState<SortKey>;
+  onSort: (key: SortKey) => void;
   /** The 7-day rollup, for the Runs and Last run columns. Absent while it
    *  loads or if it failed — the cells read `—`, never a guessed 0. */
   rollupById: Map<string, AgentRollupEntry>;
@@ -357,13 +379,13 @@ function AgentsTable({
       <Table>
         <thead>
           <Tr>
-            <Th>Name</Th>
-            <Th fit>Model</Th>
-            <Th fit numeric>Tools</Th>
-            <Th fit numeric>Skills</Th>
-            <Th fit numeric>Runs · 7d</Th>
-            <Th fit>Last run</Th>
-            <Th fit>Updated</Th>
+            <SortableTh label="Name" sortKey="name" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Model" sortKey="model" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Tools" sortKey="tools" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Skills" sortKey="skills" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Runs · 7d" sortKey="runs" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Last run" sortKey="last_run" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={onSort} />
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
@@ -517,14 +539,15 @@ export function AgentsPage() {
   // which the agent payload itself doesn't carry (only its resolved name).
   const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
 
-  const [search, setSearch] = useState('');
-  const [model, setModel] = useState(ANY_MODEL);
-  const [capability, setCapability] = useState<CapabilityFilter>('all');
-  const [usage, setUsage] = useState<UsageFilter>('all');
-  const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  // Search, sort, filters, tab and page live in the URL (`useListState`), so a
+  // filtered list survives a reload and can be linked. View and pins don't.
+  const list = useListState('agents', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const model = list.filters.model;
+  const capability = list.filters.capability as CapabilityFilter;
+  const usage = list.filters.usage as UsageFilter;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('agents', 'table');
-  const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('agents');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -598,40 +621,41 @@ export function AgentsPage() {
     return options;
   }, [allAgents]);
 
-  const compareAgents = useCallback(
-    (a: Agent, b: Agent): number => {
-      switch (sort) {
+  /* One accessor per sort key, reading the same figure the column shows.
+     Agents with no runs have no last run: `compare` puts those last in both
+     directions. */
+  const compareAgents = useMemo(() => {
+    const accessor = (agent: Agent): SortValue => {
+      const entry = rollup7ById.get(agent.id);
+      switch (sort.key) {
         case 'name':
-          return a.name.localeCompare(b.name);
+          return agent.name;
+        case 'model':
+          // Unset means the workspace default; sort it under that name.
+          return agent.model_profile_name || 'Workspace default';
+        case 'tools':
+          return agent.tool_ids.length;
+        case 'skills':
+          return agent.skill_version_ids.length;
+        case 'runs':
+          return entry?.runs ?? null;
+        case 'last_run':
+          return timeValue(entry?.last_run_at);
         case 'updated':
-          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-        case 'used':
-          return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+          return timeValue(agent.updated_at);
         case 'spend':
           // `own_spend_usd`, not `spend_usd`: the whole-run figure gives every
           // agent in a multi-agent flow the same number, so sorting on it
           // ranks flows rather than agents.
-          return (
-            Number(rollup7ById.get(b.id)?.own_spend_usd ?? 0) -
-            Number(rollup7ById.get(a.id)?.own_spend_usd ?? 0)
-          );
+          return entry ? Number(entry.own_spend_usd) : null;
       }
-    },
-    [sort, rollup7ById],
-  );
+    };
+    return byKey(accessor, sort.direction, byNameThenId);
+  }, [sort, rollup7ById]);
 
-  /** Task 6.9: the filter-empty state's "Clear filters" action. Leaves
-   *  `sort` alone — an ordering choice never causes an empty result, so
-   *  resetting it would be a surprising no-op action from the user's
-   *  perspective. */
-  function clearFilters() {
-    setSearch('');
-    setModel(ANY_MODEL);
-    setCapability('all');
-    setUsage('all');
-    setTab('all');
-    setPage(1);
-  }
+  /** The filter-empty state's "Clear filters" action. Leaves sort alone: an
+   *  ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   const needle = search.trim().toLowerCase();
 
@@ -664,8 +688,7 @@ export function AgentsPage() {
 
   /** How many of the *revealed* filters are active. The search box and the tabs
    *  are already on screen, so a number for them would be noise. */
-  const activeFilters =
-    (model !== ANY_MODEL ? 1 : 0) + (capability !== 'all' ? 1 : 0) + (usage !== 'all' ? 1 : 0);
+  const activeFilters = list.activeFilterCount - (tab !== 'all' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
@@ -733,10 +756,7 @@ export function AgentsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: (value) => {
-                setSearch(value);
-                setPage(1);
-              },
+              onChange: setSearch,
               placeholder: 'Search agents…',
               label: 'Search agents',
             }}
@@ -752,12 +772,11 @@ export function AgentsPage() {
                 {/* Sort sits apart from the filters: an ordering choice never
                     causes an empty result, so it is the one control here that is
                     safe to leave in view. */}
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                <SortChip
                   options={SORT_OPTIONS}
-                  selected={sort}
-                  defaultValue={DEFAULT_SORT}
-                  onSelect={(value) => setSort(value as SortKey)}
+                  sort={sort}
+                  isDefault={list.sortIsDefault}
+                  onChange={list.setSort}
                 />
               </>
             }
@@ -767,28 +786,19 @@ export function AgentsPage() {
                 label="Model"
                 options={[{ value: ANY_MODEL, label: 'Any model' }, ...modelOptions]}
                 selected={model || undefined}
-                onSelect={(value) => {
-                  setModel(value);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('model', value)}
               />
               <FilterChip
                 label="Capabilities"
                 options={CAPABILITY_OPTIONS}
                 selected={capability === 'all' ? undefined : capability}
-                onSelect={(value) => {
-                  setCapability(value as CapabilityFilter);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('capability', value)}
               />
               <FilterChip
                 label="Usage"
                 options={USAGE_OPTIONS}
                 selected={usage === 'all' ? undefined : usage}
-                onSelect={(value) => {
-                  setUsage(value as UsageFilter);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('usage', value)}
               />
             </FilterBar>
           </ListToolbar>
@@ -796,10 +806,7 @@ export function AgentsPage() {
           <Tabs
             className="mt-3"
             value={tab}
-            onValueChange={(value) => {
-              setTab(value as TabKey);
-              setPage(1);
-            }}
+            onValueChange={(value) => setFilter('tab', value)}
           >
             <TabsList aria-label="Agent activity" variant="underline">
               {TABS.map((entry) => (
@@ -849,6 +856,8 @@ export function AgentsPage() {
               onTogglePin={togglePin}
               onRemove={(id) => remove.mutate(id)}
               removingId={remove.isPending ? remove.variables : undefined}
+              sort={sort}
+              onSort={list.toggleSort}
             />
           )}
 

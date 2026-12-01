@@ -10,6 +10,18 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
+### Changed
+
+- **Sortable Workflows and Agents tables.** Click a column header to sort by
+  it, and click again to reverse. The Sort control beside the view toggle now
+  has a direction button and offers the same columns, so the card view sorts the
+  same way. Empty values, such as a workflow that has never run, always sort
+  last.
+- **Workflows and Agents lists keep their state in the URL.** Search, filters,
+  tab, sort and page survive a reload and the Back button, and a copied link
+  opens the list the way you see it. Each list also remembers the last sort you
+  chose.
+
 ## [0.1.0] - unreleased
 
 First public release of the Tamtree community edition: an agent-first workflow

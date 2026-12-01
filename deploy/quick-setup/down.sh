@@ -6,10 +6,13 @@
 # Without --compose or --helm, stops every target the tag has in the registry.
 #
 #   default   Compose: `down` (volumes kept).  Helm: stop the port-forward and
-#             `helm uninstall` (PVCs and the namespace kept). The port block
-#             stays reserved, so the next run gets the same URL.
-#   --purge   also delete the data: Compose volumes / the tt-<slug> namespace,
-#             the stack's state (secrets) and its port block. Not undoable.
+#             scale the release's Deployments to 0 (release, PVCs and namespace
+#             kept: the chart's PVCs belong to the release, so an uninstall
+#             would delete the data). Re-running the tag starts it again, and
+#             the port block stays reserved, so it gets the same URL.
+#   --purge   delete it all: Compose volumes / `helm uninstall` and the
+#             tt-<slug> namespace, plus the stack's state (secrets) and its
+#             port block. Not undoable.
 #   --context kube context for --helm (default: the one the stack was made on)
 #
 # The tag's worktree and tamtree:<tag> image are left in place (shared, cheap
@@ -19,7 +22,7 @@ set -euo pipefail
 # shellcheck source=deploy/quick-setup/lib.sh
 . "$(dirname "$0")/lib.sh"
 
-usage() { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,20s/^# \{0,1\}//p' "$0"; exit 2; }
 
 TAG=""
 TARGETS=()
@@ -88,13 +91,19 @@ down_helm() {
   if kubectl --context "$ctx" get namespace "$ns" >/dev/null 2>&1; then
     owner="$(kubectl --context "$ctx" get namespace "$ns" -o "jsonpath={.metadata.labels.tamtree\.io/quick-setup}")"
     [ "$owner" = "$TAG" ] || fail "namespace $ns is not labelled tamtree.io/quick-setup=$TAG; refusing to touch it"
-    if helm --kube-context "$ctx" -n "$ns" status tt >/dev/null 2>&1; then
-      helm --kube-context "$ctx" -n "$ns" uninstall tt --wait --timeout 300s
-    else
-      info "no release tt in $ns"
-    fi
     if [ "$PURGE" = 1 ]; then
+      if helm --kube-context "$ctx" -n "$ns" status tt >/dev/null 2>&1; then
+        helm --kube-context "$ctx" -n "$ns" uninstall tt --wait --timeout 300s
+      fi
       kubectl --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s
+    else
+      # The next `helm upgrade` puts the chart's replica counts back.
+      # Marked, so helm.sh knows to start the bundled infra again first: the
+      # chart's pre-upgrade hooks (migrate) wait for Postgres, and Helm only
+      # restores replica counts after the hooks have run.
+      kubectl --context "$ctx" annotate --overwrite namespace "$ns" tamtree.io/quick-setup-stopped=true >/dev/null
+      kubectl --context "$ctx" -n "$ns" scale deploy --all --replicas=0 >/dev/null
+      info "scaled to 0; data kept. Re-run helm.sh $TAG to start it again"
     fi
   else
     info "namespace $ns not found"

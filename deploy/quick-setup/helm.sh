@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bring up a release tag with Helm, in its own namespace, isolated from the rest.
 #
-#   deploy/quick-setup/helm.sh TAG [--context CTX] [--values FILE] [--rebuild] [--offline]
+#   deploy/quick-setup/helm.sh TAG [--context CTX] [--values FILE] [--set K=V]... [--rebuild] [--offline]
 #
 # Builds tamtree:TAG from a worktree of the tag, then installs that tag's own
 # chart as release `tt` in namespace tt-<slug> and port-forwards the API to
@@ -11,6 +11,7 @@
 #   --context CTX  kube context (default docker-desktop); kind-* contexts get
 #                  the image through `kind load docker-image`
 #   --values FILE  values preset instead of the chart's values-small.yaml
+#   --set K=V      passed to helm after everything else (repeatable)
 #   --rebuild      build the image even if tamtree:TAG is already at the tag
 #   --offline      don't `git fetch --tags` first
 set -euo pipefail
@@ -18,17 +19,20 @@ set -euo pipefail
 # shellcheck source=deploy/quick-setup/lib.sh
 . "$(dirname "$0")/lib.sh"
 
-usage() { sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
 
 TAG=""
 CONTEXT="docker-desktop"
 VALUES=""
+SET_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) [ $# -ge 2 ] || usage; CONTEXT=$2; shift 2 ;;
     --context=*) CONTEXT=${1#--context=}; shift ;;
     --values) [ $# -ge 2 ] || usage; VALUES=$2; shift 2 ;;
     --values=*) VALUES=${1#--values=}; shift ;;
+    --set) [ $# -ge 2 ] || usage; SET_ARGS+=(--set "$2"); shift 2 ;;
+    --set=*) SET_ARGS+=(--set "${1#--set=}"); shift ;;
     --rebuild) REBUILD=1; shift ;;
     --offline) OFFLINE=1; shift ;;
     -h|--help) usage ;;
@@ -85,6 +89,14 @@ if kubectl --context "$CONTEXT" get namespace "$NS" >/dev/null 2>&1; then
   owner="$(kubectl --context "$CONTEXT" get namespace "$NS" -o "jsonpath={.metadata.labels.tamtree\.io/quick-setup}")"
   [ "$owner" = "$TAG" ] || fail "namespace $NS exists but is not labelled $LABEL_KEY=$TAG; refusing to touch it"
   info "exists, labelled for $TAG"
+  stopped="$(kubectl --context "$CONTEXT" get namespace "$NS" -o "jsonpath={.metadata.annotations.tamtree\.io/quick-setup-stopped}")"
+  if [ "$stopped" = true ]; then
+    # Stopped by down.sh. The pre-upgrade hooks need Postgres, so bring every
+    # Deployment back to 1 first; the upgrade then sets the chart's counts.
+    info "stopped by down.sh: starting its Deployments before the upgrade"
+    k scale deploy --all --replicas=1 >/dev/null
+    kubectl --context "$CONTEXT" annotate namespace "$NS" tamtree.io/quick-setup-stopped- >/dev/null
+  fi
 else
   kubectl --context "$CONTEXT" create namespace "$NS" >/dev/null
   kubectl --context "$CONTEXT" label namespace "$NS" "$LABEL_KEY=$TAG" >/dev/null
@@ -131,12 +143,16 @@ h upgrade --install "$RELEASE" "$CHART" \
   --set image.pullPolicy=Never \
   --set keda.enabled=false \
   --set-string config.publicUrl="$PUBLIC_URL" \
+  ${SET_ARGS[@]+"${SET_ARGS[@]}"} \
   --timeout 600s
 k annotate --overwrite "secret/$FULLNAME-secret" "$LABEL_KEY/sha=$SHA" >/dev/null 2>&1 || true
 
-step "wait for rollout"
-k rollout status "deploy/$FULLNAME-api" --timeout=300s
-k rollout status "deploy/$FULLNAME-worker-default" --timeout=300s
+# `wait --for=condition=Available` rather than `rollout status`: after a failed
+# first install the Deployments can carry a stale ProgressDeadlineExceeded,
+# which makes `rollout status` give up at once even when the pods are fine.
+step "wait for api and default worker"
+k rollout status "deploy/$FULLNAME-api" --timeout=300s >/dev/null 2>&1 || true
+k wait --for=condition=Available --timeout=300s "deploy/$FULLNAME-api" "deploy/$FULLNAME-worker-default"
 
 # ---- port-forward (restarted every run: pods roll on upgrade) ------------------------
 step "port-forward 127.0.0.1:$PORT_API -> svc/$FULLNAME-api:8000"

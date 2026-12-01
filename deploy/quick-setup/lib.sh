@@ -242,7 +242,7 @@ meta_get() {
 # wait_health URL [SECONDS]
 wait_health() {
   local url=$1 deadline=$((SECONDS + ${2:-120}))
-  until curl -fsS -o /dev/null --max-time 5 "$url"; do
+  until curl -fs -o /dev/null --max-time 5 "$url"; do
     [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 2
   done

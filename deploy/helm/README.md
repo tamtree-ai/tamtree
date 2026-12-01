@@ -45,10 +45,10 @@ isolated from anything else installed there:
 
 ```sh
 make quick-helm TAG=v0.1.0-pre.6                        # or: deploy/quick-setup/helm.sh v0.1.0-pre.6
-make quick-helm TAG=v0.1.0-pre.6 ARGS="--context kind-dev --values my-values.yaml"
+make quick-helm TAG=v0.1.0-pre.6 ARGS="--context kind-dev --values my-values.yaml --set api.replicas=2"
 make quick-ls                                           # every quick-setup stack, URL and status
-make quick-down TAG=v0.1.0-pre.6 ARGS=--helm            # uninstall; PVCs and namespace kept
-make quick-down TAG=v0.1.0-pre.6 ARGS="--helm --purge"  # also delete the namespace and its data
+make quick-down TAG=v0.1.0-pre.6 ARGS=--helm            # scale to 0; release, PVCs and namespace kept
+make quick-down TAG=v0.1.0-pre.6 ARGS="--helm --purge"  # uninstall and delete the namespace and its data
 ```
 
 The script checks the tag out into its own worktree, builds `tamtree:<tag>`

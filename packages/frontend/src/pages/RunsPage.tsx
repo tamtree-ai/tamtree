@@ -627,7 +627,7 @@ function ConversationTurns({
 }
 
 /** Which definition a run executed, beside the kind icon as /flows shows a
- *  workflow (Prasad, 2026-11-22): the D disc for a test run of the draft
+ *  workflow: the D disc for a test run of the draft
  *  (stored as version 0), the P disc and `v{n}` for a published version. */
 function RunVersionMark({ version }: { version: number }) {
   if (version <= 0) return <FlowStatusDisc status="draft" label="Ran the draft" />;

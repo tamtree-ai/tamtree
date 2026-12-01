@@ -383,7 +383,7 @@ class Settings(BaseSettings):
     plugins_allowed: str = Field(default="", validation_alias="TAMTREE_PLUGINS_ALLOWED")
     # knowledge-plugins B4 (ADR D3): a plugin that crashes on load is
     # quarantined and boot continues. `true` makes such a crash stop boot again.
-    # False in every image, production included (Malith, 2026-10-28). A refused
+    # False in every image, production included. A refused
     # plugin (manifest, permission, contract) stops boot either way.
     plugins_strict: bool = Field(default=False, validation_alias="TAMTREE_PLUGINS_STRICT")
     # knowledge-plugins E3: the registered `MemoryStore` agent memory uses —

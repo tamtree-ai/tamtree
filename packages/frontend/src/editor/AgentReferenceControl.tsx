@@ -141,7 +141,7 @@ export function AgentReferenceControl({
           shortcut beside the picker rather than a second full-width row: the
           verb belongs next to what it acts on. It opens the agent page in a
           new tab: leaving would drop an unsaved flow draft, and an in-place
-          drawer (CE18) was removed at Prasad's call — what a crew changes
+          drawer was removed on purpose — what a crew changes
           belongs under Override, not in the shared agent beside it. */}
       {selectedId && (
         <a

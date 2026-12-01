@@ -1,7 +1,7 @@
 /**
  * Which kind of workflow this is — step-by-step or an AI crew — as one icon,
  * shared by every grid that lists workflows or their runs (/flows cards and
- * table, /runs). Prasad, 2026-11-21: marking only the crew left most rows with
+ * table, /runs). Marking only the crew left most rows with
  * no indicator, and a worded pill on every row looked clumsy against the grid,
  * so both kinds get a bare glyph in the row's muted ink.
  *

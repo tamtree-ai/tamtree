@@ -7777,7 +7777,7 @@ function FlowCanvasInner({
           panActivationKeyCode="Space"
           panOnScroll
           zoomActivationKeyCode={['Meta', 'Control']}
-          /* D4 (Prasad, 2026-11-21): no React Flow attribution on either
+          /* No React Flow attribution on either
              canvas, the same as RunMap. */
           proOptions={{ hideAttribution: true }}
           fitView

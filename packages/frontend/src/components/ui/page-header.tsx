@@ -564,7 +564,7 @@ export function PageHeader({
                           aria-label={
                             typeof title === 'string' ? `Learn more about ${title}` : undefined
                           }
-                          /* D9 (Prasad, 2026-11-21): the lede's own ink, not
+                          /* The lede's own ink, not
                              brand. A bold orange link in the lede competed with
                              the primary button for the eye. It keeps a quiet
                              `--line-2` underline at rest so it is not told apart

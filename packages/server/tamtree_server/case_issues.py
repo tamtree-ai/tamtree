@@ -8,7 +8,7 @@ fit. `case_issues` lists every way it doesn't, each with what to do about it, so
 the case is checked when it is loaded (the test list, the case editor, Test
 with, import) and refused before it runs (K4), rather than failing partway.
 
-Every issue blocks a run (Prasad, 2026-10-23). "The workflow changed since the
+Every issue blocks a run. "The workflow changed since the
 case was written" (`basis_changed`) is information, not an issue: it is not
 listed here.
 """

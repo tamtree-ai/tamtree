@@ -1,6 +1,6 @@
 /**
  * A workflow's publish state as one icon, beside `FlowKindIcon` in the /flows
- * table's Name cell. Prasad, 2026-11-21 (round 6): a Status column of
+ * table's Name cell. A Status column of
  * "Published" / "Draft" words was wasteful and repeated itself down every row,
  * so the state is a small lettered disc beside the kind icon and the word
  * moves into the tooltip.
@@ -18,7 +18,7 @@ import { StatusDisc, type StatusDiscTone } from '../ui';
 import { flowStatus, flowStatusKey } from '../../lib/flow-card';
 import type { StudioFlowSummary } from '../../lib/flows';
 
-/* The resting states carry their initial (Prasad, round 6: "D" and "P"); the
+/* The resting states carry their initial ("D" and "P"); the
    two attention states carry a glyph, so a "P" can never be misread as
    "Pending". The disc itself is the `StatusDisc` primitive. */
 const MARK: Record<ReturnType<typeof flowStatusKey>, { mark: ReactNode; tone: StatusDiscTone }> = {
@@ -42,7 +42,7 @@ export function FlowStatusIcon({
 
 /** The disc alone, for a surface that knows the state without a flow summary:
  *  /runs marks which definition a run executed, D for the draft and P for a
- *  published version (Prasad, 2026-11-22: the same icons as /flows). */
+ *  published version: the same icons as /flows. */
 export function FlowStatusDisc({
   status,
   label,

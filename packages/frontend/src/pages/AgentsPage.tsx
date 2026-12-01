@@ -376,7 +376,7 @@ function AgentsTable({
             >
               <TdTitle
                 tone={agentAttentionTone(agent) === 'warn' ? 'warn' : undefined}
-                /* Medium, as on /flows: TdTitle's 560 read bold (Prasad). */
+                /* Medium, as on /flows: TdTitle's 560 read bold. */
                 className="font-medium"
               >
                 <div className="flex items-center gap-2.5">
@@ -389,7 +389,7 @@ function AgentsTable({
                   <span className="max-w-[18rem] truncate" title={agent.description || agent.name}>
                     {agent.name}
                   </span>
-                  {/* Beside the name, as on /flows (Prasad, 2026-11-21: not a
+                  {/* Beside the name, as on /flows (not a
                       column). From v2 only, like the card: `v1` everywhere is
                       a repeated mark. */}
                   {agent.version > 1 && (

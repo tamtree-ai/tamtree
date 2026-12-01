@@ -173,7 +173,7 @@ test('existing flow shots', async ({ page }) => {
   }
 });
 
-/** Dilhan's report (2026-10-22): a pinned Manual Trigger, a Code step after
+/** A reported case: a pinned Manual Trigger, a Code step after
  *  it, Test with a past run. */
 test('pinned trigger into code', async ({ page }) => {
   test.setTimeout(180_000);

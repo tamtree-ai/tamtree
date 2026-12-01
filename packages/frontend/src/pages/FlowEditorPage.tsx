@@ -1340,7 +1340,7 @@ export function FlowEditorPage() {
     setRunPanel((current) => ({ entry, startNodeId, backTo, openSignal: (current?.openSignal ?? 0) + 1 }));
   }, []);
   /* With a past run as Data from there is no whole-draft run: running it all
-     again from the trigger would only repeat that run (Prasad, 2026-10-28).
+     again from the trigger would only repeat that run.
      Run… then starts on the first step after the trigger, the trigger reused
      from the run, and Start at offers steps only. */
   const panelStart = (() => {

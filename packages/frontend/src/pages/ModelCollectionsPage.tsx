@@ -28,14 +28,16 @@ import { Lock, MoreVertical, Pin, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tooltip, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, SortChip, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tooltip, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   collectionChips,
   collectionFooter,
   collectionMatchesSearch,
   collectionTone,
 } from '../lib/collection-card';
+import { byKey, byNameThenId, type SortDirection, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import {
   deleteModelCollection,
@@ -45,7 +47,6 @@ import {
 } from '../lib/model-collections';
 import { modalityLabel } from '../lib/models';
 import { usePinned } from '../lib/pinned';
-import { useSort } from '../lib/sort';
 import { cn } from '../lib/utils';
 
 const PAGE_SIZE = 24;
@@ -69,15 +70,13 @@ function matchesTab(collection: ModelCollection, tab: TabKey): boolean {
   return collection.used_by_agents === 0 && collection.members.length > 0;
 }
 
-type SortKey = 'name' | 'models' | 'agents';
+type SortKey = 'name' | 'default_model' | 'models' | 'agents';
 
-/** The resting order. Sorting by it is not a filter you applied. */
-const DEFAULT_SORT: SortKey = 'name';
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'models', label: 'Most models' },
-  { value: 'agents', label: 'Most used' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'default_model', label: 'Default model', natural: 'asc' },
+  { value: 'models', label: 'Models', natural: 'desc' },
+  { value: 'agents', label: 'Agents', natural: 'desc' },
 ];
 
 type PurposeKey = 'any' | 'chat' | 'embedding' | 'rerank';
@@ -89,6 +88,18 @@ const PURPOSE_OPTIONS: { value: PurposeKey; label: string }[] = [
   { value: 'rerank', label: 'Re-ranking' },
 ];
 
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'purpose' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {
+    purpose: { default: 'any', values: PURPOSE_OPTIONS.map((o) => o.value) },
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
+
 export function ModelCollectionsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -99,12 +110,12 @@ export function ModelCollectionsPage() {
     queryFn: listModelCollections,
   });
 
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [purpose, setPurpose] = useState<PurposeKey>('any');
-  const [tab, setTab] = useState<TabKey>('all');
+  // Search, sort, purpose, tab and page live in the URL (`useListState`).
+  const list = useListState('model-collections', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const purpose = list.filters.purpose as PurposeKey;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('model-collections');
-  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<ModelCollection | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('model-collections');
 
@@ -144,33 +155,31 @@ export function ModelCollectionsPage() {
         matchesTab(collection, tab),
       [search, purpose, tab],
     ),
-    compare: useCallback(
-      (a: ModelCollection, b: ModelCollection) => {
-        if (sort === 'models') return b.members.length - a.members.length;
-        if (sort === 'agents') return b.used_by_agents - a.used_by_agents;
-        return a.name.localeCompare(b.name);
-      },
-      [sort],
-    ),
+    // One sort for the whole list, from the chip or a header. A collection
+    // with no members has no default model, so it sorts last.
+    compare: useMemo(() => {
+      const accessor = (collection: ModelCollection): SortValue => {
+        switch (sort.key) {
+          case 'name':
+            return collection.name;
+          case 'default_model':
+            return collection.members[0]?.name ?? null;
+          case 'models':
+            return collection.members.length;
+          case 'agents':
+            return collection.used_by_agents;
+        }
+      };
+      return byKey(accessor, sort.direction, byNameThenId);
+    }, [sort]),
     pinned,
     page,
     pageSize: PAGE_SIZE,
   });
 
-  const { sort: colSort, sorted, toggleSort } = useSort(pageRows, {
-    name: (collection: ModelCollection) => collection.name,
-    models: (collection: ModelCollection) => collection.members.length,
-    agents: (collection: ModelCollection) => collection.used_by_agents,
-  });
-
-  const filtersActive = search !== '' || tab !== 'all' || purpose !== 'any';
-  const clearFilters = () => {
-    setSearch('');
-    setTab('all');
-    setPurpose('any');
-    setPage(1);
-    // Sort is left alone: an ordering choice never causes an empty result.
-  };
+  const filtersActive = list.filtersActive;
+  /** Leaves sort alone: an ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   return (
     <div className={LIST_PAGE_FRAME}>
@@ -193,10 +202,7 @@ export function ModelCollectionsPage() {
         className="mt-6"
         search={{
           value: search,
-          onChange: (value) => {
-            setSearch(value);
-            setPage(1);
-          },
+          onChange: setSearch,
           placeholder: 'Search collections…',
           label: 'Search collections',
         }}
@@ -220,17 +226,13 @@ export function ModelCollectionsPage() {
               }
               options={PURPOSE_OPTIONS}
               selected={purpose === 'any' ? undefined : purpose}
-              onSelect={(value) => {
-                setPurpose(value as PurposeKey);
-                setPage(1);
-              }}
+              onSelect={(value) => setFilter('purpose', value)}
             />
-            <FilterChip
-              label={`Sort: ${SORT_OPTIONS.find((option) => option.value === sort)?.label}`}
+            <SortChip
               options={SORT_OPTIONS}
-              selected={sort}
-              defaultValue={DEFAULT_SORT}
-              onSelect={(value) => setSort(value as SortKey)}
+              sort={sort}
+              isDefault={list.sortIsDefault}
+              onChange={list.setSort}
             />
           </>
         }
@@ -239,10 +241,7 @@ export function ModelCollectionsPage() {
       <Tabs
         className="mt-3"
         value={tab}
-        onValueChange={(value) => {
-          setTab(value as TabKey);
-          setPage(1);
-        }}
+        onValueChange={(value) => setFilter('tab', value)}
       >
         <TabsList aria-label="Collection status" variant="underline">
           {TABS.map((entry) => (
@@ -353,28 +352,28 @@ export function ModelCollectionsPage() {
           <Table>
             <thead>
               <tr>
-                <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <Th fit>Default model</Th>
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit label="Default model" sortKey="default_model" sort={sort} onSort={list.toggleSort} />
                 <Th fit>Purpose</Th>
                 <SortableTh fit
                   label="Models"
                   sortKey="models"
-                  sort={colSort}
-                  onSort={toggleSort}
+                  sort={sort}
+                  onSort={list.toggleSort}
                   numeric
                 />
                 <SortableTh fit
                   label="Agents"
                   sortKey="agents"
-                  sort={colSort}
-                  onSort={toggleSort}
+                  sort={sort}
+                  onSort={list.toggleSort}
                   numeric
                 />
                 <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
-              {sorted.map((collection) => (
+              {pageRows.map((collection) => (
                 <Tr
                   key={collection.id}
                   interactive

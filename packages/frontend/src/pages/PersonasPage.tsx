@@ -13,7 +13,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, SquarePen, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import {
@@ -24,6 +24,7 @@ import {
   PageHeader,
   RowActionButton,
   RowActions,
+  SortableTh,
   Table,
   TableFrame,
   TableSkeleton,
@@ -34,7 +35,20 @@ import {
   useToast,
   TdDate,
 } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortValue } from '../lib/compare';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { deletePersona, listPersonas, type Persona } from '../lib/personas';
+
+type SortKey = 'name' | 'version' | 'updated';
+
+/** Sort only: the page has no search or filters. In the URL like every list. */
+const LIST_SCHEMA: ListStateSchema<SortKey, never> = {
+  sort: {
+    keys: { name: 'asc', version: 'desc', updated: 'desc' },
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {},
+};
 
 export function PersonasPage() {
   const navigate = useNavigate();
@@ -42,6 +56,20 @@ export function PersonasPage() {
   const { toast } = useToast();
   const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
   const [deleting, setDeleting] = useState<Persona | null>(null);
+  const { sort, toggleSort } = useListState('personas', LIST_SCHEMA);
+  const rows = useMemo(() => {
+    const accessor = (persona: Persona): SortValue => {
+      switch (sort.key) {
+        case 'name':
+          return persona.name;
+        case 'version':
+          return persona.version;
+        case 'updated':
+          return timeValue(persona.updated_at);
+      }
+    };
+    return [...(personas.data?.items ?? [])].sort(byKey(accessor, sort.direction, byNameThenId));
+  }, [personas.data, sort]);
 
   const remove = useMutation({
     mutationFn: (id: string) => deletePersona(id),
@@ -95,14 +123,14 @@ export function PersonasPage() {
           <Table>
             <thead>
               <Tr>
-                <Th>Name</Th>
-                <Th fit>Version</Th>
-                <Th fit>Updated</Th>
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
+                <SortableTh fit label="Version" sortKey="version" sort={sort} onSort={toggleSort} />
+                <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={toggleSort} />
                 <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
-              {personas.data.items.map((persona: Persona) => (
+              {rows.map((persona: Persona) => (
                 <Tr key={persona.id}>
                   {/* The name is the way in, the way every other listing opens
                       its record — the row action beside it is the one that

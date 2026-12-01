@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp, TdDate } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, SortChip, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast, Timestamp, TdDate } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -50,10 +50,11 @@ import {
   type Credential,
   type TestConnectionResult,
 } from '../lib/credentials';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import { usePinned } from '../lib/pinned';
-import { useSort } from '../lib/sort';
 import { cn } from '../lib/utils';
 
 const PAGE_SIZE = 24;
@@ -87,13 +88,10 @@ function matchesTab(row: Credential, tab: TabKey): boolean {
 
 type SortKey = 'name' | 'type' | 'added';
 
-/** The resting order. Sorting by it is not a filter you applied. */
-const DEFAULT_SORT: SortKey = 'name';
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'type', label: 'Type' },
-  { value: 'added', label: 'Recently added' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'type', label: 'Type', natural: 'asc' },
+  { value: 'added', label: 'Added', natural: 'desc' },
 ];
 
 const ANY = '';
@@ -105,6 +103,19 @@ const STATUS_OPTIONS = [
   { value: 'expired', label: 'Reconnect required' },
   { value: 'no_secret', label: 'No secret stored' },
 ];
+
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'type' | 'status' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {
+    type: { default: ANY },
+    status: { default: ANY, values: STATUS_OPTIONS.map((o) => o.value) },
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
 
 function matchesStatus(row: Credential, status: string): boolean {
   if (status === ANY) return true;
@@ -126,18 +137,19 @@ export function CredentialsPage() {
   );
   const [confirming, setConfirming] = useState<Credential | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [type, setType] = useState(ANY);
-  const [status, setStatus] = useState(ANY);
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [tab, setTab] = useState<TabKey>('all');
+  // Search, sort, filters, tab and page live in the URL (`useListState`), so a
+  // filtered list survives a reload and can be linked. View and pins don't.
+  const list = useListState('credentials', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const type = list.filters.type;
+  const status = list.filters.status;
+  const tab = list.filters.tab as TabKey;
   // **Table by default, unlike most listings.** A credential has no visual
   // identity to recognise and five facts worth reading at once — type, secret,
   // sign-in state, the last probe's result and when it was added. A card can
   // carry three of those; the grid would be a worse view of the same rows. The
   // toggle is still here, and the choice still persists.
   const [view, setView] = useListView('credentials', 'table');
-  const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune } = usePinned('credentials');
 
   const items = useMemo(() => credentials.data?.items ?? [], [credentials.data]);
@@ -225,38 +237,31 @@ export function CredentialsPage() {
         matchesTab(row, tab),
       [search, type, status, tab],
     ),
-    compare: useCallback(
-      (a: Credential, b: Credential) => {
-        if (sort === 'type') return a.type.localeCompare(b.type) || a.name.localeCompare(b.name);
-        if (sort === 'added') return b.created_at.localeCompare(a.created_at);
-        return a.name.localeCompare(b.name);
-      },
-      [sort],
-    ),
+    // One sort for the whole list, set from the chip or a header; it reads
+    // the figure each column shows (the type by its display name).
+    compare: useMemo(() => {
+      const accessor = (row: Credential): SortValue => {
+        switch (sort.key) {
+          case 'name':
+            return row.name;
+          case 'type':
+            return typeLabel(row.type);
+          case 'added':
+            return timeValue(row.created_at);
+        }
+      };
+      return byKey(accessor, sort.direction, byNameThenId);
+    }, [sort, typeLabel]),
     pinned,
     page,
     pageSize: PAGE_SIZE,
   });
 
-  // Column sort applies within the page's sort, on the table view only.
-  const { sort: colSort, sorted, toggleSort } = useSort(pageRows, {
-    name: (row: Credential) => row.name,
-    type: (row: Credential) => row.type,
-    added: (row: Credential) => row.created_at,
-  });
+  const activeFilters = list.activeFilterCount - (tab !== 'all' ? 1 : 0);
+  const filtersActive = list.filtersActive;
 
-  const activeFilters = (type !== ANY ? 1 : 0) + (status !== ANY ? 1 : 0);
-  const filtersActive = search !== '' || activeFilters > 0 || tab !== 'all';
-
-  const clearFilters = () => {
-    setSearch('');
-    setType(ANY);
-    setStatus(ANY);
-    setTab('all');
-    setPage(1);
-    // Sort is left alone: an ordering choice never causes an empty result, so
-    // resetting it would be a surprising no-op.
-  };
+  /** Leaves sort alone: an ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   const actionsFor = (row: Credential) =>
     credentialActions({
@@ -294,10 +299,7 @@ export function CredentialsPage() {
         className="mt-6"
         search={{
           value: search,
-          onChange: (value) => {
-            setSearch(value);
-            setPage(1);
-          },
+          onChange: setSearch,
           placeholder: 'Search credentials…',
           label: 'Search credentials',
         }}
@@ -310,12 +312,11 @@ export function CredentialsPage() {
               withLabels
               aria-label="Credentials view"
             />
-            <FilterChip
-              label={`Sort: ${SORT_OPTIONS.find((option) => option.value === sort)?.label}`}
+            <SortChip
               options={SORT_OPTIONS}
-              selected={sort}
-              defaultValue={DEFAULT_SORT}
-              onSelect={(value) => setSort(value as SortKey)}
+              sort={sort}
+              isDefault={list.sortIsDefault}
+              onChange={list.setSort}
             />
           </>
         }
@@ -325,19 +326,13 @@ export function CredentialsPage() {
             label="Type"
             options={typeOptions}
             selected={type || undefined}
-            onSelect={(value) => {
-              setType(value);
-              setPage(1);
-            }}
+            onSelect={(value) => setFilter('type', value)}
           />
           <FilterChip
             label="Status"
             options={STATUS_OPTIONS}
             selected={status || undefined}
-            onSelect={(value) => {
-              setStatus(value);
-              setPage(1);
-            }}
+            onSelect={(value) => setFilter('status', value)}
           />
         </FilterBar>
       </ListToolbar>
@@ -345,10 +340,7 @@ export function CredentialsPage() {
       <Tabs
         className="mt-3"
         value={tab}
-        onValueChange={(value) => {
-          setTab(value as TabKey);
-          setPage(1);
-        }}
+        onValueChange={(value) => setFilter('tab', value)}
       >
         <TabsList aria-label="Credential status" variant="underline">
           {TABS.map((entry) => (
@@ -474,17 +466,17 @@ export function CredentialsPage() {
           <Table>
             <thead>
               <tr>
-                <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
-                <SortableTh fit label="Type" sortKey="type" sort={colSort} onSort={toggleSort} />
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit label="Type" sortKey="type" sort={sort} onSort={list.toggleSort} />
                 <Th fit>Secret</Th>
                 <Th fit>Status</Th>
                 <Th>Health</Th>
-                <SortableTh fit label="Added" sortKey="added" sort={colSort} onSort={toggleSort} />
+                <SortableTh fit label="Added" sortKey="added" sort={sort} onSort={list.toggleSort} />
                 <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
-              {sorted.map((row) => {
+              {pageRows.map((row) => {
                 const probe = testResults[row.id];
                 return (
                   <Tr

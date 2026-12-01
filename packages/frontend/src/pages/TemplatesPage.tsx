@@ -21,6 +21,7 @@ import {
   EntityCardSkeleton,
   FilterBar,
   FilterChip,
+  SortChip,
   LIST_PAGE_FRAME,
   ListToolbar,
   PageHeader,
@@ -41,6 +42,8 @@ import { ImportWizard } from '../components/templates/ImportWizard';
 import { TemplateCard } from '../components/templates/TemplateCard';
 import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
 import { useSession, useCan } from '../lib/session';
+import { byKey, type SortDirection, type SortValue } from '../lib/compare';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
 import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
 import {
@@ -85,13 +88,26 @@ const READINESS_OPTIONS: { value: CatalogReadiness | ''; label: string }[] = [
 
 type SortKey = 'recommended' | 'name' | 'setup-time';
 
-const DEFAULT_SORT: SortKey = 'recommended';
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'recommended', label: 'Recommended' },
-  { value: 'name', label: 'Name' },
-  { value: 'setup-time', label: 'Quickest setup' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'recommended', label: 'Recommended', natural: 'asc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'setup-time', label: 'Setup time', natural: 'asc' },
 ];
+
+/** Everything about the list that a link should carry. `tab` is a tier, or
+ *  `installed` for what you have imported. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'category' | 'readiness' | 'integration' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'recommended', direction: 'asc' },
+  },
+  filters: {
+    category: { default: ANY_CATEGORY },
+    readiness: { default: ANY_READINESS, values: READINESS_OPTIONS.map((o) => o.value) },
+    integration: { default: ANY_INTEGRATION },
+    tab: { default: 'all', values: [...TIERS, 'installed'] },
+  },
+};
 
 const PAGE_SIZE = 12;
 const LOADING_CARD_COUNT = 6;
@@ -422,20 +438,20 @@ export function TemplatesPage() {
   const [highlightInstallId, setHighlightInstallId] = useState<string | null>(null);
   const [managing, setManaging] = useState<CatalogEntry | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState(ANY_CATEGORY);
-  const [readiness, setReadiness] = useState<CatalogReadiness | ''>(ANY_READINESS);
-  const [integration, setIntegration] = useState(ANY_INTEGRATION);
+  // Search, sort, facets, tab and page live in the URL (`useListState`).
+  const list = useListState('templates', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const { category, integration } = list.filters;
+  const readiness = list.filters.readiness as CatalogReadiness | '';
   /* §2.2 leads with All, and C3 gave the page four populated tiers to lead
      over. Landing on `official` made the other three feel like somewhere else
-     to go rather than part of one catalog. */
-  const [tier, setTier] = useState<Tier>('all');
-  /* What you have imported is a view of this page, not a block above it: the
+     to go rather than part of one catalog.
+     What you have imported is a view of this page, not a block above it: the
      catalog is the point of the page, and a long install history in front of
-     it buried the templates. */
-  const [view, setView] = useState<'catalog' | 'installed'>('catalog');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [page, setPage] = useState(1);
+     it buried the templates. It shares the tab strip, so it is one `tab`. */
+  const view: 'catalog' | 'installed' = list.filters.tab === 'installed' ? 'installed' : 'catalog';
+  const tier: Tier = view === 'installed' ? 'all' : (list.filters.tab as Tier);
+  const showInstalled = () => setFilter('tab', 'installed');
 
   const allEntries = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
   const federation: CatalogFederation = catalog.data?.federation ?? {
@@ -516,18 +532,22 @@ export function TemplatesPage() {
 
   const visible = useMemo(() => {
     const filtered = tier === 'all' ? matching : matching.filter((entry) => entry.trust === tier);
-    const compare = (a: CatalogEntry, b: CatalogEntry) => {
-      switch (sort) {
+    // "Recommended" is the catalog's own order; reversed, it is that order
+    // backwards. Ties fall back to the catalog's order too.
+    const rank = new Map(allEntries.map((entry, index) => [entry, index] as const));
+    const accessor = (entry: CatalogEntry): SortValue => {
+      switch (sort.key) {
         case 'name':
-          return a.title.localeCompare(b.title);
+          return entry.title;
         case 'setup-time':
-          return a.setup_minutes - b.setup_minutes;
+          return entry.setup_minutes;
         case 'recommended':
-          return 0; // the catalog's own order
+          return rank.get(entry) ?? null;
       }
     };
-    return [...filtered].sort(compare);
-  }, [matching, tier, sort]);
+    const tiebreak = (a: CatalogEntry, b: CatalogEntry) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0);
+    return [...filtered].sort(byKey(accessor, sort.direction, tiebreak));
+  }, [allEntries, matching, tier, sort]);
 
   const pageCount = pageCountOf(visible.length, PAGE_SIZE);
   const current = clampPage(page, pageCount);
@@ -536,11 +556,7 @@ export function TemplatesPage() {
   /** Leaves `sort` and `tier` alone — an ordering or tier choice never causes
    *  an empty result by itself the way search/category/readiness do. */
   function clearFilters() {
-    setSearch('');
-    setCategory(ANY_CATEGORY);
-    setReadiness(ANY_READINESS);
-    setIntegration(ANY_INTEGRATION);
-    setPage(1);
+    list.clearFiltersExcept(['tab']);
   }
 
   /* One entry per *distinct* reason, carrying every tab it explains. */
@@ -560,8 +576,7 @@ export function TemplatesPage() {
   /** §2.7's second escape hatch: switch to All and **keep the query**. The
    *  point is to answer "is it anywhere?" without retyping. */
   function searchAllTiers() {
-    setTier('all');
-    setPage(1);
+    setFilter('tab', 'all');
   }
 
   return (
@@ -622,21 +637,17 @@ export function TemplatesPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: (value) => {
-                setSearch(value);
-                setPage(1);
-              },
+              onChange: setSearch,
               placeholder: 'Search templates…',
               label: 'Search templates',
             }}
             trailing={
               <>
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                <SortChip
                   options={SORT_OPTIONS}
-                  selected={sort}
-                  defaultValue={DEFAULT_SORT}
-                  onSelect={(value) => setSort(value as SortKey)}
+                  sort={sort}
+                  isDefault={list.sortIsDefault}
+                  onChange={list.setSort}
                 />
               </>
             }
@@ -652,10 +663,7 @@ export function TemplatesPage() {
                         id: 'integration',
                         label: 'Integration',
                         active: Boolean(integration),
-                        onRemove: () => {
-                          setIntegration(ANY_INTEGRATION);
-                          setPage(1);
-                        },
+                        onRemove: () => setFilter('integration', ANY_INTEGRATION),
                         chip: (
                           <FilterChip
                             label="Integration"
@@ -664,10 +672,7 @@ export function TemplatesPage() {
                               ...integrationOptions,
                             ]}
                             selected={integration || undefined}
-                            onSelect={(value) => {
-                              setIntegration(value);
-                              setPage(1);
-                            }}
+                            onSelect={(value) => setFilter('integration', value)}
                           />
                         ),
                       },
@@ -679,19 +684,13 @@ export function TemplatesPage() {
                 label="Category"
                 options={[{ value: ANY_CATEGORY, label: 'Any category' }, ...categoryOptions]}
                 selected={category || undefined}
-                onSelect={(value) => {
-                  setCategory(value);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('category', value)}
               />
               <FilterChip
                 label="Readiness"
                 options={READINESS_OPTIONS}
                 selected={readiness || undefined}
-                onSelect={(value) => {
-                  setReadiness(value as CatalogReadiness | '');
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('readiness', value)}
               />
             </FilterBar>
           </ListToolbar>
@@ -700,15 +699,7 @@ export function TemplatesPage() {
           <Tabs
             className="mt-3"
             value={view === 'installed' ? 'installed' : tier}
-            onValueChange={(value) => {
-              if (value === 'installed') {
-                setView('installed');
-                return;
-              }
-              setView('catalog');
-              setTier(value as Tier);
-              setPage(1);
-            }}
+            onValueChange={(value) => setFilter('tab', value)}
           >
             <TabsList aria-label="Template source" variant="underline">
               {TIERS.map((key) => {
@@ -876,7 +867,7 @@ export function TemplatesPage() {
           onClose={() => setSource(null)}
           onViewPackage={(installId) => {
             setHighlightInstallId(installId);
-            setView('installed');
+            showInstalled();
             setSource(null);
             void queryClient.invalidateQueries({ queryKey: ['template-catalog'] });
           }}

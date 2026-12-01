@@ -16,7 +16,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreVertical, Plus, SquarePen, Star, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import {
@@ -31,6 +31,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   PageHeader,
+  SortableTh,
   Table,
   TableFrame,
   TableSkeleton,
@@ -41,6 +42,8 @@ import {
   Tr,
   useToast,
 } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortValue } from '../lib/compare';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { providerLabel } from '../lib/model-providers';
 import {
   deleteModelProfile,
@@ -50,12 +53,39 @@ import {
   type ModelProfile,
 } from '../lib/models';
 
+type SortKey = 'name' | 'model' | 'for' | 'updated';
+
+/** Sort only: the page has no search or filters. In the URL like every list. */
+const LIST_SCHEMA: ListStateSchema<SortKey, never> = {
+  sort: {
+    keys: { name: 'asc', model: 'asc', for: 'asc', updated: 'desc' },
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {},
+};
+
 export function ModelsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const [deleting, setDeleting] = useState<ModelProfile | null>(null);
+  const { sort, toggleSort } = useListState('models', LIST_SCHEMA);
+  const rows = useMemo(() => {
+    const accessor = (profile: ModelProfile): SortValue => {
+      switch (sort.key) {
+        case 'name':
+          return profile.name;
+        case 'model':
+          return `${providerLabel(profile.provider)} · ${profile.model}`;
+        case 'for':
+          return modalityLabel(profile.modality);
+        case 'updated':
+          return timeValue(profile.updated_at);
+      }
+    };
+    return [...(profiles.data?.items ?? [])].sort(byKey(accessor, sort.direction, byNameThenId));
+  }, [profiles.data, sort]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
@@ -121,17 +151,17 @@ export function ModelsPage() {
           <Table>
             <thead>
               <Tr>
-                <Th>Name</Th>
-                <Th>Model</Th>
-                <Th fit>For</Th>
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Model" sortKey="model" sort={sort} onSort={toggleSort} />
+                <SortableTh fit label="For" sortKey="for" sort={sort} onSort={toggleSort} />
                 <Th fit>Key</Th>
                 <Th fit>Default</Th>
-                <Th fit>Updated</Th>
+                <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={toggleSort} />
                 <Th fit aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
-              {profiles.data.items.map((profile: ModelProfile) => (
+              {rows.map((profile: ModelProfile) => (
                 <Tr
                   key={profile.id}
                   interactive

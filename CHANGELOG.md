@@ -21,6 +21,13 @@ section as the GitHub Release notes (see `RELEASING.md`).
   tab, sort and page survive a reload and the Back button, and a copied link
   opens the list the way you see it. Each list also remembers the last sort you
   chose.
+- **Every list sorts from its column headers, and keeps its state in the URL.**
+  Credentials, Evaluations, Skills, Knowledge, Tools & MCP, Model collections,
+  Templates, Models, Personas and Widgets now work like Workflows and Agents:
+  click a header to sort, click again to reverse, and the Sort control has a
+  direction button. Search, filters, tab, sort and page survive a reload and can
+  be shared as a link. On Credentials and Evaluations, a header used to re-sort
+  only the page on screen. It now sorts the whole list.
 - **Sorting Runs covers every run, not only the ones loaded.** Sorting by Cost
   or Duration used to rank only the pages already on screen. The server now
   sorts the whole list, and "Load more" continues in that order. Runs still in

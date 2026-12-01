@@ -156,6 +156,13 @@ describe('useListState', () => {
     expect(params.get('sort')).toBe('name');
   });
 
+  it('can keep named filters while clearing the rest, in one write', () => {
+    const { result } = mount('/flows?q=x&status=draft&tab=stale&sort=name&page=2');
+    act(() => result.current.state.clearFiltersExcept(['tab']));
+    const params = query(result);
+    expect(Object.fromEntries(params)).toEqual({ tab: 'stale', sort: 'name' });
+  });
+
   it('remembers the last sort per workspace and list', async () => {
     const { result } = mount();
     await waitFor(() => {

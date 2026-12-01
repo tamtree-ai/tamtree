@@ -63,6 +63,10 @@ export interface ListState<K extends string, F extends string> {
   filtersActive: boolean;
   /** Clears search and filters, leaves sort and view alone. */
   clearFilters: () => void;
+  /** The same, keeping the named filters (e.g. a tier tab that can't empty
+   *  the list by itself). One history entry: two separate writes in one
+   *  handler would lose the first. */
+  clearFiltersExcept: (keep: readonly F[]) => void;
   /** 1-based. Clamping to the page count is `listPipeline`'s job. */
   page: number;
   setPage: (page: number) => void;
@@ -195,11 +199,16 @@ export function useListState<K extends string, F extends string>(
     [setFilters],
   );
 
-  const clearFilters = useCallback(() => {
-    const patch: Record<string, null> = { q: null };
-    for (const name of filterNames) patch[name] = null;
-    update(patch);
-  }, [update, filterNames]);
+  const clearFiltersExcept = useCallback(
+    (keep: readonly F[]) => {
+      const patch: Record<string, null> = { q: null };
+      for (const name of filterNames) if (!keep.includes(name)) patch[name] = null;
+      update(patch);
+    },
+    [update, filterNames],
+  );
+
+  const clearFilters = useCallback(() => clearFiltersExcept([]), [clearFiltersExcept]);
 
   const setPage = useCallback(
     (next: number) => update({ page: next <= 1 ? null : String(next) }, { resetPage: false }),
@@ -219,6 +228,7 @@ export function useListState<K extends string, F extends string>(
     activeFilterCount,
     filtersActive: search !== '' || activeFilterCount > 0,
     clearFilters,
+    clearFiltersExcept,
     page,
     setPage,
   };

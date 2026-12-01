@@ -23,9 +23,11 @@ import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, P
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast, TdDate } from '../components/ui';
+import { AttentionQueue, Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, FilterChipGroup, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, SortableTh, SortChip, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast, TdDate } from '../components/ui';
 import { countOrDash } from '../lib/format';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortState, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import {
   authTypeLabel,
@@ -81,18 +83,20 @@ const AUTH_OPTIONS: { value: AuthFilter; label: string }[] = [
   { value: 'oauth2', label: 'OAuth' },
 ];
 
-type SortKey = 'updated' | 'name' | 'synced' | 'used';
+/** The servers table's columns, plus `updated`, which only the cards show.
+ *  Agents and calls come from the 7-day rollup, the window the table shows. */
+type SortKey = 'updated' | 'name' | 'auth' | 'tools' | 'agents' | 'calls' | 'synced';
 
-/** Sort always has a value; `defaultValue` keeps the chip from reading as an
- *  active filter beside chips that genuinely are not. */
-const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'synced', label: 'Recently synced' },
-  { value: 'used', label: 'Most used' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'auth', label: 'Auth', natural: 'asc' },
+  { value: 'tools', label: 'Tools', natural: 'desc' },
+  { value: 'agents', label: 'Agents', natural: 'desc' },
+  { value: 'calls', label: 'Calls · 7d', natural: 'desc' },
+  { value: 'synced', label: 'Last synced', natural: 'desc' },
 ];
 
 type ToolRiskFilter = 'all' | 'readonly' | 'gated';
@@ -138,24 +142,28 @@ function matchesServerTab(_server: McpServer, item: McpServerRollupItem | undefi
   }
 }
 
-function compareServers(
-  a: McpServer,
-  b: McpServer,
-  sort: SortKey,
+/** What each servers-table column shows, as a sort value. A server never
+ *  synced, or missing from a rollup that failed to load, sorts last. */
+function serverSortValue(
+  server: McpServer,
+  key: SortKey,
   rollupById: Map<string, McpServerRollupItem>,
-): number {
-  switch (sort) {
+): SortValue {
+  switch (key) {
     case 'updated':
-      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+      return timeValue(server.updated_at);
     case 'name':
-      return a.name.localeCompare(b.name);
-    case 'synced': {
-      const at = a.last_sync_at ? new Date(a.last_sync_at).getTime() : -Infinity;
-      const bt = b.last_sync_at ? new Date(b.last_sync_at).getTime() : -Infinity;
-      return bt - at;
-    }
-    case 'used':
-      return (rollupById.get(b.id)?.calls ?? 0) - (rollupById.get(a.id)?.calls ?? 0);
+      return server.name;
+    case 'auth':
+      return authTypeLabel(server.auth_type);
+    case 'tools':
+      return server.tool_count;
+    case 'agents':
+      return rollupById.get(server.id)?.agents_using ?? null;
+    case 'calls':
+      return rollupById.get(server.id)?.calls ?? null;
+    case 'synced':
+      return timeValue(server.last_sync_at);
   }
 }
 
@@ -409,6 +417,8 @@ function ServerCard({
 }
 
 function ServersTable({
+  sort,
+  onSort,
   servers,
   rollupById,
   pinned,
@@ -419,6 +429,8 @@ function ServersTable({
   syncingId,
   approvingId,
 }: {
+  sort: SortState<SortKey>;
+  onSort: (key: SortKey) => void;
   servers: McpServer[];
   /** For the Agents and Calls columns; `—` while it loads. */
   rollupById: Map<string, McpServerRollupItem>;
@@ -436,13 +448,13 @@ function ServersTable({
       <Table>
         <thead>
           <Tr>
-            <Th>Name</Th>
-            <Th fit>Auth</Th>
-            <Th fit numeric>Tools</Th>
-            <Th fit numeric>Agents</Th>
-            <Th fit numeric>Calls · 7d</Th>
+            <SortableTh label="Name" sortKey="name" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Auth" sortKey="auth" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Tools" sortKey="tools" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Agents" sortKey="agents" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Calls · 7d" sortKey="calls" sort={sort} onSort={onSort} />
             <Th fit>Status</Th>
-            <Th fit>Last synced</Th>
+            <SortableTh fit label="Last synced" sortKey="synced" sort={sort} onSort={onSort} />
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
@@ -554,6 +566,20 @@ function ServersStatStrip({
 
 const LOADING_CARD_COUNT = 6;
 
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'status' | 'auth' | 'risk' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'updated', direction: 'desc' },
+  },
+  filters: {
+    status: { default: '', values: STATUS_OPTIONS.map((o) => o.value) },
+    auth: { default: '', values: AUTH_OPTIONS.map((o) => o.value) },
+    risk: { default: 'all', values: TOOL_RISK_FILTERS.map((o) => o.key) },
+    tab: { default: 'servers', values: TABS.map((t) => t.key) },
+  },
+};
+
 export function ToolsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -564,14 +590,15 @@ export function ToolsPage() {
   const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7), retry: 1 });
   const tools = useQuery({ queryKey: ['tools', 'approved'], queryFn: () => listTools('approved') });
 
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<StatusFilter>('');
-  const [auth, setAuth] = useState<AuthFilter>('');
-  const [toolsRisk, setToolsRisk] = useState<ToolRiskFilter>('all');
-  const [tab, setTab] = useState<TabKey>('servers');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  // Search, sort, filters, tab and page live in the URL (`useListState`).
+  // "Needs attention only" is a view of the queue above, so it stays local.
+  const list = useListState('mcp-servers', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const status = list.filters.status as StatusFilter;
+  const auth = list.filters.auth as AuthFilter;
+  const toolsRisk = list.filters.risk as ToolRiskFilter;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('mcp-servers');
-  const [page, setPage] = useState(1);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedTool, setSelectedTool] = useState<Tool | null>(null);
   const [disconnecting, setDisconnecting] = useState<McpServer | null>(null);
@@ -653,8 +680,13 @@ export function ToolsPage() {
         (!attentionOnly || serverAttentionItem(server, rollupById.get(server.id)) !== null),
       [needle, status, auth, tab, attentionOnly, rollupById],
     ),
-    compare: useCallback(
-      (a: McpServer, b: McpServer) => compareServers(a, b, sort, rollupById),
+    compare: useMemo(
+      () =>
+        byKey(
+          (server: McpServer) => serverSortValue(server, sort.key, rollupById),
+          sort.direction,
+          byNameThenId,
+        ),
       [sort, rollupById],
     ),
     pinned,
@@ -692,13 +724,8 @@ export function ToolsPage() {
   const attentionOverflow = attentionResults.length - attentionItems.length;
 
   function clearFilters() {
-    setSearch('');
-    setStatus('');
-    setAuth('');
-    setToolsRisk('all');
-    setTab('servers');
+    list.clearFilters();
     setAttentionOnly(false);
-    setPage(1);
   }
 
   const totals = rollup.data?.totals;
@@ -751,10 +778,7 @@ export function ToolsPage() {
               className="mt-6"
               search={{
                 value: search,
-                onChange: (value) => {
-                  setSearch(value);
-                  setPage(1);
-                },
+                onChange: setSearch,
                 placeholder: tab === 'all' ? 'Search tools…' : 'Search servers…',
                 label: tab === 'all' ? 'Search tools' : 'Search servers',
               }}
@@ -768,12 +792,11 @@ export function ToolsPage() {
                       withLabels
                       aria-label="Servers view"
                     />
-                    <FilterChip
-                      label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                    <SortChip
                       options={SORT_OPTIONS}
-                      selected={sort}
-                      defaultValue={DEFAULT_SORT}
-                      onSelect={(value) => setSort(value as SortKey)}
+                      sort={sort}
+                      isDefault={list.sortIsDefault}
+                      onChange={list.setSort}
                     />
                   </>
                 )
@@ -787,7 +810,7 @@ export function ToolsPage() {
                   aria-label="Risk level"
                   items={TOOL_RISK_FILTERS.map((entry) => ({ value: entry.key, label: entry.label }))}
                   value={toolsRisk}
-                  onChange={setToolsRisk}
+                  onChange={(value) => setFilter('risk', value)}
                 />
               )}
               {tab !== 'all' && (
@@ -796,19 +819,13 @@ export function ToolsPage() {
                     label="Status"
                     options={STATUS_OPTIONS}
                     selected={status || undefined}
-                    onSelect={(value) => {
-                      setStatus(value as StatusFilter);
-                      setPage(1);
-                    }}
+                    onSelect={(value) => setFilter('status', value)}
                   />
                   <FilterChip
                     label="Auth"
                     options={AUTH_OPTIONS}
                     selected={auth || undefined}
-                    onSelect={(value) => {
-                      setAuth(value as AuthFilter);
-                      setPage(1);
-                    }}
+                    onSelect={(value) => setFilter('auth', value)}
                   />
                 </FilterBar>
               )}
@@ -818,10 +835,7 @@ export function ToolsPage() {
           <Tabs
             className="mt-3"
             value={tab}
-            onValueChange={(value) => {
-              setTab(value as TabKey);
-              setPage(1);
-            }}
+            onValueChange={(value) => setFilter('tab', value)}
           >
             <TabsList aria-label="Tools view" variant="underline">
               {TABS.map((entry) => (
@@ -922,6 +936,8 @@ export function ToolsPage() {
               </CardGrid>
             ) : (
               <ServersTable
+                sort={sort}
+                onSort={list.toggleSort}
                 servers={serverRows}
                 rollupById={rollupById}
                 pinned={pinned}

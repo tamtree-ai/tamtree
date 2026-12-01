@@ -312,7 +312,7 @@ describe('KnowledgePage', () => {
     mount();
     await screen.findByText('Small');
     openMenu(screen.getByRole('button', { name: /Sort:/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Most documents' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Documents' }));
 
     await waitFor(() => {
       /* Records only — the hero's outbound "Learn more" is a link as well. */

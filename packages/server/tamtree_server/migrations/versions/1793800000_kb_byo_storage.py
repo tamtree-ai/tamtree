@@ -1,7 +1,7 @@
 """knowledge-plugins A3 (ADR D1): knowledge lives only in the store the customer brings.
 
-Start fresh, with no legacy path: no knowledge base is live (Malith,
-2026-10-28), so rather than migrate chunk rows into stores nobody has configured,
+Start fresh, with no legacy path: no knowledge base is live, so rather
+than migrate chunk rows into stores nobody has configured,
 this deletes every knowledge base and removes the tables that held knowledge
 *content* in Tamtree.
 

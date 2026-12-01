@@ -80,7 +80,7 @@
   /* ── Brand: Ember ──────────────────────────────────────────────────────────
      #ea580c is the accent: marks, rings, tints, the drop-cap, anything that is
      not small text. Small text in brand meets WCAG AA (4.5:1), and that takes
-     two darker steps (enterprise-ui-polish T5, D2, Prasad 2026-11-21):
+     two darker steps:
 
      --brand-solid #c2410c is the filled button. White on it is 5.18:1; on
        #ea580c it was 3.56:1, which cleared 1.4.11's 3:1 for non-text UI but not

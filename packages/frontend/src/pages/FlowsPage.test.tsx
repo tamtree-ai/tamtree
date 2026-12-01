@@ -953,7 +953,7 @@ describe('FlowsPage page frame', () => {
     // Round 6: status is an icon beside the kind icon in the Name cell, with
     // the word as its name and tooltip; no Status column.
     expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull();
-    // Prasad, round 6: a Created column beside Updated.
+    // A Created column beside Updated.
     expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
     const draft = within(row('One-off')).getByRole('img', { name: 'Draft' });
     expect(draft.getAttribute('title')).toBe('Draft');
@@ -996,7 +996,7 @@ describe('FlowsPage page frame', () => {
     expect(screen.getByText('Draft ·')).toBeTruthy();
     expect(await screen.findByText(/No runs in 30d · updated/)).toBeTruthy();
     expect(screen.getByText('Blocked')).toBeTruthy();
-    // Every card marks its kind with an icon, crew or not (Prasad, 2026-11-21).
+    // Every card marks its kind with an icon, crew or not.
     expect(screen.getAllByRole('img', { name: 'Step-by-step workflow' })).toHaveLength(2);
   });
 

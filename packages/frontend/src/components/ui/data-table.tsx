@@ -333,8 +333,8 @@ export function RowExpander({
         className,
       )}
     >
-      {/* The same 16px soft disc as the D / P status marks it sits beside
-          (Prasad, 2026-11-22), so the name's trailing icons read as one set. */}
+      {/* The same 16px soft disc as the D / P status marks it sits beside,
+          so the name's trailing icons read as one set. */}
       <span
         aria-hidden
         className={cn(

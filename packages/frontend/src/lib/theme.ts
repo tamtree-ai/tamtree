@@ -8,7 +8,7 @@
  * the account's value win once the session loads, so the theme follows the
  * user to another browser.
  *
- * No stored choice = follow the OS (D7, Prasad 2026-11-21), on the login pages
+ * No stored choice = follow the OS, on the login pages
  * and in the app alike. It used to be dark. The old `tamtree-theme` key (the
  * resolved theme) is no longer read: with the OS as the default, a cached
  * resolved theme would pin whatever the OS said on the first visit.

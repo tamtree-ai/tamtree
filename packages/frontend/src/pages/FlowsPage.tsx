@@ -669,7 +669,7 @@ function FlowPinToggle({
 }
 
 /** The published version beside the kind icon, in the card's corner and the
- *  table's name cell alike (Prasad, 2026-11-21: not a column of its own).
+ *  table's name cell alike (not a column of its own).
  *  Nothing for a flow never published: `v0` on every draft was a repeated mark. */
 function FlowVersion({ version }: { version: number }) {
   return version > 0 ? <Identifier className="shrink-0">v{version}</Identifier> : null;
@@ -835,7 +835,7 @@ function FlowCard({
       leading={<IdentityTile id={flow.id} label={flow.name} size="sm" />}
       title={flow.name}
       /* Kind and version sit in the card's fixed top-right corner, not after
-         the name (Prasad, 2026-11-21). A version is news only once there is
+         the name. A version is news only once there is
          one: `v0` on every draft was a repeated mark. */
       badge={
         <>
@@ -946,7 +946,7 @@ function FlowCard({
  *  (enterprise-ui-polish T10). Unknown reads `—`, never a fabricated 0
  *  (IA10); a flow with no runs has no success rate to state. */
 /** Below this many runs a success rate is an anecdote, not a rate (T20b, F23):
- *  one failed run is "0%". Round 6 (Prasad): the cell is always a percentage so
+ *  one failed run is "0%". The cell is always a percentage so
  *  the column reads one way; under this sample it stays muted and never turns
  *  amber, and its title says why. (It was a "1/4" count, which read as a
  *  second format in the same column.) */

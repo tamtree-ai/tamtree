@@ -35,8 +35,8 @@ export interface EntityCardProps {
   title: ReactNode;
   /** The record's meta: a version, a kind icon (`<Identifier>v35</Identifier>`).
    *  Pinned to the card's top-right corner, not after the name, so it sits in
-   *  the same place on every card whatever the name's length (Prasad,
-   *  2026-11-21: it used to float with the title's last word). */
+   *  the same place on every card whatever the name's length (it used
+   *  to float with the title's last word). */
   badge?: ReactNode;
   /** Clamped to 2 lines. */
   description?: ReactNode;
@@ -52,7 +52,7 @@ export interface EntityCardProps {
    *  the caller controls (e.g. a pin toggle that stays visible once pinned,
    *  unlike `actions`, which is always hover/focus-only). */
   pin?: ReactNode;
-  /* No `tone` (2026-11-21, Prasad): a card never draws a coloured left edge.
+  /* No `tone`: a card never draws a coloured left edge.
      Status is said in words, by a badge or a count chip in `chips`. Table
      rows keep their edge (`TdTitle tone`). */
   className?: string;
@@ -93,7 +93,7 @@ export function EntityCard({
       <div className="flex items-start gap-3">
         {leading}
         <div className="min-w-0 flex-1">
-          {/* Same scale as the table row (Prasad, round 6): a `sm` tile and a
+          {/* Same scale as the table row: a `sm` tile and a
               `text-sm` medium title, centred on the tile while it fits one
               line. Callers pass `<IdentityTile size="sm" />` as `leading`. */}
           <div className="flex min-h-7 items-center">

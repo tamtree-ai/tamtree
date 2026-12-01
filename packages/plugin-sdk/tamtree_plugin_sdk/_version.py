@@ -771,7 +771,7 @@ from typing import Final
 # `Retriever.search(graph_expand=)`. A removal under a minor bump on purpose:
 # knowledge was not live, no plugin in or out of the repo used them, and a
 # 3.0.0 would refuse every unrelated `^2.0` plugin at boot for their sake
-# (Malith, 2026-10-28: no backward compatibility for knowledge). Graph
+# (a deliberate break: no backward compatibility for knowledge). Graph
 # retrieval is the `graph-lightrag` provider plugin. `testing` gains `KnowledgeProviderContract`
 # and `InMemoryKnowledgeProvider`. `vectorstore` gains the optional
 # `ChunkIterable` (`iter_chunks`), which `full_context` mode and the eval

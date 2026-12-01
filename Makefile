@@ -1,6 +1,7 @@
-# Product loop (WS8 "Local development shapes", D15):
+# Product loop (see CONTRIBUTING.md):
 #   make bootstrap   one-time setup: deps + infra + migrations
-#   make dev         api --reload + Vite dev server (workers join at P1.3)
+#   make dev         api --reload + Vite dev server
+#   make worker      both Temporal workers (second terminal; no hot reload)
 #   make gates       every gate CI runs
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
@@ -17,11 +18,11 @@ help: ## show this list of targets
 	@echo
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-# O2 drain-and-recycle (H12). Defaults to the single-container Compose shape
+# Plugin drain-and-recycle. Defaults to the single-container Compose shape
 # (`deploy/docker/docker-compose.yml`, service `tamtree`). Three shapes exist
 # now; the other two are one override each:
 #
-#   # production overlay (P2.1) — same service, both files, so the recycle
+#   # production overlay — same service, both files, so the recycle
 #   # inherits the prod limits and secrets instead of recreating the container
 #   # on base defaults:
 #   make plugins-recycle PLUGIN_SHAPE=prod
@@ -47,8 +48,8 @@ PLUGIN_REQUIREMENTS := deploy/docker/third-party-plugins.txt
 # database is reachable, and on every Compose shape that is *inside* a
 # container: neither the base file nor the prod overlay publishes Postgres on
 # the host, so a host-side CLI resolves TAMTREE_DATABASE_URL to the developer's
-# own dev database — a different instance with a different plugin set, or (as
-# found in P2.5) no plugin_set_revisions table at all.
+# own dev database — a different instance with a different plugin set, or no
+# plugin_set_revisions table at all.
 # Override for a bare-metal deployment where the app runs on the host:
 #   make plugins-recycle PLUGIN_CLI="uv run tamtree"
 PLUGIN_CLI ?= $(PLUGIN_COMPOSE) exec -T $(firstword $(PLUGIN_SERVICES)) tamtree
@@ -56,8 +57,7 @@ PLUGIN_CLI ?= $(PLUGIN_COMPOSE) exec -T $(firstword $(PLUGIN_SERVICES)) tamtree
 # Local dev runs the api/worker as the non-owner NOBYPASSRLS roles — the api as
 # `tamtree_app`, the worker as `tamtree_engine` (+ `tamtree_threads` for its
 # checkpointer pool) — exactly like Compose and prod, so Row-Level Security
-# actually enforces on a bare-metal dev box, not only in the test suite
-# (SEC-C1, §10.1). The owner `TAMTREE_DATABASE_URL` still runs migrations and
+# actually enforces on a bare-metal dev box, not only in the test suite. The owner `TAMTREE_DATABASE_URL` still runs migrations and
 # bootstrap. `provision-roles` (idempotent) gives these roles a LOGIN from the
 # passwords below; it is a prerequisite of `dev`/`worker` so they never fall
 # back to the superuser. Export any of these in your shell to point elsewhere.
@@ -77,7 +77,7 @@ bootstrap: ## deps + infra + migrations + runtime roles + dev fixtures
 	uv run tamtree db provision-roles
 	uv run tamtree seed --dev
 
-provision-roles: ## give the non-owner runtime roles a LOGIN so api/worker connect as them (SEC-C1)
+provision-roles: ## give the non-owner runtime roles a LOGIN so api/worker connect as them
 	uv run tamtree db provision-roles
 
 # The revision id is a Unix timestamp — seconds since the epoch, which carries
@@ -92,7 +92,7 @@ migration: ## new migration: make migration m="short_slug"
 		--rev-id "$$(date +%s)" -m "$(m)"
 	$(MAKE) --no-print-directory migration-heads
 
-# MO5: the boot preflight reads the packaged heads from a generated constant so
+# The boot preflight reads the packaged heads from a generated constant so
 # no role imports alembic. `make migration` regenerates it; run this after a
 # rebase that re-points a revision.
 migration-heads: ## regenerate tamtree_server/db/_heads.py from the migration scripts
@@ -131,7 +131,7 @@ dev: provision-roles ## run the API (hot reload) and the Vite dev server (proxie
 # Both workers, because half the product lives on the second one. The runs
 # worker serves flow/crew execution; the `tamtree-system` worker serves the
 # batch side — KB ingest, eval fan-out, skill scans, the scheduled housekeeping
-# ticks, and the §20.3 Composer, whose `ComposerWorkflow` starts on
+# ticks, and the workflow Composer, whose `ComposerWorkflow` starts on
 # tamtree-system/tq-crew. Running only the first is indistinguishable from a
 # hang: the workflow is created and then waits for a poller that never comes.
 # Mirrors the two worker services the supervisor starts (`_all_services`).
@@ -159,11 +159,11 @@ kill-workers: ## stop any running Temporal workers
 
 gates: lint test ## every gate CI runs (lint + test)
 
-kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
+kernel-smoke: ## release gate: boot API + worker with zero plugins
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv run --no-sync python scripts/kernel_smoke.py
 
-# D17: the driver (`GrpcWorkspaceRuntime`) against the real App Runtime image,
+# The driver (`GrpcWorkspaceRuntime`) against the real App Runtime image,
 # through `ToolRuntimeContract` — the suite the runtime repo can no longer run,
 # since it installs nothing of this product but `tamtree-exec`. Setting the
 # image is what turns the suite on, and once on it fails rather than skips: a
@@ -172,22 +172,22 @@ CONFORMANCE_IMAGE ?= tamtree-runtime-agent:dev
 conformance: ## the driver x ToolRuntimeContract against the App Runtime image (CONFORMANCE_IMAGE)
 	TAMTREE_CONFORMANCE_IMAGE=$(CONFORMANCE_IMAGE) uv run pytest -n 0 -q packages/kernel/tests/contracts/test_runtime_image_conformance.py
 
-security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
+security-smoke: ## release gate: fire the Code-node hostile payloads at a running instance
 	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}
 
-clients: ## DP-A/R9: regenerate the typed client SDKs (Python + TS) from the /v1 OpenAPI schema
+clients: ## regenerate the typed client SDKs (Python + TS) from the /v1 OpenAPI schema
 	bash scripts/gen_clients.sh
 
 clients-check: clients ## fail if the committed clients/ are stale (CI determinism gate)
 	git diff --exit-code clients/
 
-studio-types: ## R7: regenerate the Studio API (/api) schema snapshot and frontend types (lib/studio-api.gen.ts)
+studio-types: ## regenerate the Studio API (/api) schema snapshot and frontend types (lib/studio-api.gen.ts)
 	bash scripts/gen_studio_types.sh
 
 studio-types-check: studio-types ## fail if the committed Studio API schema or frontend types are stale (CI determinism gate)
 	git diff --exit-code packages/server/tests/data/openapi_studio.json packages/frontend/src/lib/studio-api.gen.ts
 
-schemas: ## DP-B/B6: regenerate JSON Schema for every §17.10 resource kind into schemas/
+schemas: ## regenerate JSON Schema for every resource kind into schemas/
 	uv run python scripts/gen_schemas.py
 
 schemas-check: schemas ## fail if the committed schemas/ are stale (CI determinism gate)
@@ -200,7 +200,7 @@ DOCS ?= ../tamtree-docs
 docs-reference: ## regenerate the docs site's reference/ pages from the code they describe, into $(DOCS)
 	uv run python scripts/gen_docs_reference.py --out $(abspath $(DOCS))/docs/reference
 
-plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
+plugins-recycle: ## install the declared plugin set into running processes (self-host)
 	@echo "== 1/4 render the build input from the declared plugin set =========="
 	$(PLUGIN_CLI) plugin export-requirements > $(PLUGIN_REQUIREMENTS)
 	@echo "== 2/4 build the image ============================================="
@@ -229,7 +229,7 @@ monitoring-sync: ## mirror the canonical alert rules into the chart (Helm cannot
 monitoring-sync-check: ## fail if the chart's copy of the alert rules has drifted
 	diff -u deploy/monitoring/alerts/tamtree.rules.yml deploy/helm/tamtree/files/alerts/tamtree.rules.yml
 
-journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `make worker`)
+journey: ## e2e journey: build → run → inspect (needs infra + `make dev` + `make worker`)
 	pnpm --filter @tamtree/e2e journey
 
 # Not a CI gate — needs a live `make dev` + `make provision-roles` + `tamtree
@@ -251,7 +251,7 @@ lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 
 # Same check CI runs, so a re-parented migration is caught before the push
 # rather than on the PR. Needs an up-to-date origin/main to compare against.
-migrations-check: ## fail if this branch edits a migration already on origin/main (§10.1)
+migrations-check: ## fail if this branch edits a migration already on origin/main
 	python3 scripts/check_migrations_append_only.py
 
 # The application extension lives in another repository, checked out beside
@@ -291,7 +291,7 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory monitoring-sync-check
 	$(MAKE) --no-print-directory community-check
 
-coverage: ## pytest per package with the §13 coverage floors (runs them all, then fails if any did)
+coverage: ## pytest per package with the COV_GATES coverage floors (runs them all, then fails if any did)
 	@failed=""; for gate in $(COV_GATES); do \
 	  pkg=$${gate%%:*}; floor=$${gate##*:}; \
 	  echo "== pytest $$pkg (cov >= $$floor%)"; \
@@ -300,7 +300,7 @@ coverage: ## pytest per package with the §13 coverage floors (runs them all, th
 	done; \
 	if [ -n "$$failed" ]; then echo "== coverage FAILED:$$failed"; exit 1; fi
 
-license-audit: ## licence allowlist + license boundary (FSL core, Apache-2.0 perimeter) + n8n package ban (§18.3, §8, §19.4)
+license-audit: ## licence allowlist + license boundary (FSL core, Apache-2.0 perimeter) + n8n package ban
 	uv run pip-licenses --from=mixed --format=json --output-file=/tmp/tamtree-py-licenses.json
 	pnpm licenses list --json > /tmp/tamtree-js-licenses.json
 	uv run python scripts/audit_licenses.py /tmp/tamtree-py-licenses.json /tmp/tamtree-js-licenses.json
@@ -325,12 +325,12 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Publishing (D16 / D17).
+# Publishing to PyPI.
 #
-# Kernel code is never published (D17). What is: `tamtree-exec`, the execution
+# Kernel code is never published. What is: `tamtree-exec`, the execution
 # core the App Runtime agent installs rather than reimplementing — that is what
 # makes "byte-identical output through either driver" a property of the code —
-# and, once P4 of the SDK separation lands, `tamtree-plugin-sdk`.
+# and `tamtree-plugin-sdk`.
 #
 # `wheels` deliberately builds into a directory of its own rather than the
 # workspace-wide `dist/`: this repo has eleven `tamtree-*` packages, and
@@ -345,7 +345,7 @@ wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public
 	$(foreach pkg,$(PUBLIC_PACKAGES),uv build --package $(pkg) --out-dir dist/public &&) true
 
-public-wheels-check: wheels ## D17 §20.5: only the public wheels, in a fresh venv — full surface, no kernel, the example plugin's contract tests
+public-wheels-check: wheels ## only the public wheels, in a fresh venv — full surface, no kernel, the example plugin's contract tests
 	uv run --no-project python scripts/check_public_wheels.py
 
 # PUBLISH_URL is the only knob, and it is deliberately the only one: the gate

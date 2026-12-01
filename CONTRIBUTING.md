@@ -38,14 +38,15 @@
 ```sh
 make bootstrap   # uv sync + pnpm install + infra up + db upgrade + seed --dev
 make dev         # API with hot reload on :8000 + Vite dev server on :5173
+make worker      # in a second terminal: the Temporal workers that execute runs
 ```
 
 `make bootstrap` ends by printing the seeded dev credentials
 (`dev@tamtree.local`) — sign in with those and the example-flow gallery is
 already populated. Re-running it is safe: `tamtree seed --dev` is
 idempotent, and it refuses to run under `TAMTREE_ENV=prod`. The Playwright
-journey (`make journey`, with a worker running via `uv run tamtree worker`)
-signs in with the same seeded user.
+journey (`make journey`, with `make worker` running) signs in with the same
+seeded user.
 
 ### Set a root key before you store any credential
 
@@ -65,9 +66,19 @@ Every restart, including every `--reload` from saving a Python file, permanently
 strands every credential in your dev database, and the api and worker hold
 different keys from each other in the meantime.
 
-`make dev` runs everything from source: edit Python under `packages/` and
-uvicorn reloads; edit the frontend and Vite hot-reloads. The Vite dev server
-proxies `/api` to the API. Backing services (Postgres+pgvector, Redis,
+`make dev` runs the API and the frontend from source: edit Python under
+`packages/` and uvicorn reloads; edit the frontend and Vite hot-reloads. The
+Vite dev server proxies `/api` to the API.
+
+`make worker` runs the two Temporal workers: `runs` executes workflows and
+crews, and `tamtree-system` handles knowledge-base ingest, evals, skill scans
+and the Composer. Without it the studio works but runs stay queued. The
+workers do **not** hot-reload: after changing code they execute (engine, nodes,
+agents, plugins), rerun `make worker`, which stops the old ones first.
+`make worker-runs` and `make worker-system` start just one, and
+`make kill-workers` stops them.
+
+Backing services (Postgres+pgvector, Redis,
 Temporal + UI on :8233, MailPit on :8025) run in Docker via
 `deploy/docker/docker-compose.dev.yml`; the product itself does not.
 
@@ -75,7 +86,7 @@ Temporal + UI on :8233, MailPit on :8025) run in Docker via
 
 Extensions (guardrails, eval judges, memory/knowledge/skill sources, vector
 stores, credential providers, nodes) ship as standalone PyPI packages — no
-monorepo checkout needed (§20.5):
+monorepo checkout needed:
 
 ```sh
 pip install tamtree-plugin-sdk      # re-exported Protocols + manifest schema + contract-test bases
@@ -92,7 +103,9 @@ detail); or copy
 by hand — a complete `GuardrailDetector` with manifest, entry
 point, and a contract-test subclass. If your extension is a REST endpoint plus a
 mapping from its response to records, `tamtree new extension --declarative`
-renders YAML instead: no Python, and it installs at runtime on Cloud.
+renders YAML instead: no Python, and it installs at runtime inside a template
+package, with no image rebuild
+([Declarative extensions](https://docs.tamtree.io/developer-guide/package/declarative-extensions/)).
 Users `pip install` your wheel and the
 `PluginRegistry` discovers and validates it at boot (contract-semver and
 declared capabilities are enforced; an unlisted plugin under
@@ -105,19 +118,19 @@ refuses to start, so the allowlist can never be bypassed in production.
 
 ### Changing the extension model — the checklist
 
-Two rules the §17.8 capability matrix carries, to check before you push a change
-to either tier:
+The capability matrix, `SUPPORTED_TIERS` in
+`packages/plugin-sdk/tamtree_plugin_sdk/tiers.py`, records which tiers (code,
+declarative) each extension family accepts. Two rules to check before you push
+a change to either tier:
 
 - **State cross-tier parity.** A capability added to one tier says, in the same
   change, whether the other tier gets it or why not. Silent divergence is how two
   tiers become a fork instead of a ladder — so a declarative-only or code-only
-  addition needs a sentence in the matrix, not just a passing suite.
-  `TODO(DP-I)`: mechanical enforcement wants a structured per-tier capability
-  inventory to diff, which is the Extension Builder track's to build; until then
-  this line is the enforcement.
+  addition needs a sentence in the matrix, not just a passing suite. No test
+  checks this yet: reviewers do.
 - **State every family.** A new entry-point group adds its `SUPPORTED_TIERS` row
-  in the same commit (`tests/test_tiers.py` fails otherwise), and each ❌ carries
-  its one-line reason.
+  in the same commit (`packages/kernel/tests/test_tiers.py` fails otherwise), and
+  each ❌ carries its one-line reason.
 
 ## Gates
 
@@ -125,7 +138,7 @@ Run these before every commit:
 
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
-uv run lint-imports                                  # §20.2 Open/Closed rules
+uv run lint-imports                                  # import-boundary rules
 pnpm lint && pnpm typecheck && pnpm test && pnpm build   # when JS is touched
 ```
 
@@ -136,13 +149,14 @@ fit together updates [Architecture](https://docs.tamtree.io/architecture/).
 
 ## Rules that are enforced mechanically
 
-- Coverage gates (§13): engine ≥ 90 %, ai/guardrails/evals/sdk ≥ 85 %,
-  server/nodes ≥ 80 %, frontend ≥ 70 % (from P0.8 CI).
-- Import boundaries (§20.2): `uv run lint-imports` — **7 contracts**: e.g.
+- Coverage floors per Python package (`make coverage`, set in `COV_GATES` in
+  the `Makefile`): engine ≥ 90 %, kernel/ai/guardrails/evals ≥ 85 %,
+  server/nodes/runner ≥ 80 %. The frontend has no coverage floor.
+- Import boundaries: `uv run lint-imports` — **7 contracts**: e.g.
   nothing imports an application extension, only `packages/ai` touches deepagents/langchain, the
   kernel never imports a concrete extension, and no core package imports
   anything under [`plugins/`](plugins/) (Rule 7 — vendor neutrality).
-- License policy (§18.3): MIT/Apache-2.0/BSD/ISC/PSF-family only; GPL/LGPL/
-  AGPL/SSPL/BUSL/fair-code are refused in CI.
+- License policy (`make license-audit`): MIT/Apache-2.0/BSD/ISC/PSF-family
+  only; GPL/LGPL/AGPL/SSPL/BUSL/fair-code are refused in CI.
 - No telemetry, no n8n code or packages, no payloads through Temporal
-  history, no table without `workspace_id`+RLS except `users` (§19.4).
+  history, no table without `workspace_id`+RLS except `users`.

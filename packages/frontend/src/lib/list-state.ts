@@ -55,6 +55,8 @@ export interface ListState<K extends string, F extends string> {
   toggleSort: (key: K) => void;
   filters: Record<F, string>;
   setFilter: (name: F, value: string) => void;
+  /** Several filters in one history entry, e.g. a project that clears its folder. */
+  setFilters: (patch: Partial<Record<F, string>>) => void;
   /** How many filters (not search, not sort) are off their default. */
   activeFilterCount: number;
   /** Search or any filter is active. Sort never counts: it can't empty a list. */
@@ -176,10 +178,21 @@ export function useListState<K extends string, F extends string>(
     [setSort, sort, schema.sort.keys],
   );
 
-  const setFilter = useCallback(
-    (name: F, value: string) =>
-      update({ [name]: value === schema.filters[name].default ? null : value }),
+  const setFilters = useCallback(
+    (patch: Partial<Record<F, string>>) => {
+      const out: Record<string, string | null> = {};
+      for (const [name, value] of Object.entries(patch) as [F, string | undefined][]) {
+        if (value === undefined) continue;
+        out[name] = value === schema.filters[name].default ? null : value;
+      }
+      update(out);
+    },
     [update, schema.filters],
+  );
+
+  const setFilter = useCallback(
+    (name: F, value: string) => setFilters({ [name]: value } as Partial<Record<F, string>>),
+    [setFilters],
   );
 
   const clearFilters = useCallback(() => {
@@ -202,6 +215,7 @@ export function useListState<K extends string, F extends string>(
     toggleSort,
     filters,
     setFilter,
+    setFilters,
     activeFilterCount,
     filtersActive: search !== '' || activeFilterCount > 0,
     clearFilters,

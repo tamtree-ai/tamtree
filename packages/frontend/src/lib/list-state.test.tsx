@@ -107,6 +107,16 @@ describe('useListState', () => {
     expect(query(result).has('q')).toBe(false);
   });
 
+  it('sets several filters in one history entry', () => {
+    const { result } = mount(['/home', '/flows?status=draft']);
+    act(() => result.current.state.setFilters({ status: '', tab: 'stale' }));
+    expect(query(result).has('status')).toBe(false);
+    expect(query(result).get('tab')).toBe('stale');
+    act(() => result.current.navigate(-1));
+    expect(query(result).get('status')).toBe('draft');
+    expect(query(result).has('tab')).toBe(false);
+  });
+
   it('goes back to page 1 when search, a filter or the sort changes', () => {
     const { result } = mount('/flows?page=4');
     act(() => result.current.state.setFilter('tab', 'stale'));

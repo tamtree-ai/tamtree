@@ -839,12 +839,12 @@ function stubListingApi({
   return fetchMock;
 }
 
-function mountFlowsPage() {
+function mountFlowsPage(url = '/flows') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return import('./FlowsPage').then(({ FlowsPage }) =>
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/flows']}>
+        <MemoryRouter initialEntries={[url]}>
           <HeaderHarness>
             <FlowsPage />
           </HeaderHarness>
@@ -954,7 +954,7 @@ describe('FlowsPage page frame', () => {
     // the word as its name and tooltip; no Status column.
     expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull();
     // A Created column beside Updated.
-    expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /Created/ })).toBeTruthy();
     const draft = within(row('One-off')).getByRole('img', { name: 'Draft' });
     expect(draft.getAttribute('title')).toBe('Draft');
     expect(draft.textContent).toBe('D');
@@ -1046,7 +1046,7 @@ describe('FlowsPage page frame', () => {
     expect(screen.queryByText('Refund crew')).toBeNull();
   });
 
-  it('sorts by highest spend', async () => {
+  it('sorts by spend from the Sort chip', async () => {
     stubListingApi({
       flows: [
         flow({ id: 'f1', name: 'Low spender' }),
@@ -1071,13 +1071,66 @@ describe('FlowsPage page frame', () => {
     await mountFlowsPage();
 
     await screen.findByText('Low spender');
-    openMenu(screen.getByRole('button', { name: /^Sort/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Highest spend' }));
+    openMenu(screen.getByRole('button', { name: /^Sort:/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Spend · 7d' }));
 
     // Cards is the default view: the card title is the stretched `<Link>`.
     const titles = screen.getAllByRole('link', { name: /spender/ });
     expect(titles[0]?.textContent).toBe('High spender');
     expect(titles[1]?.textContent).toBe('Low spender');
+  });
+
+  it('sorts the table from its headers, never-run flows last both ways', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Few runs' }),
+        flow({ id: 'f2', name: 'Never run' }),
+        flow({ id: 'f3', name: 'Many runs' }),
+      ],
+      rollup30: {
+        items: [
+          { flow_id: 'f1', runs: 2, runs_by_day: [], last_run_at: '2026-11-01T00:00:00Z', spend_usd: 0, failed_runs: 0 },
+          { flow_id: 'f3', runs: 40, runs_by_day: [], last_run_at: '2026-11-20T00:00:00Z', spend_usd: 0, failed_runs: 0 },
+        ],
+      },
+    });
+    await mountFlowsPage();
+    await screen.findByText('Few runs');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+    const names = () =>
+      screen.getAllByRole('row').slice(1).map((row) => within(row).getByText(/runs?$/).textContent);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Runs · 30d' }));
+    expect(names()).toEqual(['Many runs', 'Few runs', 'Never run']);
+    expect(screen.getByRole('columnheader', { name: /Runs · 30d/ })).toHaveAttribute('aria-sort', 'descending');
+    // The chip names the order the headers picked.
+    expect(screen.getByRole('button', { name: /^Sort: Runs · 30d/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Runs · 30d' }));
+    expect(names()).toEqual(['Few runs', 'Many runs', 'Never run']);
+    expect(screen.getByRole('columnheader', { name: /Runs · 30d/ })).toHaveAttribute('aria-sort', 'ascending');
+
+    // Name starts A→Z, its natural direction.
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Name' }));
+    expect(names()).toEqual(['Few runs', 'Many runs', 'Never run']);
+  });
+
+  it('opens with the search, filters and sort a link carries', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Refund crew' }),
+        flow({ id: 'f2', name: 'Refund bot' }),
+        flow({ id: 'f3', name: 'Support triage' }),
+      ],
+    });
+    await mountFlowsPage('/flows?q=refund&sort=-name');
+    await screen.findByText('Refund crew');
+    expect((screen.getByLabelText('Search workflows') as HTMLInputElement).value).toBe('refund');
+    expect(screen.queryByText('Support triage')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Sort: Name/ })).toBeTruthy();
+    const titles = screen.getAllByText(/^Refund /).map((el) => el.textContent);
+    expect(titles.indexOf('Refund crew')).toBeLessThan(titles.indexOf('Refund bot'));
   });
 
   it('the "Recently run" tab shows only flows the 7-day rollup says have run, with a live count', async () => {
@@ -1330,7 +1383,7 @@ describe('FlowsPage results', () => {
     expect(within(quiet).getAllByText('—').length).toBeGreaterThanOrEqual(3);
     // Description and Type columns are gone; the tile carries the type.
     expect(screen.queryByRole('columnheader', { name: 'Description' })).toBeNull();
-    expect(screen.getByRole('columnheader', { name: 'Runs · 30d' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /Runs · 30d/ })).toBeTruthy();
     expect(screen.queryByRole('columnheader', { name: 'Version' })).toBeNull();
   });
 
@@ -1353,9 +1406,11 @@ describe('FlowsPage results', () => {
 
     // Still true under a different sort — pinning reorders within the sort,
     // never instead of it.
-    openMenu(screen.getByRole('button', { name: /^Sort/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Recently updated' }));
+    // Name puts Alpha first, so Zulu on top shows the pin still floats.
+    openMenu(screen.getByRole('button', { name: /^Sort:/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Name' }));
     expect(namesInOrder()[0]).toContain('Zulu');
+    expect(namesInOrder()[1]).toContain('Alpha');
   });
 
   it('hides a pinned flow once a filter excludes it — pinning changes order, never membership', async () => {
@@ -1466,8 +1521,8 @@ describe('FlowsPage results', () => {
     await mountFlowsPage();
 
     await screen.findByText('Old edit');
-    openMenu(screen.getByRole('button', { name: /^Sort/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Recently updated' }));
+    openMenu(screen.getByRole('button', { name: /^Sort:/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Updated' }));
 
     const titles = screen.getAllByRole('link', { name: /edit/ });
     expect(titles[0]?.textContent).toBe('Fresh edit');

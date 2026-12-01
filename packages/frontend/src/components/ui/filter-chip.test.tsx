@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { FilterChip, FilterChipGroup } from './filter-chip';
+import { FilterChip, FilterChipGroup, SortChip } from './filter-chip';
 
 describe('FilterChipGroup', () => {
   const items = [
@@ -90,5 +90,43 @@ describe('FilterChip, on a control with no neutral position', () => {
   it('still lights up on any selection when there is no stated default', () => {
     const { container } = render(<FilterChip label="Model" options={SORTS} selected="name" />);
     expect(container.querySelector('button')?.className).toContain('bg-brand-soft');
+  });
+});
+
+describe('SortChip', () => {
+  const OPTIONS = [
+    { value: 'updated', label: 'Updated', natural: 'desc' as const },
+    { value: 'name', label: 'Name', natural: 'asc' as const },
+  ];
+
+  it('names the key and flips the direction from the arrow button', () => {
+    const onChange = vi.fn();
+    render(
+      <SortChip options={OPTIONS} sort={{ key: 'updated', direction: 'desc' }} isDefault onChange={onChange} />,
+    );
+    expect(screen.getByRole('button', { name: /Sort: Updated/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /switch to ascending/ }));
+    expect(onChange).toHaveBeenCalledWith({ key: 'updated', direction: 'asc' });
+  });
+
+  it('picks a new key in that key\'s natural direction', async () => {
+    const onChange = vi.fn();
+    render(
+      <SortChip options={OPTIONS} sort={{ key: 'updated', direction: 'desc' }} isDefault onChange={onChange} />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Sort: Updated/ }), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByText('Name'));
+    expect(onChange).toHaveBeenCalledWith({ key: 'name', direction: 'asc' });
+  });
+
+  it('rests unlit at the default and lights up off it', () => {
+    const { rerender } = render(
+      <SortChip options={OPTIONS} sort={{ key: 'updated', direction: 'desc' }} isDefault onChange={vi.fn()} />,
+    );
+    expect(screen.getByRole('button', { name: /Sort: Updated/ }).className).not.toContain('bg-brand-soft');
+    rerender(
+      <SortChip options={OPTIONS} sort={{ key: 'name', direction: 'asc' }} isDefault={false} onChange={vi.fn()} />,
+    );
+    expect(screen.getByRole('button', { name: /Sort: Name/ }).className).toContain('bg-brand-soft');
   });
 });

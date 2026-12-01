@@ -9,10 +9,9 @@
 
 import { useMemo, useState } from 'react';
 
-export interface SortState<K extends string> {
-  key: K;
-  direction: 'asc' | 'desc';
-}
+import type { SortState } from './compare';
+
+export type { SortState } from './compare';
 
 export function useSort<T, K extends string>(
   items: T[],

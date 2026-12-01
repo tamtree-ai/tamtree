@@ -102,6 +102,7 @@ JWT_SECRET="$(env_get TAMTREE_JWT_SECRET)"
 )
 mv "$ENV_FILE.tmp" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
+write_meta "$STACK_DIR"
 
 # ---- ports: replace the tag's hard-coded host ports with this stack's block -------
 step "port override $OVERRIDE"

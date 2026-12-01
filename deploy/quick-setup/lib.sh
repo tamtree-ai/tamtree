@@ -219,6 +219,26 @@ free_ports() {
 
 gen_secret() { openssl rand -base64 32; }
 
+# write_meta DIR [KEY=VALUE]...  -> what ls.sh and down.sh read about a stack.
+write_meta() {
+  local dir=$1
+  shift
+  mkdir -p "$dir"
+  {
+    echo "TAG=$TAG"
+    echo "SHA=$SHA"
+    echo "URL=$PUBLIC_URL"
+    local kv
+    for kv in "$@"; do echo "$kv"; done
+  } >"$dir/meta"
+}
+
+# meta_get DIR KEY
+meta_get() {
+  [ -f "$1/meta" ] || return 0
+  sed -n "s/^$2=//p" "$1/meta" | tail -n 1
+}
+
 # wait_health URL [SECONDS]
 wait_health() {
   local url=$1 deadline=$((SECONDS + ${2:-120}))

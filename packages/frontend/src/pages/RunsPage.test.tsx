@@ -550,3 +550,109 @@ describe('RunsPage — chats grouped by conversation (A3)', () => {
   });
 });
 
+
+describe('runs sort is the server’s (LS6)', () => {
+  it('sends no order by default, so the list stays newest first', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('order')).toBeNull();
+    expect(screen.queryByTestId('sort-window-note')).toBeNull();
+  });
+
+  it('asks the server for a header’s order, largest first, then flips it', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount();
+    await screen.findByText('Support Assistant');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Cost' }));
+    await vi.waitFor(() => {
+      expect(runsRequest(fetchMock).searchParams.get('order')).toBe('-cost');
+    });
+    expect(screen.getByRole('columnheader', { name: /Cost/ })).toHaveAttribute('aria-sort', 'descending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Cost' }));
+    await vi.waitFor(() => {
+      expect(runsRequest(fetchMock).searchParams.get('order')).toBe('cost');
+    });
+  });
+
+  it('reads the sort out of the URL, so a sorted list is a link', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount('/runs?sort=-duration&status=failed');
+    await screen.findByText('Support Assistant');
+
+    const query = runsRequest(fetchMock).searchParams;
+    expect(query.get('order')).toBe('-duration');
+    expect(query.get('status')).toBe('failed');
+  });
+
+  it('ignores a sort it does not know rather than sending it on', async () => {
+    const fetchMock = stubApi({ runs: [run({})] });
+    mount('/runs?sort=-name');
+    await screen.findByText('Support Assistant');
+
+    expect(runsRequest(fetchMock).searchParams.get('order')).toBeNull();
+  });
+
+  it('continues the same order on "Load more", with the server’s cursor', async () => {
+    const first = run({ id: 'run-pricey', flow_name: 'Pricey', total_cost_usd: 3 });
+    const second = run({ id: 'run-cheap', flow_name: 'Cheap', total_cost_usd: 1 });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://test');
+      const body = url.pathname.startsWith('/api/runs')
+        ? url.searchParams.get('cursor') === 'after-pricey'
+          ? { items: [{ kind: 'run', run: second }], next_cursor: null }
+          : { items: [{ kind: 'run', run: first }], next_cursor: 'after-pricey' }
+        : { items: [] };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount('/runs?sort=-cost');
+    await screen.findByText('Pricey');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await screen.findByText('Cheap');
+
+    const next = runsRequest(fetchMock).searchParams;
+    expect(next.get('cursor')).toBe('after-pricey');
+    expect(next.get('order')).toBe('-cost');
+    const names = screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0].textContent);
+    expect(names[0]).toContain('Pricey');
+    expect(names[1]).toContain('Cheap');
+  });
+
+  it('says "Older" only while the list is newest first', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.includes('/api/runs')
+        ? { items: [{ kind: 'run', run: run({}) }], next_cursor: 'more' }
+        : { items: [] };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+    expect(await screen.findByRole('button', { name: 'Older →' })).toBeInTheDocument();
+  });
+
+  it('says a cost order over "Any time" covers the last 30 days', async () => {
+    stubApi({ runs: [run({})] });
+    mount('/runs?since=&sort=-cost');
+    await screen.findByText('Support Assistant');
+
+    expect(screen.getByTestId('sort-window-note')).toHaveTextContent(
+      'Sorted by cost over the last 30 days',
+    );
+  });
+});

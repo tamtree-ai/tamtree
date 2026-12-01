@@ -21,6 +21,13 @@ section as the GitHub Release notes (see `RELEASING.md`).
   tab, sort and page survive a reload and the Back button, and a copied link
   opens the list the way you see it. Each list also remembers the last sort you
   chose.
+- **Sorting Runs covers every run, not only the ones loaded.** Sorting by Cost
+  or Duration used to rank only the pages already on screen. The server now
+  sorts the whole list, and "Load more" continues in that order. Runs still in
+  progress sort last. The sort is in the URL (`?sort=-cost`). With the time
+  range set to "Any time", sorting by cost or duration covers the last 30 days.
+  Pick a longer range to sort more. The runs API (`GET /api/runs`,
+  `GET /api/runs/grouped`) takes the same order as an `order` parameter.
 
 ## [0.1.0] - unreleased
 

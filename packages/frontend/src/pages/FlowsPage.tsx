@@ -29,8 +29,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, RowExpander, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterBar, FilterChip, Identifier, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, RowExpander, Skeleton, SortableTh, SortChip, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, TdDate } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortState, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
@@ -171,20 +173,39 @@ function matchesSearch(flow: StudioFlowSummary, needle: string): boolean {
   return hay.includes(needle);
 }
 
-type SortKey = 'name' | 'updated' | 'used' | 'spend';
+/** Sort keys are the table's columns, plus spend, which only the cards show.
+ *  Run figures come from the 30-day rollup, the window the table shows. */
+type SortKey = 'name' | 'last_run' | 'runs' | 'success' | 'created' | 'updated' | 'spend';
 
-/** Sort always has a value; `defaultValue` stops the chip reading as active. */
-const DEFAULT_SORT: SortKey = 'updated';
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'last_run', label: 'Last run', natural: 'desc' },
+  { value: 'runs', label: 'Runs · 30d', natural: 'desc' },
+  { value: 'success', label: 'Success rate', natural: 'desc' },
+  { value: 'created', label: 'Created', natural: 'desc' },
+  { value: 'spend', label: 'Spend · 7d', natural: 'desc' },
+];
+
 const PAGE_SIZE = 24;
 /** R13: flows per catalog request (the server caps `limit` at 500). */
 const FLOW_PAGE_SIZE = 200;
 
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'used', label: 'Most run' },
-  { value: 'spend', label: 'Highest spend' },
-];
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'project' | 'folder' | 'tag' | 'type' | 'status' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'updated', direction: 'desc' },
+  },
+  filters: {
+    project: { default: '' },
+    folder: { default: '' },
+    tag: { default: '' },
+    type: { default: '', values: ['', 'pipeline', 'crew'] },
+    status: { default: '', values: ['', 'draft', 'published', 'pending_gate', 'blocked'] },
+    tab: { default: 'all', values: ['all', 'recent', 'updated', 'stale'] },
+  },
+};
 
 /** Facet filters over the two columns the table already shows, Type and
  *  Status. `''` is the resting "any" value in both — same shape as the
@@ -996,8 +1017,12 @@ function FlowsTable({
   nestOf,
   parentsOf,
   rollupOf,
+  sort,
+  onSort,
 }: {
   flows: StudioFlowSummary[];
+  sort: SortState<SortKey>;
+  onSort: (key: SortKey) => void;
   pinned: Set<string>;
   /** The 30-day rollup for a flow; `undefined` while it loads or if it failed. */
   rollupOf: (flowId: string) => FlowRollupEntry | undefined;
@@ -1026,12 +1051,12 @@ function FlowsTable({
                 Description wrapped every row, and Type is now the name's
                 tile (T7). Trigger, owner and the last run's outcome are not
                 in the list or rollup payloads yet (T10b). */}
-            <Th>Name</Th>
-            <Th fit>Last run</Th>
-            <Th fit numeric>Runs · 30d</Th>
-            <Th fit numeric>Success</Th>
-            <Th fit>Created</Th>
-            <Th fit>Updated</Th>
+            <SortableTh label="Name" sortKey="name" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Last run" sortKey="last_run" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Runs · 30d" sortKey="runs" sort={sort} onSort={onSort} />
+            <SortableTh fit numeric label="Success" sortKey="success" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Created" sortKey="created" sort={sort} onSort={onSort} />
+            <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={onSort} />
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
@@ -1192,16 +1217,19 @@ export function FlowsPage() {
     staleTime: 5 * 60_000,
   });
 
-  const [search, setSearch] = useState('');
-  const [projectFilter, setProjectFilter] = useState('');
-  const [folderFilter, setFolderFilter] = useState('');
-  const [tagFilter, setTagFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
-  const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  // Search, sort, filters, tab and page live in the URL (`useListState`), so a
+  // filtered list survives a reload and can be linked. View and pins don't.
+  const list = useListState('flows', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const {
+    project: projectFilter,
+    folder: folderFilter,
+    tag: tagFilter,
+  } = list.filters;
+  const typeFilter = list.filters.type as TypeFilter;
+  const statusFilter = list.filters.status as StatusFilter;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('flows', 'table');
-  const [page, setPage] = useState(1);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('flows');
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
@@ -1322,35 +1350,35 @@ export function FlowsPage() {
     [rollup7ById, rollup30ById],
   );
 
-  const compareFlows = useCallback(
-    (a: StudioFlowSummary, b: StudioFlowSummary): number => {
-      switch (sort) {
+  /* One accessor per sort key, reading the same figure the column shows.
+     Never-run flows have no last run and no success rate: `compare` puts those
+     last in both directions. */
+  const compareFlows = useMemo(() => {
+    const accessor = (flow: StudioFlowSummary): SortValue => {
+      const recent = rollup30ById.get(flow.id);
+      switch (sort.key) {
         case 'name':
-          return a.name.localeCompare(b.name);
+          return flow.name;
+        case 'last_run':
+          return timeValue(recent?.last_run_at);
+        case 'runs':
+          return recent?.runs ?? null;
+        case 'success':
+          return recent && recent.runs > 0 ? (recent.runs - recent.failed_runs) / recent.runs : null;
+        case 'created':
+          return timeValue(flow.created_at);
         case 'updated':
-          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-        case 'used':
-          return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
+          return timeValue(flow.updated_at);
         case 'spend':
-          return (rollup7ById.get(b.id)?.spend_usd ?? 0) - (rollup7ById.get(a.id)?.spend_usd ?? 0);
+          return rollup7ById.get(flow.id)?.spend_usd ?? null;
       }
-    },
-    [sort, rollup7ById],
-  );
+    };
+    return byKey(accessor, sort.direction, byNameThenId);
+  }, [sort, rollup7ById, rollup30ById]);
 
-  /** The filter-empty state's "Clear filters" action. Leaves `sort` alone —
-   *  an ordering choice never causes an empty result, so resetting it would
-   *  be a surprising no-op from the user's perspective. */
-  function clearFilters() {
-    setSearch('');
-    setProjectFilter('');
-    setFolderFilter('');
-    setTagFilter('');
-    setTypeFilter('');
-    setStatusFilter('');
-    setTab('all');
-    setPage(1);
-  }
+  /** The filter-empty state's "Clear filters" action. Leaves sort alone: an
+   *  ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   const needle = search.trim().toLowerCase();
 
@@ -1421,13 +1449,16 @@ export function FlowsPage() {
     (flow: StudioFlowSummary): NestState | undefined =>
       nesting
         ? {
-            children: hierarchy.childrenOf.get(flow.id) ?? [],
+            // Children follow the list's sort, within their parent.
+            children: [...(hierarchy.childrenOf.get(flow.id) ?? [])].sort((a, b) =>
+              compareFlows(a.flow, b.flow),
+            ),
             expanded: expandedParents.has(flow.id),
             onToggle: () => toggleParent(flow.id),
             orphan: hierarchy.orphanIds.has(flow.id),
           }
         : undefined,
-    [nesting, hierarchy, expandedParents, toggleParent],
+    [nesting, hierarchy, expandedParents, toggleParent, compareFlows],
   );
 
   /** Only while a search has flattened the tree: a child showing at the top
@@ -1438,12 +1469,8 @@ export function FlowsPage() {
     [nesting, hierarchy],
   );
 
-  const activeFilters =
-    (projectFilter !== '' ? 1 : 0) +
-    (folderFilter !== '' ? 1 : 0) +
-    (tagFilter !== '' ? 1 : 0) +
-    (typeFilter !== '' ? 1 : 0) +
-    (statusFilter !== '' ? 1 : 0);
+  // The tab is a view of the list, not a filter chip: it doesn't light Clear.
+  const activeFilters = list.activeFilterCount - (tab !== 'all' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
@@ -1561,10 +1588,7 @@ export function FlowsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: (value) => {
-                setSearch(value);
-                setPage(1);
-              },
+              onChange: setSearch,
               placeholder: 'Search workflows…',
               label: 'Search workflows',
             }}
@@ -1577,12 +1601,11 @@ export function FlowsPage() {
                   withLabels
                   aria-label="Workflows view"
                 />
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                <SortChip
                   options={SORT_OPTIONS}
-                  selected={sort}
-                  defaultValue={DEFAULT_SORT}
-                  onSelect={(value) => setSort(value as SortKey)}
+                  sort={sort}
+                  isDefault={list.sortIsDefault}
+                  onChange={list.setSort}
                 />
               </>
             }
@@ -1594,10 +1617,7 @@ export function FlowsPage() {
                   id: 'tag',
                   label: 'Tag',
                   active: tagFilter !== '',
-                  onRemove: () => {
-                    setTagFilter('');
-                    setPage(1);
-                  },
+                  onRemove: () => setFilter('tag', ''),
                   chip: (
                     <FilterChip
                       label="Tag"
@@ -1606,10 +1626,7 @@ export function FlowsPage() {
                         ...(tags.data?.items ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
                       ]}
                       selected={tagFilter || undefined}
-                      onSelect={(value) => {
-                        setTagFilter(value);
-                        setPage(1);
-                      }}
+                      onSelect={(value) => setFilter('tag', value)}
                     />
                   ),
                 },
@@ -1617,19 +1634,13 @@ export function FlowsPage() {
                   id: 'type',
                   label: 'Type',
                   active: typeFilter !== '',
-                  onRemove: () => {
-                    setTypeFilter('');
-                    setPage(1);
-                  },
+                  onRemove: () => setFilter('type', ''),
                   chip: (
                     <FilterChip
                       label="Type"
                       options={TYPE_OPTIONS}
                       selected={typeFilter || undefined}
-                      onSelect={(value) => {
-                        setTypeFilter(value as TypeFilter);
-                        setPage(1);
-                      }}
+                      onSelect={(value) => setFilter('type', value)}
                     />
                   ),
                 },
@@ -1637,19 +1648,13 @@ export function FlowsPage() {
                   id: 'status',
                   label: 'Status',
                   active: statusFilter !== '',
-                  onRemove: () => {
-                    setStatusFilter('');
-                    setPage(1);
-                  },
+                  onRemove: () => setFilter('status', ''),
                   chip: (
                     <FilterChip
                       label="Status"
                       options={STATUS_OPTIONS}
                       selected={statusFilter || undefined}
-                      onSelect={(value) => {
-                        setStatusFilter(value as StatusFilter);
-                        setPage(1);
-                      }}
+                      onSelect={(value) => setFilter('status', value)}
                     />
                   ),
                 },
@@ -1664,13 +1669,15 @@ export function FlowsPage() {
                     { value: NO_PROJECT, label: 'No project' },
                   ]}
                   selected={projectFilter || undefined}
-                  onSelect={(value) => {
-                    setProjectFilter(value);
-                    if (folderFilter && !foldersInProject(allFolders, value).some((f) => f.id === folderFilter)) {
-                      setFolderFilter('');
-                    }
-                    setPage(1);
-                  }}
+                  onSelect={(value) =>
+                    list.setFilters({
+                      project: value,
+                      // A folder outside the new project would empty the list.
+                      ...(folderFilter && !foldersInProject(allFolders, value).some((f) => f.id === folderFilter)
+                        ? { folder: '' }
+                        : {}),
+                    })
+                  }
                 />
               )}
               <FilterChip
@@ -1683,10 +1690,7 @@ export function FlowsPage() {
                   })),
                 ]}
                 selected={folderFilter || undefined}
-                onSelect={(value) => {
-                  setFolderFilter(value);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('folder', value)}
               />
             </FilterBar>
           </ListToolbar>
@@ -1694,10 +1698,7 @@ export function FlowsPage() {
           <Tabs
             className="mt-3"
             value={tab}
-            onValueChange={(value) => {
-              setTab(value as TabKey);
-              setPage(1);
-            }}
+            onValueChange={(value) => setFilter('tab', value)}
           >
             <TabsList aria-label="Workflow activity" variant="underline">
               {TABS.map((entry) => (
@@ -1759,6 +1760,8 @@ export function FlowsPage() {
               removingId={remove.isPending ? remove.variables : undefined}
               nestOf={nestOf}
               parentsOf={parentsOf}
+              sort={sort}
+              onSort={list.toggleSort}
             />
           )}
 

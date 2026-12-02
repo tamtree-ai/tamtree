@@ -239,6 +239,23 @@ function pageHeaderTag(src: string): string {
 }
 
 /**
+ * The labels a page's Sort chip offers (`SORT_OPTIONS`), which are the names
+ * of its sortable columns. Read from the array literal only, so a `label:` on
+ * some other option list doesn't count.
+ */
+function sortLabels(src: string): string[] {
+  const start = src.search(/\bconst SORT_OPTIONS\b/);
+  if (start === -1) return [];
+  const end = src.indexOf('];', start);
+  const block = src.slice(start, end === -1 ? undefined : end);
+  return [...block.matchAll(/\blabel:\s*'([^']+)'/g)].map((match) => match[1]);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
  * A rule about a page's shape rather than a token in it, scoped to the pages it
  * governs. Each lands with the wave that makes it true and an **empty**
  * allowlist, so it never has to ratchet down.
@@ -304,6 +321,26 @@ const STRUCTURAL: Record<string, { files: string[]; offends: (src: string) => bo
   'listing-docs-link': {
     files: LISTING_PAGES,
     offends: (src) => !/\bdocs=/.test(pageHeaderTag(src)),
+  },
+  /* A listing's state is a link. A page that filters, sorts and pages its rows
+     (`useListPipeline`) keeps search, sort, filters, tab and page in the URL
+     through `useListState`, so a reload, the Back button and a shared link all
+     land on the same list. Local `useState` for those is the shape this
+     replaced: everything lost on refresh. (The old page-slice `useSort` hook is
+     deleted, so typecheck already stops a page bringing it back.) */
+  'listing-list-state': {
+    files: LISTING_PAGES,
+    offends: (src) => /useListPipeline\(/.test(src) && !/useListState\(/.test(src),
+  },
+  /* A column the Sort chip can order by is a header you can click. A plain
+     `<Th>Runs</Th>` beside a chip offering "Runs" is the defect this came from:
+     columns users expect to click, and nothing happens. */
+  'listing-sortable-headers': {
+    files: LISTING_PAGES,
+    offends: (src) =>
+      sortLabels(src).some((label) =>
+        new RegExp(`<Th\\b[^>]*>\\s*${escapeRegExp(label)}\\s*</Th>`).test(src),
+      ),
   },
   /* Save belongs in the sticky hero, where it is on screen before you have made
      a change. A `StickyActionBar` holding one too is the shape this replaced:

@@ -1,5 +1,6 @@
 /**
- * A `<th>` that doubles as a sort toggle, paired with `lib/sort.ts`'s `useSort`.
+ * A `<th>` that doubles as a sort toggle. It only reports the click: the
+ * caller owns the click cycle (`useListState`'s `toggleSort`).
  *
  * Built on `Th` rather than hand-rolling the header markup: it arrived from a
  * parallel branch written against the `<th className="px-6 py-2.5">` that
@@ -10,7 +11,7 @@
 
 import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
-import type { SortState } from '../../lib/sort';
+import type { SortState } from '../../lib/compare';
 import { cn } from '../../lib/utils';
 import { Th } from './data-table';
 

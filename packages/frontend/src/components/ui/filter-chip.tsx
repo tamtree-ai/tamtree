@@ -11,8 +11,9 @@
  * value — the common case (`ToolsPage`'s risk filter is the first consumer).
  */
 
-import { ChevronDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown } from 'lucide-react';
 
+import type { SortDirection, SortState } from '../../lib/compare';
 import { cn } from '../../lib/utils';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './menu';
 
@@ -148,5 +149,60 @@ export function FilterChipGroup<T extends string>({
         />
       ))}
     </div>
+  );
+}
+
+export interface SortChipProps<K extends string> {
+  /** Every key, in menu order, with the direction picking it starts in. */
+  options: { value: K; label: string; natural: SortDirection }[];
+  sort: SortState<K>;
+  /** The page default: the chip rests unlit there, like an unused filter. */
+  isDefault: boolean;
+  onChange: (sort: SortState<K>) => void;
+  dense?: boolean;
+  className?: string;
+}
+
+/**
+ * The Sort control for both views: a key menu plus a direction toggle beside
+ * it. In the table view the column headers drive the same state, so the chip
+ * always names the order the rows are in, including one picked by a header.
+ */
+export function SortChip<K extends string>({
+  options,
+  sort,
+  isDefault,
+  onChange,
+  dense,
+  className,
+}: SortChipProps<K>) {
+  const current = options.find((option) => option.value === sort.key);
+  const ascending = sort.direction === 'asc';
+  const Arrow = ascending ? ArrowUp : ArrowDown;
+  return (
+    <span className={cn('inline-flex items-center gap-1', className)}>
+      <FilterChip
+        dense={dense}
+        label={`Sort: ${current?.label ?? sort.key}`}
+        options={options.map(({ value, label }) => ({ value, label }))}
+        selected={sort.key}
+        // Lit only off the default, without a fake "no sort" option.
+        defaultValue={isDefault ? sort.key : undefined}
+        onSelect={(value) => {
+          const picked = options.find((option) => option.value === value);
+          if (!picked || picked.value === sort.key) return;
+          onChange({ key: picked.value, direction: picked.natural });
+        }}
+      />
+      <button
+        type="button"
+        aria-label={ascending ? 'Sorted ascending, switch to descending' : 'Sorted descending, switch to ascending'}
+        title={ascending ? 'Ascending' : 'Descending'}
+        onClick={() => onChange({ key: sort.key, direction: ascending ? 'desc' : 'asc' })}
+        className={cn(CHIP_BASE, dense ? CHIP_SIZE.dense : CHIP_SIZE.default, chipTone(!isDefault), 'px-1.5')}
+      >
+        <Arrow size={dense ? 12 : 14} strokeWidth={2.5} aria-hidden />
+      </button>
+    </span>
   );
 }

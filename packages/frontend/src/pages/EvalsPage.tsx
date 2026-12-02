@@ -27,17 +27,18 @@ import { MoreVertical, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, FilterChip, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, SortChip, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   suiteChips,
   suiteMatchesSearch,
   suiteTone,
 } from '../lib/eval-card';
 import { createEvalSuite, deleteEvalSuite, listEvalSuites, type EvalSuite } from '../lib/evals';
+import { byKey, byNameThenId, type SortDirection, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import { usePinned } from '../lib/pinned';
-import { useSort } from '../lib/sort';
 import { cn } from '../lib/utils';
 
 const PAGE_SIZE = 24;
@@ -69,13 +70,21 @@ function matchesTab(suite: EvalSuite, tab: TabKey): boolean {
 
 type SortKey = 'name' | 'checks';
 
-/** The resting order. Sorting by it is not a filter you applied. */
-const DEFAULT_SORT: SortKey = 'name';
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
-  { value: 'checks', label: 'Most checks' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'checks', label: 'Checks', natural: 'desc' },
 ];
+
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
 
 export function EvalsPage() {
   const navigate = useNavigate();
@@ -87,11 +96,11 @@ export function EvalsPage() {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [tab, setTab] = useState<TabKey>('all');
+  // Search, sort, tab and page live in the URL (`useListState`).
+  const list = useListState('evals', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('evals', 'table');
-  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<EvalSuite | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('evals');
 
@@ -141,28 +150,20 @@ export function EvalsPage() {
       (suite: EvalSuite) => suiteMatchesSearch(suite, search) && matchesTab(suite, tab),
       [search, tab],
     ),
-    compare: useCallback(
-      (a: EvalSuite, b: EvalSuite) =>
-        sort === 'checks' ? b.case_count - a.case_count : a.name.localeCompare(b.name),
-      [sort],
-    ),
+    // One sort for the whole list, from the chip or a header.
+    compare: useMemo(() => {
+      const accessor = (suite: EvalSuite): SortValue =>
+        sort.key === 'checks' ? suite.case_count : suite.name;
+      return byKey(accessor, sort.direction, byNameThenId);
+    }, [sort]),
     pinned,
     page,
     pageSize: PAGE_SIZE,
   });
 
-  const { sort: colSort, sorted, toggleSort } = useSort(pageRows, {
-    name: (suite: EvalSuite) => suite.name,
-    checks: (suite: EvalSuite) => suite.case_count,
-  });
-
-  const filtersActive = search !== '' || tab !== 'all';
-  const clearFilters = () => {
-    setSearch('');
-    setTab('all');
-    setPage(1);
-    // Sort is left alone: an ordering choice never causes an empty result.
-  };
+  const filtersActive = list.filtersActive;
+  /** Leaves sort alone: an ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   const canSave = name.trim() !== '';
 
@@ -239,10 +240,7 @@ export function EvalsPage() {
         className="mt-6"
         search={{
           value: search,
-          onChange: (value) => {
-            setSearch(value);
-            setPage(1);
-          },
+          onChange: setSearch,
           placeholder: 'Search suites…',
           label: 'Search suites',
         }}
@@ -255,12 +253,11 @@ export function EvalsPage() {
               withLabels
               aria-label="Suites view"
             />
-            <FilterChip
-              label={`Sort: ${SORT_OPTIONS.find((option) => option.value === sort)?.label}`}
+            <SortChip
               options={SORT_OPTIONS}
-              selected={sort}
-              defaultValue={DEFAULT_SORT}
-              onSelect={(value) => setSort(value as SortKey)}
+              sort={sort}
+              isDefault={list.sortIsDefault}
+              onChange={list.setSort}
             />
           </>
         }
@@ -273,10 +270,7 @@ export function EvalsPage() {
       <Tabs
         className="mt-3"
         value={tab}
-        onValueChange={(value) => {
-          setTab(value as TabKey);
-          setPage(1);
-        }}
+        onValueChange={(value) => setFilter('tab', value)}
       >
         <TabsList aria-label="Suite readiness" variant="underline">
           {TABS.map((entry) => (
@@ -399,15 +393,15 @@ export function EvalsPage() {
           <Table>
             <thead>
               <tr>
-                <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={list.toggleSort} />
                 <Th fit>Type</Th>
-                <SortableTh fit label="Checks" sortKey="checks" sort={colSort} onSort={toggleSort} numeric />
+                <SortableTh fit label="Checks" sortKey="checks" sort={sort} onSort={list.toggleSort} numeric />
                 <Th fit>Grading model</Th>
                 <Th fit aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
-              {sorted.map((suite) => (
+              {pageRows.map((suite) => (
                 <Tr key={suite.id} interactive onClick={() => navigate(`/evals/${suite.id}`)}>
                   <TdTitle tone={suiteTone(suite)}>
                     <span className="flex items-center gap-2.5">

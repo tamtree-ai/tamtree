@@ -125,6 +125,27 @@ describe('CredentialsPage', () => {
   });
 
 
+  it('sorts the whole list from a header, not just the page on screen', async () => {
+    // 30 credentials over two pages of 24. Name Z→A must put "Key 30" first,
+    // which lives on page 2 in the default A→Z order.
+    stubApi(
+      Array.from({ length: 30 }, (_, index) =>
+        credential({
+          id: `01980000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+          name: `Key ${index + 1}`,
+        }),
+      ),
+    );
+    mount(['/credentials']);
+    await screen.findByText('Key 1');
+    expect(screen.queryByText('Key 30')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Name' }));
+
+    const rows = await screen.findAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Key 30');
+  });
+
   it('lists saved credentials without showing secrets', async () => {
     stubApi([credential({})]);
     mount();

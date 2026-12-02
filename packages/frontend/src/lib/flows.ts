@@ -1043,8 +1043,18 @@ export interface RunListFilters {
   until?: number;
 }
 
+/** The server's sort (LS5): `started`, `duration` or `cost`, `-` for largest
+ *  first. Absent is `-started`. A cursor is only valid with the order that
+ *  made it. */
+export type RunOrder = 'started' | '-started' | 'duration' | '-duration' | 'cost' | '-cost';
+
 function runListQuery(
-  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number },
+  options: RunListFilters & {
+    conversationId?: string;
+    cursor?: string;
+    limit?: number;
+    order?: RunOrder;
+  },
 ): string {
   const params = new URLSearchParams();
   if (options.flowId) params.set('flow_id', options.flowId);
@@ -1055,13 +1065,19 @@ function runListQuery(
   if (options.conversationId) params.set('conversation_id', options.conversationId);
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.limit) params.set('limit', String(options.limit));
+  if (options.order && options.order !== '-started') params.set('order', options.order);
   const query = params.toString();
   return query ? `?${query}` : '';
 }
 
 /** `conversationId` (A1) narrows to one chat's turns — still newest first. */
 export const listRuns = (
-  options: RunListFilters & { conversationId?: string; cursor?: string; limit?: number } = {},
+  options: RunListFilters & {
+    conversationId?: string;
+    cursor?: string;
+    limit?: number;
+    order?: RunOrder;
+  } = {},
 ) => api<StudioRunPage>(`/api/runs${runListQuery(options)}`);
 
 export const getConversation = (id: string, beforeTurn?: number) =>
@@ -1076,7 +1092,7 @@ export const getConversation = (id: string, beforeTurn?: number) =>
 export const listRunsGrouped = ({
   q,
   ...options
-}: RunListFilters & { cursor?: string; limit?: number; q?: string } = {}) => {
+}: RunListFilters & { cursor?: string; limit?: number; q?: string; order?: RunOrder } = {}) => {
   const query = runListQuery(options);
   const search = q?.trim() ? `${query ? '&' : '?'}q=${encodeURIComponent(q.trim())}` : '';
   return api<StudioRunGroupPage>(`/api/runs/grouped${query}${search}`);

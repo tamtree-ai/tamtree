@@ -23,6 +23,7 @@ import {
   PageHeader,
   RowActionButton,
   RowActions,
+  SortableTh,
   Table,
   TableFrame,
   TableSkeleton,
@@ -33,7 +34,20 @@ import {
   TdDate,
 } from '../components/ui';
 import { listFlows } from '../lib/flows';
+import { byKey, byNameThenId, timeValue, type SortValue } from '../lib/compare';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { listWidgets, type Widget } from '../lib/widgets';
+
+type SortKey = 'name' | 'mode' | 'updated';
+
+/** Sort only: the page has no search or filters. In the URL like every list. */
+const LIST_SCHEMA: ListStateSchema<SortKey, never> = {
+  sort: {
+    keys: { name: 'asc', mode: 'asc', updated: 'desc' },
+    default: { key: 'name', direction: 'asc' },
+  },
+  filters: {},
+};
 
 export function WidgetsPage() {
   const navigate = useNavigate();
@@ -106,21 +120,35 @@ function originsLabel(widget: Widget): string {
 
 function WidgetTable({ widgets }: { widgets: Widget[] }) {
   const navigate = useNavigate();
+  const { sort, toggleSort } = useListState('widgets', LIST_SCHEMA);
+  const rows = useMemo(() => {
+    const accessor = (widget: Widget): SortValue => {
+      switch (sort.key) {
+        case 'name':
+          return widget.name;
+        case 'mode':
+          return widget.config.mode ?? 'bubble';
+        case 'updated':
+          return timeValue(widget.updated_at);
+      }
+    };
+    return [...widgets].sort(byKey(accessor, sort.direction, byNameThenId));
+  }, [widgets, sort]);
   return (
     <TableFrame className="mt-8">
       <Table>
         <thead>
           <Tr>
-            <Th>Name</Th>
-            <Th fit>Mode</Th>
+            <SortableTh label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
+            <SortableTh fit label="Mode" sortKey="mode" sort={sort} onSort={toggleSort} />
             <Th>Embedded on</Th>
             <Th fit>Status</Th>
-            <Th fit>Updated</Th>
+            <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={toggleSort} />
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
         <tbody>
-          {widgets.map((widget) => (
+          {rows.map((widget) => (
             <Tr key={widget.id} interactive onClick={() => navigate(`/widgets/${widget.id}`)}>
               <TdTitle>{widget.name}</TdTitle>
               <Td fit className="text-ink-2">{widget.config.mode ?? 'bubble'}</Td>

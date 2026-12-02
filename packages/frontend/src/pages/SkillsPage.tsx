@@ -33,8 +33,10 @@ import { useNavigate } from 'react-router';
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, SortableTh, SortChip, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortState, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
 import { usePinned } from '../lib/pinned';
@@ -113,16 +115,26 @@ function matchesTab(skill: Skill, tab: TabKey): boolean {
 
 type SortKey = 'name' | 'updated' | 'attached';
 
-/** Sort always has a value; `defaultValue` is what stops the chip sitting
- *  permanently brand-lit beside filters you genuinely have not touched. */
-const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'attached', label: 'Most attached' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'attached', label: 'Agents', natural: 'desc' },
 ];
+
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'status' | 'source' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'updated', direction: 'desc' },
+  },
+  filters: {
+    status: { default: 'all', values: SKILL_FILTER_OPTIONS.map((o) => o.value) },
+    source: { default: 'all', values: SOURCE_OPTIONS.map((o) => o.value) },
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
 
 /** The one action-menu surface for both views, so they can't drift. */
 function SkillActionsMenu({
@@ -306,8 +318,12 @@ function SkillsTable({
   onTogglePin,
   onRemove,
   removingId,
+  sort,
+  onSort,
 }: {
   skills: Skill[];
+  sort: SortState<SortKey>;
+  onSort: (key: SortKey) => void;
   pinned: Set<string>;
   onTogglePin: (id: string) => void;
   onRemove: (skill: Skill) => void;
@@ -319,12 +335,12 @@ function SkillsTable({
       <Table>
         <thead>
           <Tr>
-            <Th>Name</Th>
+            <SortableTh label="Name" sortKey="name" sort={sort} onSort={onSort} />
             <Th fit>Source</Th>
             <Th fit>Safety</Th>
-            <Th fit numeric>Agents</Th>
+            <SortableTh fit numeric label="Agents" sortKey="attached" sort={sort} onSort={onSort} />
             <Th fit>Version</Th>
-            <Th fit>Updated</Th>
+            <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={onSort} />
             <Th fit aria-label="Actions" />
           </Tr>
         </thead>
@@ -464,13 +480,13 @@ export function SkillsPage() {
   });
 
   const [importing, setImporting] = useState(false);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<SkillFilter>('all');
-  const [source, setSource] = useState<SourceFilter>('all');
-  const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  // Search, sort, filters, tab and page live in the URL (`useListState`).
+  const list = useListState('skills', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const status = list.filters.status as SkillFilter;
+  const source = list.filters.source as SourceFilter;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('skills', 'table');
-  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<Skill | null>(null);
   const { pinned, toggle: togglePin, prune: prunePinned } = usePinned('skills');
 
@@ -504,27 +520,22 @@ export function SkillsPage() {
     [allSkills],
   );
 
-  const compareSkills = useCallback(
-    (a: Skill, b: Skill): number => {
-      switch (sort) {
+  const compareSkills = useMemo(() => {
+    const accessor = (skill: Skill): SortValue => {
+      switch (sort.key) {
         case 'name':
-          return a.name.localeCompare(b.name);
+          return skill.name;
         case 'updated':
-          return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+          return timeValue(skill.updated_at);
         case 'attached':
-          return b.attached_agents - a.attached_agents;
+          return skill.attached_agents;
       }
-    },
-    [sort],
-  );
+    };
+    return byKey(accessor, sort.direction, byNameThenId);
+  }, [sort]);
 
-  function clearFilters() {
-    setSearch('');
-    setStatus('all');
-    setSource('all');
-    setTab('all');
-    setPage(1);
-  }
+  /** Leaves sort alone: an ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   const needle = search.trim().toLowerCase();
   const {
@@ -549,7 +560,7 @@ export function SkillsPage() {
     pageSize: PAGE_SIZE,
   });
 
-  const activeFilters = (status !== 'all' ? 1 : 0) + (source !== 'all' ? 1 : 0);
+  const activeFilters = list.activeFilterCount - (tab !== 'all' ? 1 : 0);
 
   const deleteError =
     remove.error instanceof ApiError && remove.error.code === 'skill_attached'
@@ -630,10 +641,7 @@ export function SkillsPage() {
             className="mt-6"
             search={{
               value: search,
-              onChange: (value) => {
-                setSearch(value);
-                setPage(1);
-              },
+              onChange: setSearch,
               placeholder: 'Search skills…',
               label: 'Search skills',
             }}
@@ -646,12 +654,11 @@ export function SkillsPage() {
                   withLabels
                   aria-label="Skills view"
                 />
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((option) => option.value === sort)?.label}`}
+                <SortChip
                   options={SORT_OPTIONS}
-                  selected={sort}
-                  defaultValue={DEFAULT_SORT}
-                  onSelect={(value) => setSort(value as SortKey)}
+                  sort={sort}
+                  isDefault={list.sortIsDefault}
+                  onChange={list.setSort}
                 />
               </>
             }
@@ -661,19 +668,13 @@ export function SkillsPage() {
                 label="Status"
                 options={SKILL_FILTER_OPTIONS}
                 selected={status === 'all' ? undefined : status}
-                onSelect={(value) => {
-                  setStatus(value as SkillFilter);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('status', value)}
               />
               <FilterChip
                 label="Source"
                 options={SOURCE_OPTIONS}
                 selected={source === 'all' ? undefined : source}
-                onSelect={(value) => {
-                  setSource(value as SourceFilter);
-                  setPage(1);
-                }}
+                onSelect={(value) => setFilter('source', value)}
               />
             </FilterBar>
           </ListToolbar>
@@ -681,10 +682,7 @@ export function SkillsPage() {
           <Tabs
             className="mt-3"
             value={tab}
-            onValueChange={(value) => {
-              setTab(value as TabKey);
-              setPage(1);
-            }}
+            onValueChange={(value) => setFilter('tab', value)}
           >
             <TabsList aria-label="Skill status" variant="underline">
               {TABS.map((entry) => (
@@ -727,6 +725,8 @@ export function SkillsPage() {
               onTogglePin={togglePin}
               onRemove={setConfirming}
               removingId={remove.isPending ? remove.variables : undefined}
+              sort={sort}
+              onSort={list.toggleSort}
             />
           )}
 

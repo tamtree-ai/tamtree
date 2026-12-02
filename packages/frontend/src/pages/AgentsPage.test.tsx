@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,12 +157,12 @@ function LocationProbe() {
   return <span data-testid="location">{useLocation().pathname}</span>;
 }
 
-function mount() {
+function mount(url = '/agents') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/agents']}>
+        <MemoryRouter initialEntries={[url]}>
           <HeaderHarness>
             <LocationProbe />
             <AgentsPage />
@@ -498,13 +498,59 @@ describe('AgentsPage', () => {
     // Default sort: Recently updated — Zeta was touched a week after Alpha.
     expect(namesInOrder()).toEqual(['Zeta', 'Alpha']);
 
-    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    openMenu(screen.getByRole('button', { name: /^Sort:/ }));
     fireEvent.click(await screen.findByText('Name'));
     expect(namesInOrder()).toEqual(['Alpha', 'Zeta']);
 
-    openMenu(screen.getByRole('button', { name: /^Sort/ }));
-    fireEvent.click(await screen.findByText('Most used'));
+    openMenu(screen.getByRole('button', { name: /^Sort:/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Runs · 7d' }));
     expect(namesInOrder()).toEqual(['Zeta', 'Alpha']); // Zeta has 9 runs vs Alpha's 1
+  });
+
+  it('sorts the table from its headers, agents with no runs last both ways', async () => {
+    stubApi({
+      items: [
+        agent({ id: '1', name: 'Alpha' }),
+        agent({ id: '2', name: 'Beta' }),
+        agent({ id: '3', name: 'Gamma' }),
+      ],
+      rollup7: rollup([
+        rollupEntry({ agent_id: '1', runs: 2 }),
+        rollupEntry({ agent_id: '3', runs: 8 }),
+      ]),
+    });
+    mount();
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    await screen.findByRole('table');
+    const names = () =>
+      screen.getAllByRole('row').slice(1).map((row) => within(row).getByText(/^(Alpha|Beta|Gamma)$/).textContent);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Runs · 7d' }));
+    expect(names()).toEqual(['Gamma', 'Alpha', 'Beta']);
+    expect(screen.getByRole('columnheader', { name: /Runs · 7d/ })).toHaveAttribute('aria-sort', 'descending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Runs · 7d' }));
+    expect(names()).toEqual(['Alpha', 'Gamma', 'Beta']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Name' }));
+    expect(names()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    expect(screen.getByRole('button', { name: /^Sort: Name/ })).toBeTruthy();
+  });
+
+  it('opens with the search and sort a link carries', async () => {
+    stubApi({
+      items: [
+        agent({ id: '1', name: 'Refund helper' }),
+        agent({ id: '2', name: 'Refund auditor' }),
+        agent({ id: '3', name: 'Support triage' }),
+      ],
+    });
+    mount('/agents?q=refund&sort=name');
+    await screen.findByText('Refund helper');
+    expect((screen.getByLabelText('Search agents') as HTMLInputElement).value).toBe('refund');
+    expect(screen.queryByText('Support triage')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Sort: Name/ })).toBeTruthy();
   });
 
   it('tabs filter by recently-used, recently-updated, and not-used-in-30-days', async () => {
@@ -572,7 +618,7 @@ describe('AgentsPage', () => {
     expect(screen.queryByText('Support Lead')).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: /Runs · 7d/ })).toBeTruthy();
     // The version sits beside the name, not in a column of its own.
     expect(screen.queryByRole('columnheader', { name: 'Version' })).toBeNull();
     expect(screen.getByText('Billing Bot')).toBeTruthy();
@@ -598,7 +644,7 @@ describe('AgentsPage', () => {
     );
     await screen.findByText('Support Lead');
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    await screen.findByRole('columnheader', { name: 'Runs · 7d' });
+    await screen.findByRole('columnheader', { name: /Runs · 7d/ });
 
     openMenu(screen.getByRole('button', { name: 'Actions for Support Lead' }));
     expect(await screen.findByText('Open')).toBeTruthy();
@@ -611,11 +657,11 @@ describe('AgentsPage', () => {
     await screen.findByText('Support Lead');
 
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: /Runs · 7d/ })).toBeTruthy();
 
     first.unmount();
     mount();
-    expect(await screen.findByRole('columnheader', { name: 'Runs · 7d' })).toBeTruthy();
+    expect(await screen.findByRole('columnheader', { name: /Runs · 7d/ })).toBeTruthy();
   });
 
   it('falls back to the table when localStorage holds garbage, without crashing', async () => {
@@ -662,9 +708,9 @@ describe('AgentsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Pin Zeta' }));
       await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha']));
 
-      openMenu(screen.getByRole('button', { name: /^Sort/ }));
-      fireEvent.click(await screen.findByText('Most used'));
-      // Zeta already sorts first on "Most used" (9 runs); pinning must not
+      openMenu(screen.getByRole('button', { name: /^Sort:/ }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Runs · 7d' }));
+      // Zeta already sorts first on "Runs · 7d" (9 runs); pinning must not
       // itself have been undone by the sort change.
       expect(namesInOrder()).toEqual(['Zeta', 'Alpha']);
 

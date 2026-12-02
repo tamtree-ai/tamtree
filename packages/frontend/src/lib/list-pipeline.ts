@@ -14,8 +14,9 @@
  * Deliberately not folded in:
  *   - **Tab counts.** They read the *unfiltered* array, so a tab's number does
  *     not move as you type in the search box. Different input, different rule.
- *   - **Column sort** (`lib/sort.ts`). Table-only, and it composes outside by
- *     taking `visible`.
+ *   - **Where the sort comes from.** One sort per list (`useListState`), set
+ *     by the Sort chip or a header click, passed in as `compare`
+ *     (`lib/compare.ts`). A header never re-sorts just the current page.
  *   - **The search predicate.** Every record kind searches different fields;
  *     that belongs in the caller's `match`, next to the fields it knows about.
  *

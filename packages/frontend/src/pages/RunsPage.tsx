@@ -8,6 +8,12 @@
  * filters the way it walks pages. `?flow=<id>` is the same param the editor
  * has always linked here with.
  *
+ * **Sort is the server's** (`?sort=`, sent as `order`): the list is
+ * cursor-paginated and unbounded, so a header click re-asks for the first page
+ * in the new order and "Load more" continues it — the most expensive run
+ * overall, not of the pages loaded so far. Cost and duration have no index, so
+ * with "Any time" the server sorts the last 30 days, and the page says so.
+ *
  * **Chats are grouped by default** (chat run grouping A3, O2): a chat leaves one
  * run per turn, so the list asks `/api/runs/grouped` and folds each
  * conversation into one row that expands to its turns. "Group chats" off, the
@@ -16,7 +22,7 @@
  * filter a link should carry.
  */
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CornerDownRight } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -41,6 +47,7 @@ import {
   type StudioConversationGroup,
   type StudioRun,
   type StudioRunGroupItem,
+  type RunOrder,
   type StudioRunGroupPage,
   type TriggerAttention,
 } from '../lib/flows';
@@ -58,10 +65,32 @@ import {
   useConversationTurns,
   useGroupChats,
 } from '../lib/run-grouping';
-import { useSort } from '../lib/sort';
+import { encodeSort, type SortState } from '../lib/compare';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { cn } from '../lib/utils';
 
 const MOVING = new Set(['queued', 'running']);
+
+type RunSortKey = 'started' | 'duration' | 'cost';
+
+/** Only the sort goes through `useListState`: the filters predate it and keep
+ *  their own params (`since` has a meaningful empty value it can't express). */
+const LIST_SCHEMA: ListStateSchema<RunSortKey, never> = {
+  sort: {
+    keys: { started: 'desc', duration: 'desc', cost: 'desc' },
+    default: { key: 'started', direction: 'desc' },
+  },
+  filters: {},
+};
+
+/** Days the server sorts by cost or duration over when no window is picked. */
+const SORT_WINDOW_DAYS = 30;
+
+const SORT_LABELS: Record<RunSortKey, string> = {
+  started: 'start time',
+  duration: 'duration',
+  cost: 'cost',
+};
 
 /** The run a row's status reads: its own, or a conversation's latest turn. */
 function rowRun(item: StudioRunGroupItem): StudioRun {
@@ -111,6 +140,10 @@ export function RunsPage() {
     () => new Map((flows.data?.items ?? []).map((flow) => [flow.id, flow.flow_type] as const)),
     [flows.data],
   );
+  const list = useListState('runs', LIST_SCHEMA);
+  const sort: SortState<RunSortKey> = list.sort;
+  // The schema's keys are exactly the server's, so the encoding is an order.
+  const order = encodeSort(sort) as RunOrder;
   const [groupChats, setGroupChats] = useGroupChats();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const toggleExpanded = (id: string) =>
@@ -121,10 +154,12 @@ export function RunsPage() {
       return next;
     });
 
-  // Both endpoints come back as one item shape, so one renderer, one sort and
-  // one poll serve the grouped list and the flat one.
+  // Both endpoints come back as one item shape, so one renderer and one poll
+  // serve the grouped list and the flat one. The order is part of the key: a
+  // new sort starts again from the first page, and the poll refetches the
+  // loaded pages in the same order.
   const runs = useInfiniteQuery({
-    queryKey: ['runs', groupChats ? 'grouped' : 'flat', flowId ?? null, effectiveStatus, trustStatus, since],
+    queryKey: ['runs', groupChats ? 'grouped' : 'flat', flowId ?? null, effectiveStatus, trustStatus, since, order],
     queryFn: async ({ pageParam }): Promise<StudioRunGroupPage> => {
       const filters = {
         flowId,
@@ -132,6 +167,7 @@ export function RunsPage() {
         trustStatus: trustStatus || undefined,
         since: since ?? undefined,
         cursor: pageParam ?? undefined,
+        order,
       };
       if (groupChats) return listRunsGrouped(filters);
       const page = await listRuns(filters);
@@ -142,6 +178,9 @@ export function RunsPage() {
     },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+    // A header click is a new key: keep the rows (and the headers) on screen
+    // until the new order arrives, rather than blanking to a skeleton.
+    placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const items = query.state.data?.pages.flatMap((page) => page.items) ?? [];
       return items.some((item) => MOVING.has(rowRun(item).status)) ? 2000 : false;
@@ -151,19 +190,10 @@ export function RunsPage() {
   const filtered =
     Boolean(flowId) || Boolean(effectiveStatus) || Boolean(trustStatus) || since !== 30;
 
-  // Client-side, over whatever's loaded so far (§7): the list is cursor-paginated
-  // newest-first from the server, so a true full-dataset sort by cost/duration
-  // would need a server-side order param and a per-column keyset cursor. This
-  // covers the actual gap — "no sort control at all" — without that redesign;
-  // "Older" keeps appending into whatever sort is active.
-  // A conversation sorts by when it was last active, its total cost, and below
-  // every run on duration — it has no single figure for it.
-  const { sort, sorted, toggleSort } = useSort(items, {
-    started: (item) =>
-      new Date(item.kind === 'run' ? item.run.created_at : item.conversation.last_active_at).getTime(),
-    duration: (item) => (item.kind === 'run' ? (runDurationMs(item.run) ?? -1) : -1),
-    cost: (item) => (item.kind === 'run' ? item.run.total_cost_usd : item.conversation.total_cost_usd),
-  });
+  // With "Any time" picked, a cost or duration order still covers only the
+  // last 30 days (the server's window, decision O1); say so rather than let
+  // "Any time" claim more than the order does.
+  const sortWindowed = since === null && sort.key !== 'started';
 
   // A failing trigger creates no run, so it never shows in the list below — this
   // strip is how the owner learns a workflow stopped triggering. Narrowed to the
@@ -300,6 +330,13 @@ export function RunsPage() {
         </div>
       </div>
 
+      {sortWindowed && (
+        <p className="mt-3 text-xs text-ink-3" data-testid="sort-window-note">
+          Sorted by {SORT_LABELS[sort.key]} over the last {SORT_WINDOW_DAYS} days. Pick a time range
+          to sort a different one.
+        </p>
+      )}
+
       <AttentionQueue
         className="mt-6"
         title="Needs your attention"
@@ -353,13 +390,13 @@ export function RunsPage() {
                 <Th>Workflow</Th>
                 <Th fit>Status</Th>
                 <Th fit>Started by</Th>
-                <SortableTh fit label="Started" sortKey="started" sort={sort} onSort={toggleSort} />
-                <SortableTh fit label="Duration" sortKey="duration" sort={sort} onSort={toggleSort} numeric />
-                <SortableTh fit label="Cost" sortKey="cost" sort={sort} onSort={toggleSort} numeric />
+                <SortableTh fit label="Started" sortKey="started" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit label="Duration" sortKey="duration" sort={sort} onSort={list.toggleSort} numeric />
+                <SortableTh fit label="Cost" sortKey="cost" sort={sort} onSort={list.toggleSort} numeric />
               </Tr>
             </thead>
             <tbody>
-              {sorted.map((item) =>
+              {items.map((item) =>
                 item.kind === 'run' ? (
                   <RunRow
                     key={item.run.id}
@@ -404,7 +441,11 @@ export function RunsPage() {
             onClick={() => void runs.fetchNextPage()}
             disabled={runs.isFetchingNextPage}
           >
-            {runs.isFetchingNextPage ? 'Loading…' : 'Older →'}
+            {runs.isFetchingNextPage
+              ? 'Loading…'
+              : order === '-started'
+                ? 'Older →'
+                : 'Load more'}
           </Button>
         </div>
       )}

@@ -25,8 +25,10 @@ import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-re
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterBar, FilterChip, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, SortableTh, SortChip, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Timestamp, Tooltip, Td, Th, Tr, ViewToggle, useToast, TdDate } from '../components/ui';
+import { byKey, byNameThenId, timeValue, type SortDirection, type SortValue } from '../lib/compare';
 import { useListPipeline } from '../lib/list-pipeline';
+import { type ListStateSchema, useListState } from '../lib/list-state';
 import { useListView } from '../lib/list-view';
 import {
   type KnowledgeBase,
@@ -55,17 +57,33 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'stale', label: 'Not synced in 30 days' },
 ];
 
-type SortKey = 'name' | 'documents' | 'updated';
+/** The table's columns, plus `updated`, which the cards show and the table
+ *  doesn't. */
+type SortKey = 'name' | 'documents' | 'passages' | 'embedding' | 'synced' | 'updated';
 
-/** Sort always has a value; `defaultValue` stops the chip reading as active. */
-const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'documents', label: 'Most documents' },
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'documents', label: 'Documents', natural: 'desc' },
+  { value: 'passages', label: 'Passages', natural: 'desc' },
+  { value: 'embedding', label: 'Embedding', natural: 'asc' },
+  { value: 'synced', label: 'Last synced', natural: 'desc' },
 ];
+
+/** Everything about the list that a link should carry. */
+const LIST_SCHEMA: ListStateSchema<SortKey, 'store' | 'sync' | 'tab'> = {
+  sort: {
+    keys: Object.fromEntries(SORT_OPTIONS.map((o) => [o.value, o.natural])) as Record<SortKey, SortDirection>,
+    default: { key: 'updated', direction: 'desc' },
+  },
+  filters: {
+    store: { default: '' },
+    sync: { default: '' },
+    tab: { default: 'all', values: TABS.map((t) => t.key) },
+  },
+};
 
 const nf = new Intl.NumberFormat('en-US');
 
@@ -89,13 +107,12 @@ export function KnowledgePage() {
     refetchInterval: (query) => knowledgeBasesRefetchInterval(query.state.data?.items),
   });
 
-  const [search, setSearch] = useState('');
-  const [store, setStore] = useState('');
-  const [sync, setSync] = useState('');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [tab, setTab] = useState<TabKey>('all');
+  // Search, sort, filters, tab and page live in the URL (`useListState`).
+  const list = useListState('knowledge', LIST_SCHEMA);
+  const { search, setSearch, sort, page, setPage, setFilter } = list;
+  const { store, sync } = list.filters;
+  const tab = list.filters.tab as TabKey;
   const [view, setView] = useListView('knowledge');
-  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<KnowledgeBase | null>(null);
   const { pinned, toggle: togglePin, prune } = usePinned('knowledge');
 
@@ -159,20 +176,33 @@ export function KnowledgePage() {
         matchesTab(kb, tab),
       [search, store, sync, tab],
     ),
-    compare: useCallback(
-      (a: KnowledgeBase, b: KnowledgeBase) => {
-        if (sort === 'documents') return b.document_count - a.document_count;
-        if (sort === 'updated') return b.updated_at.localeCompare(a.updated_at);
-        return a.name.localeCompare(b.name);
-      },
-      [sort],
-    ),
+    // One sort for the whole list, reading what each column shows. A base
+    // never synced, or with no embedding model, sorts last.
+    compare: useMemo(() => {
+      const accessor = (kb: KnowledgeBase): SortValue => {
+        switch (sort.key) {
+          case 'name':
+            return kb.name;
+          case 'documents':
+            return kb.document_count;
+          case 'passages':
+            return kb.chunk_count;
+          case 'embedding':
+            return kbEmbeddingLabel(kb) ?? null;
+          case 'synced':
+            return timeValue(kb.last_synced_at);
+          case 'updated':
+            return timeValue(kb.updated_at);
+        }
+      };
+      return byKey(accessor, sort.direction, byNameThenId);
+    }, [sort]),
     pinned,
     page,
     pageSize: PAGE_SIZE,
   });
 
-  const activeFilters = (store !== '' ? 1 : 0) + (sync !== '' ? 1 : 0);
+  const activeFilters = list.activeFilterCount - (tab !== 'all' ? 1 : 0);
 
   const totals = useMemo(
     () => ({
@@ -185,16 +215,9 @@ export function KnowledgePage() {
     [items],
   );
 
-  const filtersActive = search !== '' || store !== '' || sync !== '' || tab !== 'all';
-  const clearFilters = () => {
-    setSearch('');
-    setStore('');
-    setSync('');
-    setTab('all');
-    setPage(1);
-    // Sort is left alone: an ordering choice never causes an empty result, so
-    // resetting it would be a surprising no-op.
-  };
+  const filtersActive = list.filtersActive;
+  /** Leaves sort alone: an ordering choice never causes an empty result. */
+  const clearFilters = list.clearFilters;
 
   return (
     <div className={LIST_PAGE_FRAME}>
@@ -244,10 +267,7 @@ export function KnowledgePage() {
         className="mt-6"
         search={{
           value: search,
-          onChange: (value) => {
-            setSearch(value);
-            setPage(1);
-          },
+          onChange: setSearch,
           placeholder: 'Search knowledge bases…',
           label: 'Search knowledge bases',
         }}
@@ -260,12 +280,11 @@ export function KnowledgePage() {
               withLabels
               aria-label="Knowledge view"
             />
-            <FilterChip
-              label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+            <SortChip
               options={SORT_OPTIONS}
-              selected={sort}
-              defaultValue={DEFAULT_SORT}
-              onSelect={(value) => setSort(value as SortKey)}
+              sort={sort}
+              isDefault={list.sortIsDefault}
+              onChange={list.setSort}
             />
           </>
         }
@@ -275,19 +294,13 @@ export function KnowledgePage() {
             label="Storage"
             options={storeOptions}
             selected={store || undefined}
-            onSelect={(value) => {
-              setStore(value);
-              setPage(1);
-            }}
+            onSelect={(value) => setFilter('store', value)}
           />
           <FilterChip
             label="Schedule"
             options={syncOptions}
             selected={sync || undefined}
-            onSelect={(value) => {
-              setSync(value);
-              setPage(1);
-            }}
+            onSelect={(value) => setFilter('sync', value)}
           />
         </FilterBar>
       </ListToolbar>
@@ -295,10 +308,7 @@ export function KnowledgePage() {
       <Tabs
         className="mt-3"
         value={tab}
-        onValueChange={(value) => {
-          setTab(value as TabKey);
-          setPage(1);
-        }}
+        onValueChange={(value) => setFilter('tab', value)}
       >
         <TabsList aria-label="Knowledge base activity" variant="underline">
           {TABS.map((entry) => (
@@ -412,11 +422,11 @@ export function KnowledgePage() {
           <Table>
             <thead>
               <Tr>
-                <Th>Name</Th>
-                <Th fit numeric>Documents</Th>
-                <Th fit numeric>Passages</Th>
-                <Th fit>Embedding</Th>
-                <Th fit>Last synced</Th>
+                <SortableTh label="Name" sortKey="name" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit numeric label="Documents" sortKey="documents" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit numeric label="Passages" sortKey="passages" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit label="Embedding" sortKey="embedding" sort={sort} onSort={list.toggleSort} />
+                <SortableTh fit label="Last synced" sortKey="synced" sort={sort} onSort={list.toggleSort} />
                 <Th fit aria-label="Actions" />
               </Tr>
             </thead>

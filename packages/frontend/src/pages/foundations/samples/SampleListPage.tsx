@@ -54,6 +54,7 @@ import {
   Pager,
   Pagination,
   SortableTh,
+  SortChip,
   StatStrip,
   TabCount,
   Table,
@@ -65,7 +66,7 @@ import {
   ViewToggle,
 } from '../../../components/ui';
 import { pageCountOf, pageSlice, clampPage } from '../../../lib/pagination';
-import { useSort } from '../../../lib/sort';
+import { byKey, nextSort, timeValue, type SortDirection, type SortState, type SortValue } from '../../../lib/compare';
 import { Specimen, Stage, StageNote } from '../chrome';
 import { SAMPLE_MODELS, SAMPLE_RECORDS, SAMPLE_TOTALS, type SampleRecord } from './fixtures';
 import {
@@ -91,13 +92,14 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 /** The resting order. Sorting by it is not a filter you applied. */
-const DEFAULT_SORT: SortKey = 'updated';
+const DEFAULT_SORT: SortState<SortKey> = { key: 'updated', direction: 'desc' };
 
-const SORT_OPTIONS = [
-  { value: 'updated', label: 'Recently updated' },
-  { value: 'name', label: 'Name' },
-  { value: 'runs', label: 'Most runs' },
-  { value: 'success', label: 'Success rate' },
+/** One entry per sortable column, with the direction a first click uses. */
+const SORT_OPTIONS: { value: SortKey; label: string; natural: SortDirection }[] = [
+  { value: 'updated', label: 'Updated', natural: 'desc' },
+  { value: 'name', label: 'Name', natural: 'asc' },
+  { value: 'runs', label: 'Runs', natural: 'desc' },
+  { value: 'success', label: 'Success', natural: 'desc' },
 ];
 
 const STATE_OPTIONS = [
@@ -136,7 +138,14 @@ export function SampleListPage() {
   const [search, setSearch] = useState('');
   const [model, setModel] = useState(ANY_MODEL);
   const [tab, setTab] = useState<TabKey>('all');
-  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  // One sort state, two controls over it: the chip (both views) and the
+  // headers (table). A real page keeps it in the URL with `useListState`; the
+  // specimen keeps it local so it doesn't write to the gallery's URL.
+  const [sort, setSort] = useState<SortState<SortKey>>(DEFAULT_SORT);
+  const toggleSort = (key: SortKey) =>
+    setSort((current) =>
+      nextSort(current, key, SORT_OPTIONS.find((o) => o.value === key)?.natural ?? 'asc'),
+    );
   const [page, setPage] = useState(1);
 
   // Only what the revealed row holds. The search box is always on screen and
@@ -157,19 +166,19 @@ export function SampleListPage() {
         (model === ANY_MODEL || record.model === model) &&
         matchesTab(record, tab),
     );
-    const compare = (a: SampleRecord, b: SampleRecord) => {
-      switch (sort) {
+    const accessor = (record: SampleRecord): SortValue => {
+      switch (sort.key) {
         case 'name':
-          return a.name.localeCompare(b.name);
+          return record.name;
         case 'runs':
-          return b.runs - a.runs;
+          return record.runs;
         case 'success':
-          return (b.successRate ?? -1) - (a.successRate ?? -1);
+          return record.successRate ?? null;
         case 'updated':
-          return b.updatedAt.localeCompare(a.updatedAt);
+          return timeValue(record.updatedAt);
       }
     };
-    return [...filtered].sort(compare);
+    return [...filtered].sort(byKey(accessor, sort.direction));
   }, [all, needle, model, tab, sort]);
 
   const tabCounts = useMemo(
@@ -180,14 +189,7 @@ export function SampleListPage() {
     [all],
   );
 
-  // Column sort applies within the page's sort, on the table view only.
-  const { sort: colSort, sorted, toggleSort } = useSort(visible, {
-    name: (r: SampleRecord) => r.name,
-    runs: (r: SampleRecord) => r.runs,
-    updated: (r: SampleRecord) => r.updatedAt,
-  });
-
-  const rows = view === 'table' ? sorted : visible;
+  const rows = visible;
   const pageCount = pageCountOf(rows.length, PAGE_SIZE);
   // Filtering can shrink the set under the page we are on; clamping is what
   // stops that showing an empty panel over a non-empty list.
@@ -323,12 +325,13 @@ export function SampleListPage() {
                     value, so it used to be permanently brand-lit next to
                     genuinely inactive filter chips — the one control you had
                     not touched, styled as the one you had. */}
-                <FilterChip
-                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                <SortChip
                   options={SORT_OPTIONS}
-                  selected={sort}
-                  defaultValue={DEFAULT_SORT}
-                  onSelect={(value) => setSort(value as SortKey)}
+                  sort={sort}
+                  isDefault={
+                    sort.key === DEFAULT_SORT.key && sort.direction === DEFAULT_SORT.direction
+                  }
+                  onChange={setSort}
                 />
               </>
             }
@@ -400,13 +403,13 @@ export function SampleListPage() {
               <Table>
                 <thead>
                   <tr>
-                    <SortableTh label="Name" sortKey="name" sort={colSort} onSort={toggleSort} />
+                    <SortableTh label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
                     <Th>Tags</Th>
                     <Th fit>Status</Th>
                     <Th fit>Model</Th>
-                    <SortableTh fit label="Runs" sortKey="runs" sort={colSort} onSort={toggleSort} numeric />
-                    <Th fit numeric>Success</Th>
-                    <SortableTh fit label="Updated" sortKey="updated" sort={colSort} onSort={toggleSort} />
+                    <SortableTh fit label="Runs" sortKey="runs" sort={sort} onSort={toggleSort} numeric />
+                    <SortableTh fit label="Success" sortKey="success" sort={sort} onSort={toggleSort} numeric />
+                    <SortableTh fit label="Updated" sortKey="updated" sort={sort} onSort={toggleSort} />
                     <Th fit aria-label="Actions" />
                   </tr>
                 </thead>

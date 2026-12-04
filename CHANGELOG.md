@@ -53,6 +53,10 @@ section as the GitHub Release notes (see `RELEASING.md`).
   and deleting a workflow no longer scan the whole conversations or runs table.
   The upgrade adds six indexes, built without blocking writes; on a large
   database the migration step takes correspondingly longer.
+- **Less work per workflow step.** A step no longer downloads every earlier
+  step's output unless it uses `$node(...)`, and the worker no longer re-reads
+  the published workflow or re-parses your custom nodes for every step. Long
+  workflows run noticeably faster, especially with S3 or MinIO storage.
 
 - **Sortable Workflows and Agents tables.** Click a column header to sort by
   it, and click again to reverse. The Sort control beside the view toggle now

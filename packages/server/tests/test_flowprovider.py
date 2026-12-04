@@ -74,3 +74,64 @@ async def test_a_well_formed_id_still_reaches_the_database() -> None:
     SQL, which is what the exploding engine reports."""
     with pytest.raises(AssertionError, match="before any SQL"):
         await _provider().resolve_published("ws-1", FLOW_ID)
+
+
+class _OneRowEngine:
+    """An engine that answers the definition query once, then fails if used
+    again: what a second load of the same published version must not do."""
+
+    def __init__(self, definition: dict[str, Any]) -> None:
+        self.definition = definition
+        self.calls = 0
+
+    def begin(self) -> Any:
+        self.calls += 1
+        if self.calls > 1:
+            raise AssertionError("a published version was read from the database twice")
+        engine = self
+
+        class _Conn:
+            async def __aenter__(self) -> "_Conn":
+                return self
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+            async def execute(self, statement: Any, params: Any = None) -> Any:
+                class _Result:
+                    def first(self) -> Any:
+                        return type("Row", (), {"definition": engine.definition})()
+
+                return _Result()
+
+        return _Conn()
+
+
+async def test_a_published_version_is_read_once_and_each_load_is_its_own_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A published `(flow, version)` never changes, so every step after the
+    first loads it from the provider's cache. Each load is a fresh object:
+    a caller changing its definition cannot change the next caller's."""
+    import tamtree_server.flowprovider as module
+
+    async def no_tenant(conn: Any, workspace_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(module, "set_tenant", no_tenant)
+    definition = {
+        "flow_type": "pipeline",
+        "nodes": [{"id": "a", "type": "test.a", "position": [0, 0], "params": {"x": {"y": 1}}}],
+        "connections": [],
+        "nodes_in_order": ["a"],
+    }
+    engine = _OneRowEngine(definition)
+    provider = PostgresFlowProvider(cast(AsyncEngine, engine))
+
+    first = await provider.load("ws-1", FLOW_ID, 3)
+    first.nodes[0].params["x"]["y"] = 2
+    second = await provider.load("ws-1", FLOW_ID, 3)
+
+    assert engine.calls == 1
+    assert second is not first
+    assert second.nodes[0].params == {"x": {"y": 1}}

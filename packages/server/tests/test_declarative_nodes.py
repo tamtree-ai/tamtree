@@ -212,6 +212,41 @@ async def test_a_shadowed_row_is_not_offered_to_the_engine(app_engine: AsyncEngi
     assert await gate.node_manifests(workspace_id) == {}
 
 
+@pytest.mark.asyncio
+async def test_the_gate_reparses_only_when_the_nodes_changed(
+    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every step asks for the manifests. An unchanged catalog is served from
+    the gate's copy; an install or an edit is seen by the very next call."""
+    import tamtree_server.declarative_extensions as module
+
+    workspace_id = await _workspace(app_engine, "nodegatecache")
+    gate = PostgresDeclarativeNodeGate(app_engine, registry=PluginRegistry())
+    assert await gate.node_manifests(workspace_id) == {}
+
+    parses = 0
+    real = module.declarative_node_specs
+
+    async def counting(*args: Any, **kwargs: Any) -> Any:
+        nonlocal parses
+        parses += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "declarative_node_specs", counting)
+    await _install(app_engine, workspace_id)
+    first = await gate.node_manifests(workspace_id)
+    assert first["custom.acme-tickets"]["display_name"] == "Acme Tickets"
+    assert await gate.node_manifests(workspace_id) == first
+    assert parses == 1
+
+    await _install(
+        app_engine, workspace_id, {**SPEC, "display_name": "Acme Tickets v2", "version": 2}
+    )
+    edited = await gate.node_manifests(workspace_id)
+    assert edited["custom.acme-tickets"]["display_name"] == "Acme Tickets v2"
+    assert parses == 2
+
+
 # -- the gate's execution -------------------------------------------------------
 
 

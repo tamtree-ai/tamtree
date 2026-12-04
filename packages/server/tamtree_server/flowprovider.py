@@ -2,6 +2,7 @@
 loads the immutable published snapshot for (flow, version) under the RLS
 tenant context — never the mutable draft."""
 
+import json
 from uuid import UUID
 
 from sqlalchemy import text
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import PublishedFlow
 from tamtree_kernel import FlowDefinition
 
+from tamtree_server.bounded_cache import BoundedTTLCache
 from tamtree_server.db.tenant import set_tenant
 
 __all__ = ["PostgresFlowProvider"]
@@ -32,14 +34,36 @@ def _as_flow_uuid(flow_id: str) -> str | None:
         return None
 
 
+# Published definitions kept per worker process. A definition is tens of KB at
+# most, so this bounds the cache to a few tens of MB.
+DEFINITION_CACHE_SIZE = 512
+
+
 class PostgresFlowProvider:
+    """Every step of a run loads its definition, so a run of N steps used to
+    read the same row N times. A published `(flow_id, version)` never changes
+    (an update trigger refuses it) and its number is never handed out again
+    (version cleanup keeps the newest), so a loaded one is kept, by workspace,
+    flow and version, for the life of the process.
+
+    What is kept is the definition's JSON text, validated afresh on each load:
+    every caller gets its own `FlowDefinition`, so none can change another's.
+    Validation is cheap next to the database round trip the cache saves."""
+
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
+        self._definitions: BoundedTTLCache[tuple[str, str, int], str] = BoundedTTLCache(
+            DEFINITION_CACHE_SIZE, clock=None
+        )
 
     async def load(self, workspace_id: str, flow_id: str, flow_version: int) -> FlowDefinition:
         flow_uuid = _as_flow_uuid(flow_id)
         if flow_uuid is None:
             raise LookupError(f"no flow {flow_id!r} version {flow_version}")
+        key = (workspace_id, flow_uuid, flow_version)
+        cached = self._definitions.get(key)
+        if cached is not None:
+            return FlowDefinition.model_validate_json(cached[1])
         async with self._engine.begin() as conn:
             await set_tenant(conn, workspace_id)
             row = (
@@ -53,7 +77,10 @@ class PostgresFlowProvider:
             ).first()
         if row is None:
             raise LookupError(f"no flow {flow_id!r} version {flow_version}")
-        return FlowDefinition.model_validate(row.definition)
+        raw = row.definition if isinstance(row.definition, str) else json.dumps(row.definition)
+        definition = FlowDefinition.model_validate_json(raw)
+        self._definitions[key] = (0.0, raw)
+        return definition
 
     async def resolve_published(self, workspace_id: str, flow_id: str) -> PublishedFlow | None:
         """P4.10 nesting: the flow's active published version and its routing

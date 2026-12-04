@@ -16,6 +16,7 @@ Per-role authorization is covered generically by the authz-matrix suite via the
 routes' `ROUTE_TABLE` entries.
 """
 
+import asyncio
 import base64
 import uuid
 from collections.abc import AsyncIterator
@@ -320,6 +321,20 @@ async def test_a_workspace_past_its_pending_build_cap_is_refused(
     again = await _publish(api, created["id"])
     assert again.status_code == 201, again.text
     assert again.json()["created"] is False
+
+
+async def test_the_pending_build_cap_holds_across_apps_published_at_once(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cap is the workspace's: two different apps published at the same
+    moment cannot both take its last slot (each publish locks only its own
+    app, so the count needs a lock of its own)."""
+    monkeypatch.setenv("TAMTREE_APP_BUILD_MAX_PENDING", "1")
+    one, two = await _create_app(api), await _create_app(api)
+
+    results = await asyncio.gather(_publish(api, one["id"]), _publish(api, two["id"]))
+
+    assert sorted(resp.status_code for resp in results) == [201, 429]
 
 
 async def test_publishing_to_an_app_in_another_workspace_is_a_404(

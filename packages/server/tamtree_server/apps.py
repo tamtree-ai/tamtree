@@ -392,6 +392,13 @@ async def publish_version(
         return PublishedVersion(id=str(existing.id), version=int(existing.version), created=False)
 
     if max_pending is not None:
+        # The cap is per workspace, but the lock above is per app: without
+        # this, two publishes of different apps both count the same queue and
+        # both pass. Held to the end of the transaction, past the INSERT.
+        await conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended('app-build-cap:' || :ws, 0))"),
+            {"ws": workspace_id},
+        )
         waiting = (
             await conn.execute(
                 text(

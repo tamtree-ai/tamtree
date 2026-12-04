@@ -85,12 +85,12 @@ _ACTION_OUTCOME = {
 
 
 def _registry(request: Request) -> PluginRegistry:
+    """The registry boot built, with its plugin allowlist and strict mode.
+    Never a fresh `PluginRegistry().discover()` in its place: that one would
+    load every installed plugin, allowlisted or not."""
     registry = getattr(request.app.state, "registry", None)
-    if isinstance(registry, PluginRegistry):
-        return registry
-    registry = PluginRegistry()
-    registry.discover()
-    request.app.state.registry = registry
+    if not isinstance(registry, PluginRegistry):
+        raise ApiError(500, "internal", "the plugin registry is not available")
     return registry
 
 

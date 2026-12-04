@@ -158,10 +158,21 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         filters: dict[str, Any] | None = None,
     ) -> list[ScoredChunk]:
         terms = _words(query)
+        candidates = [
+            (chunk, _words(chunk.text)) for chunk in self._matching(workspace_id, kb_id, filters)
+        ]
+        # Each term weighted by how rare it is (inverse document frequency), as
+        # every real full-text rank does: a question full of common words
+        # ("what is the …") must still rank the chunk about its subject first.
+        idf = {
+            term: math.log1p(
+                len(candidates) / max(1, sum(term in words for _, words in candidates))
+            )
+            for term in set(terms)
+        }
         results: list[ScoredChunk] = []
-        for chunk in self._matching(workspace_id, kb_id, filters):
-            words = _words(chunk.text)
-            hits = sum(words.count(term) for term in terms)
+        for chunk, words in candidates:
+            hits = sum(words.count(term) * idf[term] for term in terms)
             if hits:
                 # Normalised by length, like a full-text rank, so a long chunk
                 # that mentions a term once does not outrank a short one about it.

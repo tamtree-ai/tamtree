@@ -34,16 +34,21 @@ reconstruct `Chunk` from the payload, never from the point id.
 
 Capabilities: `native_hybrid=False`, `native_keyword=False`. Hybrid therefore
 uses the base class's RRF (k=60) fallback over dense + keyword. Keyword is
-*filter-grade*, not BM25: a full-text payload index on `text` supplies unscored
-candidates through one `MatchText` clause per query token, OR'd via `should`
-(a single multi-word `MatchText` ANDs its tokens, zeroing recall whenever the
-terms span chunks); candidates are then ranked in Python by query-token
-occurrence, ties on chunk id. Good enough to fuse into hybrid recall; callers
-wanting production lexical scoring stay on pgvector's tsvector path.
+**approximate BM25** over the full-text payload index on `text`, which gives
+unscored matches only: stop words are dropped from the query; each remaining
+term's document frequency comes from a `count` on the index; candidates are
+fetched for the rarest terms first, up to `_KEYWORD_CANDIDATES` points; and
+the candidates are ranked in Python by BM25 with those frequencies. A chunk
+that matches only very common terms past the candidate budget is not seen,
+which costs little since BM25 ranks such chunks low anyway. Exact lexical
+scoring needs sparse vectors in the collection (a re-index of every existing
+knowledge base); callers wanting it today stay on pgvector's tsvector path.
 """
 
 from __future__ import annotations
 
+import asyncio
+import math
 import re
 import time
 import uuid
@@ -75,6 +80,91 @@ PLUGIN_NAME = "tamtree-vectorstore-qdrant"
 _POINT_NS = uuid.UUID("6f9b8d2e-1c3a-5e47-9a10-7d2f4b8c1e30")
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+# Words that match nearly every chunk, so they carry no relevance and, OR'd
+# into the candidate filter, made almost any chunk a candidate.
+_STOP_WORDS = frozenset(
+    [
+        "a",
+        "about",
+        "all",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "may",
+        "me",
+        "more",
+        "most",
+        "my",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "our",
+        "out",
+        "so",
+        "some",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "up",
+        "us",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+    ]
+)
+# Points ranked per keyword search at most, fetched rarest term first.
+_KEYWORD_CANDIDATES = 500
+# BM25's usual constants.
+_BM25_K1 = 1.2
+_BM25_B = 0.75
 
 
 def register(registry: PluginRegistrar) -> None:
@@ -382,45 +472,96 @@ class QdrantAdapter(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[ScoredChunk]:
+        """Approximate BM25: see the module docstring for what is approximate."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)
         client = self._client
         if not await client.collection_exists(coll):
             return []
-        tokens = _tokenize(query)
+        tokens = _keyword_terms(query)
         if not tokens:
             return []
-        # Filter-grade candidate fetch: any-token presence, unscored. One
-        # MatchText per token OR'd via `should`; a single multi-word MatchText
-        # would AND the tokens and miss chunks matching only some of them. The
-        # token-OR is nested as a *required* sub-filter in `must` so it stays
-        # mandatory alongside the P6.7 metadata equality conditions (a top-level
-        # `should` next to `must` would go optional).
-        token_or = qm.Filter(
-            should=[
-                qm.FieldCondition(key="text", match=qm.MatchText(text=token)) for token in tokens
-            ]
-        )
-        points, _next = await client.scroll(
-            coll,
-            scroll_filter=qm.Filter(must=[token_or, *_metadata_conditions(filters)]),
-            limit=max(k * 4, 20),
-            with_payload=True,
-            with_vectors=False,
-        )
-        # …then rank in Python by query-token occurrence, ties broken on chunk id.
-        ranked = sorted(
-            points,
-            key=lambda p: (-_token_score(p.payload, tokens), _payload_chunk_id(p.payload)),
-        )
-        return [
-            ScoredChunk(
-                chunk=_chunk_from_payload(p.payload),
-                score=float(_token_score(p.payload, tokens)),
+        metadata = _metadata_conditions(filters)
+
+        def matching(token: str) -> Any:
+            # The token condition is *required* alongside the P6.7 metadata
+            # equality conditions; a top-level `should` next to `must` would
+            # go optional.
+            return qm.Filter(
+                must=[qm.FieldCondition(key="text", match=qm.MatchText(text=token)), *metadata]
             )
-            for p in ranked[:k]
+
+        everything, *per_token = await asyncio.gather(
+            client.count(coll, count_filter=qm.Filter(must=metadata) if metadata else None),
+            *(client.count(coll, count_filter=matching(token)) for token in tokens),
+        )
+        total = everything.count
+        frequency = {token: result.count for token, result in zip(tokens, per_token, strict=True)}
+        # Rarest term first: the chunks that match it are the likeliest best
+        # matches, and fetching them first is what keeps the candidate budget
+        # from filling with whichever common-word matches come first by id.
+        candidates: dict[str, Any] = {}
+        for token in sorted(tokens, key=lambda t: (frequency[t], t)):
+            if frequency[token] == 0:
+                continue
+            room = _KEYWORD_CANDIDATES - len(candidates)
+            if room <= 0:
+                break
+            points, _next = await client.scroll(
+                coll,
+                scroll_filter=matching(token),
+                limit=room,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for point in points:
+                candidates.setdefault(_payload_chunk_id(point.payload), point)
+        if not candidates:
+            return []
+        scored = _bm25(list(candidates.values()), tokens, frequency, max(total, 1))
+        ranked = sorted(scored, key=lambda pair: (-pair[1], _payload_chunk_id(pair[0].payload)))
+        return [
+            ScoredChunk(chunk=_chunk_from_payload(point.payload), score=score)
+            for point, score in ranked[:k]
+            if score > 0
         ]
+
+
+def _keyword_terms(query: str) -> list[str]:
+    """The query's searchable terms: tokenized as the index is (lowercase,
+    2 to 30 characters), stop words dropped, each once, in query order. A
+    query of nothing but stop words keeps them, rather than finding nothing."""
+    indexable = list(dict.fromkeys(t for t in _tokenize(query) if 2 <= len(t) <= 30))
+    meaningful = [token for token in indexable if token not in _STOP_WORDS]
+    return meaningful or indexable
+
+
+def _bm25(
+    points: Sequence[Any], tokens: Sequence[str], frequency: dict[str, int], total: int
+) -> list[tuple[Any, float]]:
+    """BM25 over the candidates, with document frequencies from the whole
+    collection and the average length from the candidates (the collection's
+    is not available without reading it)."""
+    texts = [_tokenize(str((point.payload or {}).get("text", ""))) for point in points]
+    average = sum(len(text) for text in texts) / len(texts) or 1.0
+    idf = {
+        token: math.log(1 + (total - frequency[token] + 0.5) / (frequency[token] + 0.5))
+        for token in tokens
+    }
+    scored: list[tuple[Any, float]] = []
+    for point, text in zip(points, texts, strict=True):
+        counts: dict[str, int] = {}
+        for word in text:
+            counts[word] = counts.get(word, 0) + 1
+        norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * len(text) / average)
+        score = sum(
+            idf[token] * counts[token] * (_BM25_K1 + 1) / (counts[token] + norm)
+            for token in tokens
+            if counts.get(token)
+        )
+        scored.append((point, score))
+    return scored
 
 
 def _metadata_conditions(filters: dict[str, Any] | None) -> list[Any]:
@@ -435,11 +576,6 @@ def _metadata_conditions(filters: dict[str, Any] | None) -> list[Any]:
         qm.FieldCondition(key=f"metadata.{key}", match=qm.MatchValue(value=value))
         for key, value in filters.items()
     ]
-
-
-def _token_score(payload: Any, tokens: Sequence[str]) -> int:
-    text = str((payload or {}).get("text", "")).lower()
-    return sum(text.count(token) for token in tokens)
 
 
 def _payload_chunk_id(payload: Any) -> str:

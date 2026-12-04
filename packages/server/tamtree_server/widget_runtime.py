@@ -39,6 +39,7 @@ from tamtree_server.auth import (
     verify_visitor_token,
     visitor_token_needs_refresh,
 )
+from tamtree_server.conversation_queue import start_routed_turn
 from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.endusers_api import resolve_end_user
 from tamtree_server.events import run_sse_frames
@@ -550,6 +551,7 @@ async def post_widget_message(
             surface="widget",
             client_message_id=body.client_message_id,
         )
+    await start_routed_turn(scoped.temporal, routed)
     run_id = routed.run_id
     await _publish_human_message(scoped, run_id, message, message_id=routed.message_id)
     refreshed = None

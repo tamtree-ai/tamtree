@@ -75,13 +75,14 @@ from tamtree_server.conversation_queue import (
     QUEUE_MAX,
     UPDATE_TIMEOUT,
     RoutedMessage,
+    TurnStart,
     advance_conversation,
     count_queued,
     crew_workflow_id,
     find_routed,
     insert_message,
     settle,
-    start_crew_turn,
+    start_routed_turn,
 )
 from tamtree_server.db.tenant import set_tenant, tenant_tx
 from tamtree_server.deps import V1Deps, base_deps
@@ -2390,8 +2391,9 @@ async def route_conversation_message(
 ) -> RoutedMessage:
     """§6.9 conversation routing core — shared by the `/v1/conversations`
     endpoint and the WS6 widget runtime. The caller owns the transaction (and
-    its RLS context) and publishes the human message after commit. `surface`
-    labels the audit row (studio/v1/widget).
+    its RLS context); after commit it starts the turn routing decided on
+    (`start_routed_turn`) and publishes the human message. `surface` labels
+    the audit row (studio/v1/widget).
 
     Every message is recorded in `conversation_messages`, then it resumes a
     parked crew, starts a fresh turn, or queues behind the running one
@@ -2463,10 +2465,10 @@ async def route_conversation_message(
             conn, deps, row, conversation_id, audit_ctx, surface=surface
         )
         routed = await settle(conn, message_id, disposition="queued", run_id=run_id)
-        await advance_conversation(
-            conn, deps.temporal, conversation_id, expected_workflow_id=row.current_workflow_id
+        start = await advance_conversation(
+            conn, conversation_id, expected_workflow_id=row.current_workflow_id
         )
-        return routed
+        return replace(routed, start=start)
     # 6. Otherwise start a fresh turn bound to the same thread.
     run_id, version = await _admit_chat_run(
         conn, deps, row, conversation_id, audit_ctx, surface=surface
@@ -2482,20 +2484,21 @@ async def route_conversation_message(
         {"workflow_id": crew_workflow_id(conversation_id, run_id), "id": conversation_id},
     )
     routed = await settle(conn, message_id, disposition="started", run_id=run_id)
-    await start_crew_turn(
-        deps.temporal,
-        run_id=run_id,
-        flow_id=str(row.flow_id),
-        flow_version=version,
-        workspace_id=deps.workspace_id,
-        conversation_id=conversation_id,
-        end_user_id=row.end_user_id,
-        preview_untrusted=row.preview_untrusted,
-        task_queue=str(row.task_queue),
-        message=message,
-        message_id=message_id,
+    return replace(
+        routed,
+        start=TurnStart(
+            run_id=run_id,
+            flow_id=str(row.flow_id),
+            flow_version=version,
+            workspace_id=deps.workspace_id,
+            conversation_id=conversation_id,
+            end_user_id=row.end_user_id,
+            preview_untrusted=row.preview_untrusted,
+            task_queue=str(row.task_queue),
+            message=message,
+            message_id=message_id,
+        ),
     )
-    return routed
 
 
 @router.post(
@@ -2528,6 +2531,7 @@ async def post_conversation_message(
             surface=surface,
             client_message_id=body.client_message_id,
         )
+    await start_routed_turn(deps.temporal, routed)
     await _publish_human_message(deps, routed.run_id, message, message_id=routed.message_id)
     return ConversationMessageAccepted(
         run_id=routed.run_id, message_id=routed.message_id, disposition=routed.disposition

@@ -35,7 +35,7 @@ from temporalio.client import Client
 from tamtree_server import telemetry
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
-from tamtree_server.conversation_queue import advance_conversation
+from tamtree_server.conversation_queue import advance_conversation, start_crew_turn
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.run_admission import NewRun, RunAudit, admit_run
 from tamtree_server.telemetry import record_soft_failure
@@ -710,9 +710,14 @@ class PostgresRunStore:
         in its own workspace-scoped transaction, for the worker's activity."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
-            return await advance_conversation(
-                conn, temporal, conversation_id, expected_workflow_id=workflow_id
+            turn = await advance_conversation(
+                conn, conversation_id, expected_workflow_id=workflow_id
             )
+        if turn is None:
+            return None
+        # After commit, so the conversation's lock isn't held across Temporal.
+        await start_crew_turn(temporal, turn)
+        return turn.run_id
 
     async def claim_queued_reply(
         self, workspace_id: str, conversation_id: str, *, run_id: str

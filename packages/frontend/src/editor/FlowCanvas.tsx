@@ -2131,6 +2131,13 @@ function FlowCanvasInner({
      emitted draft is pushed as one history entry; never set during a drag or
      on selection/viewport changes. */
   const pendingCommit = useRef(false);
+  /* While a step is being dragged React Flow updates `nodes` on every pointer
+     move. Serializing the whole flow and reporting it upward each frame (where
+     the page stringifies it to compare with the saved copy) made dragging on a
+     large flow stutter, and nothing needs the in-between positions: the drag
+     is reported once, when it ends (`onNodeDragStop`). */
+  const dragging = useRef(false);
+  const [dragEnded, setDragEnded] = useState(0);
 
   /* Report the serializable draft upward after every graph edit. Mid-edit
      graphs can be cyclic through main ports — skip those reports (the last
@@ -2138,7 +2145,7 @@ function FlowCanvasInner({
      `pendingCommit` is coalesced into exactly one undo entry here, after the
      new graph state has rendered. */
   useEffect(() => {
-    if (!onDefinitionChange) return;
+    if (!onDefinitionChange || dragging.current) return;
     let draft: FlowDefinition;
     try {
       /* Provenance travels in the definition's settings, so the emitted draft
@@ -2174,7 +2181,8 @@ function FlowCanvasInner({
       pendingCommit.current = false;
       dispatchHistory({ type: 'commit', snapshot: historySnapshot(draft) });
     }
-  }, [nodes, edges, definition, pinnedData, testDataSources, onDefinitionChange, toast]);
+    // `dragEnded` re-runs this once a drag ends, with the final positions.
+  }, [nodes, edges, definition, pinnedData, testDataSources, onDefinitionChange, toast, dragEnded]);
 
   /* Restore a snapshot onto the canvas. Runs through the same state as a live
      edit (which re-emits it via onDefinitionChange → the normal save path), and
@@ -6636,15 +6644,20 @@ function FlowCanvasInner({
     [selectedId, setNodes],
   );
 
-  /* Drag-end coalesces the whole move into one entry: the final position is
-     already in `latestDraft` (updated by the last drag render), so commit it
-     directly rather than flagging a further render. */
+  /* Drag-end coalesces the whole move into one entry. Nothing was reported
+     during the drag (`dragging`), so the end flags a commit and re-runs the
+     reporting effect, which emits the final positions and commits them. */
   /* One history entry per drag, whichever document the dragged step belongs to:
      the snapshot is the whole canvas, so a child step's move lands beside the
      parent's own edits in the same stack, in the order they happened. */
+  const onNodeDragStart = useCallback(() => {
+    dragging.current = true;
+  }, []);
   const onNodeDragStop = useCallback(() => {
-    dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
-  }, [historySnapshot]);
+    dragging.current = false;
+    pendingCommit.current = true;
+    setDragEnded((count) => count + 1);
+  }, []);
 
   /**
    * D3's delete half: a deletion spanning two documents is refused outright.
@@ -7681,6 +7694,7 @@ function FlowCanvasInner({
              difference between grabbing the arrow and grabbing the handle
              beside it. */
           reconnectRadius={18}
+          onNodeDragStart={onNodeDragStart}
           onNodeDragStop={onNodeDragStop}
           onBeforeDelete={onBeforeDelete}
           onNodesDelete={onNodesDeleteHealed}

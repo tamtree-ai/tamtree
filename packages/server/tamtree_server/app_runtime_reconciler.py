@@ -117,6 +117,8 @@ RUNTIME_PORT = 50051
 #: and demote a healthy idle workspace every minute. A sleeping runtime is woken
 #: by *demand*, on the dispatch path, not by a sweep.
 _INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
+# Why a reconcile wrote nothing: the row moved under it (see `_write`).
+_MOVED = "the runtime changed during this reconcile; the next tick acts on it"
 
 
 def admits_work(status: str) -> bool:
@@ -739,10 +741,12 @@ class PgWorkspaceRuntimeReconciler:
 
         Helm applies and gRPC dials take seconds; holding a workspace-scoped
         transaction open across them would idle a connection per runtime for the
-        whole tick. The row is re-read at the start and written at the end, and
-        the writes are all last-writer-wins on observed columns, so a release
-        that landed mid-reconcile is respected by the *next* tick rather than
-        fought over by this one.
+        whole tick. The row is read at the start and written at the end, and
+        every write is a compare-and-set on the `(status, status_since)` that
+        was read: a release or a re-request that landed mid-reconcile wins, the
+        write finds no row, and the *next* tick acts on what the row now says.
+        A last-writer-wins write here would put `ready` back over a release,
+        reopening code admission on a runtime the admin just let go.
         """
         runtime = await self._load(workspace_id)
         if runtime is None:
@@ -769,9 +773,34 @@ class PgWorkspaceRuntimeReconciler:
                 runtime.workspace_id, namespace=self._settings.app_runtime_namespace
             )
         async with self._scoped(runtime.workspace_id) as conn:
-            await conn.execute(
-                text("DELETE FROM workspace_runtimes WHERE workspace_id = :ws"),
-                {"ws": runtime.workspace_id},
+            # Only the release that was read. A re-request that arrived during
+            # the uninstall reset the row to `requested` (and its clock); that
+            # row is a new runtime the API has already promised, so it stays
+            # and the next tick installs it.
+            deleted = (
+                await conn.execute(
+                    text(
+                        "DELETE FROM workspace_runtimes WHERE workspace_id = :ws"
+                        " AND status = :seen_status AND status_since = :seen_since"
+                    ),
+                    {
+                        "ws": runtime.workspace_id,
+                        "seen_status": runtime.status,
+                        "seen_since": runtime.status_since,
+                    },
+                )
+            ).rowcount
+        if not deleted:
+            logger.info(
+                "app runtime for workspace %s was requested again during its release;"
+                " keeping the new request",
+                runtime.workspace_id,
+            )
+            return RuntimeReconcileResult(
+                workspace_id=runtime.workspace_id,
+                status=STATUS_DEPROVISIONING,
+                changed=False,
+                reason=_MOVED,
             )
         logger.info("app runtime released for workspace %s", runtime.workspace_id)
         return RuntimeReconcileResult(
@@ -792,7 +821,8 @@ class PgWorkspaceRuntimeReconciler:
                 # thirty seconds and a worker that dies at second twenty must not
                 # leave the row saying `requested`, or the next tick starts a
                 # second install of a release that is already half in.
-                await self._write(runtime, status=STATUS_PROVISIONING, endpoint=endpoint)
+                if not await self._write(runtime, status=STATUS_PROVISIONING, endpoint=endpoint):
+                    return self._moved(runtime)
                 runtime = await self._reload(runtime)
             try:
                 await self._apply(runtime, secret)
@@ -1172,7 +1202,7 @@ class PgWorkspaceRuntimeReconciler:
         # unrecorded, which is the exact silence `_audit_flip` exists to break.
         admitted = admits_code(status, isolation)
         was_admitted = admits_code(runtime.status, runtime.isolation)
-        await self._write(
+        written = await self._write(
             runtime,
             status=status,
             reason=reason,
@@ -1180,6 +1210,9 @@ class PgWorkspaceRuntimeReconciler:
             observed=observed,
             secret=secret,
         )
+        if not written:
+            # Nothing was recorded, so there is no flip to log or audit.
+            return self._moved(runtime)
         if changed:
             logger.info(
                 "app runtime for workspace %s: %s -> %s (%s)",
@@ -1286,8 +1319,13 @@ class PgWorkspaceRuntimeReconciler:
         endpoint: str | None = None,
         observed: RuntimeObservation | None = None,
         secret: SecretObservation | None = None,
-    ) -> None:
-        """The observed columns, and only ever those.
+    ) -> bool:
+        """The observed columns, and only ever those, and only if the row is
+        still the one this reconcile read. Returns whether it was.
+
+        The condition is `(status, status_since)`: every status change outside
+        this class (release, re-request, wake) moves `status_since`, so a match
+        means nobody else decided anything about this runtime since `_load`.
 
         `status_since` moves when the status does and not otherwise — that is
         what makes it answer "how long has this been stuck", which `updated_at`
@@ -1301,6 +1339,8 @@ class PgWorkspaceRuntimeReconciler:
             "status": status,
             "reason": reason,
             "endpoint": endpoint,
+            "seen_status": runtime.status,
+            "seen_since": runtime.status_since,
         }
         sets = [
             "status = :status",
@@ -1329,10 +1369,26 @@ class PgWorkspaceRuntimeReconciler:
                 "isolation": json.dumps(observed.isolation),
             }
         async with self._scoped(runtime.workspace_id) as conn:
-            await conn.execute(
-                text(f"UPDATE workspace_runtimes SET {', '.join(sets)} WHERE workspace_id = :ws"),
+            result = await conn.execute(
+                text(
+                    f"UPDATE workspace_runtimes SET {', '.join(sets)} WHERE workspace_id = :ws"
+                    " AND status = :seen_status AND status_since = :seen_since"
+                ),
                 params,
             )
+        return bool(result.rowcount)
+
+    def _moved(self, runtime: WorkspaceRuntime) -> RuntimeReconcileResult:
+        """The row changed under this reconcile (a release, a re-request, a
+        wake). Nothing was written; the next tick starts from the new row."""
+        logger.info(
+            "app runtime for workspace %s changed during reconcile (was %s); left to the next tick",
+            runtime.workspace_id,
+            runtime.status,
+        )
+        return RuntimeReconcileResult(
+            workspace_id=runtime.workspace_id, status=runtime.status, changed=False, reason=_MOVED
+        )
 
     async def _load(self, workspace_id: str) -> WorkspaceRuntime | None:
         async with self._scoped(workspace_id) as conn:

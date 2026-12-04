@@ -49,6 +49,7 @@ LARGE_PAGES = 1_000
 
 # Mirrors perf_seed's id scheme.
 OLD_TENANT = 1
+BUSY_TENANT = 2  # the most runs; has flow versions and ledger rows
 
 
 def ws(n: int) -> str:
@@ -127,6 +128,12 @@ def _widget_open() -> str:
     return LATEST_CONVERSATION_SQL
 
 
+def _agents_own_spend() -> str:
+    from tamtree_server.agents_api import _ROLLUP_OWN_SPEND
+
+    return _ROLLUP_OWN_SPEND
+
+
 def _flow_list() -> str:
     from tamtree_server.studio import _FLOW_LIST_SELECT
 
@@ -137,6 +144,10 @@ def _flow_list() -> str:
 # and step counts: about seven buffers a row, whatever the table's size. The
 # budget is there to catch a page that grows with the tenant's history.
 RUNS_PAGE_BUFFERS = 500
+# The agents page's own-spend rollup over 90 days of the busiest tenant: one
+# pass over the window's runs and ledger rows (~40K buffers). Expanding each
+# run's flow definition instead read every definition once per run (~1.85M).
+AGENTS_OWN_SPEND_BUFFERS = 60_000
 
 CHECKS: list[Check] = [
     Check(
@@ -166,6 +177,13 @@ CHECKS: list[Check] = [
         lambda c: {"ws": ws(OLD_TENANT)},
         lambda c: ws(OLD_TENANT),
         max_buffers=500,
+    ),
+    Check(
+        "agents page: own spend, busiest tenant, 90 days",
+        _agents_own_spend,
+        lambda c: {"ws": ws(BUSY_TENANT), "days": 90},
+        lambda c: ws(BUSY_TENANT),
+        max_buffers=AGENTS_OWN_SPEND_BUFFERS,
     ),
     Check(
         "widget open: visitor's latest conversation",

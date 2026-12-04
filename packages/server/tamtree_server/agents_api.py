@@ -820,13 +820,12 @@ _INSIGHTS_MODELS = (
 # - `_REFERENCED_BY_FLOWS` is an ACTIVE-graph scan — "which workflows
 #   reference this agent right now" — joined through `flows.active_version_id`
 #   and runs-independent.
-# - `_CANDIDATE_REFS` is `_CANDIDATE_RUNS` (above) INVERTED: instead of
+# - `_ROLLUP_AGENT_RUN_CTX` is `_CANDIDATE_RUNS` (above) INVERTED: instead of
 #   filtering runs down to the ones referencing one known `agent_id`, it
-#   projects every candidate run's referenced `agent_id`(s) via a LATERAL, so
-#   the whole listing's run attribution is one query set, not N calls to
-#   `/agents/{id}/insights`. `DISTINCT` on (run_id, agent_id) so a run that
-#   references the same agent from two nodes (e.g. root + a reused sub-crew)
-#   counts once, not twice.
+#   projects every candidate run's referenced `agent_id`(s), so the whole
+#   listing's run attribution is one query set, not N calls to
+#   `/agents/{id}/insights`. A run that references the same agent from two
+#   nodes (e.g. root + a reused sub-crew) counts once, not twice.
 _AGENT_ID_REFS = (
     "("
     "  SELECT node -> 'params' ->> 'agent_id' AS agent_id"
@@ -853,68 +852,69 @@ _REFERENCED_BY_FLOWS = (
     " GROUP BY a.id"
 )
 
-_CANDIDATE_REFS = (
-    "candidate_refs AS ("
-    "  SELECT DISTINCT r.id AS run_id, r.created_at, ref.agent_id"
-    "  FROM runs r"
-    "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
-    "  CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
-    f"  CROSS JOIN LATERAL {_AGENT_ID_REFS}"
-    "  WHERE r.workspace_id = :ws"
-    "    AND r.created_at >= now() - make_interval(days => :days)"
-    "    AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
-    ")"
-)
-
 # The listing's counterpart to the detail page's `_OWN_NODE_IDS` /
 # `_OWN_MEMBER_NAMES` (T12), computed for every agent at once instead of for a
 # bound `:agent_id`: the listing is one query set for N agents, so the same
 # attribution has to be expressed as a join rather than a correlated ARRAY().
 #
-# `run_nodes` flattens each candidate run's executed graph once; `own_nodes`
-# and `own_members` then group it the two ways the ledger keys spend — by graph
-# node (`tamtree.agent_step`, a crew root) and by member *name* (`harness.py`
-# keys a member row by `member.name`, not by agent id). `agent_run_ctx` hands
-# `_ROW_IS_THIS_AGENTS` exactly the columns it reads off `cr`, so the listing
-# and the detail page cannot drift into two different answers.
+# Everything an agent's attribution needs is a property of the flow *version*
+# a run executed, not of the run, so it is computed once per distinct version
+# that ran in the window and only then joined to the window's runs. Expanding
+# the definition per run instead de-TOASTs and walks the same few definitions
+# once for every run, which made this the slowest query on the agents page.
+#
+# `version_nodes` flattens each version's graph once; `version_refs` projects
+# the agents it references (`_AGENT_ID_REFS`, `DISTINCT` so an agent used from
+# two nodes counts once); `own_nodes` and `own_members` group it the two ways
+# the ledger keys spend — by graph node (`tamtree.agent_step`, a crew root)
+# and by member *name* (`harness.py` keys a member row by `member.name`, not by
+# agent id). `agent_run_ctx` hands `_ROW_IS_THIS_AGENTS` exactly the columns it
+# reads off `cr`, so the listing and the detail page cannot drift into two
+# different answers.
 _ROLLUP_AGENT_RUN_CTX = (
-    " run_nodes AS ("
-    "   SELECT r.id AS run_id, (f.flow_type = 'crew') AS crew_flow,"
-    "     node ->> 'id' AS node_id,"
-    "     node -> 'params' ->> 'agent_id' AS node_agent_id,"
-    "     node -> 'params' -> 'members' AS members"
-    "   FROM runs r"
-    "   JOIN flows f ON f.id = r.flow_id"
-    "   JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
-    "   CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    " window_runs AS ("
+    "   SELECT r.id AS run_id, r.flow_id, r.flow_version FROM runs r"
     "   WHERE r.workspace_id = :ws"
     "     AND r.created_at >= now() - make_interval(days => :days)"
-    "     AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    " ), version_nodes AS ("
+    "   SELECT fv.flow_id, fv.version, (f.flow_type = 'crew') AS crew_flow, node"
+    "   FROM (SELECT DISTINCT flow_id, flow_version FROM window_runs) k"
+    "   JOIN flow_versions fv ON fv.flow_id = k.flow_id AND fv.version = k.flow_version"
+    "   JOIN flows f ON f.id = fv.flow_id"
+    "   CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    "   WHERE fv.workspace_id = :ws AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    " ), version_refs AS ("
+    "   SELECT DISTINCT vn.flow_id, vn.version, vn.crew_flow, ref.agent_id"
+    "   FROM version_nodes vn"
+    f"   CROSS JOIN LATERAL {_AGENT_ID_REFS}"
     " ), own_nodes AS ("
-    "   SELECT run_id, node_agent_id AS agent_id, array_agg(node_id) AS own_node_ids"
-    "   FROM run_nodes WHERE node_agent_id IS NOT NULL AND node_id IS NOT NULL"
-    "   GROUP BY run_id, node_agent_id"
+    "   SELECT flow_id, version, node -> 'params' ->> 'agent_id' AS agent_id,"
+    "     array_agg(node ->> 'id') AS own_node_ids"
+    "   FROM version_nodes"
+    "   WHERE node -> 'params' ->> 'agent_id' IS NOT NULL AND node ->> 'id' IS NOT NULL"
+    "   GROUP BY flow_id, version, node -> 'params' ->> 'agent_id'"
     " ), own_members AS ("
-    "   SELECT rn.run_id, member ->> 'agent_id' AS agent_id,"
+    "   SELECT vn.flow_id, vn.version, member ->> 'agent_id' AS agent_id,"
     "     array_agg(member ->> 'name') AS own_member_names"
-    "   FROM run_nodes rn"
+    "   FROM version_nodes vn"
     "   CROSS JOIN LATERAL jsonb_array_elements("
-    "     CASE WHEN jsonb_typeof(rn.members) = 'array'"
-    "          THEN rn.members ELSE '[]'::jsonb END) AS member"
+    "     CASE WHEN jsonb_typeof(vn.node -> 'params' -> 'members') = 'array'"
+    "          THEN vn.node -> 'params' -> 'members' ELSE '[]'::jsonb END) AS member"
     "   WHERE member ->> 'agent_id' IS NOT NULL AND member ->> 'name' IS NOT NULL"
-    "   GROUP BY rn.run_id, member ->> 'agent_id'"
-    " ), run_flags AS ("
-    "   SELECT DISTINCT run_id, crew_flow FROM run_nodes"
-    " ), agent_run_ctx AS ("
-    "   SELECT cr.run_id, cr.agent_id, rf.crew_flow,"
+    "   GROUP BY vn.flow_id, vn.version, member ->> 'agent_id'"
+    " ), version_ctx AS ("
+    "   SELECT vr.flow_id, vr.version, vr.agent_id, vr.crew_flow,"
     "     COALESCE(own_n.own_node_ids, ARRAY[]::text[]) AS own_node_ids,"
     "     COALESCE(own_m.own_member_names, ARRAY[]::text[]) AS own_member_names"
-    "   FROM candidate_refs cr"
-    "   JOIN run_flags rf ON rf.run_id = cr.run_id"
-    "   LEFT JOIN own_nodes own_n"
-    "     ON own_n.run_id = cr.run_id AND own_n.agent_id = cr.agent_id"
-    "   LEFT JOIN own_members own_m"
-    "     ON own_m.run_id = cr.run_id AND own_m.agent_id = cr.agent_id"
+    "   FROM version_refs vr"
+    "   LEFT JOIN own_nodes own_n ON own_n.flow_id = vr.flow_id"
+    "     AND own_n.version = vr.version AND own_n.agent_id = vr.agent_id"
+    "   LEFT JOIN own_members own_m ON own_m.flow_id = vr.flow_id"
+    "     AND own_m.version = vr.version AND own_m.agent_id = vr.agent_id"
+    " ), agent_run_ctx AS ("
+    "   SELECT wr.run_id, vc.agent_id, vc.crew_flow, vc.own_node_ids, vc.own_member_names"
+    "   FROM window_runs wr JOIN version_ctx vc"
+    "     ON vc.flow_id = wr.flow_id AND vc.version = wr.flow_version"
     " )"
 )
 
@@ -924,7 +924,7 @@ _ROLLUP_AGENT_RUN_CTX = (
 # that ran, so `_VERSION_REFS` projects agent references out of only the
 # versions that ran in the window — a handful of definitions, not one per run.
 # `DISTINCT` per (version, agent) keeps a run that references an agent twice
-# counted once, as `_CANDIDATE_REFS` does. Windows are whole UTC days, today
+# counted once, as `_ROLLUP_AGENT_RUN_CTX` does. Windows are whole UTC days, today
 # included, as the sparkline's always were.
 _WINDOW_START = "((now() AT TIME ZONE 'UTC')::date - (:days - 1))"
 _PREV_START = "((now() AT TIME ZONE 'UTC')::date - (:days2 - 1))"
@@ -977,8 +977,7 @@ _ROLLUP_RUN_TOTALS = (
 # row by node and member name, which no rollup carries, so it stays on the raw
 # runs of the window.
 _ROLLUP_OWN_SPEND = (
-    f"WITH {_CANDIDATE_REFS},"
-    f"{_ROLLUP_AGENT_RUN_CTX}"
+    f"WITH {_ROLLUP_AGENT_RUN_CTX}"
     " SELECT cr.agent_id,"
     f"   COALESCE(SUM(u.cost_usd) FILTER (WHERE {_ROW_IS_THIS_AGENTS}), 0) AS own_spend_usd,"
     f"   COUNT(DISTINCT u.run_id) FILTER (WHERE {_ROW_IS_THIS_AGENTS}) AS attributed_runs,"

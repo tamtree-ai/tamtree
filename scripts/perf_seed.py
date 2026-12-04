@@ -20,6 +20,10 @@ The shape, at scale 1.0:
   tenants own most of them); the last workspace has only a few hundred.
 - 300K end users and 1M conversations, each tied to one end user and one of
   that end user's workspace's flows.
+- Workspace 2, the busiest (~75K runs in the last 90 days at scale 1.0), has
+  a published version 1 of each flow, 30 agent nodes of ~10 KB in all (large
+  enough to be TOASTed, as real definitions are), and one `usage_ledger` row
+  per run of the last 90 days: what the agents page's rollup reads.
 
 Ids are deterministic (see `perf_ids`), so the checks can name a tenant or a
 flow without querying for it. The random spread is seeded, so two runs
@@ -48,6 +52,7 @@ DEFAULT_DB = "tamtree_perf"
 
 # The quiet old tenant, and the small recent one, by workspace number.
 OLD_TENANT = 1
+BUSY_TENANT = 2
 FLOWS_PER_WORKSPACE = 5
 
 
@@ -140,6 +145,36 @@ def seed_sql(scale: float) -> list[tuple[str, str]]:
             f" FROM (SELECT 1 + g % {end_users} AS e,"
             f" now() - (g::float / {conversations}) * interval '180 days' AS t"
             f" FROM generate_series(1, {conversations}) g) s",
+        ),
+        (
+            f"flow versions for workspace {BUSY_TENANT}",
+            # Node n of flow k names agent perf_end_user(1000 * k + n) (any
+            # uuid will do). The md5 padding keeps the definition from
+            # compressing below the TOAST threshold.
+            f"INSERT INTO flow_versions (workspace_id, flow_id, version, definition)"
+            f" SELECT perf_ws({BUSY_TENANT}), perf_flow({BUSY_TENANT}, k), 1,"
+            f" jsonb_build_object('nodes', (SELECT jsonb_agg(jsonb_build_object("
+            f"  'id', 'node_' || n, 'type', 'tamtree.agent_step',"
+            f"  'params', jsonb_build_object('agent_id', perf_end_user(1000 * k + n)::text,"
+            f"   'prompt', (SELECT string_agg(md5(k || ':' || n || ':' || i), ' ')"
+            f"              FROM generate_series(1, 9) i))))"
+            f"  FROM generate_series(0, 29) n))"
+            f" FROM generate_series(0, {last_flow}) k",
+        ),
+        (
+            "usage_ledger partitions for the last 90 days",
+            "SELECT tamtree_ensure_partition('usage_ledger', m, m + interval '1 month')"
+            " FROM generate_series(date_trunc('month', now() - interval '90 days'),"
+            " date_trunc('month', now()), interval '1 month') m",
+        ),
+        (
+            f"usage ledger for workspace {BUSY_TENANT}, last 90 days",
+            f"INSERT INTO usage_ledger (workspace_id, run_id, node_id, provider, model,"
+            f" tokens_in, tokens_out, cost_usd, created_at)"
+            f" SELECT r.workspace_id, r.id, 'node_' || (abs(hashtext(r.id::text)) % 30),"
+            f" 'openai', 'gpt-x', 100, 20, 0.001, r.created_at"
+            f" FROM runs r WHERE r.workspace_id = perf_ws({BUSY_TENANT})"
+            f" AND r.created_at >= now() - interval '90 days'",
         ),
     ]
 

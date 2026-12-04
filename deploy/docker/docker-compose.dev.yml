@@ -16,6 +16,14 @@ x-temporal-db: &temporal-db
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    # Slow-query visibility: pg_stat_statements needs preloading, and any
+    # statement over 500 ms is logged. `tamtree db top-queries` reads them.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=500ms
     environment:
       POSTGRES_USER: tamtree
       POSTGRES_PASSWORD: tamtree

@@ -10,6 +10,24 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
+### Added
+
+- **Database guardrails.** Every API, webhook and worker connection now starts
+  with a statement timeout (30 s for requests, 5 min for the worker), a 5 min
+  idle-in-transaction timeout and JIT off, so one runaway query or leaked
+  transaction can no longer hold a connection and its locks indefinitely. Tune
+  them with `TAMTREE_DB_STATEMENT_TIMEOUT`, `TAMTREE_WORKER_DB_STATEMENT_TIMEOUT`,
+  `TAMTREE_DB_IDLE_IN_TRANSACTION_TIMEOUT` and `TAMTREE_DB_JIT` (`"0"` turns a
+  timeout off). If you run long reports through the API, raise the first one.
+- **Slow-query visibility.** The bundled Postgres (Compose and Helm) now
+  preloads `pg_stat_statements` and logs statements slower than 500 ms; it
+  picks this up on its next restart. `tamtree db top-queries` prints the most
+  expensive statements. On an external database, add `pg_stat_statements` to
+  `shared_preload_libraries` to use it.
+- **Performance checks for contributors.** `make perf-seed` builds a scratch
+  database with a synthetic multi-tenant dataset, and `make perf-check` checks
+  the query plans of the hot list and lookup queries against it.
+
 ### Changed
 
 - **Sortable Workflows and Agents tables.** Click a column header to sort by

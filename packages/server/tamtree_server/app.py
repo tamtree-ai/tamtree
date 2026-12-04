@@ -288,7 +288,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
     # R2: the request path's pool is a setting; the owner engine only boots.
-    engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
+    engine = create_engine(
+        settings.runtime_database_url(),
+        **settings.db_pool(),
+        server_settings=settings.db_session_settings(),
+    )
     # R3 (architecture review F6): no long-lived owner connection in a process
     # that takes traffic from the internet. The one reader that needs it is the
     # D-E8 error-detail view, and only when the operator turned that on.

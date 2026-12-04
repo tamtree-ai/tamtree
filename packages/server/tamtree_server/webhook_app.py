@@ -78,7 +78,11 @@ async def webhook_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # SEC-C1 (§10.1), as in the api: requests run on the non-owner runtime
     # login. R3: and this process, the most exposed one, holds no owner
     # connection at all.
-    engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
+    engine = create_engine(
+        settings.runtime_database_url(),
+        **settings.db_pool(),
+        server_settings=settings.db_session_settings(),
+    )
     try:
         await require_non_superuser(engine, component="webhook", env=settings.env)
         # D-E5, warning-only like the api: refusing to accept a delivery during a

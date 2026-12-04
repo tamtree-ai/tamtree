@@ -190,6 +190,39 @@ def _provision_roles() -> None:
     asyncio.run(_run())
 
 
+def _db_top_queries(limit: int, order_by: str) -> int:
+    """`tamtree db top-queries`: the slowest statements, on the owner URL."""
+    import asyncio
+    import sys
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.db.top_queries import OrderBy, TopQueriesUnavailable, top_queries
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    ranking: OrderBy = "mean" if order_by == "mean" else "calls" if order_by == "calls" else "total"
+
+    async def _run() -> int:
+        engine = create_engine(settings.database_url)
+        try:
+            found = await top_queries(engine, limit=limit, order_by=ranking)
+        except TopQueriesUnavailable as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            await engine.dispose()
+        header = f"{'calls':>10} {'total ms':>12} {'mean ms':>10} {'rows':>10} {'blks read':>10}"
+        print(f"{header}  query")
+        for q in found:
+            print(
+                f"{q.calls:>10} {q.total_ms:>12.1f} {q.mean_ms:>10.2f} {q.rows:>10}"
+                f" {q.shared_blks_read:>10}  {q.query[:200]}"
+            )
+        return 0
+
+    return asyncio.run(_run())
+
+
 def _run_api(host: str, port: int, reload: bool) -> None:
     _serve("tamtree_server.app:app", host, port, reload)
 
@@ -265,7 +298,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # RLS enforces. The crew thread-store pool still uses the admin URL until
     # Batch 3 gives it the dedicated `tamtree_threads` role (it must CREATE the
     # `threads` schema, which a non-owner role cannot).
-    db_engine = create_engine(settings.worker_database_url(), **settings.db_pool())
+    db_engine = create_engine(
+        settings.worker_database_url(),
+        **settings.db_pool(),
+        server_settings=settings.db_session_settings(worker=True),
+    )
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     from tamtree_server.credentials import configure as configure_credentials
 
@@ -3559,6 +3596,17 @@ def build_parser() -> argparse.ArgumentParser:
         "provision-roles",
         help="give the non-owner runtime roles a LOGIN + password from the runtime URLs (SEC-C1)",
     )
+    db_top = db_sub.add_parser(
+        "top-queries",
+        help="print the most expensive statements recorded by pg_stat_statements",
+    )
+    db_top.add_argument("--limit", type=int, default=20, help="how many statements to print")
+    db_top.add_argument(
+        "--order-by",
+        choices=("total", "mean", "calls"),
+        default="total",
+        help="rank by total time, mean time or call count",
+    )
 
     subparsers.add_parser(
         "all",
@@ -4042,6 +4090,8 @@ def main(argv: list[str] | None = None) -> int:
         return _db_upgrade_extension()
     elif args.command == "db" and args.db_command == "provision-roles":
         _provision_roles()
+    elif args.command == "db" and args.db_command == "top-queries":
+        return _db_top_queries(args.limit, args.order_by)
     elif args.command == "all":
         return _run_all()
     elif args.command == "code-executor":

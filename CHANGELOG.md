@@ -30,6 +30,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Fixed
 
+- **Keyword search on Qdrant knowledge bases finds the best matches.** It used
+  to rank whichever chunks happened to come first, and common words like
+  "the" made nearly every chunk a match. Common words are now ignored and
+  matches are ranked by how rare the words they share with the question are.
+  Hybrid search on Qdrant improves with it.
+- **Queued chat messages expire fairly.** One workspace with many expired
+  queued messages could keep others' from ever expiring.
+- **The pending app build limit holds** when two apps are published at the
+  same moment.
 - **Stored tool results no longer pile up.** Idempotent tool calls keep their
   result for a while so a retry is not run twice; expired ones were ignored
   but never deleted. The daily maintenance job now deletes them (up to 50,000
@@ -61,7 +70,27 @@ section as the GitHub Release notes (see `RELEASING.md`).
   step's output unless it uses `$node(...)`, and the worker no longer re-reads
   the published workflow or re-parses your custom nodes for every step. Long
   workflows run noticeably faster, especially with S3 or MinIO storage.
-
+- **The Studio opens faster.** Each page now loads its own code when you first
+  open it, so the sign-in page and the lists no longer download the workflow
+  editor first. The first download is about a fifth of what it was.
+- **Run lists poll less.** A runs list still refreshes every 2 seconds while a
+  run on it is going, but more slowly the further you scroll, and not at all
+  once nothing on it has changed for 5 minutes (a run stuck in `running` used
+  to keep it polling forever). Any new data starts it again.
+- **Smoother dragging on large workflows.** Moving a step no longer re-saves
+  the whole workflow on every frame of the drag, only once you let go.
+- **Faster document ingestion.** A large document's embeddings are requested
+  four batches at a time instead of one after another.
+- **Chat messages no longer hold the database while a turn starts.** Starting
+  a chat turn waits on the workflow engine, and that wait used to keep a
+  database connection busy; with a backlogged worker, a burst of chat messages
+  could slow every other request. Nothing changes in how messages are answered.
+- **Run streams stay open while a run waits.** A run paused on a Wait step or
+  an approval sends nothing for a long time, and proxies close idle
+  connections, so the page kept reconnecting. The stream now sends a keepalive
+  comment every 15 seconds. The run event stream's Redis connections are also
+  capped per API process: `TAMTREE_REDIS_MAX_CONNECTIONS` (default 500), with
+  `TAMTREE_REDIS_POOL_TIMEOUT_S` (default 5) as the wait for a free one.
 - **Sortable Workflows and Agents tables.** Click a column header to sort by
   it, and click again to reverse. The Sort control beside the view toggle now
   has a direction button and offers the same columns, so the card view sorts the

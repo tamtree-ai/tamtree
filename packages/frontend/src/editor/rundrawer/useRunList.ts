@@ -43,6 +43,7 @@ import {
   type StudioRunGroupItem,
   type StudioRunGroupPage,
 } from '../../lib/flows';
+import { runPollInterval } from '../../lib/run-poll';
 import { useCursorPager } from '../../lib/use-cursor-pager';
 import { useEditorParams } from '../use-editor-run';
 import { MOVING_STATUSES } from './run-list';
@@ -55,11 +56,6 @@ export const SINCE_PARAM = 'runSince';
 /** F5: what to search a crew's conversations for. */
 export const SEARCH_PARAM = 'runQ';
 
-/** Matches `/runs`: fast enough that a run you started looks live, slow enough
- *  that a drawer left open all afternoon is not a poll storm. React Query does
- *  not poll a hidden tab unless asked to, which is the other half of B6. */
-const LIVE_POLL_MS = 2000;
-
 /** The cadence while the list is on screen with nothing moving on it.
  *
  *  There has to be one. Polling only while a *visible* row is unfinished reads
@@ -71,7 +67,7 @@ const LIVE_POLL_MS = 2000;
  *  it), and no invalidation reaches this key from anywhere — so pressing Run
  *  and coming back to the list showed `No runs yet.` over a flow with runs.
  *
- *  Slower than `LIVE_POLL_MS` because the question is different: not "how far
+ *  Slower than the live poll (`runPollInterval`, shared with `/runs`) because the question is different: not "how far
  *  along is this run" but "has anything happened since I looked". */
 const IDLE_POLL_MS = 10_000;
 
@@ -201,10 +197,21 @@ export function useRunList({
        reader is looking at a settled list, not at all while the list is only
        backing Newer/Older behind a run. */
     refetchInterval: (query) => {
-      const moving = (query.state.data?.items ?? []).some((item) =>
-        MOVING_STATUSES.has(item.kind === 'run' ? item.run.status : item.conversation.latest.status),
+      const runsInView = (query.state.data?.items ?? []).map((item) =>
+        item.kind === 'run' ? item.run : item.conversation.latest,
       );
-      if (moving) return LIVE_POLL_MS;
+      const moving = runsInView.some((run) => MOVING_STATUSES.has(run.status));
+      /* Live while a row in view is moving, as on `/runs`; a stuck one stops
+         the live poll after a quiet spell and leaves the idle one. React
+         Query does not poll a hidden tab, the other half of B6. */
+      if (moving) {
+        const live = runPollInterval(query, {
+          moving,
+          pages: 1,
+          signature: runsInView.map((run) => `${run.id}:${run.status}`).join(','),
+        });
+        if (live !== false) return live;
+      }
       return visible ? IDLE_POLL_MS : false;
     },
   });

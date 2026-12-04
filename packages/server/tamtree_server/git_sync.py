@@ -61,6 +61,7 @@ from tamtree_server.template_io import (
     _resource_yaml,
     _safe_member_path,
 )
+from tamtree_server.versioning import lock_parent, next_version
 
 # WS7 layout (§9). Skills are raw SKILL.md (already markdown); every other kind
 # is a `apiVersion/kind/metadata/spec` YAML envelope. Personas + knowledge are
@@ -696,19 +697,10 @@ async def _new_version(
     parent_id: str,
     version_cols: dict[str, str],
 ) -> str:
-    next_version = int(
-        (
-            await conn.execute(
-                text(
-                    f"SELECT COALESCE(MAX(version), 0) + 1 AS v FROM {version_table}"
-                    f" WHERE {fk} = :id"
-                ),
-                {"id": parent_id},
-            )
-        ).scalar_one()
-    )
+    await lock_parent(conn, parent_table, parent_id)
+    version = await next_version(conn, parent_table, parent_id)
     version_id = await _insert_version_row(
-        conn, workspace_id, version_table, fk, parent_id, next_version, version_cols
+        conn, workspace_id, version_table, fk, parent_id, version, version_cols
     )
     await conn.execute(
         text(f"UPDATE {parent_table} SET active_version_id = :vid WHERE id = :id"),
@@ -732,17 +724,8 @@ async def _upsert_skill(
         )
     else:
         skill_id = str(row.id)
-        version = int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) + 1 AS v FROM skill_versions"
-                        " WHERE skill_id = :id"
-                    ),
-                    {"id": skill_id},
-                )
-            ).scalar_one()
-        )
+        await lock_parent(conn, "skills", skill_id)
+        version = await next_version(conn, "skills", skill_id)
     version_id = str(uuid7())
     await conn.execute(
         text(
@@ -910,17 +893,8 @@ async def _upsert_agent(
     existing = await _existing(conn, "agents")
     if name in existing:
         agent_id = existing[name]
-        version = int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) + 1 AS v FROM agent_versions"
-                        " WHERE agent_id = :id"
-                    ),
-                    {"id": agent_id},
-                )
-            ).scalar_one()
-        )
+        await lock_parent(conn, "agents", agent_id)
+        version = await next_version(conn, "agents", agent_id)
         report.updated_("Agent", name)
     else:
         agent_id, version = str(uuid7()), 1

@@ -49,6 +49,7 @@ from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.keyset import PageLimit, keyset
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
+from tamtree_server.versioning import lock_parent, next_version, require_version
 
 if TYPE_CHECKING:
     from tamtree_ai.agent_overrides import AgentVersionIds
@@ -156,6 +157,11 @@ class AgentUpdate(BaseModel):
     # Omitted copies forward from the active version; sent is a full replace,
     # like `tool_ids`.
     builtin_tools: list[BuiltinToolEntry] | None = None
+    # The version the caller's form was loaded from. When sent and no longer
+    # current, the save is refused with 409 instead of building a new version
+    # from a stale form, which would silently revert the other change
+    # (including tool autonomy flags). Omitted: no precondition.
+    expected_version: int | None = Field(default=None, ge=0)
 
 
 class AgentToolSummary(BaseModel):
@@ -1722,9 +1728,14 @@ async def update_agent(
     agent_id: str, body: AgentUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> AgentOut:
     async with _tx(deps, ctx.workspace_id) as conn:
+        # Locked before the base is read: an overlapping save waits here and
+        # then merges onto this one's version instead of a stale one.
+        if not await lock_parent(conn, "agents", agent_id):
+            raise ApiError(404, "not_found", f"agent {agent_id} not found")
         base = (await conn.execute(text(f"{_SELECT} WHERE a.id = :id"), {"id": agent_id})).first()
         if base is None:
             raise ApiError(404, "not_found", f"agent {agent_id} not found")
+        require_version(body.expected_version, int(base.version), resource="agent")
 
         if body.name is not None:
             try:
@@ -1759,20 +1770,11 @@ async def update_agent(
                 fields,
                 before=_builtin_entries(base.builtin_tools),
             )
-            next_version = (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) + 1 FROM agent_versions"
-                        " WHERE agent_id = :id"
-                    ),
-                    {"id": agent_id},
-                )
-            ).scalar_one()
             version_id = await _insert_version(
                 conn,
                 workspace_id=ctx.workspace_id,
                 agent_id=agent_id,
-                version=next_version,
+                version=await next_version(conn, "agents", agent_id),
                 fields=fields,
             )
             await _audit_tool_autonomy_changes(

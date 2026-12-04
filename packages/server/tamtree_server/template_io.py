@@ -72,6 +72,8 @@ from tamtree_server.declarative_extensions import (
 from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.flow_refs import ERROR_FLOW, referenced_flows
 from tamtree_server.skill_provenance import upsert_source_ref
+from tamtree_server.versioning import VERSIONED, lock_parent
+from tamtree_server.versioning import next_version as allocate_version
 
 if TYPE_CHECKING:  # `template_collisions` imports this module, so the
     # runtime dependency stays one-way and the plan type is a type only.
@@ -1430,6 +1432,9 @@ async def _apply_agent_delta(
     from tamtree_server.agents_api import _SELECT, _ids, _insert_version, _tool_flag_map
     from tamtree_server.agents_api import _VersionFields as _AgentVersionFields
 
+    # Locked before the base is read, as the agent editor's save does.
+    await lock_parent(conn, "agents", agent_id)
+
     base = (
         await conn.execute(
             text(f"{_SELECT} WHERE a.id = :id AND a.workspace_id = :ws"),
@@ -1465,17 +1470,12 @@ async def _apply_agent_delta(
         tool_allow_autonomous={tid: True for tid in tool_ids if tool_flags.get(tid)},
         knowledge_base_ids=_ids(base.knowledge_base_ids),
     )
-    next_version = (
-        await conn.execute(
-            text("SELECT COALESCE(MAX(version), 0) + 1 FROM agent_versions WHERE agent_id = :id"),
-            {"id": agent_id},
-        )
-    ).scalar_one()
+    new_version = await allocate_version(conn, "agents", agent_id)
     version_id = await _insert_version(
         conn,
         workspace_id=workspace_id,
         agent_id=agent_id,
-        version=next_version,
+        version=new_version,
         fields=fields,
     )
     await conn.execute(
@@ -1626,15 +1626,11 @@ async def _install_template_package(
         return str(entry.target_id)
 
     async def next_version(table: str, column: str, owner_id: str) -> int:
-        # `table`/`column` are literals at every call site, never input.
-        return int(
-            (
-                await conn.execute(
-                    text(f"SELECT COALESCE(MAX(version), 0) + 1 FROM {table} WHERE {column} = :id"),
-                    {"id": owner_id},
-                )
-            ).scalar_one()
-        )
+        # `table`/`column` are literals at every call site, never input; they
+        # name a versions table, so map back to its parent to lock it.
+        parent = next(p for p, tc in VERSIONED.items() if tc == (table, column))
+        await lock_parent(conn, parent, owner_id)
+        return await allocate_version(conn, parent, owner_id)
 
     async def add_content_version(
         kind: str, owner_id: str, content_md: str, extra: dict[str, Any] | None = None

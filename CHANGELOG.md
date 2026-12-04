@@ -28,6 +28,21 @@ section as the GitHub Release notes (see `RELEASING.md`).
   database with a synthetic multi-tenant dataset, and `make perf-check` checks
   the query plans of the hot list and lookup queries against it.
 
+### Fixed
+
+- **Releasing an App Runtime always sticks.** A release made while the
+  runtime's health check was running could be overwritten, leaving the pod
+  running (and billed) and code steps allowed again. Asking for a runtime again
+  while the old one was being removed could also lose the new request. Both now
+  hold: the health check never overwrites a change made while it ran.
+- **Two people saving the same agent no longer undo each other.** Saving an
+  agent whose form was loaded before someone else's save is now refused with a
+  message asking you to reload, instead of silently reverting their change
+  (including tool autonomy settings). Overlapping saves of agents, skills,
+  personas and policies, from the Studio, Git sync or a template install, no
+  longer fail with a server error. API clients can send `expected_version` on
+  `PATCH /api/agents/{id}` to get the same protection.
+
 ### Changed
 
 - **Sortable Workflows and Agents tables.** Click a column header to sort by

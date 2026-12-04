@@ -28,6 +28,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
 from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.versioning import lock_parent, next_version
 
 logger = logging.getLogger(__name__)
 
@@ -332,6 +333,9 @@ async def update_policy(
     policy_id: str, body: PolicyUpdate, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> PolicyOut:
     async with _tx(deps, ctx.workspace_id) as conn:
+        # Locked first, so an overlapping save waits for this one (and two
+        # content saves never take the same version number).
+        await lock_parent(conn, "policies", policy_id)
         current = (
             await conn.execute(
                 text("SELECT id, name, enforcement, enabled FROM policies WHERE id = :id"),
@@ -389,15 +393,7 @@ async def update_policy(
                 },
             )
         if body.content_md is not None:
-            next_version = (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                        " FROM policy_versions WHERE policy_id = :id"
-                    ),
-                    {"id": policy_id},
-                )
-            ).scalar_one()
+            version = await next_version(conn, "policies", policy_id)
             version_id = str(uuid7())
             await conn.execute(
                 text(
@@ -409,7 +405,7 @@ async def update_policy(
                     "id": version_id,
                     "workspace_id": ctx.workspace_id,
                     "policy_id": policy_id,
-                    "version": next_version,
+                    "version": version,
                     "content_md": body.content_md,
                 },
             )

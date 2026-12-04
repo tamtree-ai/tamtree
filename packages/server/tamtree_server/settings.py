@@ -130,6 +130,17 @@ class Settings(BaseSettings):
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
     )
+    # The run event streams' Redis connections, per API process. Each open
+    # stream holds a connection while it waits for events (and a token stream
+    # one more for its subscription); past the cap a new one waits up to
+    # `redis_pool_timeout_s` for a free connection instead of opening another,
+    # so a burst of open run pages cannot use up the Redis server's clients.
+    redis_max_connections: int = Field(
+        default=500, ge=1, validation_alias="TAMTREE_REDIS_MAX_CONNECTIONS"
+    )
+    redis_pool_timeout_s: float = Field(
+        default=5, gt=0, validation_alias="TAMTREE_REDIS_POOL_TIMEOUT_S"
+    )
     object_store_url: str = Field(
         default="file://.tamtree/objects",  # single-node dev backend (A1, §18.1)
         validation_alias=AliasChoices("TAMTREE_OBJECT_STORE", "OBJECT_STORE"),

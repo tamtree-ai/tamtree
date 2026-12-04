@@ -377,7 +377,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     mcp_lifespan = _mcp_lifespan_impl if _mcp_lifespan_impl is not None else _kernel_mcp_lifespan
     async with mcp_lifespan(app):
         if getattr(app.state, "v1", None) is None and workspace_id is not None:
-            from redis.asyncio import Redis
+            from redis.asyncio import BlockingConnectionPool, Redis
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
@@ -519,7 +519,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 # trace outlives the stream's 24 h TTL. The API's own publish is
                 # the `human_message` reply, which belongs in that trace too.
                 events=PersistentRunEventSink(
-                    RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                    RedisRunEventStream(
+                        Redis(
+                            connection_pool=BlockingConnectionPool.from_url(
+                                settings.redis_url,
+                                max_connections=settings.redis_max_connections,
+                                timeout=settings.redis_pool_timeout_s,
+                            )
+                        )
+                    ),
                     engine,
                     object_store=object_store,
                 ),

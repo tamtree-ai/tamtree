@@ -13,7 +13,7 @@ Implements the engine's `EventPublisher` protocol (worker side) plus the
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
 from redis.asyncio import Redis
@@ -34,6 +34,13 @@ STREAM_MAXLEN = 4096
 # replay) ends after this grace instead of hanging — the caller falls back to
 # `GET …/steps`.
 FINISHED_STREAM_GRACE_S = 5.0
+# A run parked on a Wait or an approval sends nothing for as long as it waits,
+# and proxies and load balancers cut a connection idle for 60 to 100 s; the
+# client then reconnects and replays, over and over. An SSE comment line
+# every this many seconds of quiet keeps the connection open, and every
+# `EventSource` ignores it.
+KEEPALIVE_S = 15.0
+KEEPALIVE_FRAME = ": keepalive\n\n"
 
 
 @runtime_checkable
@@ -264,5 +271,35 @@ async def run_sse_frames(
         except TimeoutError:
             return
     else:
-        async for frame in frames():
+        async for frame in with_keepalive(frames(), KEEPALIVE_S):
             yield frame
+
+
+async def with_keepalive(frames: AsyncIterator[str], interval_s: float) -> AsyncGenerator[str]:
+    """`frames`, with `KEEPALIVE_FRAME` whenever `interval_s` passes without
+    one. The pending read is never cancelled to send a keepalive (cancelling
+    an async generator mid-`await` would close it); it is only waited on
+    again."""
+    pending: asyncio.Future[str] | None = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(frames))
+            done, _ = await asyncio.wait({pending}, timeout=interval_s)
+            if not done:
+                yield KEEPALIVE_FRAME
+                continue
+            finished, pending = pending, None
+            try:
+                frame = finished.result()
+            except StopAsyncIteration:
+                return
+            yield frame
+    finally:
+        if pending is not None:
+            pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                await pending
+        aclose = getattr(frames, "aclose", None)
+        if aclose is not None:
+            await aclose()

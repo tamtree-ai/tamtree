@@ -364,6 +364,45 @@ async def test_linear_flow_resolves_expressions_and_passes_items_by_ref(client: 
     assert doc == {"main": [{"json": {"text": "Hello Ada (Ada)"}, "binary": None}]}
 
 
+async def test_a_step_without_node_refs_reads_only_its_own_inputs(client: Client) -> None:
+    """`$node(...)` sources are every other node's output doc, so they are
+    loaded only for a step whose params mention `$node`. Here no step does:
+    each upstream doc is read once, by the step it feeds, and never again."""
+    definition = _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "Ada"}},
+            {"id": "template", "type": "test.template", "params": {"text": "{{ $json['value'] }}"}},
+            {"id": "capture", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "template"},
+            {"from_node": "template", "to_node": "capture"},
+        ],
+        order=["emit", "template", "capture"],
+    )
+    ctx, store = _runtime(definition)
+    reads: list[str] = []
+    get_json = store.get_json
+
+    async def counting_get_json(key: str) -> Any:
+        reads.append(key)
+        return await get_json(key)
+
+    store.get_json = counting_get_json  # type: ignore[method-assign]
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-no-node-refs"),
+            id="wf-run-no-node-refs",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result == RunOutput(run_id="run-no-node-refs", status="succeeded")
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Ada"}]
+    for node_id in ("emit", "template", "capture"):
+        key = step_output_key("ws-1", "run-no-node-refs", node_id)
+        assert reads.count(key) <= 1, (node_id, reads)
+
+
 BRANCH_FLOW = _flow(
     nodes=[
         {"id": "fork", "type": "test.fork", "params": {}},

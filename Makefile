@@ -281,6 +281,7 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	pnpm test
 	pnpm build
 	pnpm --filter @tamtree/widget size
+	pnpm --filter @tamtree/frontend size
 	$(MAKE) --no-print-directory license-audit
 	$(MAKE) --no-print-directory kernel-smoke
 	$(MAKE) --no-print-directory public-wheels-check

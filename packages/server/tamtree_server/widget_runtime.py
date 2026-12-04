@@ -61,6 +61,12 @@ widget_runtime_router = APIRouter(prefix="/v1/widgets", tags=["widgets"])
 
 # The `end_user_identities.channel` a widget visitor is resolved under (P6.4).
 WIDGET_CHANNEL = "widget"
+# A visitor's most recent thread on a flow, run on every widget open. Named so
+# `scripts/perf_check.py` checks the plan of this exact statement.
+LATEST_CONVERSATION_SQL = (
+    "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
+    " ORDER BY created_at DESC LIMIT 1"
+)
 # Fallback per-visitor request budget when a widget sets no `rate_limit_rpm`.
 DEFAULT_WIDGET_RPM = 60
 # M2: sessions one client IP may mint per widget per minute. A visitor id is
@@ -384,10 +390,7 @@ async def open_widget_conversation(
         if not force_new:
             existing = (
                 await conn.execute(
-                    text(
-                        "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
-                        " ORDER BY created_at DESC LIMIT 1"
-                    ),
+                    text(LATEST_CONVERSATION_SQL),
                     {"flow": widget.flow_id, "eu": end_user_id},
                 )
             ).first()

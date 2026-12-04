@@ -6,7 +6,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs-reference docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke perf-seed perf-check kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs-reference docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -308,6 +308,12 @@ license-audit: ## licence allowlist + license boundary (FSL core, Apache-2.0 per
 
 deps-audit: ## known-vulnerability gate: pip-audit on uv.lock + pnpm audit --prod (high+); accepted advisories in security/audit-ignore.toml (needs network)
 	uv run --no-project --python 3.12 python scripts/deps_audit.py
+
+perf-seed: ## build the tamtree_perf scratch DB with a synthetic multi-tenant dataset (PERF_SCALE=0.1 for a quick one)
+	uv run python scripts/perf_seed.py --scale $(or $(PERF_SCALE),1.0)
+
+perf-check: ## plan-shape check of the hot queries on the perf-seed data (PERF_STRICT=1 fails on known issues too)
+	uv run python scripts/perf_check.py $(if $(PERF_STRICT),--strict,)
 
 ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, trivy if installed (run `make infra-down` first)
 	docker build -f deploy/docker/Dockerfile -t tamtree:ci .

@@ -30,6 +30,10 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Fixed
 
+- **Stored tool results no longer pile up.** Idempotent tool calls keep their
+  result for a while so a retry is not run twice; expired ones were ignored
+  but never deleted. The daily maintenance job now deletes them (up to 50,000
+  a day, so a large backlog clears over a few days).
 - **Releasing an App Runtime always sticks.** A release made while the
   runtime's health check was running could be overwritten, leaving the pod
   running (and billed) and code steps allowed again. Asking for a runtime again

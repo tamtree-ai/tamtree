@@ -1231,6 +1231,11 @@ class PartitionMaintainer(Protocol):
         return how many were corrected (0 normally)."""
         ...
 
+    async def sweep_idempotency_keys(self, *, max_rows: int) -> int:
+        """Delete up to `max_rows` expired idempotency keys (stored tool
+        results past their `expires_at`), returning how many were deleted."""
+        ...
+
 
 @runtime_checkable
 class SearchIndexMaintainer(Protocol):

@@ -107,6 +107,16 @@ class PgPartitionMaintainer:
             corrected = await conn.scalar(text("SELECT tamtree_reconcile_usage_month_totals()"))
         return int(corrected or 0)
 
+    async def sweep_idempotency_keys(self, *, max_rows: int) -> int:
+        """`tamtree_sweep_idempotency_keys(max_rows)` (migration 1795800000),
+        granted to the worker's login like the reconciles: delete expired
+        idempotency keys. Returns how many it deleted."""
+        async with self._engine.begin() as conn:
+            deleted = await conn.scalar(
+                text("SELECT tamtree_sweep_idempotency_keys(:n)"), {"n": max_rows}
+            )
+        return int(deleted or 0)
+
     async def reconcile_flow_run_days(self, *, days: int) -> int:
         """R13: `tamtree_reconcile_flow_run_days(days)` (migration 1795500000),
         granted to the worker's login like the month totals: recompute the last

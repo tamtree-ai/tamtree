@@ -306,6 +306,11 @@ _STAND_IN: dict[str, Literal["recorded", "case", "pinned"]] = {
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
 
+# Expired idempotency keys the daily maintenance tick deletes at most. A
+# backlog past this clears over the following days rather than in one long
+# statement.
+IDEMPOTENCY_SWEEP_BATCH = 50_000
+
 # How many upstream output docs a `$node` step fetches from the object store
 # at once: enough to hide per-request latency, few enough not to open a
 # connection per node of a large flow.
@@ -1130,10 +1135,16 @@ class PipelineActivities:
             activity.logger.warning(
                 "corrected %d flow run-day rollup rows from runs", days_corrected
             )
+        # And expired idempotency keys, which reads already ignore: each holds
+        # a stored tool result, and nothing else ever deletes them.
+        keys_deleted = await self._ctx.partitions.sweep_idempotency_keys(
+            max_rows=IDEMPOTENCY_SWEEP_BATCH
+        )
         return PartitionMaintenanceResult(
             created=created,
             month_totals_corrected=corrected,
             flow_run_days_corrected=days_corrected,
+            idempotency_keys_deleted=keys_deleted,
         )
 
     @activity.defn

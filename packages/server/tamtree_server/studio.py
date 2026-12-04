@@ -5002,6 +5002,44 @@ _RUN_SORT_KEYS: dict[str, str | None] = {
 SORT_WINDOW_DAYS = 30
 
 
+def runs_page_sql(where: list[str], order: str, *, sort_key: str | None = None) -> str:
+    """One page of the executions list: choose the page's run ids first, on
+    `runs` alone, then build the full rows for just those.
+
+    `_STUDIO_RUN_SELECT` carries a per-run step-count lateral and two
+    correlated lookups. Applied to the filtered set before the limit, the
+    planner evaluates them for every matching run of the workspace and only
+    then sorts, so a busy workspace paid for its whole history on every poll
+    whatever the index. The `MATERIALIZED` page keeps the expensive part to
+    the rows actually returned, fetched by primary key (`= ANY(ARRAY(…))`, not
+    `IN`, which the planner may turn into a hash join over the whole tenant).
+    `order` is the ` ORDER BY … LIMIT …` tail; it applies to both halves so
+    the page and its rows agree. With `sort_key` the select also returns that
+    figure as `sort_key`, for a keyset cursor. `make perf-check` runs this
+    statement."""
+    select = _STUDIO_RUN_SELECT
+    inner = "r.id"
+    if sort_key is not None:
+        select = select.replace("SELECT ", f"SELECT {sort_key} AS sort_key, ", 1)
+        inner = f"r.id, {sort_key} AS sort_key"
+    return (
+        f"WITH page AS MATERIALIZED (SELECT {inner} FROM runs r"
+        f" WHERE {' AND '.join(where)}{order})"
+        f" {select} WHERE r.id = ANY(ARRAY(SELECT id FROM page)){order}"
+    )
+
+
+def _by_run_id(direction: str) -> str:
+    """The executions list's default order. `workspace_id` is pinned by
+    equality, so leading with it changes nothing in the result; it is there
+    so the order is `runs_workspace_id_id_idx`'s and only that index serves it
+    without a sort. Ordered by `id` alone, the planner prefers walking the
+    primary key and filtering by workspace — fine for a busy tenant, and for
+    a quiet one with old history a walk through every newer run of every
+    other tenant."""
+    return f" ORDER BY r.workspace_id {direction}, r.id {direction} LIMIT :limit"
+
+
 def _run_order(order: str) -> tuple[str, bool]:
     """`order` as `(key, descending)`: `-cost` is the most expensive first.
     An unknown key is a 422, never a silently unsorted list."""
@@ -5080,10 +5118,7 @@ async def list_runs(
         async with _tx(deps, ctx.workspace_id) as conn:
             rows = (
                 await conn.execute(
-                    text(
-                        f"{_STUDIO_RUN_SELECT} WHERE {' AND '.join(where)}"
-                        f" ORDER BY r.id {direction} LIMIT :limit"
-                    ),
+                    text(runs_page_sql(where, _by_run_id(direction))),
                     params,
                 )
             ).all()
@@ -5094,11 +5129,12 @@ async def list_runs(
     ks = keyset(cursor, limit, key=sort_sql, row_id="r.id", descending=descending, numeric_key=True)
     # The figure rides along as `sort_key` so the cursor is the value the
     # database compared, not one recomputed in Python.
-    select = _STUDIO_RUN_SELECT.replace("SELECT ", f"SELECT {sort_sql} AS sort_key, ", 1)
+    if ks.where:
+        where.append(ks.where.removeprefix(" AND "))
     async with _tx(deps, ctx.workspace_id) as conn:
         rows = (
             await conn.execute(
-                text(f"{select} WHERE {' AND '.join(where)}{ks.where}{ks.order}"),
+                text(runs_page_sql(where, ks.order, sort_key=sort_sql)),
                 params | ks.params,
             )
         ).all()

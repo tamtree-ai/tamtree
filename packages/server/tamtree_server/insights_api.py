@@ -304,7 +304,8 @@ SELECT count(*) AS created,
 FROM (
   SELECT f.created_at,
     (SELECT min(r.completed_at) FROM runs r
-      WHERE r.flow_id = f.id AND r.flow_version = 0 AND r.status = 'succeeded') AS first_green
+      WHERE r.workspace_id = f.workspace_id AND r.flow_id = f.id
+        AND r.flow_version = 0 AND r.status = 'succeeded') AS first_green
   FROM flows f
   WHERE f.workspace_id = :ws AND f.created_at >= now() - make_interval(days => :days)
 ) per_flow

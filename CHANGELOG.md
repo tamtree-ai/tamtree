@@ -45,6 +45,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Changed
 
+- **Faster run lists, agents page, widget and flow deletes on large
+  databases.** The Runs page now loads a page in milliseconds however much
+  history a workspace has (it could take seconds for a workspace whose runs
+  were all old). The Agents page's spend figures read each workflow version
+  once instead of once per run. Opening a chat widget, the End users page,
+  and deleting a workflow no longer scan the whole conversations or runs table.
+  The upgrade adds six indexes, built without blocking writes; on a large
+  database the migration step takes correspondingly longer.
+
 - **Sortable Workflows and Agents tables.** Click a column header to sort by
   it, and click again to reverse. The Sort control beside the view toggle now
   has a direction button and offers the same columns, so the card view sorts the

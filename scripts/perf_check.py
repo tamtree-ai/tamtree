@@ -101,13 +101,10 @@ class Result:
 
 def _studio_runs_page() -> str:
     from tamtree_server.authz import flow_filter
-    from tamtree_server.studio import _STUDIO_RUN_SELECT
+    from tamtree_server.studio import _by_run_id, runs_page_sql
 
     scope, _ = flow_filter(None, "read:runs", "r.flow_id")
-    return (
-        f"{_STUDIO_RUN_SELECT} WHERE r.workspace_id = :ws AND {scope}"
-        " ORDER BY r.id DESC LIMIT :limit"
-    )
+    return runs_page_sql(["r.workspace_id = :ws", scope], _by_run_id("DESC"))
 
 
 def _run_detail() -> str:
@@ -136,26 +133,25 @@ def _flow_list() -> str:
     return f"{_FLOW_LIST_SELECT} WHERE f.workspace_id = :ws ORDER BY f.updated_at DESC LIMIT 50"
 
 
+# A page of 50 runs is fetched row by row by primary key, with each row's flow
+# and step counts: about seven buffers a row, whatever the table's size. The
+# budget is there to catch a page that grows with the tenant's history.
+RUNS_PAGE_BUFFERS = 500
+
 CHECKS: list[Check] = [
     Check(
         "runs page, quiet tenant with old history",
         _studio_runs_page,
         lambda c: {"ws": ws(OLD_TENANT), "limit": 50},
         lambda c: ws(OLD_TENANT),
-        max_buffers=300,
-        known="runs-seek",
-        why=(
-            "the per-run step-count lateral is computed for every run of the tenant before"
-            " the sort; a (workspace_id, id) index alone does not change the plan, the page"
-            " of ids has to be chosen first"
-        ),
+        max_buffers=RUNS_PAGE_BUFFERS,
     ),
     Check(
         "runs page, small recent tenant",
         _studio_runs_page,
         lambda c: {"ws": ws(c.small), "limit": 50},
         lambda c: ws(c.small),
-        max_buffers=300,
+        max_buffers=RUNS_PAGE_BUFFERS,
     ),
     Check(
         "run detail",
@@ -178,8 +174,6 @@ CHECKS: list[Check] = [
         lambda c: {"flow": flow(2, 0), "eu": end_user(1)},
         lambda c: ws(2),
         max_buffers=50,
-        known="conversation-index",
-        why="no index on conversations (end_user_id, flow_id)",
     ),
     Check(
         "end-users page with conversation counts",
@@ -187,8 +181,6 @@ CHECKS: list[Check] = [
         lambda c: {},
         lambda c: ws(2),
         max_buffers=1_000,
-        known="conversation-index",
-        why="a correlated count(*) per row with no conversations.end_user_id index",
     ),
     Check(
         "flow delete: runs cascade",
@@ -197,10 +189,8 @@ CHECKS: list[Check] = [
         lambda c: {"flow": flow(OLD_TENANT, 1)},
         lambda c: ws(OLD_TENANT),
         max_buffers=0,
-        known="cascade-index",
         execute=False,
         role=None,
-        why="no index leading with runs.flow_id (the cascade runs without RLS)",
     ),
     Check(
         "flow delete: conversations cascade",
@@ -208,10 +198,8 @@ CHECKS: list[Check] = [
         lambda c: {"flow": flow(2, 0)},
         lambda c: ws(2),
         max_buffers=0,
-        known="cascade-index",
         execute=False,
         role=None,
-        why="no index leading with conversations.flow_id (the cascade runs without RLS)",
     ),
 ]
 

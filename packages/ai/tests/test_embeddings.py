@@ -4,12 +4,14 @@ Plus the D-G7 seam: a registered `tamtree.embedding_providers` implementation
 takes the batch in-process, and everything else keeps the router path.
 """
 
+import asyncio
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
 import pytest
 import tamtree_ai.embeddings as embeddings_module
 from tamtree_ai.embeddings import (
+    EMBED_CONCURRENCY,
     EMBED_MAX_BATCH_TEXTS,
     EMBED_MAX_BATCH_TOKENS,
     FAKE_EMBED_DIMS,
@@ -237,6 +239,38 @@ async def test_the_heartbeat_beats_once_per_slice(monkeypatch: pytest.MonkeyPatc
         _ROUTER_PROFILE, [f"c{i}" for i in range(EMBED_MAX_BATCH_TEXTS * 2)], heartbeat=beat
     )
     assert beats == len(fake.calls) == 2
+
+
+async def test_slices_run_a_few_at_a_time_and_come_back_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A large document is many slices: they are embedded `EMBED_CONCURRENCY`
+    at a time, and each vector still lands against its own text even when a
+    later slice answers first."""
+    in_flight = 0
+    most = 0
+    started = 0
+
+    class _SlowFirst(_FakeRouter):
+        async def aembedding(self, *, model: str, input: list[str]) -> Any:
+            nonlocal in_flight, most, started
+            started += 1
+            in_flight += 1
+            most = max(most, in_flight)
+            # Earlier slices answer later, so slices finish out of order.
+            await asyncio.sleep(0.01 * (10 - started))
+            try:
+                return await super().aembedding(model=model, input=input)
+            finally:
+                in_flight -= 1
+
+    _install(monkeypatch, _SlowFirst())
+    texts = [f"t{'x' * (i % 7)}" for i in range(EMBED_MAX_BATCH_TEXTS * 8)]
+
+    batch = await embed_texts(_ROUTER_PROFILE, texts)
+
+    assert [vector[0] for vector in batch.vectors] == [float(len(text)) for text in texts]
+    assert most == EMBED_CONCURRENCY
 
 
 async def test_vectors_are_ordered_by_the_providers_index(monkeypatch: pytest.MonkeyPatch) -> None:

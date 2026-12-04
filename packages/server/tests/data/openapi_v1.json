@@ -918,6 +918,18 @@
             ],
             "title": "Description"
           },
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
           "instructions": {
             "anyOf": [
               {

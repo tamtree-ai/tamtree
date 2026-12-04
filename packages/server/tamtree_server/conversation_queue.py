@@ -401,32 +401,56 @@ class PgConversationQueueSweeper:
 
     async def _workspaces(self) -> list[str]:
         async with self._engine.connect() as conn:
-            rows = (await conn.execute(text("SELECT id FROM workspaces"))).all()
+            rows = (await conn.execute(text("SELECT id FROM workspaces ORDER BY id"))).all()
         return [str(row.id) for row in rows]
 
     async def _scoped(self, conn: AsyncConnection, workspace_id: str) -> None:
         await set_tenant(conn, workspace_id)
 
     async def expire_waiting(self, *, older_than_s: int, limit: int) -> list[ExpiredMessage]:
-        expired: list[ExpiredMessage] = []
+        """Expire up to `limit` queued messages older than `older_than_s`,
+        oldest first across all workspaces. Choosing first and then expiring,
+        rather than expiring workspace by workspace until `limit`, is what
+        keeps a workspace with a large backlog from starving every workspace
+        after it, the way `stranded` already orders its work."""
+        due: list[tuple[Any, str, str]] = []
         for workspace_id in await self._workspaces():
-            if len(expired) >= limit:
-                break
             async with self._engine.begin() as conn:
                 await self._scoped(conn, workspace_id)
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT id, created_at FROM conversation_messages"
+                            " WHERE workspace_id = :ws AND status = 'pending'"
+                            " AND disposition = 'queued'"
+                            " AND created_at < now() - make_interval(secs => :age)"
+                            " ORDER BY created_at LIMIT :limit"
+                        ),
+                        {"ws": workspace_id, "age": older_than_s, "limit": limit},
+                    )
+                ).all()
+            due.extend((row.created_at, workspace_id, str(row.id)) for row in rows)
+        due.sort(key=lambda item: item[0])
+        chosen: dict[str, list[str]] = {}
+        for _, workspace_id, message_id in due[:limit]:
+            chosen.setdefault(workspace_id, []).append(message_id)
+
+        expired: list[ExpiredMessage] = []
+        for workspace_id, message_ids in chosen.items():
+            async with self._engine.begin() as conn:
+                await self._scoped(conn, workspace_id)
+                # Re-checked in the UPDATE: a message delivered or cancelled
+                # since it was chosen is left alone.
                 runs = (
                     await conn.execute(
                         text(
                             "UPDATE conversation_messages"
                             " SET status = 'expired', status_reason = 'ttl'"
-                            " WHERE id IN (SELECT id FROM conversation_messages"
-                            "   WHERE workspace_id = :ws AND status = 'pending'"
-                            "   AND disposition = 'queued'"
-                            "   AND created_at < now() - make_interval(secs => :age)"
-                            "   ORDER BY created_at LIMIT :limit)"
+                            " WHERE workspace_id = :ws AND id = ANY(CAST(:ids AS uuid[]))"
+                            " AND status = 'pending' AND disposition = 'queued'"
                             " RETURNING id, run_id"
                         ),
-                        {"ws": workspace_id, "age": older_than_s, "limit": limit - len(expired)},
+                        {"ws": workspace_id, "ids": message_ids},
                     )
                 ).all()
                 run_ids = [str(row.run_id) for row in runs if row.run_id is not None]

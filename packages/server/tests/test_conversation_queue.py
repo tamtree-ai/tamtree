@@ -194,6 +194,11 @@ class Chat:
 
 @pytest.fixture
 async def chat(admin_engine: AsyncEngine) -> AsyncIterator[Chat]:
+    yield await _new_chat(admin_engine)
+
+
+async def _new_chat(admin_engine: AsyncEngine) -> Chat:
+    """A conversation on a draft crew, in a workspace of its own."""
     ws_id, flow_id, cid = (str(uuid.uuid4()) for _ in range(3))
     async with admin_engine.begin() as conn:
         await conn.execute(
@@ -215,7 +220,7 @@ async def chat(admin_engine: AsyncEngine) -> AsyncIterator[Chat]:
             ),
             {"id": cid, "ws": ws_id, "flow": flow_id},
         )
-    yield Chat(admin_engine, ws_id, flow_id, cid)
+    return Chat(admin_engine, ws_id, flow_id, cid)
 
 
 def _busy() -> WorkflowUpdateFailedError:
@@ -452,6 +457,29 @@ async def test_the_sweep_expires_a_message_that_waited_past_the_ttl(chat: Chat) 
     assert await chat.run_status(stale.run_id) == "cancelled"
     assert await chat.run_status(fresh.run_id) == "queued"
     assert [m.status for m in await chat.messages()] == ["expired", "pending"]
+
+
+async def test_the_expiry_sweep_takes_the_oldest_first_across_workspaces(
+    chat: Chat, admin_engine: AsyncEngine
+) -> None:
+    """A workspace with a backlog of expirable messages must not use up the
+    sweep's whole batch while an older message in another workspace waits."""
+    other = await _new_chat(admin_engine)
+    for conversation in (chat, other):
+        await conversation.point_at_running_turn()
+        conversation.temporal.update_error = _busy()
+    backlog = [await chat.send(f"backlog {n}") for n in range(3)]
+    for routed in backlog:
+        await _age(chat, routed.message_id, 2 * 3600)
+    oldest = await other.send("from last month")
+    await _age(other, oldest.message_id, 30 * 86400)
+
+    expired = await PgConversationQueueSweeper(chat.engine).expire_waiting(
+        older_than_s=3600, limit=1
+    )
+
+    assert [e.message_id for e in expired] == [oldest.message_id]
+    assert await chat.run_status(backlog[0].run_id) == "queued"
 
 
 async def test_the_sweep_finds_and_restarts_a_stranded_conversation(chat: Chat) -> None:

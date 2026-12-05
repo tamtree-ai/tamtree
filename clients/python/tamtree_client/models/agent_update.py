@@ -22,6 +22,7 @@ class AgentUpdate:
         allow_general_subagents (Union[None, Unset, bool]):
         builtin_tools (Union[None, Unset, list['BuiltinToolEntry']]):
         description (Union[None, Unset, str]):
+        expected_version (Union[None, Unset, int]):
         instructions (Union[None, Unset, str]):
         knowledge_base_ids (Union[None, Unset, list[str]]):
         memory_mode (Union[AgentUpdateMemoryModeType0, None, Unset]):
@@ -38,6 +39,7 @@ class AgentUpdate:
     allow_general_subagents: Union[None, Unset, bool] = UNSET
     builtin_tools: Union[None, Unset, list["BuiltinToolEntry"]] = UNSET
     description: Union[None, Unset, str] = UNSET
+    expected_version: Union[None, Unset, int] = UNSET
     instructions: Union[None, Unset, str] = UNSET
     knowledge_base_ids: Union[None, Unset, list[str]] = UNSET
     memory_mode: Union[AgentUpdateMemoryModeType0, None, Unset] = UNSET
@@ -77,6 +79,12 @@ class AgentUpdate:
             description = UNSET
         else:
             description = self.description
+
+        expected_version: Union[None, Unset, int]
+        if isinstance(self.expected_version, Unset):
+            expected_version = UNSET
+        else:
+            expected_version = self.expected_version
 
         instructions: Union[None, Unset, str]
         if isinstance(self.instructions, Unset):
@@ -169,6 +177,8 @@ class AgentUpdate:
             field_dict["builtin_tools"] = builtin_tools
         if description is not UNSET:
             field_dict["description"] = description
+        if expected_version is not UNSET:
+            field_dict["expected_version"] = expected_version
         if instructions is not UNSET:
             field_dict["instructions"] = instructions
         if knowledge_base_ids is not UNSET:
@@ -240,6 +250,15 @@ class AgentUpdate:
             return cast(Union[None, Unset, str], data)
 
         description = _parse_description(d.pop("description", UNSET))
+
+        def _parse_expected_version(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        expected_version = _parse_expected_version(d.pop("expected_version", UNSET))
 
         def _parse_instructions(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -392,6 +411,7 @@ class AgentUpdate:
             allow_general_subagents=allow_general_subagents,
             builtin_tools=builtin_tools,
             description=description,
+            expected_version=expected_version,
             instructions=instructions,
             knowledge_base_ids=knowledge_base_ids,
             memory_mode=memory_mode,

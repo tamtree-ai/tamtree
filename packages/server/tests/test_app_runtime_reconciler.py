@@ -1630,3 +1630,105 @@ def test_the_deployment_setting_reaches_the_provisioner_at_boot(
     provisioner = reconciler._provisioner
     assert isinstance(provisioner, HelmRuntimeProvisioner)
     assert provisioner._runtime_class == ""
+
+
+# --- a reconcile never overwrites a decision made while it ran -----------------
+
+
+async def _set_status(engine: AsyncEngine, workspace_id: str, status: str) -> None:
+    """What the API's release and re-request do to the row: a new status, and
+    a new `status_since`."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "UPDATE workspace_runtimes SET status = :status, status_since = now(),"
+                " updated_at = now() WHERE workspace_id = :ws"
+            ),
+            {"ws": workspace_id, "status": status},
+        )
+
+
+class InterleavingProbe(FakeProbe):
+    """A pod that answers healthy, after someone changed the row mid-probe."""
+
+    def __init__(self, engine: AsyncEngine, workspace_id: str, status: str) -> None:
+        super().__init__(healthy())
+        self._engine, self._ws, self._status = engine, workspace_id, status
+
+    async def probe(self, endpoint: str) -> RuntimeObservation:
+        await _set_status(self._engine, self._ws, self._status)
+        return await super().probe(endpoint)
+
+
+async def test_a_release_during_the_probe_is_not_overwritten_with_ready(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The admin releases while a tick is dialing the pod. Writing `ready` over
+    `deprovisioning` would keep the pod running and billing and reopen code
+    admission; the release must survive, for the next tick to act on."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="unhealthy",
+        endpoint=runtime_endpoint(ws, namespace="tamtree-runtimes"),
+        isolation=FLOOR,
+        contract_version=1,
+    )
+    probe = InterleavingProbe(admin_engine, ws, "deprovisioning")
+
+    result = await _reconciler(engine_role_engine, probe=probe).reconcile(ws)
+
+    assert result.changed is False
+    row = await _row(engine_role_engine, ws)
+    assert row.status == "deprovisioning"
+    # And the next tick releases it.
+    provisioner = FakeProvisioner()
+    await _reconciler(engine_role_engine, provisioner=provisioner).reconcile(ws)
+    assert provisioner.removed == [ws]
+    assert await _row(engine_role_engine, ws) is None
+
+
+async def test_a_release_during_an_install_is_not_overwritten(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="requested")
+    probe = InterleavingProbe(admin_engine, ws, "deprovisioning")
+
+    result = await _reconciler(
+        engine_role_engine, provisioner=FakeProvisioner(), probe=probe
+    ).reconcile(ws)
+
+    assert result.changed is False
+    assert (await _row(engine_role_engine, ws)).status == "deprovisioning"
+
+
+class ReRequestDuringRemove(FakeProvisioner):
+    def __init__(self, engine: AsyncEngine) -> None:
+        super().__init__()
+        self._engine = engine
+
+    async def remove(self, workspace_id: str, *, namespace: str) -> None:
+        await super().remove(workspace_id, namespace=namespace)
+        await _set_status(self._engine, workspace_id, "requested")
+
+
+async def test_a_re_request_during_the_uninstall_keeps_its_row(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The API answered 201 to the new request; deleting its row would leave
+    the workspace with no runtime and nothing that will ever install one."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="deprovisioning", endpoint="dns:///rt:50051")
+    provisioner = ReRequestDuringRemove(admin_engine)
+
+    result = await _reconciler(engine_role_engine, provisioner=provisioner).reconcile(ws)
+
+    assert provisioner.removed == [ws]
+    assert result.changed is False
+    row = await _row(engine_role_engine, ws)
+    assert row is not None and row.status == "requested"

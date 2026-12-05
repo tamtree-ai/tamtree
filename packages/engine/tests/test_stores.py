@@ -24,7 +24,7 @@ from tamtree_engine import (
     nested_trigger_input_key,
     step_output_key,
 )
-from tamtree_engine.activities.pipeline import PipelineActivities
+from tamtree_engine.activities.pipeline import IDEMPOTENCY_SWEEP_BATCH, PipelineActivities
 from tamtree_engine.models import RunInput
 from tamtree_engine.stores import FinishedRunIds, LiveAssetKeys, run_scratch_key
 from tamtree_kernel import PluginRegistry
@@ -541,6 +541,10 @@ class _Maintainer:
         self.calls.append(-days)
         return 4
 
+    async def sweep_idempotency_keys(self, *, max_rows: int) -> int:
+        self.calls.append(max_rows)
+        return 7
+
 
 async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None:
     maintainer = _Maintainer()
@@ -551,7 +555,9 @@ async def test_ensure_partitions_activity_passes_the_lookahead_through() -> None
     assert result.created == 5
     assert result.month_totals_corrected == 2
     assert result.flow_run_days_corrected == 4
-    assert maintainer.calls == [3, -2]  # lookahead, then the rollup's 2 days
+    assert result.idempotency_keys_deleted == 7
+    # lookahead, the rollup's 2 days, then the idempotency sweep's batch
+    assert maintainer.calls == [3, -2, IDEMPOTENCY_SWEEP_BATCH]
 
 
 async def test_ensure_partitions_activity_is_a_no_op_without_the_seam() -> None:

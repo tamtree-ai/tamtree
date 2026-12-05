@@ -130,6 +130,17 @@ class Settings(BaseSettings):
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("TAMTREE_REDIS_URL", "REDIS_URL"),
     )
+    # The run event streams' Redis connections, per API process. Each open
+    # stream holds a connection while it waits for events (and a token stream
+    # one more for its subscription); past the cap a new one waits up to
+    # `redis_pool_timeout_s` for a free connection instead of opening another,
+    # so a burst of open run pages cannot use up the Redis server's clients.
+    redis_max_connections: int = Field(
+        default=500, ge=1, validation_alias="TAMTREE_REDIS_MAX_CONNECTIONS"
+    )
+    redis_pool_timeout_s: float = Field(
+        default=5, gt=0, validation_alias="TAMTREE_REDIS_POOL_TIMEOUT_S"
+    )
     object_store_url: str = Field(
         default="file://.tamtree/objects",  # single-node dev backend (A1, §18.1)
         validation_alias=AliasChoices("TAMTREE_OBJECT_STORE", "OBJECT_STORE"),
@@ -207,6 +218,43 @@ class Settings(BaseSettings):
     worker_max_concurrent_activities: int = Field(
         default=0, ge=0, validation_alias="TAMTREE_WORKER_MAX_CONCURRENT_ACTIVITIES"
     )
+    # Database guardrails, per runtime connection (any Postgres interval; "0"
+    # turns one off). Without them one heavy query holds a pool slot for as
+    # long as it likes, and a leaked open transaction holds its locks and
+    # blocks vacuum forever. The request path (api, webhook) gets a short
+    # statement budget; the worker a longer one, since sweeps and ingest run
+    # bulk statements. The idle-in-transaction limit is generous on purpose:
+    # it exists to end a leaked transaction, not to police a slow one.
+    db_statement_timeout: str = Field(
+        default="30s",
+        pattern=r"^\d+\s*(ms|s|min|h)?$",
+        validation_alias="TAMTREE_DB_STATEMENT_TIMEOUT",
+    )
+    worker_db_statement_timeout: str = Field(
+        default="5min",
+        pattern=r"^\d+\s*(ms|s|min|h)?$",
+        validation_alias="TAMTREE_WORKER_DB_STATEMENT_TIMEOUT",
+    )
+    db_idle_in_transaction_timeout: str = Field(
+        default="5min",
+        pattern=r"^\d+\s*(ms|s|min|h)?$",
+        validation_alias="TAMTREE_DB_IDLE_IN_TRANSACTION_TIMEOUT",
+    )
+    # JIT compiles mid-cost OLTP queries (the list pages) for longer than it
+    # saves; off unless an operator measures otherwise.
+    db_jit: bool = Field(default=False, validation_alias="TAMTREE_DB_JIT")
+
+    def db_session_settings(self, *, worker: bool = False) -> dict[str, str]:
+        """The per-connection Postgres settings for a runtime engine
+        (`db.create_engine(server_settings=...)`): the request path's when
+        `worker` is false, the worker's otherwise."""
+        return {
+            "statement_timeout": (
+                self.worker_db_statement_timeout if worker else self.db_statement_timeout
+            ),
+            "idle_in_transaction_session_timeout": self.db_idle_in_transaction_timeout,
+            "jit": "on" if self.db_jit else "off",
+        }
 
     def worker_activity_concurrency(self) -> int:
         return self.worker_max_concurrent_activities or 2 * (

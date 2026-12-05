@@ -28,6 +28,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  Suspense,
   useRef,
   useState,
 } from 'react';
@@ -1017,7 +1018,10 @@ export function AppShell() {
               <AskDrawerContext.Provider value={openAsk}>
                 <LeaveGuardContext.Provider value={setLeaveGuard}>
                   <ShellModeContext.Provider value={setRequestedMode}>
-                    <Outlet />
+                    {/* Pages load as their own chunks (`App.tsx`). */}
+                    <Suspense fallback={null}>
+                      <Outlet />
+                    </Suspense>
                   </ShellModeContext.Provider>
                 </LeaveGuardContext.Provider>
               </AskDrawerContext.Provider>

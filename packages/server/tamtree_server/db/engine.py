@@ -9,10 +9,10 @@ spelling of `SET LOCAL`.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -31,18 +31,32 @@ def create_engine(
     pool_size: int = 5,
     max_overflow: int = 10,
     pool_timeout_s: float = 30,
+    server_settings: Mapping[str, str] | None = None,
 ) -> AsyncEngine:
     """R2 (architecture review F2): the pool is sized on purpose, not by
     SQLAlchemy's defaults (which these defaults equal). The serving processes
     pass `Settings.db_pool_*`; the worker's activity concurrency defaults from
     the same numbers (`Settings.worker_activity_concurrency`), so the two are
-    never set apart by accident."""
+    never set apart by accident.
+
+    `server_settings` are Postgres settings every connection of the pool
+    starts with (`Settings.db_session_settings`: statement and
+    idle-in-transaction timeouts, JIT). They are startup parameters, so they
+    hold for the whole session and a transaction can still override one with
+    `SET LOCAL`. Only the asyncpg driver takes them; any other driver is
+    refused rather than silently running without the guardrails."""
+    connect_args: dict[str, object] = {}
+    if server_settings:
+        if make_url(database_url).get_driver_name() != "asyncpg":
+            raise ValueError("server_settings need a postgresql+asyncpg:// URL")
+        connect_args["server_settings"] = dict(server_settings)
     return create_async_engine(
         database_url,
         pool_pre_ping=True,
         pool_size=pool_size,
         max_overflow=max_overflow,
         pool_timeout=pool_timeout_s,
+        connect_args=connect_args,
     )
 
 

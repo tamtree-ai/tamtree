@@ -57,6 +57,7 @@ import {
   runDurationMs,
 } from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
+import { runPollInterval } from '../lib/run-poll';
 import {
   TURNS_LIMIT,
   chatTurnsLabel,
@@ -182,8 +183,13 @@ export function RunsPage() {
     // until the new order arrives, rather than blanking to a skeleton.
     placeholderData: keepPreviousData,
     refetchInterval: (query) => {
-      const items = query.state.data?.pages.flatMap((page) => page.items) ?? [];
-      return items.some((item) => MOVING.has(rowRun(item).status)) ? 2000 : false;
+      const pages = query.state.data?.pages ?? [];
+      const runsInView = pages.flatMap((page) => page.items).map(rowRun);
+      return runPollInterval(query, {
+        moving: runsInView.some((run) => MOVING.has(run.status)),
+        pages: pages.length,
+        signature: runsInView.map((run) => `${run.id}:${run.status}`).join(','),
+      });
     },
   });
   const items: StudioRunGroupItem[] = runs.data?.pages.flatMap((page) => page.items) ?? [];

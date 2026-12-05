@@ -881,3 +881,68 @@ async def test_agent_list_pages_by_name(api: tuple[httpx.AsyncClient, str]) -> N
     every = [item["id"] for item in listed["items"]]
     assert await walk_pages(client, "/api/agents") == every
     assert (await client.get("/api/agents?cursor=nope")).status_code == 422
+
+
+# --- overlapping saves -----------------------------------------------------------
+
+
+async def test_a_save_from_a_stale_form_is_refused_not_applied(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Two editors load version 1. The first saves (version 2). The second's
+    full-form save names version 1 and would revert the first's change, so it
+    is refused with 409 and nothing is written."""
+    client, _ = api
+    body = {"name": "Shared", "instructions": "v1"}
+    agent = (await client.post("/api/agents", json=body, headers=CSRF)).json()
+    first = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"instructions": "from tab one", "expected_version": 1},
+        headers=CSRF,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["version"] == 2
+
+    stale = await client.patch(
+        f"/api/agents/{agent['id']}",
+        json={"instructions": "from tab two", "expected_version": 1},
+        headers=CSRF,
+    )
+    assert stale.status_code == 409, stale.text
+    assert "version 1" in stale.text and "is 2" in stale.text
+
+    current = (await client.get(f"/api/agents/{agent['id']}")).json()
+    assert (current["version"], current["instructions"]) == (2, "from tab one")
+
+
+async def test_a_save_without_a_precondition_still_works(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    agent = (await client.post("/api/agents", json={"name": "Old client"}, headers=CSRF)).json()
+    saved = await client.patch(
+        f"/api/agents/{agent['id']}", json={"instructions": "no precondition"}, headers=CSRF
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 2
+
+
+async def test_concurrent_saves_each_get_their_own_version(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Without the parent lock, overlapping saves both computed the same next
+    version and the loser failed on the unique key with a 500."""
+    import asyncio
+
+    client, _ = api
+    agent = (await client.post("/api/agents", json={"name": "Busy"}, headers=CSRF)).json()
+    saves = await asyncio.gather(
+        *(
+            client.patch(
+                f"/api/agents/{agent['id']}", json={"instructions": f"save {n}"}, headers=CSRF
+            )
+            for n in range(5)
+        )
+    )
+    assert [s.status_code for s in saves] == [200] * 5, [s.text for s in saves]
+    assert sorted(s.json()["version"] for s in saves) == [2, 3, 4, 5, 6]

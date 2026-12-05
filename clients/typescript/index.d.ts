@@ -1809,6 +1809,8 @@ export interface components {
             builtin_tools?: components["schemas"]["BuiltinToolEntry"][] | null;
             /** Description */
             description?: string | null;
+            /** Expected Version */
+            expected_version?: number | null;
             /** Instructions */
             instructions?: string | null;
             /** Knowledge Base Ids */

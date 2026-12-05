@@ -167,6 +167,9 @@ export interface AgentUpdate {
   /** Sent = full replace; omitted copies forward (`AgentUpdate`) or takes the
    *  server's creation default (`AgentCreate`, D5). */
   builtin_tools?: BuiltinToolEntry[];
+  /** The version the form was loaded from. When it is no longer current the
+   *  save fails with 409 rather than reverting a change made meanwhile. */
+  expected_version?: number;
 }
 
 export const listAgents = () => api<{ items: Agent[] }>('/api/agents');

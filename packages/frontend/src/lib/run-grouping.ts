@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
 import { listRuns, type StudioRun } from './flows';
+import { runPollInterval } from './run-poll';
 
 const GROUP_KEY = 'tamtree.runs.groupChats';
 
@@ -96,8 +97,14 @@ export function useConversationTurns(conversationId: string) {
   const query = useQuery({
     queryKey: ['runs', 'conversation', conversationId],
     queryFn: () => listRuns({ conversationId, limit: TURNS_LIMIT }),
-    refetchInterval: (state) =>
-      (state.state.data?.items ?? []).some((run) => MOVING.has(run.status)) ? 2000 : false,
+    refetchInterval: (state) => {
+      const runs = state.state.data?.items ?? [];
+      return runPollInterval(state, {
+        moving: runs.some((run) => MOVING.has(run.status)),
+        pages: 1,
+        signature: runs.map((run) => `${run.id}:${run.status}`).join(','),
+      });
+    },
   });
   const turns: StudioRun[] = [...(query.data?.items ?? [])].reverse();
   return {

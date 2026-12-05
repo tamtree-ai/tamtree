@@ -39,6 +39,7 @@ from tamtree_server.auth import (
     verify_visitor_token,
     visitor_token_needs_refresh,
 )
+from tamtree_server.conversation_queue import start_routed_turn
 from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.endusers_api import resolve_end_user
 from tamtree_server.events import run_sse_frames
@@ -61,6 +62,12 @@ widget_runtime_router = APIRouter(prefix="/v1/widgets", tags=["widgets"])
 
 # The `end_user_identities.channel` a widget visitor is resolved under (P6.4).
 WIDGET_CHANNEL = "widget"
+# A visitor's most recent thread on a flow, run on every widget open. Named so
+# `scripts/perf_check.py` checks the plan of this exact statement.
+LATEST_CONVERSATION_SQL = (
+    "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
+    " ORDER BY created_at DESC LIMIT 1"
+)
 # Fallback per-visitor request budget when a widget sets no `rate_limit_rpm`.
 DEFAULT_WIDGET_RPM = 60
 # M2: sessions one client IP may mint per widget per minute. A visitor id is
@@ -384,10 +391,7 @@ async def open_widget_conversation(
         if not force_new:
             existing = (
                 await conn.execute(
-                    text(
-                        "SELECT id FROM conversations WHERE flow_id = :flow AND end_user_id = :eu"
-                        " ORDER BY created_at DESC LIMIT 1"
-                    ),
+                    text(LATEST_CONVERSATION_SQL),
                     {"flow": widget.flow_id, "eu": end_user_id},
                 )
             ).first()
@@ -547,6 +551,7 @@ async def post_widget_message(
             surface="widget",
             client_message_id=body.client_message_id,
         )
+    await start_routed_turn(scoped.temporal, routed)
     run_id = routed.run_id
     await _publish_human_message(scoped, run_id, message, message_id=routed.message_id)
     refreshed = None

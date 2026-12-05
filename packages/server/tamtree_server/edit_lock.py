@@ -63,7 +63,13 @@ class EditLock:
 
 
 async def _lock_flow_row(conn: AsyncConnection, flow_id: str) -> None:
-    await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
+    # NO KEY UPDATE, not UPDATE: it still serialises lock changes against each
+    # other and against draft writes (an UPDATE of `flows` takes the same
+    # lock), but not against the KEY SHARE lock every `runs` insert takes on
+    # its flow through the foreign key, so a lock renewal never stalls a run.
+    await conn.execute(
+        text("SELECT id FROM flows WHERE id = :id FOR NO KEY UPDATE"), {"id": flow_id}
+    )
 
 
 async def read_edit_lock(conn: AsyncConnection, flow_id: str) -> EditLock | None:

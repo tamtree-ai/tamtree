@@ -14,9 +14,16 @@ exactly one of three places:
   as `pending` behind a pre-created `queued` run, which `advance_conversation`
   starts when the turn in front of it ends.
 
-Everything here runs inside the caller's transaction, under the `FOR UPDATE`
-on the conversation row that routing already takes. That lock is the only
-serialization, and it is per conversation.
+Routing and advancing run inside the caller's transaction, under the `FOR
+UPDATE` on the conversation row that routing already takes. That lock is the
+only serialization, and it is per conversation. A turn to start is decided
+and recorded under the lock (the pointer, the message's `started` or `queued`
+disposition) and returned as a `TurnStart`; the caller starts it only after
+the transaction commits. Starting waits on Temporal (up to `UPDATE_TIMEOUT`
+when the runs queue is backlogged), and holding the lock and a pooled
+connection across that wait let a worker backlog exhaust the API's pool.
+A start that never happens, because the process died between commit and
+start, leaves exactly what the sweeper recovers (design §4.1).
 
 Only the consumer marks a message `delivered` — the turn's start or resume
 activity, in a compare-and-swap from `pending` — never routing. That is what
@@ -24,7 +31,7 @@ makes the ambiguous Update timeout safe (design §3).
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -61,13 +68,32 @@ Disposition = Literal["started", "resumed", "queued"]
 
 
 @dataclass(frozen=True)
+class TurnStart:
+    """A turn decided and recorded under the conversation's lock, for
+    `start_crew_turn` to start once that transaction has committed."""
+
+    run_id: str
+    flow_id: str
+    flow_version: int
+    workspace_id: str
+    conversation_id: str
+    end_user_id: Any
+    preview_untrusted: bool
+    task_queue: str
+    message: HumanMessage
+    message_id: str
+
+
+@dataclass(frozen=True)
 class RoutedMessage:
     """What routing did with one message: the run that answers it, the
-    message's own id, and which of the three paths it took."""
+    message's own id, and which of the three paths it took. `start` is the
+    turn the caller starts after commit (`start_routed_turn`), if any."""
 
     run_id: str
     message_id: str
     disposition: Disposition
+    start: TurnStart | None = field(default=None, compare=False)
 
 
 def crew_workflow_id(conversation_id: str, run_id: str) -> str:
@@ -177,22 +203,21 @@ def _without_update_with_start(error: RPCError) -> bool:
     return error.status == RPCStatusCode.UNIMPLEMENTED or "multioperation" in str(error).lower()
 
 
-async def start_crew_turn(
-    temporal: Client,
-    *,
-    run_id: str,
-    flow_id: str,
-    flow_version: int,
-    workspace_id: str,
-    conversation_id: str,
-    end_user_id: Any,
-    preview_untrusted: bool,
-    task_queue: str,
-    message: HumanMessage,
-    message_id: str,
-) -> str:
-    """Start the `CrewWorkflow` that answers `message` as run `run_id`, and
-    return its workflow id.
+async def start_routed_turn(temporal: Client | None, routed: RoutedMessage) -> None:
+    """Start the turn routing decided on, if it decided on one. Call after
+    the routing transaction commits: every caller of
+    `route_conversation_message` does (a guard test checks it)."""
+    if routed.start is None:
+        return
+    if temporal is None:  # routing refuses to run without it
+        raise ApiError(500, "internal", "temporal is unavailable")
+    await start_crew_turn(temporal, routed.start)
+
+
+async def start_crew_turn(temporal: Client, start: TurnStart) -> str:
+    """Start the `CrewWorkflow` that answers `start.message` as run
+    `start.run_id`, and return its workflow id. Never inside the transaction
+    that recorded the turn (see the module docstring).
 
     O9 (design §4.1): one Update-with-Start call, so a turn's first message
     enters the crew through `send_human_input` like every other message. It
@@ -204,24 +229,26 @@ async def start_crew_turn(
     the Update never lands, and the caller has already committed the pointer
     the sweeper recovers a start that never happened by."""
     global _update_with_start
+    run_id, conversation_id, message = start.run_id, start.conversation_id, start.message
+    message_id, end_user_id, task_queue = start.message_id, start.end_user_id, start.task_queue
     workflow_id = crew_workflow_id(conversation_id, run_id)
     turn = CrewRunInput(
         run_id=run_id,
-        flow_id=flow_id,
-        flow_version=flow_version,
-        workspace_id=workspace_id,
+        flow_id=start.flow_id,
+        flow_version=start.flow_version,
+        workspace_id=start.workspace_id,
         conversation_id=conversation_id,
         # SEC-F3: an end-user identity (a real customer channel) or the
         # editor-preview marker makes the run untrusted-channel; API-key
         # traffic is trusted.
-        untrusted_channel=end_user_id is not None or preview_untrusted,
+        untrusted_channel=end_user_id is not None or start.preview_untrusted,
         # P6.4: carry the end user so the crew recalls their memory (block ⑤)
         # and extraction runs at finalize.
         end_user_id=str(end_user_id) if end_user_id is not None else None,
         input_message_id=message_id,
     )
     if _update_with_start:
-        start = WithStartWorkflowOperation(
+        operation = WithStartWorkflowOperation(
             CrewWorkflow.run,
             turn,
             id=workflow_id,
@@ -233,7 +260,7 @@ async def start_crew_turn(
                 SEND_HUMAN_INPUT_UPDATE,
                 message,
                 id=message_id,
-                start_workflow_operation=start,
+                start_workflow_operation=operation,
                 wait_for_stage=WorkflowUpdateStage.ACCEPTED,
                 rpc_timeout=UPDATE_TIMEOUT,
             )
@@ -269,13 +296,13 @@ async def start_crew_turn(
 
 async def advance_conversation(
     conn: AsyncConnection,
-    temporal: Client,
     conversation_id: str,
     *,
     expected_workflow_id: str | None,
-) -> str | None:
-    """Start the conversation's oldest queued turn, or clear its pointer when
-    nothing is waiting (design §4). Returns the run started, if any.
+) -> TurnStart | None:
+    """Make the conversation's oldest queued turn the current one, or clear
+    its pointer when nothing is waiting (design §4). Returns the turn for the
+    caller to start once this transaction commits (`start_crew_turn`).
 
     A compare-and-swap on the pointer: if it no longer names
     `expected_workflow_id`, another advance or a message already moved it,
@@ -343,8 +370,7 @@ async def advance_conversation(
             ),
             {"workflow_id": crew_workflow_id(conversation_id, run_id), "id": conversation_id},
         )
-        await start_crew_turn(
-            temporal,
+        return TurnStart(
             run_id=run_id,
             flow_id=str(queued.flow_id),
             flow_version=int(queued.flow_version),
@@ -356,7 +382,6 @@ async def advance_conversation(
             message=HumanMessage.model_validate(queued.payload),
             message_id=str(queued.id),
         )
-        return run_id
 
 
 class PgConversationQueueSweeper:
@@ -376,32 +401,56 @@ class PgConversationQueueSweeper:
 
     async def _workspaces(self) -> list[str]:
         async with self._engine.connect() as conn:
-            rows = (await conn.execute(text("SELECT id FROM workspaces"))).all()
+            rows = (await conn.execute(text("SELECT id FROM workspaces ORDER BY id"))).all()
         return [str(row.id) for row in rows]
 
     async def _scoped(self, conn: AsyncConnection, workspace_id: str) -> None:
         await set_tenant(conn, workspace_id)
 
     async def expire_waiting(self, *, older_than_s: int, limit: int) -> list[ExpiredMessage]:
-        expired: list[ExpiredMessage] = []
+        """Expire up to `limit` queued messages older than `older_than_s`,
+        oldest first across all workspaces. Choosing first and then expiring,
+        rather than expiring workspace by workspace until `limit`, is what
+        keeps a workspace with a large backlog from starving every workspace
+        after it, the way `stranded` already orders its work."""
+        due: list[tuple[Any, str, str]] = []
         for workspace_id in await self._workspaces():
-            if len(expired) >= limit:
-                break
             async with self._engine.begin() as conn:
                 await self._scoped(conn, workspace_id)
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT id, created_at FROM conversation_messages"
+                            " WHERE workspace_id = :ws AND status = 'pending'"
+                            " AND disposition = 'queued'"
+                            " AND created_at < now() - make_interval(secs => :age)"
+                            " ORDER BY created_at LIMIT :limit"
+                        ),
+                        {"ws": workspace_id, "age": older_than_s, "limit": limit},
+                    )
+                ).all()
+            due.extend((row.created_at, workspace_id, str(row.id)) for row in rows)
+        due.sort(key=lambda item: item[0])
+        chosen: dict[str, list[str]] = {}
+        for _, workspace_id, message_id in due[:limit]:
+            chosen.setdefault(workspace_id, []).append(message_id)
+
+        expired: list[ExpiredMessage] = []
+        for workspace_id, message_ids in chosen.items():
+            async with self._engine.begin() as conn:
+                await self._scoped(conn, workspace_id)
+                # Re-checked in the UPDATE: a message delivered or cancelled
+                # since it was chosen is left alone.
                 runs = (
                     await conn.execute(
                         text(
                             "UPDATE conversation_messages"
                             " SET status = 'expired', status_reason = 'ttl'"
-                            " WHERE id IN (SELECT id FROM conversation_messages"
-                            "   WHERE workspace_id = :ws AND status = 'pending'"
-                            "   AND disposition = 'queued'"
-                            "   AND created_at < now() - make_interval(secs => :age)"
-                            "   ORDER BY created_at LIMIT :limit)"
+                            " WHERE workspace_id = :ws AND id = ANY(CAST(:ids AS uuid[]))"
+                            " AND status = 'pending' AND disposition = 'queued'"
                             " RETURNING id, run_id"
                         ),
-                        {"ws": workspace_id, "age": older_than_s, "limit": limit - len(expired)},
+                        {"ws": workspace_id, "ids": message_ids},
                     )
                 ).all()
                 run_ids = [str(row.run_id) for row in runs if row.run_id is not None]
@@ -464,9 +513,10 @@ class PgConversationQueueSweeper:
     async def recover(self, conversation: StrandedConversation, *, temporal: Client) -> str | None:
         async with self._engine.begin() as conn:
             await self._scoped(conn, conversation.workspace_id)
-            return await advance_conversation(
-                conn,
-                temporal,
-                conversation.conversation_id,
-                expected_workflow_id=conversation.pointer,
+            turn = await advance_conversation(
+                conn, conversation.conversation_id, expected_workflow_id=conversation.pointer
             )
+        if turn is None:
+            return None
+        await start_crew_turn(temporal, turn)
+        return turn.run_id

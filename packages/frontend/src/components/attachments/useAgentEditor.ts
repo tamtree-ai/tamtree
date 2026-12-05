@@ -140,7 +140,14 @@ export function useAgentEditor(agentId: string, enabled = true): AgentEditor {
   };
 
   const save = useMutation({
-    mutationFn: () => updateAgent(agentId, form ? toUpdate(form) : {}),
+    // `expected_version`: a save built from a form loaded at version N must
+    // not land on top of N+1 written meanwhile (another tab, a teammate, an
+    // import); the server answers 409 and the editor shows why.
+    mutationFn: () =>
+      updateAgent(agentId, {
+        ...(form ? toUpdate(form) : {}),
+        expected_version: agentQuery.data?.version,
+      }),
     onSuccess: invalidateAgent,
   });
 

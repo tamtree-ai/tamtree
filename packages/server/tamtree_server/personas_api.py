@@ -11,6 +11,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.v1 import ApiError, DepsDep
+from tamtree_server.versioning import lock_parent, next_version
 
 __all__ = ["personas_router"]
 
@@ -131,12 +132,7 @@ async def update_persona(
     persona_id: str, body: PersonaUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> PersonaOut:
     async with _tx(deps, ctx.workspace_id) as conn:
-        current = (
-            await conn.execute(
-                text("SELECT id, name FROM personas WHERE id = :id"), {"id": persona_id}
-            )
-        ).first()
-        if current is None:
+        if not await lock_parent(conn, "personas", persona_id):
             raise ApiError(404, "not_found", f"persona {persona_id} not found")
         if body.name is not None:
             await conn.execute(
@@ -144,15 +140,7 @@ async def update_persona(
                 {"name": body.name, "id": persona_id},
             )
         if body.content_md is not None:
-            next_version = (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                        " FROM persona_versions WHERE persona_id = :id"
-                    ),
-                    {"id": persona_id},
-                )
-            ).scalar_one()
+            version = await next_version(conn, "personas", persona_id)
             version_id = str(uuid7())
             await conn.execute(
                 text(
@@ -164,7 +152,7 @@ async def update_persona(
                     "id": version_id,
                     "workspace_id": ctx.workspace_id,
                     "persona_id": persona_id,
-                    "version": next_version,
+                    "version": version,
                     "content_md": body.content_md,
                 },
             )

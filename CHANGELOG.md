@@ -10,8 +10,87 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
+### Added
+
+- **Database guardrails.** Every API, webhook and worker connection now starts
+  with a statement timeout (30 s for requests, 5 min for the worker), a 5 min
+  idle-in-transaction timeout and JIT off, so one runaway query or leaked
+  transaction can no longer hold a connection and its locks indefinitely. Tune
+  them with `TAMTREE_DB_STATEMENT_TIMEOUT`, `TAMTREE_WORKER_DB_STATEMENT_TIMEOUT`,
+  `TAMTREE_DB_IDLE_IN_TRANSACTION_TIMEOUT` and `TAMTREE_DB_JIT` (`"0"` turns a
+  timeout off). If you run long reports through the API, raise the first one.
+- **Slow-query visibility.** The bundled Postgres (Compose and Helm) now
+  preloads `pg_stat_statements` and logs statements slower than 500 ms; it
+  picks this up on its next restart. `tamtree db top-queries` prints the most
+  expensive statements. On an external database, add `pg_stat_statements` to
+  `shared_preload_libraries` to use it.
+- **Performance checks for contributors.** `make perf-seed` builds a scratch
+  database with a synthetic multi-tenant dataset, and `make perf-check` checks
+  the query plans of the hot list and lookup queries against it.
+
+### Fixed
+
+- **Keyword search on Qdrant knowledge bases finds the best matches.** It used
+  to rank whichever chunks happened to come first, and common words like
+  "the" made nearly every chunk a match. Common words are now ignored and
+  matches are ranked by how rare the words they share with the question are.
+  Hybrid search on Qdrant improves with it.
+- **Queued chat messages expire fairly.** One workspace with many expired
+  queued messages could keep others' from ever expiring.
+- **The pending app build limit holds** when two apps are published at the
+  same moment.
+- **Stored tool results no longer pile up.** Idempotent tool calls keep their
+  result for a while so a retry is not run twice; expired ones were ignored
+  but never deleted. The daily maintenance job now deletes them (up to 50,000
+  a day, so a large backlog clears over a few days).
+- **Releasing an App Runtime always sticks.** A release made while the
+  runtime's health check was running could be overwritten, leaving the pod
+  running (and billed) and code steps allowed again. Asking for a runtime again
+  while the old one was being removed could also lose the new request. Both now
+  hold: the health check never overwrites a change made while it ran.
+- **Two people saving the same agent no longer undo each other.** Saving an
+  agent whose form was loaded before someone else's save is now refused with a
+  message asking you to reload, instead of silently reverting their change
+  (including tool autonomy settings). Overlapping saves of agents, skills,
+  personas and policies, from the Studio, Git sync or a template install, no
+  longer fail with a server error. API clients can send `expected_version` on
+  `PATCH /api/agents/{id}` to get the same protection.
+
 ### Changed
 
+- **Faster run lists, agents page, widget and flow deletes on large
+  databases.** The Runs page now loads a page in milliseconds however much
+  history a workspace has (it could take seconds for a workspace whose runs
+  were all old). The Agents page's spend figures read each workflow version
+  once instead of once per run. Opening a chat widget, the End users page,
+  and deleting a workflow no longer scan the whole conversations or runs table.
+  The upgrade adds six indexes, built without blocking writes; on a large
+  database the migration step takes correspondingly longer.
+- **Less work per workflow step.** A step no longer downloads every earlier
+  step's output unless it uses `$node(...)`, and the worker no longer re-reads
+  the published workflow or re-parses your custom nodes for every step. Long
+  workflows run noticeably faster, especially with S3 or MinIO storage.
+- **The Studio opens faster.** Each page now loads its own code when you first
+  open it, so the sign-in page and the lists no longer download the workflow
+  editor first. The first download is about a fifth of what it was.
+- **Run lists poll less.** A runs list still refreshes every 2 seconds while a
+  run on it is going, but more slowly the further you scroll, and not at all
+  once nothing on it has changed for 5 minutes (a run stuck in `running` used
+  to keep it polling forever). Any new data starts it again.
+- **Smoother dragging on large workflows.** Moving a step no longer re-saves
+  the whole workflow on every frame of the drag, only once you let go.
+- **Faster document ingestion.** A large document's embeddings are requested
+  four batches at a time instead of one after another.
+- **Chat messages no longer hold the database while a turn starts.** Starting
+  a chat turn waits on the workflow engine, and that wait used to keep a
+  database connection busy; with a backlogged worker, a burst of chat messages
+  could slow every other request. Nothing changes in how messages are answered.
+- **Run streams stay open while a run waits.** A run paused on a Wait step or
+  an approval sends nothing for a long time, and proxies close idle
+  connections, so the page kept reconnecting. The stream now sends a keepalive
+  comment every 15 seconds. The run event stream's Redis connections are also
+  capped per API process: `TAMTREE_REDIS_MAX_CONNECTIONS` (default 500), with
+  `TAMTREE_REDIS_POOL_TIMEOUT_S` (default 5) as the wait for a free one.
 - **Sortable Workflows and Agents tables.** Click a column header to sort by
   it, and click again to reverse. The Sort control beside the view toggle now
   has a direction button and offers the same columns, so the card view sorts the

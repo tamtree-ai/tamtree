@@ -46,6 +46,7 @@ from tamtree_server.skillgen_gateway import (
     SkillRefineOut,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.versioning import lock_parent, next_version
 
 __all__ = ["skills_router"]
 
@@ -671,17 +672,8 @@ async def import_skills_from_source(
                 created.append(parsed.name)
             else:
                 skill_id = str(existing.id)
-                version = int(
-                    (
-                        await conn.execute(
-                            text(
-                                "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                                " FROM skill_versions WHERE skill_id = :id"
-                            ),
-                            {"id": skill_id},
-                        )
-                    ).scalar_one()
-                )
+                await lock_parent(conn, "skills", skill_id)
+                version = await next_version(conn, "skills", skill_id)
                 updated.append(parsed.name)
             version_id = str(uuid7())
             await conn.execute(
@@ -1026,15 +1018,8 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
 
     parsed, scan = _parse_and_scan(upstream_md)
     async with _tx(deps, ctx.workspace_id) as conn:
-        next_version = (
-            await conn.execute(
-                text(
-                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                    " FROM skill_versions WHERE skill_id = :id"
-                ),
-                {"id": skill_id},
-            )
-        ).scalar_one()
+        await lock_parent(conn, "skills", skill_id)
+        new_version = await next_version(conn, "skills", skill_id)
         version_id = str(uuid7())
         await conn.execute(
             text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
@@ -1052,7 +1037,7 @@ async def import_skill_update(skill_id: str, ctx: WorkspaceDep, deps: DepsDep) -
                 "id": version_id,
                 "workspace_id": ctx.workspace_id,
                 "skill_id": skill_id,
-                "version": next_version,
+                "version": new_version,
                 "content_md": upstream_md,
                 "description": parsed.description,
                 "scan_status": scan.status,
@@ -1105,15 +1090,8 @@ async def update_skill(
         ).first()
         if current is None:
             raise ApiError(404, "not_found", f"skill {skill_id} not found")
-        next_version = (
-            await conn.execute(
-                text(
-                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                    " FROM skill_versions WHERE skill_id = :id"
-                ),
-                {"id": skill_id},
-            )
-        ).scalar_one()
+        await lock_parent(conn, "skills", skill_id)
+        new_version = await next_version(conn, "skills", skill_id)
         version_id = str(uuid7())
         await conn.execute(
             text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
@@ -1131,7 +1109,7 @@ async def update_skill(
                 "id": version_id,
                 "workspace_id": ctx.workspace_id,
                 "skill_id": skill_id,
-                "version": next_version,
+                "version": new_version,
                 "content_md": body.content_md,
                 "description": parsed.description,
                 "scan_status": scan.status,
@@ -1262,15 +1240,8 @@ async def restore_skill_version(
             raise ApiError(404, "not_found", f"skill {skill_id} has no version {version}")
         content_md = str(old.content_md or "")
         parsed, scan = _parse_and_scan(content_md)
-        next_version = (
-            await conn.execute(
-                text(
-                    "SELECT COALESCE(MAX(version), 0) + 1 AS v"
-                    " FROM skill_versions WHERE skill_id = :id"
-                ),
-                {"id": skill_id},
-            )
-        ).scalar_one()
+        await lock_parent(conn, "skills", skill_id)
+        new_version = await next_version(conn, "skills", skill_id)
         version_id = str(uuid7())
         await conn.execute(
             text("UPDATE skills SET name = :name, updated_at = now() WHERE id = :id"),
@@ -1288,7 +1259,7 @@ async def restore_skill_version(
                 "id": version_id,
                 "workspace_id": ctx.workspace_id,
                 "skill_id": skill_id,
-                "version": next_version,
+                "version": new_version,
                 "content_md": content_md,
                 "description": parsed.description,
                 "scan_status": scan.status,

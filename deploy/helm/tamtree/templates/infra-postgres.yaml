@@ -40,6 +40,13 @@ spec:
       containers:
         - name: postgresql
           image: {{ .Values.postgresql.image }}
+          # Slow-query visibility, as in Compose: pg_stat_statements preloaded
+          # and statements over 500 ms logged.
+          args:
+            - -c
+            - shared_preload_libraries=pg_stat_statements
+            - -c
+            - log_min_duration_statement=500ms
           env:
             - name: POSTGRES_USER
               value: {{ .Values.postgresql.auth.username | quote }}

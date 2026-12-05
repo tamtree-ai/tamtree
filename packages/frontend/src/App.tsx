@@ -8,7 +8,7 @@
  * (TC-D1 — one page for policies and guardrails together).
  */
 
-import { ConnectionsHubPage, FeedbackHubPage, ModelsHubPage } from './pages/hubs';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 
 import {
@@ -25,62 +25,86 @@ import { useEdition } from './lib/edition';
 // panel's dynamic dropdowns read. Here rather than in `main.tsx` so a test
 // that mounts `App` gets the same dropdowns the app has.
 import './lib/load-options';
+// Side-effect import as well: the editor's own registered settings sections
+// (Observability). `SettingsPage` imports it too, but that page now loads on
+// demand, and the routes below are built from the registry at first render.
+import './pages/builtin-sections';
 import { RequireSession, useCan, useSession } from './lib/session';
 import { startPath } from './lib/start-pages';
-import { AccountPage } from './pages/AccountPage';
-import { AgentDetailPage } from './pages/AgentDetailPage';
-import { AgentNewPage } from './pages/AgentNewPage';
-import { AgentsPage } from './pages/AgentsPage';
-import { AssetDetailPage } from './pages/AssetDetailPage';
-import { AssetOutputPage } from './pages/AssetOutputPage';
-import { AssetNewPage } from './pages/AssetNewPage';
-import { AssetsPage } from './pages/AssetsPage';
-import { BudgetsPage } from './pages/BudgetsPage';
-import { CredentialEditPage } from './pages/CredentialEditPage';
-import { CredentialNewPage } from './pages/CredentialNewPage';
-import { ConfirmEmailPage } from './pages/ConfirmEmailPage';
-import { ConversationPage } from './pages/ConversationPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { EvalSuiteDetailPage } from './pages/EvalSuiteDetailPage';
-import { EvalsPage } from './pages/EvalsPage';
-import { ExtensionsPage } from './pages/ExtensionsPage';
-import { FlowEditorPage } from './pages/FlowEditorPage';
-import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
-import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
-import { KnowledgeNewPage } from './pages/KnowledgeNewPage';
-import { KnowledgePage } from './pages/KnowledgePage';
-import { McpServerDetailPage } from './pages/McpServerDetailPage';
-import { McpServerNewPage } from './pages/McpServerNewPage';
-import { MemoriesPage } from './pages/MemoriesPage';
 import { NoAccessPage } from './pages/NoAccessPage';
-import { ModelDetailPage } from './pages/ModelDetailPage';
-import { ModelNewPage } from './pages/ModelNewPage';
-import { PersonaDetailPage } from './pages/PersonaDetailPage';
-import { PersonaNewPage } from './pages/PersonaNewPage';
-import { PersonasPage } from './pages/PersonasPage';
 import { FoundationsPage } from './pages/foundations/FoundationsPage';
 import { SampleFormPage } from './pages/foundations/samples/SampleFormPage';
 import { SampleListPage } from './pages/foundations/samples/SampleListPage';
 import { Placeholder } from './pages/Placeholder';
-import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
 import { RegisterPage } from './pages/RegisterPage';
-import { ModelCollectionDetailPage } from './pages/ModelCollectionDetailPage';
-import { ModelCollectionNewPage } from './pages/ModelCollectionNewPage';
-import { RunDetailPage } from './pages/RunDetailPage';
-import { RunsPage } from './pages/RunsPage';
-import { SearchPage } from './pages/SearchPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SkillDetailPage } from './pages/SkillDetailPage';
-import { SkillNewPage } from './pages/SkillNewPage';
-import { SkillsPage } from './pages/SkillsPage';
-import { TemplateDetailPage } from './pages/TemplateDetailPage';
-import { TemplatesPage } from './pages/TemplatesPage';
-import { TrustPage } from './pages/TrustPage';
-import { WidgetDetailPage } from './pages/WidgetDetailPage';
-import { WidgetNewPage } from './pages/WidgetNewPage';
-import { WidgetsPage } from './pages/WidgetsPage';
+
+/**
+ * Every page inside the shell is its own chunk, loaded when its route is
+ * first visited (the shell's `Suspense` shows nothing meanwhile). One bundle
+ * held the flow editor, React Flow and CodeMirror, so the sign-in page and
+ * every list downloaded them before the first paint. The sign-in pages, the
+ * fallbacks and the dev-only foundations pages stay in the main chunk: the
+ * last are dropped from production builds by their `import.meta.env.DEV`
+ * guard, which a lazy import beside it would defeat.
+ */
+function page<K extends string>(
+  load: () => Promise<Record<K, ComponentType>>,
+  name: K,
+): LazyExoticComponent<ComponentType> {
+  return lazy(async () => ({ default: (await load())[name] as ComponentType }));
+}
+
+const ConnectionsHubPage = page(() => import('./pages/hubs'), 'ConnectionsHubPage');
+const FeedbackHubPage = page(() => import('./pages/hubs'), 'FeedbackHubPage');
+const ModelsHubPage = page(() => import('./pages/hubs'), 'ModelsHubPage');
+const AccountPage = page(() => import('./pages/AccountPage'), 'AccountPage');
+const AgentDetailPage = page(() => import('./pages/AgentDetailPage'), 'AgentDetailPage');
+const AgentNewPage = page(() => import('./pages/AgentNewPage'), 'AgentNewPage');
+const AgentsPage = page(() => import('./pages/AgentsPage'), 'AgentsPage');
+const AssetDetailPage = page(() => import('./pages/AssetDetailPage'), 'AssetDetailPage');
+const AssetOutputPage = page(() => import('./pages/AssetOutputPage'), 'AssetOutputPage');
+const AssetNewPage = page(() => import('./pages/AssetNewPage'), 'AssetNewPage');
+const AssetsPage = page(() => import('./pages/AssetsPage'), 'AssetsPage');
+const BudgetsPage = page(() => import('./pages/BudgetsPage'), 'BudgetsPage');
+const CredentialEditPage = page(() => import('./pages/CredentialEditPage'), 'CredentialEditPage');
+const CredentialNewPage = page(() => import('./pages/CredentialNewPage'), 'CredentialNewPage');
+const ConfirmEmailPage = page(() => import('./pages/ConfirmEmailPage'), 'ConfirmEmailPage');
+const ConversationPage = page(() => import('./pages/ConversationPage'), 'ConversationPage');
+const DashboardPage = page(() => import('./pages/DashboardPage'), 'DashboardPage');
+const EvalSuiteDetailPage = page(() => import('./pages/EvalSuiteDetailPage'), 'EvalSuiteDetailPage');
+const EvalsPage = page(() => import('./pages/EvalsPage'), 'EvalsPage');
+const ExtensionsPage = page(() => import('./pages/ExtensionsPage'), 'ExtensionsPage');
+const FlowEditorPage = page(() => import('./pages/FlowEditorPage'), 'FlowEditorPage');
+const FlowsPage = page(() => import('./pages/FlowsPage'), 'FlowsPage');
+const KnowledgeDetailPage = page(() => import('./pages/KnowledgeDetailPage'), 'KnowledgeDetailPage');
+const KnowledgeNewPage = page(() => import('./pages/KnowledgeNewPage'), 'KnowledgeNewPage');
+const KnowledgePage = page(() => import('./pages/KnowledgePage'), 'KnowledgePage');
+const McpServerDetailPage = page(() => import('./pages/McpServerDetailPage'), 'McpServerDetailPage');
+const McpServerNewPage = page(() => import('./pages/McpServerNewPage'), 'McpServerNewPage');
+const MemoriesPage = page(() => import('./pages/MemoriesPage'), 'MemoriesPage');
+const ModelDetailPage = page(() => import('./pages/ModelDetailPage'), 'ModelDetailPage');
+const ModelNewPage = page(() => import('./pages/ModelNewPage'), 'ModelNewPage');
+const PersonaDetailPage = page(() => import('./pages/PersonaDetailPage'), 'PersonaDetailPage');
+const PersonaNewPage = page(() => import('./pages/PersonaNewPage'), 'PersonaNewPage');
+const PersonasPage = page(() => import('./pages/PersonasPage'), 'PersonasPage');
+const PolicyDetailPage = page(() => import('./pages/PolicyDetailPage'), 'PolicyDetailPage');
+const ModelCollectionDetailPage = page(() => import('./pages/ModelCollectionDetailPage'), 'ModelCollectionDetailPage');
+const ModelCollectionNewPage = page(() => import('./pages/ModelCollectionNewPage'), 'ModelCollectionNewPage');
+const RunDetailPage = page(() => import('./pages/RunDetailPage'), 'RunDetailPage');
+const RunsPage = page(() => import('./pages/RunsPage'), 'RunsPage');
+const SearchPage = page(() => import('./pages/SearchPage'), 'SearchPage');
+const SettingsPage = page(() => import('./pages/SettingsPage'), 'SettingsPage');
+const SkillDetailPage = page(() => import('./pages/SkillDetailPage'), 'SkillDetailPage');
+const SkillNewPage = page(() => import('./pages/SkillNewPage'), 'SkillNewPage');
+const SkillsPage = page(() => import('./pages/SkillsPage'), 'SkillsPage');
+const TemplateDetailPage = page(() => import('./pages/TemplateDetailPage'), 'TemplateDetailPage');
+const TemplatesPage = page(() => import('./pages/TemplatesPage'), 'TemplatesPage');
+const TrustPage = page(() => import('./pages/TrustPage'), 'TrustPage');
+const WidgetDetailPage = page(() => import('./pages/WidgetDetailPage'), 'WidgetDetailPage');
+const WidgetNewPage = page(() => import('./pages/WidgetNewPage'), 'WidgetNewPage');
+const WidgetsPage = page(() => import('./pages/WidgetsPage'), 'WidgetsPage');
 
 /** `/` opens the start page the signed-in user chose for their account. */
 function StartRedirect() {

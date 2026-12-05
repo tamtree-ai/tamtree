@@ -2388,6 +2388,8 @@ class PartitionMaintenanceResult(BaseModel):
     # R13: `flow_run_days` rows (the listings' run statistics) the tick found
     # wrong and corrected. Non-zero means a runs write bypassed the triggers.
     flow_run_days_corrected: int = 0
+    # Expired idempotency keys (stored tool results) deleted by this tick.
+    idempotency_keys_deleted: int = 0
 
 
 class SearchReconcileInput(BaseModel):

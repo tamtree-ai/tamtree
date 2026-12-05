@@ -288,7 +288,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # the default workspace on first boot; `engine` (the runtime engine) is the
     # non-owner `tamtree_app` login every request path runs on, so RLS enforces.
     # R2: the request path's pool is a setting; the owner engine only boots.
-    engine = create_engine(settings.runtime_database_url(), **settings.db_pool())
+    engine = create_engine(
+        settings.runtime_database_url(),
+        **settings.db_pool(),
+        server_settings=settings.db_session_settings(),
+    )
     # R3 (architecture review F6): no long-lived owner connection in a process
     # that takes traffic from the internet. The one reader that needs it is the
     # D-E8 error-detail view, and only when the operator turned that on.
@@ -373,7 +377,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     mcp_lifespan = _mcp_lifespan_impl if _mcp_lifespan_impl is not None else _kernel_mcp_lifespan
     async with mcp_lifespan(app):
         if getattr(app.state, "v1", None) is None and workspace_id is not None:
-            from redis.asyncio import Redis
+            from redis.asyncio import BlockingConnectionPool, Redis
             from tamtree_engine.temporal import connect
 
             from tamtree_server.events import RedisRunEventStream
@@ -515,7 +519,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 # trace outlives the stream's 24 h TTL. The API's own publish is
                 # the `human_message` reply, which belongs in that trace too.
                 events=PersistentRunEventSink(
-                    RedisRunEventStream(Redis.from_url(settings.redis_url)),
+                    RedisRunEventStream(
+                        Redis(
+                            connection_pool=BlockingConnectionPool.from_url(
+                                settings.redis_url,
+                                max_connections=settings.redis_max_connections,
+                                timeout=settings.redis_pool_timeout_s,
+                            )
+                        )
+                    ),
                     engine,
                     object_store=object_store,
                 ),

@@ -44,6 +44,7 @@ from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.manifest import HttpOperationSpec, NodeManifest
 
+from tamtree_server.bounded_cache import BoundedTTLCache
 from tamtree_server.db.tenant import set_tenant
 
 if TYPE_CHECKING:
@@ -640,6 +641,10 @@ async def resolve_node_manifests(
     return manifests
 
 
+# Workspaces whose parsed declarative node manifests a worker keeps.
+MANIFEST_CACHE_SIZE = 1024
+
+
 class PostgresDeclarativeNodeGate:
     """The engine's `DeclarativeNodeGate`, backed by `declarative_extensions` (H6).
 
@@ -658,6 +663,10 @@ class PostgresDeclarativeNodeGate:
     def __init__(self, engine: AsyncEngine, *, registry: PluginRegistry) -> None:
         self._engine = engine
         self._registry = registry
+        # workspace -> (stamp, manifests): see `node_manifests`.
+        self._manifests: BoundedTTLCache[str, tuple[str, dict[str, dict[str, Any]]]] = (
+            BoundedTTLCache(MANIFEST_CACHE_SIZE, clock=None)
+        )
 
     async def node_manifests(self, workspace_id: str) -> dict[str, dict[str, Any]]:
         """This workspace's declarative node manifests, as JSON.
@@ -665,14 +674,37 @@ class PostgresDeclarativeNodeGate:
         Only the declarative half: the engine already has the registry, and
         sending it back would be one wire copy of data it is holding. Rows a code
         plugin shadows are omitted, so the overlay can never win a clash even if
-        a future caller merged it the other way round."""
-        specs = await declarative_node_specs(self._engine, workspace_id, skip_invalid=True)
+        a future caller merged it the other way round.
+
+        Every step asks, so the parsed manifests are kept per workspace under a
+        stamp of the rows they came from (a hash of every name and spec,
+        computed in the database). A step reads only the stamp and re-parses
+        only when it changed, so a node installed or edited a moment ago is
+        seen by the very next step, never a cached copy from before. The rows
+        are read after the stamp, so they are at least as new as it: the worst
+        a concurrent write can cause is one extra re-read."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            stamp = await conn.scalar(
+                text(
+                    "SELECT md5(string_agg(name || ':' || spec::text, ',' ORDER BY name))"
+                    " FROM declarative_extensions WHERE workspace_id = :ws AND family = :family"
+                ),
+                {"ws": workspace_id, "family": GROUP_NODES},
+            )
+        if stamp is None:
+            return {}  # no declarative nodes in this workspace
+        cached = self._manifests.get(workspace_id)
+        if cached is not None and cached[1][0] == stamp:
+            manifests = cached[1][1]
+        else:
+            specs = await declarative_node_specs(self._engine, workspace_id, skip_invalid=True)
+            manifests = {
+                name: spec.node_manifest().model_dump(mode="json") for name, spec in specs.items()
+            }
+            self._manifests[workspace_id] = (0.0, (str(stamp), manifests))
         installed = self._registry.nodes()
-        return {
-            name: spec.node_manifest().model_dump(mode="json")
-            for name, spec in specs.items()
-            if name not in installed
-        }
+        return {name: manifest for name, manifest in manifests.items() if name not in installed}
 
     async def run_node_operation(
         self,

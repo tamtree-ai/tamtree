@@ -400,6 +400,10 @@ export function FlowEditorPage() {
      dirty from the first frame. `seededRef` instead treats the canvas's own
      *first* emission as the clean baseline, whatever shape it normalizes to. */
   const persistedDefinitionRef = useRef<FlowDefinition | null>(null);
+  /* Its JSON, kept beside it: `onDefinitionChange` compares against it on
+     every emission, and re-stringifying an unchanged definition each time
+     doubled the cost of every edit on a large flow. */
+  const persistedJsonRef = useRef<string | null>(null);
   const seededRef = useRef(false);
   const [dirty, setDirty] = useState(false);
 
@@ -418,14 +422,15 @@ export function FlowEditorPage() {
     if (!seededRef.current) {
       seededRef.current = true;
       persistedDefinitionRef.current = definition;
+      persistedJsonRef.current = JSON.stringify(definition);
       const seededFrom = flowDataRef.current;
       baseRevisionRef.current =
         seededFrom && 'draft_revision_id' in seededFrom ? (seededFrom.draft_revision_id ?? null) : undefined;
       setDirty(false);
       return;
     }
-    const persisted = persistedDefinitionRef.current;
-    const changed = persisted !== null && JSON.stringify(definition) !== JSON.stringify(persisted);
+    const persisted = persistedJsonRef.current;
+    const changed = persisted !== null && JSON.stringify(definition) !== persisted;
     setDirty(changed);
 
     if (autosaveTimer.current) {
@@ -913,7 +918,8 @@ export function FlowEditorPage() {
   const markPersisted = useCallback((sent: FlowDefinition | null) => {
     if (!sent) return;
     persistedDefinitionRef.current = sent;
-    setDirty(JSON.stringify(draft.current) !== JSON.stringify(sent));
+    persistedJsonRef.current = JSON.stringify(sent);
+    setDirty(JSON.stringify(draft.current) !== persistedJsonRef.current);
   }, []);
 
   /* C3: what a definition save names as the revision it started from, and

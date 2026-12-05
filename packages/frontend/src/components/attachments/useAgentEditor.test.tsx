@@ -90,7 +90,11 @@ describe('useAgentEditor', () => {
 
     const patch = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'PATCH');
     expect(String(patch![0])).toBe('/api/agents/a1');
-    expect(JSON.parse(String((patch![1] as RequestInit).body)).instructions).toBe('Be brief.');
+    const sent = JSON.parse(String((patch![1] as RequestInit).body));
+    expect(sent.instructions).toBe('Be brief.');
+    // The version the form was loaded from, so a concurrent save is refused
+    // (409) instead of being silently reverted by this one.
+    expect(sent.expected_version).toBe(2);
 
     // `['agent', id]` is the key the canvas read-through strip fetches on, so
     // this invalidation is what refreshes the tiles after a drawer save (IM4).

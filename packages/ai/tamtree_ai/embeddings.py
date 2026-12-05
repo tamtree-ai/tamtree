@@ -7,6 +7,7 @@ and everything else goes through the LiteLLM Router. KB ingestion calls it behin
 the engine's `Ingestor` seam so the engine never imports the AI stack (§20.2).
 """
 
+import asyncio
 import hashlib
 import math
 import struct
@@ -45,6 +46,9 @@ FAKE_EMBED_DIMS = 8
 #: a second router-backed provider actually needs different numbers.
 EMBED_MAX_BATCH_TEXTS = 512
 EMBED_MAX_BATCH_TOKENS = 100_000
+# Slices of one call embedded at once. Conservative, to stay inside a
+# provider's per-key rate limit while hiding most of the per-request latency.
+EMBED_CONCURRENCY = 4
 
 
 def fake_embedding(text: str) -> list[float]:
@@ -185,6 +189,52 @@ async def embed_texts(
             tokens=0,
         )
     router = build_router([profile])
+    # knowledge-plugins B2: only the retrieval path sets these — a query
+    # embedding runs inside a per-stage budget that owns its own retries.
+    # Ingest leaves both unset and keeps LiteLLM's behaviour exactly.
+    limits: dict[str, Any] = {}
+    if timeout is not None:
+        limits["timeout"] = timeout
+    if num_retries is not None:
+        limits["num_retries"] = num_retries
+    # Up to `EMBED_CONCURRENCY` slices in flight at once: a large document is
+    # dozens of slices, and awaiting them one by one made ingest time the
+    # provider's latency times the slice count.
+    gate = asyncio.Semaphore(EMBED_CONCURRENCY)
+
+    async def embed_slice(start: int, end: int) -> tuple[list[list[float]], int]:
+        window = texts[start:end]
+        async with gate:
+            with translating(profile.name, profile.provider):
+                response = await router.aembedding(model=profile.name, input=window, **limits)
+        if heartbeat is not None:
+            heartbeat()
+        # Ordered by the provider's own `index` where it gives one. The single
+        # call this replaced could take `data` order on trust; a dozen calls
+        # zipped back against the original pieces cannot, and a silent
+        # misalignment stores every chunk's text against its neighbour's vector.
+        rows = sorted(response.data, key=lambda row: row.get("index", 0))
+        if len(rows) != len(window):
+            raise RuntimeError(
+                f"embedding provider returned {len(rows)} vectors for {len(window)} texts"
+            )
+        usage = getattr(response, "usage", None)
+        used = int(getattr(usage, "prompt_tokens", 0) or 0) if usage is not None else 0
+        return [[float(value) for value in row["embedding"]] for row in rows], used
+
+    # A TaskGroup, not `gather`: when one slice fails, the others are
+    # cancelled rather than left running (and billing) behind the error. The
+    # caller sees that error itself, not the group wrapping it.
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(embed_slice(start, end))
+                for start, end in _slice_batches(
+                    texts, max_texts=EMBED_MAX_BATCH_TEXTS, max_tokens=EMBED_MAX_BATCH_TOKENS
+                )
+            ]
+    except ExceptionGroup as failed:
+        raise failed.exceptions[0] from None
     vectors = []
     # T2.3: summed across slices, not read off the last response. The spend
     # ledger (`ChunkWriter.ledger_embedding`) bills this number, so a document
@@ -195,35 +245,12 @@ async def embed_texts(
     # widths in one document would mean two embedding spaces in one KB, which
     # retrieval cannot detect — it keeps returning results and the results are
     # noise. `guard_embedding_drift` guards the model *between* writes; this is
-    # the same failure *within* one.
+    # the same failure *within* one. Slices are reassembled in their order.
     dim = -1
-    for start, end in _slice_batches(
-        texts, max_texts=EMBED_MAX_BATCH_TEXTS, max_tokens=EMBED_MAX_BATCH_TOKENS
-    ):
-        if heartbeat is not None:
-            heartbeat()
-        window = texts[start:end]
-        # knowledge-plugins B2: only the retrieval path sets these — a query
-        # embedding runs inside a per-stage budget that owns its own retries.
-        # Ingest leaves both unset and keeps LiteLLM's behaviour exactly.
-        limits: dict[str, Any] = {}
-        if timeout is not None:
-            limits["timeout"] = timeout
-        if num_retries is not None:
-            limits["num_retries"] = num_retries
-        with translating(profile.name, profile.provider):
-            response = await router.aembedding(model=profile.name, input=window, **limits)
-        # Ordered by the provider's own `index` where it gives one. The single
-        # call this replaced could take `data` order on trust; a dozen calls
-        # zipped back against the original pieces cannot, and a silent
-        # misalignment stores every chunk's text against its neighbour's vector.
-        rows = sorted(response.data, key=lambda row: row.get("index", 0))
-        if len(rows) != len(window):
-            raise RuntimeError(
-                f"embedding provider returned {len(rows)} vectors for {len(window)} texts"
-            )
-        for row in rows:
-            vector = [float(value) for value in row["embedding"]]
+    for task in tasks:
+        slice_vectors, used = task.result()
+        tokens += used
+        for vector in slice_vectors:
             if dim < 0:
                 dim = len(vector)
             elif len(vector) != dim:
@@ -232,6 +259,4 @@ async def embed_texts(
                     " in one document; a knowledge base cannot hold two embedding spaces"
                 )
             vectors.append(vector)
-        usage = getattr(response, "usage", None)
-        tokens += int(getattr(usage, "prompt_tokens", 0) or 0) if usage is not None else 0
     return EmbeddingBatch(vectors, provider=profile.provider, model=profile.model, tokens=tokens)

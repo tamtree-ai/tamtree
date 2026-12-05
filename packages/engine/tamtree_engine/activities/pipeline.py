@@ -306,6 +306,16 @@ _STAND_IN: dict[str, Literal["recorded", "case", "pinned"]] = {
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
 
+# Expired idempotency keys the daily maintenance tick deletes at most. A
+# backlog past this clears over the following days rather than in one long
+# statement.
+IDEMPOTENCY_SWEEP_BATCH = 50_000
+
+# How many upstream output docs a `$node` step fetches from the object store
+# at once: enough to hide per-request latency, few enough not to open a
+# connection per node of a large flow.
+_NODE_ITEMS_FAN_OUT = 8
+
 #: Where a top-level crew turn's answer is kept (chat run grouping A7): the
 #: lead's step id, which its `llm_call` events already carry as `step_id`.
 CREW_ANSWER_NODE_ID = "crew"
@@ -642,6 +652,14 @@ def _reachable_webhook_waits(definition: FlowDefinition, node_id: str) -> list[N
             waits.append(nodes[current])
         frontier.extend(onward.get(current, []))
     return sorted(waits, key=lambda wait: wait.id)
+
+
+def _mentions_node(params: Mapping[str, Any]) -> bool:
+    """Whether a step can read `$node(...)`. Only `ctx.param` evaluates
+    expressions against `node_items`, and only over the node's own params;
+    the evaluator accepts `$node` only spelled exactly so, so a step whose
+    params never contain the text cannot reach another node's output."""
+    return "$node" in json.dumps(params, default=str)
 
 
 def _mentions_resume_url(params: Mapping[str, Any]) -> bool:
@@ -1117,10 +1135,16 @@ class PipelineActivities:
             activity.logger.warning(
                 "corrected %d flow run-day rollup rows from runs", days_corrected
             )
+        # And expired idempotency keys, which reads already ignore: each holds
+        # a stored tool result, and nothing else ever deletes them.
+        keys_deleted = await self._ctx.partitions.sweep_idempotency_keys(
+            max_rows=IDEMPOTENCY_SWEEP_BATCH
+        )
         return PartitionMaintenanceResult(
             created=created,
             month_totals_corrected=corrected,
             flow_run_days_corrected=days_corrected,
+            idempotency_keys_deleted=keys_deleted,
         )
 
     @activity.defn
@@ -2298,7 +2322,14 @@ class PipelineActivities:
                     inputs.setdefault(port, []).extend(
                         Item.model_validate(raw) for raw in raw_items
                     )
-        node_items = await self._load_node_items(inp.run, definition, manifests, inp.node_id)
+        # `$node(...)` sources: every other node's output doc, so only for a
+        # step that can read them. Loading them unconditionally made a run of
+        # N steps fetch ~N² docs from the object store.
+        node_items = (
+            await self._load_node_items(inp.run, definition, manifests, inp.node_id)
+            if _mentions_node(node.params)
+            else {}
+        )
         # Phase 0 (assets): the node sees a workspace-bound store handle, so
         # `put_binary` writes under `ws/{ws}/…` and `get_binary` rejects a
         # forged cross-tenant `storage_key` before dereference (§10.3-style
@@ -4233,12 +4264,20 @@ class PipelineActivities:
         branch that received nothing and a branch that does not exist look
         identical — and they must not: the first resolves to `[]` and the second
         is a typo worth an error (`NodeAccessor`).
+
+        The docs are fetched concurrently, at most `_NODE_ITEMS_FAN_OUT` at a
+        time. The caller loads them only for a step that mentions `$node`.
         """
+        others = [node for node in definition.nodes if node.id != node_id]
+        gate = asyncio.Semaphore(_NODE_ITEMS_FAN_OUT)
+
+        async def fetch(node: NodeInstance) -> Any:
+            async with gate:
+                return await self._store().get_json(self._output_key(run, node.id))
+
+        docs = await asyncio.gather(*(fetch(node) for node in others))
         node_items: dict[str, dict[str, list[Item]]] = {}
-        for node in definition.nodes:
-            if node.id == node_id:
-                continue
-            doc = await self._store().get_json(self._output_key(run, node.id))
+        for node, doc in zip(others, docs, strict=True):
             if doc is None:
                 continue  # skipped, pruned or not yet run: the node is not there
             manifest = manifests.get(node.type)

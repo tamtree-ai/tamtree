@@ -132,6 +132,31 @@ async def _seed_corpus(
     return adapter, ws, kb, doc, chunks
 
 
+async def test_keyword_search_finds_the_best_match_among_many_common_word_matches(
+    harness: VectorStoreHarness,
+) -> None:
+    """A question full of common words still ranks the one chunk about its
+    subject first, however many chunks share only the common words, and
+    wherever that chunk sits in the store's own order."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    filler = [
+        _chunk(
+            doc, n, f"this is the note for day {n} and it is the usual policy", [0.0, 0.0, 0.0, 1.0]
+        )
+        for n in range(150)
+    ]
+    refund = _chunk(
+        doc, 150, "how a refund works: our refund policy for returns", [1.0, 0.0, 0.0, 0.0]
+    )
+    await adapter.upsert(ws, kb, [*filler, refund])
+
+    hits = await adapter.keyword_search(ws, kb, "what is the refund policy", 5)
+
+    assert hits and hits[0].chunk.id == refund.id
+
+
 async def test_dense_keyword_hybrid_find_the_right_chunk(harness: VectorStoreHarness) -> None:
     adapter, ws, kb, _doc, chunks = await _seed_corpus(harness)
 

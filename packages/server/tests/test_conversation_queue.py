@@ -28,6 +28,7 @@ from tamtree_server.conversation_queue import (
     QUEUE_MAX,
     PgConversationQueueSweeper,
     advance_conversation,
+    start_routed_turn,
 )
 from tamtree_server.v1 import V1Deps, route_conversation_message
 from temporalio.client import (
@@ -77,6 +78,8 @@ class FakeTemporal:
         self.signals: list[tuple[str, Any]] = []
         # (workflow id, CrewRunInput, the first message's Update arg or None).
         self.started: list[tuple[str, Any, Any]] = []
+        # Called at the moment a turn starts, to look at the database then.
+        self.on_start: Any = None
 
     def get_workflow_handle(self, workflow_id: str) -> FakeHandle:
         return FakeHandle(self, workflow_id)
@@ -88,6 +91,8 @@ class FakeTemporal:
         self, update: str, arg: Any, *, id: str, start_workflow_operation: Any, **_: Any
     ) -> None:
         """O9: a turn starts with its first message as the Update."""
+        if self.on_start is not None:
+            await self.on_start()
         if self.update_with_start_error is not None:
             raise self.update_with_start_error
         start = start_workflow_operation._start_workflow_input
@@ -122,9 +127,10 @@ class Chat:
         )
 
     async def send(self, content: str, *, client_message_id: str | None = None) -> Any:
+        """What every caller does: route under the lock, commit, then start."""
         async with self.engine.begin() as conn:
             await self._scoped(conn)
-            return await route_conversation_message(
+            routed = await route_conversation_message(
                 conn,
                 self.deps,
                 self.id,
@@ -133,6 +139,8 @@ class Chat:
                 surface="studio",
                 client_message_id=client_message_id,
             )
+        await start_routed_turn(self.client, routed)
+        return routed
 
     async def point_at_running_turn(self) -> str:
         """Bind the conversation to a turn that is still running."""
@@ -186,6 +194,11 @@ class Chat:
 
 @pytest.fixture
 async def chat(admin_engine: AsyncEngine) -> AsyncIterator[Chat]:
+    yield await _new_chat(admin_engine)
+
+
+async def _new_chat(admin_engine: AsyncEngine) -> Chat:
+    """A conversation on a draft crew, in a workspace of its own."""
     ws_id, flow_id, cid = (str(uuid.uuid4()) for _ in range(3))
     async with admin_engine.begin() as conn:
         await conn.execute(
@@ -207,11 +220,45 @@ async def chat(admin_engine: AsyncEngine) -> AsyncIterator[Chat]:
             ),
             {"id": cid, "ws": ws_id, "flow": flow_id},
         )
-    yield Chat(admin_engine, ws_id, flow_id, cid)
+    return Chat(admin_engine, ws_id, flow_id, cid)
 
 
 def _busy() -> WorkflowUpdateFailedError:
     return WorkflowUpdateFailedError(ApplicationError("crew is busy", type=CONVERSATION_BUSY))
+
+
+async def test_a_turn_starts_only_after_routing_committed(chat: Chat) -> None:
+    """Starting waits on Temporal, so it must not happen under the
+    conversation's row lock: when the start reaches Temporal, the pointer and
+    the message are already committed, visible from any other connection."""
+    seen: list[Any] = []
+
+    async def look() -> None:
+        seen.append((await chat.pointer(), [m.disposition for m in await chat.messages()]))
+
+    chat.temporal.on_start = look
+    routed = await chat.send("Hello")
+
+    assert seen == [(f"conv-{chat.id}-{routed.run_id}", ["started"])]
+
+
+def test_every_routing_caller_starts_the_turn_after_commit() -> None:
+    """`route_conversation_message` only decides; a caller that forgets
+    `start_routed_turn` leaves every new turn to the sweeper. Each module
+    that routes must also start."""
+    from pathlib import Path
+
+    import tamtree_server
+
+    root = Path(tamtree_server.__file__).parent
+    callers = [
+        path
+        for path in root.rglob("*.py")
+        if "await route_conversation_message(" in path.read_text()
+    ]
+    assert callers, "no caller found: the guard is looking in the wrong place"
+    missing = [p.name for p in callers if "start_routed_turn(" not in p.read_text()]
+    assert missing == []
 
 
 async def test_the_first_message_starts_a_turn(chat: Chat) -> None:
@@ -351,11 +398,10 @@ async def test_advance_starts_the_next_turn_and_skips_a_cancelled_one(chat: Chat
         )
 
     async with chat.engine.begin() as conn:
-        started = await advance_conversation(
-            conn, chat.client, chat.id, expected_workflow_id=pointer
-        )
+        turn = await advance_conversation(conn, chat.id, expected_workflow_id=pointer)
 
-    assert started == waiting.run_id
+    assert turn is not None
+    assert turn.run_id == waiting.run_id
     assert await chat.pointer() == f"conv-{chat.id}-{waiting.run_id}"
     statuses = [(m.status, str(m.run_id)) for m in await chat.messages()]
     assert statuses == [("cancelled", cancelled.run_id), ("pending", waiting.run_id)]
@@ -366,11 +412,9 @@ async def test_advance_clears_the_pointer_when_nothing_waits(chat: Chat) -> None
     pointer = await chat.pointer()
 
     async with chat.engine.begin() as conn:
-        started = await advance_conversation(
-            conn, chat.client, chat.id, expected_workflow_id=pointer
-        )
+        turn = await advance_conversation(conn, chat.id, expected_workflow_id=pointer)
 
-    assert started is None
+    assert turn is None
     assert await chat.pointer() is None
 
 
@@ -379,11 +423,9 @@ async def test_advance_leaves_a_pointer_someone_else_moved(chat: Chat) -> None:
     pointer = await chat.pointer()
 
     async with chat.engine.begin() as conn:
-        started = await advance_conversation(
-            conn, chat.client, chat.id, expected_workflow_id="conv-somebody-else"
-        )
+        turn = await advance_conversation(conn, chat.id, expected_workflow_id="conv-somebody-else")
 
-    assert started is None
+    assert turn is None
     assert await chat.pointer() == pointer
 
 
@@ -415,6 +457,29 @@ async def test_the_sweep_expires_a_message_that_waited_past_the_ttl(chat: Chat) 
     assert await chat.run_status(stale.run_id) == "cancelled"
     assert await chat.run_status(fresh.run_id) == "queued"
     assert [m.status for m in await chat.messages()] == ["expired", "pending"]
+
+
+async def test_the_expiry_sweep_takes_the_oldest_first_across_workspaces(
+    chat: Chat, admin_engine: AsyncEngine
+) -> None:
+    """A workspace with a backlog of expirable messages must not use up the
+    sweep's whole batch while an older message in another workspace waits."""
+    other = await _new_chat(admin_engine)
+    for conversation in (chat, other):
+        await conversation.point_at_running_turn()
+        conversation.temporal.update_error = _busy()
+    backlog = [await chat.send(f"backlog {n}") for n in range(3)]
+    for routed in backlog:
+        await _age(chat, routed.message_id, 2 * 3600)
+    oldest = await other.send("from last month")
+    await _age(other, oldest.message_id, 30 * 86400)
+
+    expired = await PgConversationQueueSweeper(chat.engine).expire_waiting(
+        older_than_s=3600, limit=1
+    )
+
+    assert [e.message_id for e in expired] == [oldest.message_id]
+    assert await chat.run_status(backlog[0].run_id) == "queued"
 
 
 async def test_the_sweep_finds_and_restarts_a_stranded_conversation(chat: Chat) -> None:

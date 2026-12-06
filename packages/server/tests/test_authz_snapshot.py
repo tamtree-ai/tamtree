@@ -52,6 +52,9 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     "POST /api/agents/{agent_id}/derive": ["editor", "admin", "owner"],
     # Second factor: only an owner resets a member's.
     "POST /api/workspaces/members/{user_id}/mfa/reset": ["owner"],
+    # Knowledge indexing 1.4: why a document is still queued, for anyone who
+    # can see the document.
+    "GET /api/knowledge-bases/indexing-health": list(FIXED_ROLES),
 }
 SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
 

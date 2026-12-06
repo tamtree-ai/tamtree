@@ -504,6 +504,10 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("GET", "/api/knowledge-bases"): Rule("read:workspace"),
     ("POST", "/api/knowledge-bases"): Rule("write:knowledge"),
     ("DELETE", "/api/knowledge-bases/{kb_id}"): Rule("write:knowledge"),
+    # Knowledge indexing 1.4: whether the indexing worker is polling. Viewer:
+    # it says why a document is still queued, which anyone who can see the
+    # document may ask, and it names no workspace data.
+    ("GET", "/api/knowledge-bases/indexing-health"): Rule("read:workspace"),
     ("GET", "/api/knowledge-bases/{kb_id}"): Rule("read:workspace"),
     ("PATCH", "/api/knowledge-bases/{kb_id}"): Rule("write:knowledge"),
     ("POST", "/api/knowledge-bases/{kb_id}/publish"): Rule("write:knowledge"),

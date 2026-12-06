@@ -1689,7 +1689,7 @@ async def _cancel_ingests(deps: V1Deps, document_ids: list[str]) -> None:
             _log.debug("no ingest to cancel for document %s", document_id, exc_info=True)
 
 
-async def start_ingest(client: Any, workspace_id: str, document_id: str) -> None:
+async def start_ingest(temporal_system: Any, workspace_id: str, document_id: str) -> None:
     """Start the document's one ingest, or ask the one in flight to go again
     (knowledge indexing 1.2).
 
@@ -1714,7 +1714,7 @@ async def start_ingest(client: Any, workspace_id: str, document_id: str) -> None
     workflow_id = ingest_workflow_id(document_id)
     for _attempt in range(2):
         try:
-            await client.start_workflow(
+            await temporal_system.start_workflow(
                 KbIngestWorkflow.run,
                 KbIngestInput(workspace_id=workspace_id, document_id=document_id),
                 id=workflow_id,
@@ -1725,7 +1725,9 @@ async def start_ingest(client: Any, workspace_id: str, document_id: str) -> None
             return
         except WorkflowAlreadyStartedError:
             try:
-                await client.get_workflow_handle(workflow_id).signal(KB_INGEST_RERUN_SIGNAL)
+                await temporal_system.get_workflow_handle(workflow_id).signal(
+                    KB_INGEST_RERUN_SIGNAL
+                )
                 return
             except RPCError as error:
                 if error.status != RPCStatusCode.NOT_FOUND:

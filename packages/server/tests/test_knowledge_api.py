@@ -2426,12 +2426,10 @@ async def test_the_worker_is_online_only_with_both_kinds_of_poller() -> None:
 async def test_a_temporal_that_cannot_answer_is_unknown_not_offline() -> None:
     from tamtree_server.knowledge_api import _ingest_queue_health
 
-    class Broken(_FakeSystemClient):
-        def __init__(self) -> None:
-            class Service:
-                async def describe_task_queue(self, request: Any) -> Any:
-                    raise ConnectionError("temporal is down")
+    class Down(_FakeWorkflowService):
+        async def describe_task_queue(self, request: Any) -> Any:
+            raise ConnectionError("temporal is down")
 
-            self.workflow_service = Service()
-
-    assert await _ingest_queue_health(Broken()) == "unknown"
+    broken = _FakeSystemClient({})
+    broken.workflow_service = Down({})
+    assert await _ingest_queue_health(broken) == "unknown"

@@ -27,11 +27,11 @@ section as the GitHub Release notes (see `RELEASING.md`).
 - **Performance checks for contributors.** `make perf-seed` builds a scratch
   database with a synthetic multi-tenant dataset, and `make perf-check` checks
   the query plans of the hot list and lookup queries against it.
-- **Quick setup from a release tag.** `make quick-compose TAG=<tag>` and
-  `make quick-helm TAG=<tag>` build that release's image and run its own
+- **Quick setup from a release tag.** `make setup-compose TAG=<tag>` and
+  `make setup-helm TAG=<tag>` build that release's image and run its own
   Compose file or chart as a separate stack, so you can try several releases
-  side by side without touching an existing install. `make quick-ls` lists
-  them, `make quick-down` stops one. See "Quick setup from a release tag" in
+  side by side without touching an existing install. `make setup-ls` lists
+  them, `make setup-down` stops one. See "Quick setup from a release tag" in
   `deploy/docker/README.md` and `deploy/helm/README.md`.
 
 ### Fixed

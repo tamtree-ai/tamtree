@@ -181,4 +181,4 @@ ensure_admin "$STACK_DIR"
 print_summary "helm release $RELEASE in namespace $NS ($CONTEXT)" "$STACK_DIR"
 info "pods     kubectl --context $CONTEXT -n $NS get pods"
 print_lifecycle helm
-info "note     the port-forward stops if the api pod restarts; re-run make quick-helm TAG=$TAG to restore it"
+info "note     the port-forward stops if the api pod restarts; re-run make setup-helm TAG=$TAG to restore it"

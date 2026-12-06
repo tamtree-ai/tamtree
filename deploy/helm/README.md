@@ -44,11 +44,11 @@ To try a specific release on a local cluster (docker-desktop by default),
 isolated from anything else installed there:
 
 ```sh
-make quick-helm TAG=v0.1.0-pre.6                        # or: deploy/quick-setup/helm.sh v0.1.0-pre.6
-make quick-helm TAG=v0.1.0-pre.6 ARGS="--context kind-dev --values my-values.yaml --set api.replicas=2"
-make quick-ls                                           # every quick-setup stack, URL and status
-make quick-down TAG=v0.1.0-pre.6 ARGS=--helm            # scale to 0; release, PVCs and namespace kept
-make quick-down TAG=v0.1.0-pre.6 ARGS="--helm --purge"  # uninstall and delete the namespace and its data
+make setup-helm TAG=v0.1.0-pre.6                        # or: deploy/quick-setup/helm.sh v0.1.0-pre.6
+make setup-helm TAG=v0.1.0-pre.6 ARGS="--context kind-dev --values my-values.yaml --set api.replicas=2"
+make setup-ls                                           # every quick-setup stack, URL and status
+make setup-down TAG=v0.1.0-pre.6 ARGS=--helm            # scale to 0; release, PVCs and namespace kept
+make setup-down TAG=v0.1.0-pre.6 ARGS="--helm --purge"  # uninstall and delete the namespace and its data
 ```
 
 The script checks the tag out into its own worktree, builds `tamtree:<tag>`
@@ -78,7 +78,7 @@ and log.
 **Signing in.** On a new stack the script creates the first account through
 the app's sign-up (`admin@tamtree.test`, with a generated password), keeps it
 in the stack's `admin` file (mode 600) and prints it after every run, with the
-`make quick-down` commands to stop and clean up. The `make dev` sign-in does
+`make setup-down` commands to stop and clean up. The `make dev` sign-in does
 not exist here: release stacks run with `TAMTREE_ENV=prod`, where
 `tamtree seed --dev` refuses to run.
 

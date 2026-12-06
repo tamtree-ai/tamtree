@@ -301,7 +301,7 @@ print_summary() {
 # print_lifecycle TARGET  -> the make commands to list, stop and delete it.
 print_lifecycle() {
   local t=$1
-  info "list     make quick-ls"
-  info "stop     make quick-down TAG=$TAG ARGS=--$t                (data kept; re-run to start again)"
-  info "cleanup  make quick-down TAG=$TAG ARGS=\"--$t --purge\"      (deletes its data, secrets and port block)"
+  info "list     make setup-ls"
+  info "stop     make setup-down TAG=$TAG ARGS=--$t                (data kept; re-run to start again)"
+  info "cleanup  make setup-down TAG=$TAG ARGS=\"--$t --purge\"      (deletes its data, secrets and port block)"
 }

@@ -123,11 +123,11 @@ To try a specific release locally, without touching your dev loop or any
 other install, run it from its git tag:
 
 ```sh
-make quick-compose TAG=v0.1.0-pre.6                     # or: deploy/quick-setup/compose.sh v0.1.0-pre.6
-make quick-compose TAG=v0.1.0-pre.6 ARGS="--profile local-ai"
-make quick-ls                                           # every quick-setup stack, URL and status
-make quick-down TAG=v0.1.0-pre.6                        # stop it; volumes kept
-make quick-down TAG=v0.1.0-pre.6 ARGS=--purge           # stop it and delete its data
+make setup-compose TAG=v0.1.0-pre.6                     # or: deploy/quick-setup/compose.sh v0.1.0-pre.6
+make setup-compose TAG=v0.1.0-pre.6 ARGS="--profile local-ai"
+make setup-ls                                           # every quick-setup stack, URL and status
+make setup-down TAG=v0.1.0-pre.6                        # stop it; volumes kept
+make setup-down TAG=v0.1.0-pre.6 ARGS=--purge           # stop it and delete its data
 ```
 
 The script checks the tag out into its own worktree, builds `tamtree:<tag>`
@@ -160,7 +160,7 @@ and `ports.tsv`, the port registry.
 **Signing in.** On a new stack the script creates the first account through
 the app's sign-up (`admin@tamtree.test`, with a generated password), keeps it
 in the stack's `admin` file (mode 600) and prints it after every run, with the
-`make quick-down` commands to stop and clean up. The `make dev` sign-in does
+`make setup-down` commands to stop and clean up. The `make dev` sign-in does
 not exist here: release stacks run with `TAMTREE_ENV=prod`, where
 `tamtree seed --dev` refuses to run.
 

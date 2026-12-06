@@ -90,7 +90,7 @@ down_helm() {
 
   if kubectl --context "$ctx" get namespace "$ns" >/dev/null 2>&1; then
     owner="$(kubectl --context "$ctx" get namespace "$ns" -o "jsonpath={.metadata.labels.tamtree\.io/quick-setup}")"
-    # Compare slugs, so the slug `quick-ls` prints works as well as the tag.
+    # Compare slugs, so the slug `setup-ls` prints works as well as the tag.
     if [ -z "$owner" ] || [ "$(slug_of "$owner")" != "$SLUG" ]; then
       fail "namespace $ns is not labelled tamtree.io/quick-setup for $TAG (label: '${owner:-none}'); refusing to touch it"
     fi

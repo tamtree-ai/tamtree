@@ -14,9 +14,11 @@ names the distance metric the KB chose.
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
+
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProviderError
 
 RRF_K = 60
 
@@ -55,10 +57,38 @@ class AdapterCapabilities(BaseModel):
     fixed_metric: bool = False
 
 
+class CollectionWidthError(KnowledgeProviderError):
+    """`ensure_collection` found the KB's collection holding vectors of another
+    width, and refused to drop it.
+
+    A width change means the KB's embedding model changed. Dropping a populated
+    collection to make room for the new width would delete every other
+    document's vectors as a side effect of indexing one, so an adapter only ever
+    recreates an **empty** collection (2.16.0). The caller that wants the switch
+    — a re-index of the whole knowledge base — purges the KB first with
+    `delete(workspace_id, kb_id)`, and the next `ensure_collection` then finds it
+    empty. Not retryable: the same write fails the same way until someone acts.
+    """
+
+    retryable: ClassVar[bool] = False
+
+    def __init__(self, target: str, *, stored_dim: int, requested_dim: int) -> None:
+        self.target = target
+        self.stored_dim = stored_dim
+        self.requested_dim = requested_dim
+        super().__init__(
+            f"collection {target!r} holds vectors {stored_dim} wide; refusing to drop it"
+            f" for vectors {requested_dim} wide"
+        )
+
+
 @runtime_checkable
 class VectorStoreAdapter(Protocol):
     capabilities: AdapterCapabilities
 
+    #: Create the KB's collection at `dim`, or leave it if it already has that
+    #: width. An **empty** collection of another width may be recreated; a
+    #: populated one is never dropped — raise `CollectionWidthError` (2.16.0).
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None: ...
 
     async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None: ...

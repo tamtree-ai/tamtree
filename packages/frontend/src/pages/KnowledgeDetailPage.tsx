@@ -23,6 +23,7 @@ import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
+import { ApiError } from '../lib/api';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
 import { PipelineSettings } from '../components/knowledge/PipelineSettings';
@@ -475,9 +476,29 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       invalidate();
     },
   });
+  // A re-index empties the store first (adapters never drop a populated
+  // collection of another width), so it is confirmed, and its outcome — or
+  // its failure — is said out loud rather than left to the table to imply.
+  const [confirmingReindex, setConfirmingReindex] = useState(false);
   const reindex = useMutation({
     mutationFn: () => reindexKnowledgeBase(kb.id),
-    onSuccess: invalidate,
+    onSuccess: (page) => {
+      invalidate();
+      const stranded = page.items.filter((doc) => doc.status === 'needs_reupload').length;
+      toast(
+        stranded > 0
+          ? `Re-indexing. ${stranded} document${stranded === 1 ? '' : 's'} need${stranded === 1 ? 's' : ''} the file again.`
+          : 'Re-indexing every document.',
+        stranded > 0 ? 'error' : 'success',
+      );
+    },
+    onError: (error) =>
+      toast(
+        error instanceof ApiError && error.message
+          ? error.message
+          : 'Couldn’t start the re-index. Nothing was changed.',
+        'error',
+      ),
   });
   const syncNow = useMutation({
     mutationFn: () => syncKnowledgeBase(kb.id),
@@ -504,6 +525,20 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   });
   const runs = indexingRuns.data?.items ?? [];
   const runById = new Map(runs.map((run) => [run.run_id, run]));
+
+  // Documents a re-index cannot read again: a top-level upload whose file is no
+  // longer in Assets, and anything a workflow wrote. Their vectors go with the
+  // purge, so the confirm counts them first.
+  const unreadable = docs.filter(
+    (doc) =>
+      doc.parent_document_id === null &&
+      ((doc.source_kind === 'upload' && !doc.asset_id) || doc.source_kind === 'workflow'),
+  ).length;
+  const storeMoving =
+    kb.chunk_count > 0 &&
+    (draft.storage.vector_store !== kb.vector_store ||
+      draft.storage.vector_store_connection_id !== kb.vector_store_connection_id);
+  const [confirmingMove, setConfirmingMove] = useState(false);
 
   const draftDirty = dirtySections(kb, draft);
   const dirty = draftDirty.length > 0;
@@ -589,7 +624,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   <MenuItem
                     icon={<RefreshCw className="h-4 w-4" aria-hidden />}
                     disabled={reindex.isPending || docs.length === 0}
-                    onSelect={() => reindex.mutate()}
+                    onSelect={() => setConfirmingReindex(true)}
                   >
                     Re-index everything
                   </MenuItem>
@@ -607,7 +642,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               {/* Last in the cluster, and `disabled` rather than absent while
                   the form is clean — a save button that appears when you touch
                   a field is one you cannot find before you touch one. */}
-              <Button disabled={!dirty || save.isPending || !valid} onClick={() => save.mutate()}>
+              <Button
+                disabled={!dirty || save.isPending || !valid}
+                onClick={() => (storeMoving ? setConfirmingMove(true) : save.mutate())}
+              >
                 {save.isPending ? 'Saving…' : 'Save'}
               </Button>
             </>
@@ -915,6 +953,44 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         onConfirm={() => {
           setConfirming(false);
           removeKb.mutate();
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmingReindex}
+        title={`Re-index everything in “${kb.name}”?`}
+        description={
+          `Everything indexed in this base is deleted from its store, then every document is read and indexed again. Search returns less until it finishes.` +
+          (unreadable > 0
+            ? ` ${unreadable} document${unreadable === 1 ? '' : 's'} can’t be read again (uploads whose file is gone, or written by a workflow) and will not be searchable until added again.`
+            : '')
+        }
+        confirmLabel="Re-index"
+        danger={unreadable > 0}
+        isConfirming={reindex.isPending}
+        onClose={() => setConfirmingReindex(false)}
+        onConfirm={() => {
+          setConfirmingReindex(false);
+          reindex.mutate();
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmingMove}
+        title="Move this base to another store?"
+        description={
+          `Saving deletes this base’s vectors from the current store. Use Re-index everything afterwards to build them in the new one.` +
+          (unreadable > 0
+            ? ` ${unreadable} document${unreadable === 1 ? '' : 's'} can’t be read again and will need adding again.`
+            : '')
+        }
+        confirmLabel="Save and move"
+        danger
+        isConfirming={save.isPending}
+        onClose={() => setConfirmingMove(false)}
+        onConfirm={() => {
+          setConfirmingMove(false);
+          save.mutate();
         }}
       />
 
@@ -1687,8 +1763,8 @@ function EmbeddingSettings({
         )}
         {changed && kb.chunk_count > 0 && (
           <p className="text-xs text-ink-2">
-            Saving clears what is indexed. Use Re-index afterwards, or documents added before the
-            change will not be findable.
+            Saving keeps what is indexed, but it was made with the old model: search and new
+            documents need Re-index everything before they work with the new one.
           </p>
         )}
       </div>
@@ -1704,7 +1780,8 @@ function EmbeddingSettings({
           draft.storage.vector_store_connection_id !== kb.vector_store_connection_id) &&
           kb.chunk_count > 0 && (
             <p className="text-xs text-ink-2">
-              The existing vectors stay in the old store. Re-index after saving to move them.
+              Saving deletes the vectors from the old store. Re-index everything afterwards to
+              build them in the new one.
             </p>
           )}
       </div>

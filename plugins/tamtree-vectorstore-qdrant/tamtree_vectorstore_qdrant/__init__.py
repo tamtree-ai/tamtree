@@ -59,6 +59,7 @@ from tamtree_plugin_sdk import (
     GROUP_VECTOR_STORES,
     AdapterCapabilities,
     Chunk,
+    CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
     ParamField,
@@ -268,8 +269,13 @@ class QdrantAdapter(VectorStoreAdapterBase):
         return str(uuid.uuid5(_POINT_NS, chunk_id))
 
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
-        """Create the KB's collection (cosine) if missing. A width change only
-        happens on a reindex; drop and recreate so the vector size matches."""
+        """Create the KB's collection (cosine) if missing.
+
+        A collection of another width is recreated only when it is **empty**.
+        A populated one raises `CollectionWidthError` rather than being dropped:
+        the width only changes with the embedding model, and dropping it here
+        would delete every other document's vectors to index this one. A
+        re-index purges the KB first, so it finds the collection empty."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)
@@ -279,6 +285,11 @@ class QdrantAdapter(VectorStoreAdapterBase):
             size = getattr(info.config.params.vectors, "size", None)
             if size == dim:
                 return
+            held = (await client.count(coll, exact=True)).count
+            if held:
+                raise CollectionWidthError(
+                    coll, stored_dim=int(size or 0), requested_dim=dim
+                )
             await client.delete_collection(coll)
         await client.create_collection(
             coll,

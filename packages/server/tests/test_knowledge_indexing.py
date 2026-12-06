@@ -28,7 +28,14 @@ from tamtree_server.knowledge_indexing import (
     _upsert_with_heartbeat,
 )
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
-from tamtree_testkit.vectorstore import install_memory_store, memory_chunks, memory_kb_columns
+from tamtree_ai.embeddings import FAKE_EMBED_DIMS
+from tamtree_plugin_sdk.vectorstore import Chunk
+from tamtree_testkit.vectorstore import (
+    current_memory_store,
+    install_memory_store,
+    memory_chunks,
+    memory_kb_columns,
+)
 
 _FAKE_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",
@@ -310,6 +317,29 @@ async def test_the_drift_guard_refuses_a_second_embedding_model(
             )
         ).scalar_one()
     assert "Embedding model changed" in error
+
+
+async def test_a_new_width_never_drops_the_other_documents_vectors(
+    admin_engine: AsyncEngine, service: KnowledgeIndexService
+) -> None:
+    """The data-loss stopgap: with the recorded model cleared (a profile change
+    does that), the guard lets a write through, and indexing one document at the
+    new width used to drop the whole collection. Now it fails with a drift error
+    a user can act on, and what was indexed stays."""
+    ws, kb = await _seed_kb(admin_engine)
+    kept = Chunk(
+        id=str(uuid.uuid4()),
+        document_id="other-document",
+        ord=0,
+        text="indexed with the old model",
+        embedding=[1.0] * (FAKE_EMBED_DIMS + 4),
+    )
+    await current_memory_store().upsert(ws, kb, [kept])
+
+    with pytest.raises(EmbeddingDriftError, match="Re-index all documents"):
+        await service.upsert(ws, kb, [IndexItem(text="Body.", doc_key="k")])
+
+    assert [chunk.id for chunk in memory_chunks(kb)] == [kept.id]
 
 
 async def test_the_first_write_stamps_the_embedding_model_on_the_kb(

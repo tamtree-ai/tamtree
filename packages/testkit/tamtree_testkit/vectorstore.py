@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
+    CollectionWidthError,
     ExtensionManifest,
     ParamField,
     ScoredChunk,
@@ -105,7 +106,15 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
                 rows[chunk_id] = chunk.model_copy(update={"metadata": dict(metadata)})
 
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
-        self._rows(workspace_id, kb_id)
+        """The width is whatever the held vectors have. Like a real store, a
+        populated collection of another width is refused, never emptied
+        (`CollectionWidthError`, 2.16.0); an empty one simply takes the new width."""
+        rows = self._rows(workspace_id, kb_id)
+        stored = next((len(c.embedding) for c in rows.values() if c.embedding), None)
+        if stored is not None and stored != dim:
+            raise CollectionWidthError(
+                f"memory:{workspace_id}/{kb_id}", stored_dim=stored, requested_dim=dim
+            )
 
     async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
         rows = self._rows(workspace_id, kb_id)

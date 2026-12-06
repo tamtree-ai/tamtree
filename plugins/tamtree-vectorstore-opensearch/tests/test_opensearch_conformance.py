@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 import tamtree_vectorstore_opensearch as plugin
-from tamtree_plugin_sdk import Chunk
+from tamtree_plugin_sdk import Chunk, CollectionWidthError
 from tamtree_plugin_sdk.testing import VectorStoreAdapterContract
 from tamtree_plugin_sdk.vectorstore import ChunkFetchable, NeighborSearchable, VectorStoreAdapter
 from tamtree_vectorstore_opensearch import OpenSearchAdapter
@@ -195,17 +195,29 @@ async def test_ensure_collection_records_the_width(opensearch_url: str) -> None:
     assert await adapter._mapped_dim(adapter._index(ws, kb)) == 4
 
 
-async def test_a_width_change_recreates_the_index(opensearch_url: str) -> None:
-    """A width change only happens on a reindex, and OpenSearch will not alter a
-    `knn_vector` dimension in place — so the index is dropped and rebuilt rather
-    than left claiming a width it no longer holds."""
+async def test_a_populated_index_is_never_dropped_for_another_width(opensearch_url: str) -> None:
+    """Indexing one document at a new width used to drop the index, and every
+    other document's vectors with it. A populated index refuses instead."""
     adapter = _adapter(opensearch_url, _prefix())
     ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
     await adapter.ensure_collection(ws, kb, 4)
     await adapter.upsert(ws, kb, [_chunk("doc", 0, "text", [1.0, 0.0, 0.0, 0.0])])
+    with pytest.raises(CollectionWidthError):
+        await adapter.ensure_collection(ws, kb, 8)
+    assert await adapter._mapped_dim(adapter._index(ws, kb)) == 4
+    assert len(await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)) == 1
+
+
+async def test_an_emptied_index_is_rebuilt_at_the_new_width(opensearch_url: str) -> None:
+    """OpenSearch will not alter a `knn_vector` dimension in place, so once a
+    re-index has purged the KB, the empty index is dropped and rebuilt."""
+    adapter = _adapter(opensearch_url, _prefix())
+    ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
+    await adapter.ensure_collection(ws, kb, 4)
+    await adapter.upsert(ws, kb, [_chunk("doc", 0, "text", [1.0, 0.0, 0.0, 0.0])])
+    await adapter.delete(ws, kb)
     await adapter.ensure_collection(ws, kb, 8)
     assert await adapter._mapped_dim(adapter._index(ws, kb)) == 8
-    assert await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 5) == []
 
 
 async def test_upsert_twice_updates_rather_than_duplicates(opensearch_url: str) -> None:

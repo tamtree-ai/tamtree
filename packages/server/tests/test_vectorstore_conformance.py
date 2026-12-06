@@ -20,6 +20,7 @@ import pytest
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
+    CollectionWidthError,
     NeighborSearchable,
     VectorStoreAdapter,
 )
@@ -178,6 +179,44 @@ async def test_ensure_collection_records_dim(harness: VectorStoreHarness) -> Non
     recorded = await harness.established_dim(ws, kb)
     if recorded is not None:
         assert recorded == 4
+
+
+async def test_a_populated_collection_is_never_dropped_for_another_width(
+    harness: VectorStoreHarness,
+) -> None:
+    """Indexing one document at a new width used to drop the collection, and
+    every other document's vectors with it. A populated collection refuses."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    kept = _chunk(doc, 0, "kept text", [1.0, 0.0, 0.0, 0.0])
+    await adapter.upsert(ws, kb, [kept])
+
+    with pytest.raises(CollectionWidthError) as refused:
+        await adapter.ensure_collection(ws, kb, 8)
+
+    assert (refused.value.stored_dim, refused.value.requested_dim) == (4, 8)
+    hits = await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)
+    assert [hit.chunk.id for hit in hits] == [kept.id]
+
+
+async def test_an_empty_collection_takes_a_new_width(harness: VectorStoreHarness) -> None:
+    """A re-index purges the KB first, so the switch it asked for still works."""
+    adapter = harness.make_adapter()
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    await adapter.upsert(ws, kb, [_chunk(doc, 0, "old", [1.0, 0.0, 0.0, 0.0])])
+    await adapter.delete(ws, kb)
+
+    await adapter.ensure_collection(ws, kb, 8)
+    new = _chunk(doc, 0, "new", [0.0] * 7 + [1.0])
+    await adapter.upsert(ws, kb, [new])
+
+    hits = await adapter.dense_search(ws, kb, [0.0] * 7 + [1.0], 5)
+    assert [hit.chunk.id for hit in hits] == [new.id]
+    recorded = await harness.established_dim(ws, kb)
+    if recorded is not None:
+        assert recorded == 8
 
 
 async def test_upsert_twice_updates_not_duplicates(harness: VectorStoreHarness) -> None:

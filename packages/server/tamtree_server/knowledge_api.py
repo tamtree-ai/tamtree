@@ -291,6 +291,32 @@ async def _best_effort_purge(
         _log.warning("best-effort store purge failed for kb %s", kb_id, exc_info=True)
 
 
+async def _purge_for_reindex(
+    deps: V1Deps, conn: AsyncConnection, workspace_id: str, kb_id: str
+) -> None:
+    """Empty a vector-store KB's collection before a re-index; a provider KB's
+    vectors are the provider's, so it is left alone. Unlike
+    `_best_effort_purge`, a failure here fails the request: re-indexing over a
+    store that could not be cleared would refuse every document anyway."""
+    backing = (
+        await conn.execute(
+            text("SELECT backing FROM knowledge_bases WHERE id = :kb"), {"kb": kb_id}
+        )
+    ).scalar()
+    if backing != "vector_store":
+        return
+    try:
+        await _delete_from_store(deps, conn, workspace_id, kb_id)
+    except Exception as error:  # the store's own client errors are not typed for us
+        _log.warning("re-index purge failed for kb %s", kb_id, exc_info=True)
+        raise ApiError(
+            503,
+            "store_unavailable",
+            "Could not clear this knowledge base's vector store, so nothing was"
+            " re-indexed. Check the store's connection and try again.",
+        ) from error
+
+
 knowledge_router = APIRouter(
     prefix="/api/knowledge-bases", dependencies=[Depends(require_workspace)]
 )
@@ -2176,9 +2202,17 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
     every document of the re-index it asked for. The first document through
     re-establishes `embed_model`/`embed_dim`, and the rest are then checked
     against it, so a re-index cannot itself mix two models.
+
+    A KB on a vector store is **purged first** (a stopgap until index
+    generations): an adapter never drops a populated collection of another width
+    (`CollectionWidthError`), so a re-index onto a new model needs it empty. A
+    purge that fails rolls the whole request back, and the KB is left as it was.
+    Uploads that cannot be re-read lose their vectors and are flagged for
+    re-upload, which is what Studio's confirm dialog warns about.
     """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
+        await _purge_for_reindex(deps, conn, ctx.workspace_id, kb_id)
         await conn.execute(
             text(
                 "UPDATE knowledge_bases SET embed_model = '', embed_dim = 0,"

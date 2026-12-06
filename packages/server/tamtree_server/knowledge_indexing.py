@@ -37,7 +37,7 @@ from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
-from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
+from tamtree_plugin_sdk.vectorstore import Chunk, CollectionWidthError, VectorStoreAdapter
 
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_retrieval import (
@@ -325,7 +325,17 @@ class ChunkWriter:
             await report_stage(STAGE_INDEXING)
         if heartbeat is not None:
             heartbeat()
-        await adapter.ensure_collection(workspace_id, kb_id, dim)
+        try:
+            await adapter.ensure_collection(workspace_id, kb_id, dim)
+        except CollectionWidthError as error:
+            # The store holds this KB's vectors at another width: the model
+            # changed (a cleared `embed_model` let the guard above through).
+            # The adapter refused to drop them, so nothing else was lost.
+            raise EmbeddingDriftError(
+                "This knowledge base was indexed with another embedding model"
+                f" ({error.stored_dim} dimensions; this one makes {error.requested_dim})."
+                " Re-index all documents to switch models. Nothing was deleted."
+            ) from error
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
         # copy, and deleting first is what makes that true without a diff.

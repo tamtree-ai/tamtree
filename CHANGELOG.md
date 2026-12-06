@@ -54,6 +54,19 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Fixed
 
+- **Indexing one document no longer wipes a knowledge base.** When a
+  knowledge base's embedding model had changed, indexing a single new document
+  dropped the whole collection in Qdrant or OpenSearch, and every other
+  document's vectors with it. Now that document fails with "This knowledge base
+  was indexed with another embedding model … Re-index all documents to switch
+  models", and nothing else is touched. **Re-index everything** asks first,
+  says how many documents can't be read again (uploads whose file is gone,
+  documents a workflow wrote), and clears the store before rebuilding, so a
+  model switch still works. Moving a knowledge base to another store also asks
+  first, and the settings now say what saving really does. Plugin authors: a
+  vector store's `ensure_collection` should raise the new
+  `CollectionWidthError` rather than drop a populated collection (contracts
+  2.16.0).
 - **Keyword search on Qdrant knowledge bases finds the best matches.** It used
   to rank whichever chunks happened to come first, and common words like
   "the" made nearly every chunk a match. Common words are now ignored and

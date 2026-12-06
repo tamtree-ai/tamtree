@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 import tamtree_vectorstore_opensearch as plugin
-from tamtree_plugin_sdk import Chunk, ExtensionManifest
+from tamtree_plugin_sdk import Chunk, CollectionWidthError, ExtensionManifest
 from tamtree_plugin_sdk.vectorstore import (
     ChunkFetchable,
     ConnectionConfigurable,
@@ -70,9 +70,14 @@ class _Indices:
 class _FakeClient:
     """Records what the adapter asks OpenSearch to do, and answers nothing."""
 
-    def __init__(self, *, exists: bool = True) -> None:
+    def __init__(self, *, exists: bool = True, held: int = 0) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.indices = _Indices(self.calls, exists)
+        self._held = held
+
+    async def count(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("count", kwargs))
+        return {"count": self._held}
 
     async def bulk(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("bulk", kwargs))
@@ -604,3 +609,32 @@ def test_the_tls_fields_are_declared_on_the_manifest() -> None:
     connection cannot be saved at all — declared params are the whole form."""
     declared = {field.name for field in OpenSearchAdapter.manifest.params}
     assert {"verify_certs", "ca_cert_path"} <= declared
+
+
+async def test_a_populated_index_of_another_width_is_refused_not_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fake maps a width of 4; asking for 8 with chunks held must not drop it."""
+    adapter = _bound()
+    client = _with_fake_client(monkeypatch, adapter, held=3)
+    with pytest.raises(CollectionWidthError) as refused:
+        await adapter.ensure_collection("ws", "kb", 8)
+    assert (refused.value.stored_dim, refused.value.requested_dim) == (4, 8)
+    assert "indices.delete" not in [name for name, _ in client.calls]
+    assert "indices.create" not in [name for name, _ in client.calls]
+
+
+async def test_an_empty_index_of_another_width_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = _bound()
+    client = _with_fake_client(monkeypatch, adapter, held=0)
+    await adapter.ensure_collection("ws", "kb", 8)
+    names = [name for name, _ in client.calls]
+    assert names.index("indices.delete") < names.index("indices.create")
+
+
+async def test_the_same_width_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = _bound()
+    client = _with_fake_client(monkeypatch, adapter, held=3)
+    await adapter.ensure_collection("ws", "kb", 4)
+    names = [name for name, _ in client.calls]
+    assert "count" not in names and "indices.delete" not in names

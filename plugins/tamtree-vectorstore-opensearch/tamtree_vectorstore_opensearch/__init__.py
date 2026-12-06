@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final
 from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
+    CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
     ParamField,
@@ -515,15 +516,22 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         metric change on a populated KB. Recorded as a platform gap, not worked
         around.
 
-        A width change only happens on a reindex, so a mismatched `dimension` is
-        answered by dropping and recreating rather than by a mapping update
-        OpenSearch would refuse.
+        OpenSearch will not change a `knn_vector` dimension in place, so a
+        mismatched `dimension` is answered by dropping and recreating the index —
+        but only when it is **empty**. A populated index raises
+        `CollectionWidthError` instead: the width only changes with the embedding
+        model, and dropping it here would delete every other document's vectors
+        to index this one. A re-index purges the KB first, so it finds it empty.
         """
         client = await self._client()
         index = self._index(workspace_id, kb_id)
         if bool(await client.indices.exists(index=index)):
-            if await self._mapped_dim(index) == dim:
+            mapped = await self._mapped_dim(index)
+            if mapped == dim:
                 return
+            held = int(dict(await client.count(index=index)).get("count", 0))
+            if held:
+                raise CollectionWidthError(index, stored_dim=int(mapped or 0), requested_dim=dim)
             await client.indices.delete(index=index)
         await client.indices.create(index=index, body=_index_body(dim))
 

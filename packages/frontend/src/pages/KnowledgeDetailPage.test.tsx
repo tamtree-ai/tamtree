@@ -122,6 +122,7 @@ function stubApi(
     if (url.endsWith('/metadata-keys'))
       return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
     if (init?.method === 'POST' && url.endsWith('/sync')) return json({ items: [] });
+    if (init?.method === 'POST' && url.endsWith('/reindex')) return json({ items: docs });
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
     // P5.1's embedding picker asks for these; answering them keeps the stub
@@ -1282,5 +1283,58 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
     expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
       pipeline: { parser: null, chunker: null, enrichers: [], on_error: 'fail' },
     });
+  });
+
+  it('confirms a re-index first, and counts what cannot be read again', async () => {
+    const fetchMock = stubApi(
+      [kb({})],
+      [
+        doc({ id: 'url-doc' }),
+        doc({ id: 'gone-upload', source_kind: 'upload', uri: 'a.pdf', asset_id: null }),
+        doc({ id: 'kept-upload', source_kind: 'upload', uri: 'b.pdf', asset_id: 'asset-b' }),
+      ],
+    );
+    mount();
+    openMenu(await screen.findByRole('button', { name: /More actions for Handbook/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Re-index everything' }));
+
+    expect(await screen.findByText(/Re-index everything in “Handbook”\?/)).toBeTruthy();
+    expect(screen.getByText(/1 document can’t be read again/)).toBeTruthy();
+    const posted = () =>
+      fetchMock.mock.calls.some(
+        ([u, init]) =>
+          String(u).endsWith('/reindex') && (init as RequestInit)?.method === 'POST',
+      );
+    expect(posted()).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Re-index' }));
+    await waitFor(() => expect(posted()).toBe(true));
+    expect(await screen.findByText('Re-indexing every document.')).toBeTruthy();
+  });
+
+  it('says why a re-index did not start', async () => {
+    const fetchMock = stubApi([kb({})], [doc({})]);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/reindex')
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'store_unavailable',
+                message: 'Could not clear this knowledge base’s vector store.',
+              }),
+              { status: 503, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : fallback(input, init),
+    );
+    mount();
+    openMenu(await screen.findByRole('button', { name: /More actions for Handbook/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Re-index everything' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-index' }));
+
+    expect(
+      await screen.findByText('Could not clear this knowledge base’s vector store.'),
+    ).toBeTruthy();
   });
 });

@@ -27,7 +27,12 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
-from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
+from tamtree_testkit.vectorstore import (
+    api_memory_backing,
+    current_memory_store,
+    install_memory_store,
+    memory_chunks,
+)
 
 from ._paging import walk_pages
 
@@ -911,6 +916,32 @@ async def test_reindex_clears_the_recorded_embedding_model(
     after = (await api.get(f"/api/knowledge-bases/{kb_id}")).json()
     assert after["embed_model"] == ""
     assert after["embed_dim"] == 0
+
+
+async def test_reindex_purges_the_store_first(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """An adapter never drops a populated collection of another width, so a
+    re-index onto a new model needs the KB's collection empty before the first
+    document lands at the new width."""
+    kb_id = await _create_kb(api, "Purged KB")
+    async with admin_engine.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"),
+                    {"id": kb_id},
+                )
+            ).scalar()
+        )
+    stale = Chunk(id=str(uuid.uuid4()), document_id="d", ord=0, text="old", embedding=[1.0] * 4)
+    await current_memory_store().upsert(ws, kb_id, [stale])
+    assert memory_chunks(kb_id)
+
+    reindexed = await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
+
+    assert reindexed.status_code == 200, reindexed.text
+    assert memory_chunks(kb_id) == []
 
 
 async def test_changing_the_embedding_profile_also_clears_the_recorded_model(

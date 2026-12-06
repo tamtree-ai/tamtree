@@ -813,4 +813,12 @@ from typing import Final
 # content the model did not write (URL provenance, decision D2). The first-party
 # `web_fetch`, `web_search` and `http_request` set it; every `mcp_external` tool
 # is treated as egress whatever it says. `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.15.0"
+#
+# 2.16.0 (knowledge indexing 1.0): additive — `vectorstore.CollectionWidthError`
+# (a `KnowledgeProviderError`, not retryable). `ensure_collection` may recreate
+# an **empty** collection of another width but raises this for a populated one
+# instead of dropping it: indexing one document at a new width used to delete
+# every other document's vectors. Core purges the KB before a re-index, so a
+# deliberate model switch still finds the collection empty. An adapter written
+# before 2.16.0 keeps loading; it just keeps its old drop-and-recreate.
+CONTRACTS_VERSION: Final = "2.16.0"

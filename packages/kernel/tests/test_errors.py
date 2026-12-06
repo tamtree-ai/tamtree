@@ -45,6 +45,8 @@ def test_only_transient_is_retryable() -> None:
         "transient.llm_provider",
         "transient.network",
         "transient.segment_stalled",
+        # Knowledge indexing 1.1: the customer's vector store not answering.
+        "transient.store_unreachable",
     }
 
 

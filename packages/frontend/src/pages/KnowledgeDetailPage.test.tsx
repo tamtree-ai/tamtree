@@ -1320,8 +1320,10 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
         ? Promise.resolve(
             new Response(
               JSON.stringify({
-                code: 'store_unavailable',
-                message: 'Could not clear this knowledge base’s vector store.',
+                error: {
+                  code: 'store_unavailable',
+                  message: 'Could not clear this knowledge base’s vector store.',
+                },
               }),
               { status: 503, headers: { 'Content-Type': 'application/json' } },
             ),

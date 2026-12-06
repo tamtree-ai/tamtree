@@ -682,14 +682,15 @@ async def test_an_ingest_ledgers_its_embedding_spend(
     assert row.tokens_out == 0
 
 
-async def test_reingesting_a_document_does_not_double_count_its_spend(
+async def test_each_embedding_pass_of_a_document_is_ledgered_once(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
-    """⛔ The finding that gated this task. Both writers deduped with
-    `run_id = :run_id`, which is never true for NULL — so the guard silently
-    stopped working for exactly these rows, and the ingest activity retries
-    three times. A ledger that over-counts is worse than one that under-counts,
-    because the P4.9 kill-switch acts on it."""
+    """Knowledge indexing 1.7 (finding A0.13) replaced "a document ledgers once,
+    ever": every pass that reaches the ledger embedded, and the provider billed
+    it — a re-ingest, a re-index, a retry. Matching on a NULL `run_id` still
+    needs `IS NOT DISTINCT FROM` (the original finding here), and a pass that
+    already wrote is skipped by the content-hash check before it embeds, so
+    nothing is counted that was not spent. Each pass is its own `attempt`."""
     ws, _kb, doc = await _seed(admin_engine)
     plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
     ingestor = ServerIngestor(
@@ -699,11 +700,11 @@ async def test_reingesting_a_document_does_not_double_count_its_spend(
         models=FakeModels(),
     )
 
-    for _ in range(3):  # the activity's retry budget
+    for _ in range(3):  # three passes, each of which called the provider
         await ingestor._ledger_embedding(plan, _PricedBatch())
 
     rows = await _ledger_rows(admin_engine, ws)
-    assert len(rows) == 1, "three ingests of one document must ledger once"
+    assert len(rows) == 3, "three embedding passes are three billed calls"
 
 
 async def test_two_documents_ledger_separately(

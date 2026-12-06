@@ -652,7 +652,7 @@ export function documentUploadRules(served?: DocumentTypes): {
   maxBytes: number;
   hint: string;
 } {
-  if (!served || served.types.length === 0) {
+  if (!Array.isArray(served?.types) || served.types.length === 0) {
     return {
       accept: DOCUMENT_UPLOAD_ACCEPT,
       maxBytes: MAX_DOCUMENT_UPLOAD_BYTES,

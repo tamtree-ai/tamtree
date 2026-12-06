@@ -121,6 +121,11 @@ function stubApi(
     }
     if (url.endsWith('/documents/preview')) return json(preview);
     if (url.endsWith('/indexing-runs')) return json({ items: indexingRuns });
+    if (url.endsWith('/document-types'))
+      return json({
+        types: [{ label: 'PDF', mime: 'application/pdf', extensions: ['.pdf'] }],
+        max_bytes: 25 * 1024 * 1024,
+      });
     if (url.endsWith('/indexing-health'))
       return json({ worker: workerHealth, checked_at: '2026-12-06T10:00:00Z' });
     if (url.endsWith('/metadata-keys'))
@@ -1315,7 +1320,8 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-index' }));
     await waitFor(() => expect(posted()).toBe(true));
-    expect(await screen.findByText('Re-indexing every document.')).toBeTruthy();
+    // The server flags the one upload with no file, and the toast says so.
+    expect(await screen.findByText('Re-indexing. 1 document needs the file again.')).toBeTruthy();
   });
 
   it('says why a re-index did not start', async () => {

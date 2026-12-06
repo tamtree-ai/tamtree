@@ -23,8 +23,10 @@ KB where a worse parse is worse than none.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -33,6 +35,7 @@ from tamtree_plugin_sdk.host import HostServices, UsageEntry
 from tamtree_server.retrieval_budget import RetrievalBudget
 
 __all__ = [
+    "STAGE_HEARTBEAT",
     "KbPipeline",
     "KbQueryPipeline",
     "ServerPipelineContext",
@@ -49,6 +52,35 @@ logger = logging.getLogger(__name__)
 #: Ingest stages get more time than a query stage: a layout parser on a long
 #: PDF is minutes of work, and the ingest activity heartbeats through it.
 INGEST_STAGE_TIMEOUT_S = 600.0
+
+#: The running ingest's heartbeat, for the plugin stages below (knowledge
+#: indexing 1.2). A stage may run for its whole 600 s budget, far past the
+#: activity's 90 s heartbeat window, and a cancel (a document deleted mid-ingest)
+#: only reaches an activity through a heartbeat. A `ContextVar` because the
+#: ingestor is shared by every ingest on the worker; each activity's task sees
+#: its own. `None` outside an ingest (the workflow write path, tests).
+STAGE_HEARTBEAT: ContextVar[Callable[[], None] | None] = ContextVar("STAGE_HEARTBEAT", default=None)
+#: How often a long stage beats: well inside the 90 s window.
+STAGE_BEAT_INTERVAL_S = 30.0
+
+
+async def _beating[T](work: Awaitable[T], beat: Callable[[], None] | None) -> T:
+    """Await `work`, heartbeating every `STAGE_BEAT_INTERVAL_S` until it ends."""
+    if beat is None:
+        return await work
+
+    async def tick() -> None:
+        while True:
+            await asyncio.sleep(STAGE_BEAT_INTERVAL_S)
+            beat()
+
+    ticker = asyncio.create_task(tick())
+    try:
+        return await work
+    finally:
+        ticker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ticker
 
 
 class StageRef(BaseModel):
@@ -188,7 +220,7 @@ async def run_stage[T](
     """
     timeout = budget.timeout_s if budget is not None else INGEST_STAGE_TIMEOUT_S
     try:
-        return await asyncio.wait_for(call(), timeout=timeout)
+        return await asyncio.wait_for(_beating(call(), STAGE_HEARTBEAT.get()), timeout=timeout)
     except Exception as error:
         if on_error == "fail" or fallback is None:
             raise

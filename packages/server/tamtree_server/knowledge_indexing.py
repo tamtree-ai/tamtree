@@ -96,6 +96,14 @@ _MAX_TITLE_LEN = 300
 _DERIVED_KEY_LEN = 32
 
 
+def _document_deleted() -> TamtreeRunError:
+    """The document was deleted while it was being indexed (1.2). Nobody reads
+    this one — its row is gone — so it only has to stop the pass cleanly."""
+    return TamtreeRunError.of(
+        "resource.missing", "This document was deleted while it was being indexed."
+    )
+
+
 class EmbeddingDriftError(TamtreeRunError):
     """The KB's vectors were produced by a different model than this write
     would use (P3.4).
@@ -380,6 +388,10 @@ class ChunkWriter:
                 f" ({error.stored_dim} dimensions; this one makes {error.requested_dim})."
                 " Re-index all documents to switch models. Nothing was deleted."
             ) from error
+        # 1.2: a document deleted while it was being embedded is not written
+        # back. Checked here, after the long stages, rather than only when the
+        # row was first read: the delete may have landed at any point since.
+        await self._require_document(workspace_id, document_id)
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
         # copy, and deleting first is what makes that true without a diff.
@@ -403,6 +415,11 @@ class ChunkWriter:
             for ordinal, (piece, vector) in enumerate(zip(pieces, vectors, strict=True))
         ]
         await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
+        # And after: a delete that ran between the check above and the upsert
+        # deleted vectors that did not exist yet, and these would outlive it.
+        if not await self._document_exists(workspace_id, document_id):
+            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+            raise _document_deleted()
         if heartbeat is not None:
             heartbeat()
         await self._record_embedding(workspace_id, kb_id, batch, dim)
@@ -411,6 +428,21 @@ class ChunkWriter:
         )
         token_count = await self._record_document(workspace_id, document_id, chunks)
         return StoredChunks(chunk_count=len(chunks), embed_dim=dim, token_count=token_count)
+
+    async def _document_exists(self, workspace_id: str, document_id: str) -> bool:
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            found = (
+                await conn.execute(
+                    text("SELECT 1 FROM kb_documents WHERE id = :doc AND workspace_id = :ws"),
+                    {"doc": document_id, "ws": workspace_id},
+                )
+            ).first()
+        return found is not None
+
+    async def _require_document(self, workspace_id: str, document_id: str) -> None:
+        if not await self._document_exists(workspace_id, document_id):
+            raise _document_deleted()
 
     async def _record_document(
         self, workspace_id: str, document_id: str, chunks: list[Chunk]

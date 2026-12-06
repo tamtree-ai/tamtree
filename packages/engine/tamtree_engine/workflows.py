@@ -56,6 +56,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.digest import release_due_at
     from tamtree_engine.models import (
         CONVERSATION_BUSY,
+        KB_INGEST_RERUN_SIGNAL,
         MAX_NESTING_DEPTH,
         SEND_HUMAN_INPUT_UPDATE,
         AppBuildInput,
@@ -188,6 +189,7 @@ with workflow.unsafe.imports_passed_through():
         TraceRetentionResult,
         WaitingStepInput,
         WorkflowPlan,
+        ingest_workflow_id,
     )
 
     # P6.1: the sweep names the ingest queue directly. Every other child start
@@ -3014,10 +3016,35 @@ class KbIngestWorkflow:
     upsert pipeline (retried, heartbeated), and records the terminal status
     (`ready` + chunk_count, or `error`) so the KB UI reflects progress even
     across worker restarts. Ingestion shares no run row with the run engine —
-    it is system work, not a user run."""
+    it is system work, not a user run.
+
+    Knowledge indexing 1.2: one run per document at a time, under
+    `ingest_workflow_id`. A re-ingest asked for while a pass is in flight is
+    `KB_INGEST_RERUN_SIGNAL`, and the pass that receives it goes round again
+    before recording anything, so the document ends with the newest content and
+    one set of chunks rather than two racing writers."""
+
+    def __init__(self) -> None:
+        self._rerun = False
+
+    @workflow.signal(name=KB_INGEST_RERUN_SIGNAL)
+    def request_rerun(self) -> None:
+        self._rerun = True
+
+    def _take_rerun(self) -> bool:
+        asked, self._rerun = self._rerun, False
+        return asked
 
     @workflow.run
     async def run(self, inp: KbIngestInput) -> IngestResult:
+        while True:
+            result = await self._pass(inp)
+            if result is not None:
+                return result
+
+    async def _pass(self, inp: KbIngestInput) -> IngestResult | None:
+        """One prepare → ingest → record pass. `None` means a rerun was asked
+        for while it ran, so its outcome is not recorded and the caller loops."""
         plan = await workflow.execute_activity_method(
             KbIngestActivities.prepare_ingest,
             inp,
@@ -3033,6 +3060,8 @@ class KbIngestWorkflow:
                 retry_policy=_INGEST_RETRY,
             )
         except ActivityError as error:
+            if self._take_rerun():
+                return None
             await workflow.execute_activity_method(
                 KbIngestActivities.fail_ingest,
                 KbIngestFail(
@@ -3044,6 +3073,8 @@ class KbIngestWorkflow:
                 retry_policy=_HOUSEKEEPING_RETRY,
             )
             raise
+        if self._take_rerun():
+            return None
         await workflow.execute_activity_method(
             KbIngestActivities.complete_ingest,
             KbIngestComplete(
@@ -3129,15 +3160,22 @@ class KbSyncSweepWorkflow:
         started = 0
         for kb in scan.kbs:
             for document_id in kb.document_ids:
-                # Deterministic per (document, tick): a replay re-derives the
-                # same id and the suppression makes the second attempt a no-op,
-                # so a worker lost mid-fan-out cannot double-ingest a document
-                # it had already started.
+                # The document's one ingest id (1.2): a replay re-derives it,
+                # and a start refused because an ingest is already running for
+                # the document — this tick's, or anyone's — is suppressed, so a
+                # worker lost mid-fan-out cannot double-ingest, and a sync never
+                # races a user's re-ingest. Patched, so a sweep in flight
+                # across the deploy replays with the id it started under.
+                child_id = (
+                    ingest_workflow_id(document_id)
+                    if workflow.patched("kb-ingest-one-id")
+                    else f"kb-sync-{document_id}-{workflow.info().run_id}"
+                )
                 with contextlib.suppress(WorkflowAlreadyStartedError):
                     await workflow.start_child_workflow(
                         KbIngestWorkflow.run,
                         KbIngestInput(workspace_id=kb.workspace_id, document_id=document_id),
-                        id=f"kb-sync-{document_id}-{workflow.info().run_id}",
+                        id=child_id,
                         task_queue=TQ_HEAVY,
                         parent_close_policy=workflow.ParentClosePolicy.ABANDON,
                     )

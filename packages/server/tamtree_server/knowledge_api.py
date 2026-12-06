@@ -1605,16 +1605,66 @@ async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> 
     dev/test boot without the system client leaves the document `pending`)."""
     if deps.temporal_system is None:
         return
-    from tamtree_engine.models import KbIngestInput
+    await start_ingest(deps.temporal_system, workspace_id, document_id)
+
+
+async def _cancel_ingests(deps: V1Deps, document_ids: list[str]) -> None:
+    """Ask each document's in-flight ingest to stop. Best-effort: most have
+    none, and a delete must not fail because Temporal is away."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_engine.models import ingest_workflow_id
+
+    for document_id in document_ids:
+        try:
+            await deps.temporal_system.get_workflow_handle(ingest_workflow_id(document_id)).cancel()
+        except Exception:  # not running, already closed, or Temporal unreachable
+            _log.debug("no ingest to cancel for document %s", document_id, exc_info=True)
+
+
+async def start_ingest(client: Any, workspace_id: str, document_id: str) -> None:
+    """Start the document's one ingest, or ask the one in flight to go again
+    (knowledge indexing 1.2).
+
+    A plain start under `ingest_workflow_id` that refuses to share the id
+    (`FAIL`). Refused means a pass is running, so that run is signalled to read
+    the document once more before it records anything: two clicks are one
+    ingest and one set of chunks. Not signal-with-start, which would deliver the
+    signal to a run it had just started too, and make it go round twice. If the
+    running pass ends between the refusal and the signal, the start is tried
+    once more."""
+    from tamtree_engine.models import (
+        KB_INGEST_RERUN_SIGNAL,
+        KbIngestInput,
+        ingest_workflow_id,
+    )
     from tamtree_engine.runtime import TQ_HEAVY
     from tamtree_engine.workflows import KbIngestWorkflow
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+    from temporalio.service import RPCError, RPCStatusCode
 
-    await deps.temporal_system.start_workflow(
-        KbIngestWorkflow.run,
-        KbIngestInput(workspace_id=workspace_id, document_id=document_id),
-        id=f"kb-ingest-{document_id}-{uuid7()}",
-        task_queue=TQ_HEAVY,
-    )
+    workflow_id = ingest_workflow_id(document_id)
+    for _attempt in range(2):
+        try:
+            await client.start_workflow(
+                KbIngestWorkflow.run,
+                KbIngestInput(workspace_id=workspace_id, document_id=document_id),
+                id=workflow_id,
+                task_queue=TQ_HEAVY,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+            )
+            return
+        except WorkflowAlreadyStartedError:
+            try:
+                await client.get_workflow_handle(workflow_id).signal(KB_INGEST_RERUN_SIGNAL)
+                return
+            except RPCError as error:
+                if error.status != RPCStatusCode.NOT_FOUND:
+                    raise
+                # It finished in between: start afresh.
+    _log.warning("could not start or signal the ingest for document %s", document_id)
 
 
 @knowledge_router.get("/{kb_id}/documents")
@@ -2174,13 +2224,33 @@ async def delete_document(
         ).first()
         if found is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        # 1.2: the whole subtree. A crawl's pages are child rows that cascade
+        # away with the parent at the database, so their vectors have to be
+        # deleted here or they stay searchable with nothing left to name them.
+        subtree = [
+            str(row.id)
+            for row in (
+                await conn.execute(
+                    text(
+                        "WITH RECURSIVE tree(id) AS ("
+                        " SELECT id FROM kb_documents WHERE id = :id"
+                        " UNION SELECT d.id FROM kb_documents d"
+                        " JOIN tree ON d.parent_document_id = tree.id)"
+                        " SELECT id FROM tree"
+                    ),
+                    {"id": document_id},
+                )
+            ).all()
+        ]
+        # And an ingest still running for any of them stops first, so it cannot
+        # write vectors after this has deleted them. `ChunkWriter`'s re-check of
+        # the row covers a pass too far along to notice the cancel.
+        await _cancel_ingests(deps, subtree)
         # ADR D1: the store first, and strictly. The row is the only record of
         # where the content went; deleting it while the store kept the chunks
         # would leave them searchable and unfindable.
         try:
-            await _delete_from_store(
-                deps, conn, ctx.workspace_id, kb_id, document_ids=[document_id]
-            )
+            await _delete_from_store(deps, conn, ctx.workspace_id, kb_id, document_ids=subtree)
         except StoreUnavailableError as error:
             raise ApiError(503, "store_unavailable", f"{error}; nothing was deleted") from error
         except KnowledgeProviderError as error:

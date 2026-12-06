@@ -15,6 +15,7 @@ from tamtree_kernel.errors import RunError
 from tamtree_plugin_sdk.items import BinaryRef
 
 __all__ = [
+    "KB_INGEST_RERUN_SIGNAL",
     "MAX_NESTING_DEPTH",
     "MAX_VARIABLES_BYTES",
     "MAX_VARIABLE_VALUE_BYTES",
@@ -137,6 +138,7 @@ __all__ = [
     "WaitingStepInput",
     "WorkflowPlan",
     "capped_variables",
+    "ingest_workflow_id",
 ]
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -1803,6 +1805,24 @@ class KbIngestInput(BaseModel):
 
     workspace_id: str
     document_id: str
+
+
+#: The signal that asks a running `KbIngestWorkflow` to ingest its document
+#: once more when this pass ends (knowledge indexing 1.2).
+KB_INGEST_RERUN_SIGNAL = "request_rerun"
+
+
+def ingest_workflow_id(document_id: str) -> str:
+    """The one workflow id every ingest of `document_id` runs under
+    (knowledge indexing 1.2).
+
+    Every starter uses it: the API's create, re-ingest, re-index and Sync now,
+    the sync sweep, a crawl's fan-out and the stranded-document sweep. Temporal
+    then refuses a second run while one is in flight, which is what makes two
+    clicks one ingest and one set of chunks. Starters that want the document
+    read again while it runs send `KB_INGEST_RERUN_SIGNAL` with the start
+    (signal-with-start); the running pass picks it up before completing."""
+    return f"kb-ingest-{document_id}"
 
 
 class IngestPlan(BaseModel):

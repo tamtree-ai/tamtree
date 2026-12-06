@@ -2268,3 +2268,112 @@ async def test_document_list_pages_newest_first(api: httpx.AsyncClient) -> None:
     every = [item["id"] for item in (await api.get(url)).json()["items"]]
     assert len(every) == 5
     assert await walk_pages(api, url) == every
+
+
+# -- knowledge indexing 1.2: one ingest per document ---------------------------
+
+
+async def test_deleting_a_crawl_parent_deletes_every_descendants_vectors(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Children cascade away with the parent at the database; their vectors do
+    not, so the delete has to name the whole subtree to the store."""
+    kb_id = await _create_kb(api, "Crawled KB")
+    parent, child, grandchild, other = (str(uuid.uuid4()) for _ in range(4))
+    async with admin_engine.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"),
+                    {"id": kb_id},
+                )
+            ).scalar_one()
+        )
+        for doc, up in ((parent, None), (child, parent), (grandchild, child), (other, None)):
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status,"
+                    " parent_document_id) VALUES (:id, :ws, :kb, 'url', 'ready', :up)"
+                ),
+                {"id": doc, "ws": ws, "kb": kb_id, "up": up},
+            )
+    await current_memory_store().upsert(
+        ws,
+        kb_id,
+        [
+            Chunk(id=str(uuid.uuid4()), document_id=doc, ord=0, text=doc, embedding=[1.0] * 4)
+            for doc in (parent, child, grandchild, other)
+        ],
+    )
+
+    deleted = await api.delete(f"/api/knowledge-bases/{kb_id}/documents/{parent}", headers=CSRF)
+
+    assert deleted.status_code == 204, deleted.text
+    assert [chunk.document_id for chunk in memory_chunks(kb_id)] == [other]
+
+
+class _FakeHandle:
+    def __init__(self, client: "_FakeTemporal", workflow_id: str) -> None:
+        self._client, self._id = client, workflow_id
+
+    async def signal(self, name: str) -> None:
+        self._client.calls.append(("signal", self._id, name))
+        if self._client.finished_before_signal:
+            self._client.finished_before_signal = False
+            self._client.running = False
+            from temporalio.service import RPCError, RPCStatusCode
+
+            raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+
+class _FakeTemporal:
+    """Just enough of a Temporal client to see what `start_ingest` asks for."""
+
+    def __init__(self, *, running: bool = False, finished_before_signal: bool = False) -> None:
+        self.running = running
+        self.finished_before_signal = finished_before_signal
+        self.calls: list[tuple[str, ...]] = []
+
+    async def start_workflow(self, *_args: Any, id: str, **kwargs: Any) -> None:
+        from temporalio.common import WorkflowIDConflictPolicy
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        assert kwargs["id_conflict_policy"] is WorkflowIDConflictPolicy.FAIL
+        self.calls.append(("start", id))
+        if self.running:
+            raise WorkflowAlreadyStartedError(id, "KbIngestWorkflow")
+        self.running = True
+
+    def get_workflow_handle(self, workflow_id: str) -> _FakeHandle:
+        return _FakeHandle(self, workflow_id)
+
+
+async def test_an_idle_document_starts_its_one_ingest() -> None:
+    from tamtree_server.knowledge_api import start_ingest
+
+    temporal = _FakeTemporal()
+    await start_ingest(temporal, "ws", "doc-1")
+    assert temporal.calls == [("start", "kb-ingest-doc-1")]
+
+
+async def test_a_document_already_ingesting_is_asked_to_go_again() -> None:
+    from tamtree_server.knowledge_api import start_ingest
+
+    temporal = _FakeTemporal(running=True)
+    await start_ingest(temporal, "ws", "doc-1")
+    assert temporal.calls == [
+        ("start", "kb-ingest-doc-1"),
+        ("signal", "kb-ingest-doc-1", "request_rerun"),
+    ]
+
+
+async def test_an_ingest_that_ends_before_the_signal_is_started_again() -> None:
+    from tamtree_server.knowledge_api import start_ingest
+
+    temporal = _FakeTemporal(running=True, finished_before_signal=True)
+    await start_ingest(temporal, "ws", "doc-1")
+    assert temporal.calls == [
+        ("start", "kb-ingest-doc-1"),
+        ("signal", "kb-ingest-doc-1", "request_rerun"),
+        ("start", "kb-ingest-doc-1"),
+    ]

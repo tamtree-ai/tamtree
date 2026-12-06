@@ -59,6 +59,13 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **One ingest per document.** Clicking Re-ingest twice, or a scheduled sync
+  arriving while a document is being indexed, used to start two ingests that
+  raced each other. Now a document has one ingest at a time; asking again while
+  it runs reads the document once more when the current pass ends. Deleting a
+  crawled site's top document now also deletes the vectors of every page found
+  under it, and deleting a document while it is being indexed stops that ingest
+  and leaves nothing behind in the vector store.
 - **A document that fails to index says why.** Most indexing failures used to
   show "An internal error occurred while running this workflow". The
   document's error now names the problem and the fix: the knowledge base was

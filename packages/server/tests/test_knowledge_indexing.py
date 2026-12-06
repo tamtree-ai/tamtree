@@ -730,3 +730,30 @@ async def test_re_indexing_releases_the_guard_and_the_local_provider_takes_over(
             )
         ).scalar_one()
     assert model == "localonnx/fakemodel"
+
+
+async def test_a_document_deleted_mid_write_leaves_no_vectors(
+    admin_engine: AsyncEngine, service: KnowledgeIndexService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1.2: the delete lands between the writer's check and its upsert, so the
+    delete removed vectors that did not exist yet. The writer checks again
+    after the upsert and takes them back out."""
+    from tamtree_kernel.errors import TamtreeRunError
+    from tamtree_testkit.vectorstore import InMemoryVectorStore
+
+    ws, kb = await _seed_kb(admin_engine)
+    original = InMemoryVectorStore.upsert
+
+    async def upsert_racing_a_delete(
+        self: InMemoryVectorStore, workspace_id: str, kb_id: str, chunks: list[Chunk]
+    ) -> None:
+        async with admin_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM kb_documents WHERE kb_id = :kb"), {"kb": kb})
+        await original(self, workspace_id, kb_id, chunks)
+
+    monkeypatch.setattr(InMemoryVectorStore, "upsert", upsert_racing_a_delete)
+
+    with pytest.raises(TamtreeRunError, match="deleted while it was being indexed"):
+        await service.upsert(ws, kb, [IndexItem(text="Body.", doc_key="k")])
+
+    assert memory_chunks(kb) == []

@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pytest
 from tamtree_engine import EngineSettings, KbSyncDueKb, KbSyncSweepInput, RuntimeContext
-from tamtree_engine.models import IngestPlan, IngestResult
+from tamtree_engine.models import IngestPlan, IngestResult, ingest_workflow_id
 from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import KbSyncSweepWorkflow
@@ -137,9 +137,8 @@ async def test_sweep_starts_one_ingest_per_due_document_then_stamps(
         # straight after `result()` is a race. Await them by the id the workflow
         # derives, which pins the id scheme at the same time.
         for document_id in documents:
-            child = client.get_workflow_handle(
-                f"kb-sync-{document_id}-{handle.first_execution_run_id}"
-            )
+            # 1.2: the document's one ingest id, shared with every other starter.
+            child = client.get_workflow_handle(ingest_workflow_id(document_id))
             await child.result()
 
     assert result.knowledge_bases == 2

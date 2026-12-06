@@ -49,6 +49,7 @@ from tamtree_server.knowledge_indexing import (
 # it has always been imported from — moving the definition without the name
 # would have been a rename dressed up as a refactor.
 from tamtree_server.knowledge_pipeline import (
+    STAGE_HEARTBEAT,
     KbPipeline,
     ServerPipelineContext,
     parse_pipeline,
@@ -709,6 +710,20 @@ class _IngestContext:
         return str(child_id)
 
 
+def _safe_beat(heartbeat: Callable[[], None] | None) -> Callable[[], None] | None:
+    """`heartbeat`, never raising: a lost beat must not lose the stage."""
+    if heartbeat is None:
+        return None
+
+    def beat() -> None:
+        try:
+            heartbeat()
+        except Exception:  # a liveness signal; losing one is not a failure
+            logger.debug("stage heartbeat failed", exc_info=True)
+
+    return beat
+
+
 def _content_missing(content_ref: str) -> TamtreeRunError:
     """The fetched bytes are gone from Tamtree's store. For an upload this is
     the common case — the original is deleted once indexed (ADR 0032) — so the
@@ -903,6 +918,8 @@ class ServerIngestor:
         they reach the activity boundary, which keeps a coded sentence instead
         of sanitizing it to the generic platform one. Anything else is re-raised
         untouched, for the kernel's classifier."""
+        # 1.2: plugin stages beat on their own while they run (`run_stage`).
+        beat = STAGE_HEARTBEAT.set(_safe_beat(heartbeat))
         try:
             return await self._ingest(plan, heartbeat=heartbeat)
         except Exception as error:
@@ -910,6 +927,8 @@ class ServerIngestor:
             if coded is None:
                 raise
             raise coded from error
+        finally:
+            STAGE_HEARTBEAT.reset(beat)
 
     async def _ingest(
         self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None

@@ -4,6 +4,7 @@ The heavy pipeline and DB writes live behind seams, so these tests prove the
 workflow shape — prepare → run → complete on success, and prepare → run →
 fail (then re-raise) when ingestion errors — with time-skipping and fakes."""
 
+import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -11,11 +12,13 @@ from typing import Any
 import pytest
 from tamtree_engine import EngineSettings, RuntimeContext
 from tamtree_engine.models import (
+    KB_INGEST_RERUN_SIGNAL,
     IngestPlan,
     IngestResult,
     KbIngestComplete,
     KbIngestFail,
     KbIngestInput,
+    ingest_workflow_id,
 )
 from tamtree_engine.runtime import TQ_DEFAULT
 from tamtree_engine.temporal import create_worker
@@ -237,3 +240,52 @@ async def test_ingest_failure_records_error_and_raises(client: Client) -> None:
     assert [name for name, _ in kb.events] == ["prepare", "fail"]
     assert "parse blew up" in kb.failed[0].error
     assert kb.completed == []
+
+
+# -- knowledge indexing 1.2: one ingest per document ---------------------------
+
+
+class GatedIngestor(FakeIngestor):
+    """Holds its first pass open until the test lets it go, so a rerun can be
+    asked for while an ingest is genuinely in flight."""
+
+    def __init__(self) -> None:
+        super().__init__(result=IngestResult(chunk_count=2, embed_dim=8))
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
+        if self.calls == 0:
+            self.started.set()
+            await self.release.wait()
+        return await super().ingest(plan, heartbeat=heartbeat)
+
+
+async def test_a_rerun_asked_for_mid_ingest_goes_round_once_more(client: Client) -> None:
+    """Two re-ingest clicks: the second, arriving while the first pass runs,
+    is one more pass of the same run — one completion, and the content the
+    document has now rather than when the first click landed."""
+    kb = FakeKbStore()
+    ingestor = GatedIngestor()
+    async with _worker(client, _ctx(kb, ingestor)):
+        handle = await client.start_workflow(
+            KbIngestWorkflow.run,
+            KbIngestInput(workspace_id="ws-1", document_id="doc-r"),
+            id=ingest_workflow_id("doc-r"),
+            task_queue=TQ_DEFAULT,
+        )
+        await ingestor.started.wait()
+        await handle.signal(KB_INGEST_RERUN_SIGNAL)
+        ingestor.release.set()
+        result = await handle.result()
+
+    assert result.chunk_count == 2
+    assert ingestor.calls == 2
+    assert [name for name, _ in kb.events] == ["prepare", "prepare", "complete"]
+
+
+def test_every_ingest_of_a_document_shares_one_id() -> None:
+    assert ingest_workflow_id("doc-1") == ingest_workflow_id("doc-1") == "kb-ingest-doc-1"
+    assert ingest_workflow_id("doc-1") != ingest_workflow_id("doc-2")

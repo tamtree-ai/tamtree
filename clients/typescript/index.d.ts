@@ -3758,6 +3758,12 @@ export interface components {
              */
             mime_type: string;
             /**
+             * On Duplicate
+             * @default ask
+             * @enum {string}
+             */
+            on_duplicate: "ask" | "replace" | "keep_both";
+            /**
              * Path
              * @default
              */
@@ -3853,6 +3859,26 @@ export interface components {
             format: string;
             /** Record Count Estimate */
             record_count_estimate: number;
+        };
+        /** DocumentTypeOut */
+        DocumentTypeOut: {
+            /** Extensions */
+            extensions: string[];
+            /** Label */
+            label: string;
+            /** Mime */
+            mime: string;
+        };
+        /**
+         * DocumentTypesOut
+         * @description What an upload may be (knowledge indexing 1.6). Studio's dropzone reads
+         *     this rather than keeping its own list, so the two cannot drift.
+         */
+        DocumentTypesOut: {
+            /** Max Bytes */
+            max_bytes: number;
+            /** Types */
+            types: components["schemas"]["DocumentTypeOut"][];
         };
         /**
          * DownloadBlock
@@ -5714,6 +5740,27 @@ export interface components {
             };
             /** Updated */
             updated?: string[];
+        };
+        /**
+         * IndexingHealthOut
+         * @description Whether anything is polling the ingest queue (knowledge indexing 1.4).
+         *
+         *     `online` when both a workflow and an activity poller are attached to
+         *     `tq-heavy`; `offline` when either is missing, which is when a new document
+         *     sits `pending` with nobody to pick it up; `unknown` when this API has no
+         *     Temporal client or could not ask.
+         */
+        IndexingHealthOut: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Worker
+             * @enum {string}
+             */
+            worker: "online" | "offline" | "unknown";
         };
         /**
          * IndexingRunOut

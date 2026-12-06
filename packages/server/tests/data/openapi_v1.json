@@ -6301,6 +6301,16 @@
             "title": "Mime Type",
             "type": "string"
           },
+          "on_duplicate": {
+            "default": "ask",
+            "enum": [
+              "ask",
+              "replace",
+              "keep_both"
+            ],
+            "title": "On Duplicate",
+            "type": "string"
+          },
           "path": {
             "default": "",
             "maxLength": 1024,
@@ -6574,6 +6584,54 @@
           "record_count_estimate"
         ],
         "title": "DocumentPreview",
+        "type": "object"
+      },
+      "DocumentTypeOut": {
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mime": {
+            "title": "Mime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "mime",
+          "extensions"
+        ],
+        "title": "DocumentTypeOut",
+        "type": "object"
+      },
+      "DocumentTypesOut": {
+        "description": "What an upload may be (knowledge indexing 1.6). Studio's dropzone reads\nthis rather than keeping its own list, so the two cannot drift.",
+        "properties": {
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentTypeOut"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "types",
+          "max_bytes"
+        ],
+        "title": "DocumentTypesOut",
         "type": "object"
       },
       "DownloadBlock": {
@@ -11119,6 +11177,31 @@
           "policies"
         ],
         "title": "ImportResponse",
+        "type": "object"
+      },
+      "IndexingHealthOut": {
+        "description": "Whether anything is polling the ingest queue (knowledge indexing 1.4).\n\n`online` when both a workflow and an activity poller are attached to\n`tq-heavy`; `offline` when either is missing, which is when a new document\nsits `pending` with nobody to pick it up; `unknown` when this API has no\nTemporal client or could not ask.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "worker": {
+            "enum": [
+              "online",
+              "offline",
+              "unknown"
+            ],
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker",
+          "checked_at"
+        ],
+        "title": "IndexingHealthOut",
         "type": "object"
       },
       "IndexingRunOut": {

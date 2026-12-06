@@ -171,10 +171,13 @@ from .digest_waiting_out import DigestWaitingOut
 from .disposition_in import DispositionIn
 from .document_create import DocumentCreate
 from .document_create_config import DocumentCreateConfig
+from .document_create_on_duplicate import DocumentCreateOnDuplicate
 from .document_out import DocumentOut
 from .document_page import DocumentPage
 from .document_patch import DocumentPatch
 from .document_preview import DocumentPreview
+from .document_type_out import DocumentTypeOut
+from .document_types_out import DocumentTypesOut
 from .download_block import DownloadBlock
 from .draft_publish_marker_out import DraftPublishMarkerOut
 from .draft_publish_marker_out_status import DraftPublishMarkerOutStatus
@@ -347,6 +350,8 @@ from .import_response_personas import ImportResponsePersonas
 from .import_response_policies import ImportResponsePolicies
 from .import_response_skills import ImportResponseSkills
 from .import_response_test_cases import ImportResponseTestCases
+from .indexing_health_out import IndexingHealthOut
+from .indexing_health_out_worker import IndexingHealthOutWorker
 from .indexing_run_out import IndexingRunOut
 from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
@@ -1065,10 +1070,13 @@ __all__ = (
     "DispositionIn",
     "DocumentCreate",
     "DocumentCreateConfig",
+    "DocumentCreateOnDuplicate",
     "DocumentOut",
     "DocumentPage",
     "DocumentPatch",
     "DocumentPreview",
+    "DocumentTypeOut",
+    "DocumentTypesOut",
     "DownloadBlock",
     "DraftPublishMarkerOut",
     "DraftPublishMarkerOutStatus",
@@ -1241,6 +1249,8 @@ __all__ = (
     "ImportResponsePolicies",
     "ImportResponseSkills",
     "ImportResponseTestCases",
+    "IndexingHealthOut",
+    "IndexingHealthOutWorker",
     "IndexingRunOut",
     "IndexingRunsOut",
     "InsightsSummary",

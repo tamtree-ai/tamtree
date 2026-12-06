@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.document_create_on_duplicate import DocumentCreateOnDuplicate
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ class DocumentCreate:
         max_pages (Union[None, Unset, int]):
         mime_allowlist (Union[Unset, list[str]]):
         mime_type (Union[Unset, str]):  Default: 'text/plain'.
+        on_duplicate (Union[Unset, DocumentCreateOnDuplicate]):  Default: DocumentCreateOnDuplicate.ASK.
         path (Union[Unset, str]):  Default: ''.
         tags (Union[Unset, list[str]]):
         text (Union[None, Unset, str]):
@@ -52,6 +54,7 @@ class DocumentCreate:
     max_pages: Union[None, Unset, int] = UNSET
     mime_allowlist: Union[Unset, list[str]] = UNSET
     mime_type: Union[Unset, str] = "text/plain"
+    on_duplicate: Union[Unset, DocumentCreateOnDuplicate] = DocumentCreateOnDuplicate.ASK
     path: Union[Unset, str] = ""
     tags: Union[Unset, list[str]] = UNSET
     text: Union[None, Unset, str] = UNSET
@@ -113,6 +116,10 @@ class DocumentCreate:
 
         mime_type = self.mime_type
 
+        on_duplicate: Union[Unset, str] = UNSET
+        if not isinstance(self.on_duplicate, Unset):
+            on_duplicate = self.on_duplicate.value
+
         path = self.path
 
         tags: Union[Unset, list[str]] = UNSET
@@ -166,6 +173,8 @@ class DocumentCreate:
             field_dict["mime_allowlist"] = mime_allowlist
         if mime_type is not UNSET:
             field_dict["mime_type"] = mime_type
+        if on_duplicate is not UNSET:
+            field_dict["on_duplicate"] = on_duplicate
         if path is not UNSET:
             field_dict["path"] = path
         if tags is not UNSET:
@@ -254,6 +263,13 @@ class DocumentCreate:
 
         mime_type = d.pop("mime_type", UNSET)
 
+        _on_duplicate = d.pop("on_duplicate", UNSET)
+        on_duplicate: Union[Unset, DocumentCreateOnDuplicate]
+        if isinstance(_on_duplicate, Unset):
+            on_duplicate = UNSET
+        else:
+            on_duplicate = DocumentCreateOnDuplicate(_on_duplicate)
+
         path = d.pop("path", UNSET)
 
         tags = cast(list[str], d.pop("tags", UNSET))
@@ -294,6 +310,7 @@ class DocumentCreate:
             max_pages=max_pages,
             mime_allowlist=mime_allowlist,
             mime_type=mime_type,
+            on_duplicate=on_duplicate,
             path=path,
             tags=tags,
             text=text,

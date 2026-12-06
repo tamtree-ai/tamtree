@@ -72,6 +72,14 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **Re-indexing a document no longer takes it out of search while it runs.**
+  On Qdrant and OpenSearch, the new version is written first and the old one
+  removed after, so search keeps answering from the old version until the new
+  one is in place, and a failed re-index leaves the old one. Large documents
+  are written to the store in batches. Embedding spend is now recorded for
+  every pass, not just a document's first ingest, so re-indexes and retries
+  show in usage and budgets. Plugin authors: a vector store can implement the
+  new optional `DocumentPrunable` (contracts 2.16.0) to get this.
 - **Uploads are checked before they are stored.** A file Tamtree can't read
   (an image, a spreadsheet, an archive, a file named `.pdf` that isn't one) is
   refused straight away, with the list of supported types, instead of being

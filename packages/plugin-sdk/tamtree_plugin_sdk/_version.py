@@ -825,4 +825,9 @@ from typing import Final
 # dict gains `knowledge_bases` (`{id, name, description}` per attached base),
 # so the harness can put the knowledge tool back after a crew override replaces
 # `tools` or `instructions`. Additive; the baked-in tool and line are unchanged.
+# Also in 2.16.0 (knowledge indexing 1.7): `vectorstore.DocumentPrunable`, an
+# optional Protocol — `delete_document_except(ws, kb, document_id, keep_ids)` —
+# so core can upsert a document's new chunks first and prune the old ones after,
+# instead of deleting first. Asked for with `isinstance`; an adapter without it
+# keeps delete-then-upsert.
 CONTRACTS_VERSION: Final = "2.16.0"

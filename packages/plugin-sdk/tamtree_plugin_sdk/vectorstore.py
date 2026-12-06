@@ -219,6 +219,34 @@ class ChunkFetchable(Protocol):
 
 
 @runtime_checkable
+class DocumentPrunable(Protocol):
+    """Optional capability (2.16.0): delete a document's chunks *except* the
+    ones just written (knowledge indexing 1.7).
+
+    Re-indexing a document used to delete all its chunks and then upsert the
+    new ones, which left a window — the whole embed-and-upsert of a large
+    document — in which a search found nothing from it, and left nothing at all
+    when the upsert failed. With this, core upserts first and then prunes, so
+    the old version answers until the new one is in place, and a failed upsert
+    leaves the old one.
+
+    The chunks to keep are named by id rather than the old ones listed: core
+    does not know the ids an earlier write used (they were random before chunk
+    ids became deterministic), and must not keep a copy of them (ADR 0032).
+
+    A separate Protocol for the reason `NeighborSearchable` records. An adapter
+    without it keeps delete-then-upsert.
+    """
+
+    async def delete_document_except(
+        self, workspace_id: str, kb_id: str, document_id: str, keep_chunk_ids: Sequence[str]
+    ) -> None:
+        """Delete every chunk of `document_id` in this KB whose id is not in
+        `keep_chunk_ids`. Other documents are untouched."""
+        ...
+
+
+@runtime_checkable
 class ChunkIterable(Protocol):
     """Optional capability: read back every chunk of a KB, or of one document (2.14.0).
 

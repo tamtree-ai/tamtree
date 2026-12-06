@@ -520,3 +520,24 @@ async def test_the_probe_fails_on_an_endpoint_that_is_not_a_cluster() -> None:
         {"url": "http://127.0.0.1:1", "auth_mode": "basic"}, credential=CREDENTIAL
     )
     assert result["ok"] is False
+
+
+async def test_pruning_keeps_what_was_just_written(opensearch_url: str) -> None:
+    """1.7 (`DocumentPrunable`): upsert first, then delete the document's other
+    chunks; another document's are untouched."""
+    from tamtree_plugin_sdk.vectorstore import DocumentPrunable
+
+    adapter = _adapter(opensearch_url, _prefix())
+    assert isinstance(adapter, DocumentPrunable)
+    ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
+    await adapter.ensure_collection(ws, kb, 4)
+    old = _chunk("doc", 0, "old wording", [1.0, 0.0, 0.0, 0.0])
+    other = _chunk("other", 0, "unrelated", [0.0, 0.0, 1.0, 0.0])
+    await adapter.upsert(ws, kb, [old, other])
+    new = _chunk("doc", 1, "new wording", [0.0, 1.0, 0.0, 0.0])
+    await adapter.upsert(ws, kb, [new])
+
+    await adapter.delete_document_except(ws, kb, "doc", [new.id])
+
+    hits = await adapter.dense_search(ws, kb, [0.5, 0.5, 0.5, 0.0], 10)
+    assert sorted(hit.chunk.id for hit in hits) == sorted([new.id, other.id])

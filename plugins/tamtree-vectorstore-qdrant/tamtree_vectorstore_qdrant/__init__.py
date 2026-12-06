@@ -363,6 +363,26 @@ class QdrantAdapter(VectorStoreAdapterBase):
             selector = qm.FilterSelector(filter=qm.Filter())
         await client.delete(coll, points_selector=selector, wait=True)
 
+    async def delete_document_except(
+        self, workspace_id: str, kb_id: str, document_id: str, keep_chunk_ids: Sequence[str]
+    ) -> None:
+        """`DocumentPrunable` (2.16.0): the document's points minus the ones
+        just written, so a re-index upserts first and prunes after."""
+        from qdrant_client import models as qm
+
+        coll = self._collection(workspace_id, kb_id)
+        client = self._client
+        if not await client.collection_exists(coll):
+            return
+        keep: list[int | str | uuid.UUID] = [self._point_id(cid) for cid in keep_chunk_ids]
+        selector = qm.FilterSelector(
+            filter=qm.Filter(
+                must=[qm.FieldCondition(key="document_id", match=qm.MatchValue(value=document_id))],
+                must_not=[qm.HasIdCondition(has_id=keep)] if keep else None,
+            )
+        )
+        await client.delete(coll, points_selector=selector, wait=True)
+
     async def get_neighbors(
         self,
         workspace_id: str,

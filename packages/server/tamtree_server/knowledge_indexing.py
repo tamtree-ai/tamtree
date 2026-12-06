@@ -26,6 +26,7 @@ import hashlib
 import inspect
 import json
 import logging
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -38,7 +39,12 @@ from tamtree_kernel import PluginRegistry
 from tamtree_kernel.errors import RunError, TamtreeRunError
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
-from tamtree_plugin_sdk.vectorstore import Chunk, CollectionWidthError, VectorStoreAdapter
+from tamtree_plugin_sdk.vectorstore import (
+    Chunk,
+    CollectionWidthError,
+    DocumentPrunable,
+    VectorStoreAdapter,
+)
 
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.knowledge_errors import (
@@ -211,6 +217,27 @@ class StoredChunks:
     token_count: int = 0
 
 
+#: Namespace for `chunk_id`. Fixed: changing it would give every chunk a new id
+#: on its next write, which is harmless, but pointless.
+_CHUNK_NS = uuid.UUID("7d1b5f3e-2c55-4d43-9b0b-6a8f6c1e5a21")
+
+#: Points per `upsert` request (1.7). A few hundred keeps one request well under
+#: the stores' body limits for 1k-3k wide vectors, and beats between them.
+UPSERT_BATCH = 256
+
+
+def chunk_id(document_id: str, ordinal: int, text_: str) -> str:
+    """A chunk's id, from its document, its position and its text (1.7).
+
+    Deterministic, so writing the same document twice names the same chunks:
+    a retried upsert overwrites instead of adding, and `delete_document_except`
+    can keep exactly what was just written. The text is in it so that a chunk
+    whose content changed is a new chunk, not an overwrite of the old one's id
+    by different words."""
+    digest = hashlib.sha256(text_.encode("utf-8")).hexdigest()[:16]
+    return str(uuid.uuid5(_CHUNK_NS, f"{document_id}:{ordinal}:{digest}"))
+
+
 async def _upsert_with_heartbeat(
     adapter: VectorStoreAdapter,
     workspace_id: str,
@@ -233,6 +260,20 @@ async def _upsert_with_heartbeat(
     that has never heard of it is called exactly as before and the beats around
     this call still cover it.
     """
+    # 1.7: in batches, beating between them, so one large document is many
+    # bounded requests rather than one that a store's body limit refuses.
+    if len(chunks) > UPSERT_BATCH:
+        for start in range(0, len(chunks), UPSERT_BATCH):
+            await _upsert_with_heartbeat(
+                adapter,
+                workspace_id,
+                kb_id,
+                chunks[start : start + UPSERT_BATCH],
+                heartbeat=heartbeat,
+            )
+            if heartbeat is not None:
+                heartbeat()
+        return
     if heartbeat is not None:
         try:
             accepts = "heartbeat" in inspect.signature(adapter.upsert).parameters
@@ -394,11 +435,18 @@ class ChunkWriter:
         await self._require_document(workspace_id, document_id)
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
-        # copy, and deleting first is what makes that true without a diff.
-        await adapter.delete(workspace_id, kb_id, document_id=document_id)
+        # copy. 1.7: a store that can prune (`DocumentPrunable`) gets the new
+        # chunks first and loses the old ones after, so the document stays
+        # searchable throughout and a failed upsert leaves the old version; any
+        # other store still deletes first.
+        prunable = isinstance(adapter, DocumentPrunable)
+        if not prunable:
+            await adapter.delete(workspace_id, kb_id, document_id=document_id)
         chunks = [
             Chunk(
-                id=str(uuid7()),
+                # 1.7: deterministic, so a retried upsert overwrites rather
+                # than adds, and an unchanged chunk keeps its id.
+                id=chunk_id(document_id, ordinal, piece.text),
                 document_id=document_id,
                 ord=ordinal,
                 text=piece.text,
@@ -415,6 +463,10 @@ class ChunkWriter:
             for ordinal, (piece, vector) in enumerate(zip(pieces, vectors, strict=True))
         ]
         await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
+        if prunable:
+            await adapter.delete_document_except(  # type: ignore[attr-defined]
+                workspace_id, kb_id, document_id, [chunk.id for chunk in chunks]
+            )
         # And after: a delete that ran between the check above and the upsert
         # deleted vectors that did not exist yet, and these would outlive it.
         if not await self._document_exists(workspace_id, document_id):
@@ -507,13 +559,14 @@ class ChunkWriter:
     async def ledger_embedding(
         self, workspace_id: str, batch: Any, *, node_id: str, run_id: str | None
     ) -> None:
-        """One `usage_ledger` row per document written (P3.4).
+        """One `usage_ledger` row per embedding pass (P3.4; per pass since 1.7).
 
         `node_id` is unique per document (`kb-ingest:` for the built-in pipeline,
-        `kb-upsert:` for a workflow), which is what makes the `IS NOT DISTINCT
-        FROM` dedupe hold across an activity's retries — the predicate has to
-        match on `run_id` too, because ingest's rows carry NULL and an upsert's
-        carry the run that wrote them, and `= NULL` is never true.
+        `kb-upsert:` for a workflow) and `attempt` counts the passes, matched with
+        `IS NOT DISTINCT FROM` on `run_id` because ingest's rows carry NULL and an
+        upsert's carry the run that wrote them, and `= NULL` is never true. One
+        ingest per document at a time (1.2) is what keeps two passes from taking
+        the same number.
 
         Best-effort: the chunks are already stored and searchable by the time
         this runs, so losing a ledger row costs accounting accuracy, while
@@ -527,12 +580,17 @@ class ChunkWriter:
                 await set_tenant(conn, workspace_id)
                 await conn.execute(
                     text(
-                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        # 1.7: one row per embedding pass, numbered by
+                        # `attempt`. Every pass called the provider and was
+                        # billed for it — a re-ingest, a re-index, a retry — so
+                        # the old "first row wins" left all but the first ingest
+                        # of every document off the ledger.
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id, attempt,"
                         " provider, model, tokens_in, tokens_out, cost_usd)"
-                        " SELECT :ws, :run_id, :node_id, :provider, :model, :tokens, 0, :cost"
-                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " SELECT :ws, :run_id, :node_id, COALESCE(MAX(attempt), 0) + 1,"
+                        " :provider, :model, :tokens, 0, :cost FROM usage_ledger"
                         " WHERE run_id IS NOT DISTINCT FROM :run_id AND node_id = :node_id"
-                        " AND workspace_id = :ws)"
+                        " AND workspace_id = :ws"
                     ),
                     {
                         "ws": workspace_id,

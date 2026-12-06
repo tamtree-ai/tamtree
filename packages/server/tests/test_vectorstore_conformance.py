@@ -21,6 +21,7 @@ from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     CollectionWidthError,
+    DocumentPrunable,
     NeighborSearchable,
     VectorStoreAdapter,
 )
@@ -217,6 +218,27 @@ async def test_an_empty_collection_takes_a_new_width(harness: VectorStoreHarness
     recorded = await harness.established_dim(ws, kb)
     if recorded is not None:
         assert recorded == 8
+
+
+async def test_pruning_keeps_what_was_just_written_and_nothing_else(
+    harness: VectorStoreHarness,
+) -> None:
+    """1.7 (`DocumentPrunable`): a re-index upserts the new chunks, then deletes
+    the document's others. Another document's chunks are never touched."""
+    adapter = harness.make_adapter()
+    assert isinstance(adapter, DocumentPrunable)
+    ws, kb, doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    old = _chunk(doc, 0, "old wording", [1.0, 0.0, 0.0, 0.0])
+    new = _chunk(doc, 0, "new wording", [0.0, 1.0, 0.0, 0.0])
+    other = _chunk("another-document", 0, "unrelated", [0.0, 0.0, 1.0, 0.0])
+    await adapter.upsert(ws, kb, [old, other])
+    await adapter.upsert(ws, kb, [new])
+
+    await adapter.delete_document_except(ws, kb, doc, [new.id])
+
+    hits = await adapter.dense_search(ws, kb, [0.5, 0.5, 0.5, 0.0], 10)
+    assert sorted(hit.chunk.id for hit in hits) == sorted([new.id, other.id])
 
 
 async def test_upsert_twice_updates_not_duplicates(harness: VectorStoreHarness) -> None:

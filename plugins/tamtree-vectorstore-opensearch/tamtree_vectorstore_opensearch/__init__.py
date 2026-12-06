@@ -619,6 +619,24 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
             conflicts="proceed",
         )
 
+    async def delete_document_except(
+        self, workspace_id: str, kb_id: str, document_id: str, keep_chunk_ids: Sequence[str]
+    ) -> None:
+        """`DocumentPrunable` (2.16.0): the document's chunks minus the ones just
+        written, so a re-index upserts first and prunes after."""
+        index = self._index(workspace_id, kb_id)
+        if not await self._exists(index):
+            return
+        client = await self._client()
+        query: dict[str, Any] = {
+            "filter": [*_scope(workspace_id, kb_id), {"term": {"document_id": document_id}}]
+        }
+        if keep_chunk_ids:
+            query["must_not"] = [{"ids": {"values": list(keep_chunk_ids)}}]
+        await client.delete_by_query(
+            index=index, body={"query": {"bool": query}}, refresh=True, conflicts="proceed"
+        )
+
     # -- reads ----------------------------------------------------------------
 
     async def dense_search(

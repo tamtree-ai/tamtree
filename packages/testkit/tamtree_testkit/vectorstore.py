@@ -121,6 +121,16 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         for chunk in chunks:
             rows[chunk.id] = chunk
 
+    async def delete_document_except(
+        self, workspace_id: str, kb_id: str, document_id: str, keep_chunk_ids: Sequence[str]
+    ) -> None:
+        """`DocumentPrunable` (2.16.0)."""
+        keep = set(keep_chunk_ids)
+        rows = self._rows(workspace_id, kb_id)
+        for chunk_id, chunk in list(rows.items()):
+            if chunk.document_id == document_id and chunk_id not in keep:
+                del rows[chunk_id]
+
     async def delete(
         self,
         workspace_id: str,

@@ -374,30 +374,31 @@ class _PricedBatch:
     dim = 8
 
 
-async def test_workflow_spend_is_ledgered_against_the_run_and_deduped(
+async def test_workflow_spend_is_ledgered_against_the_run_once_per_pass(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
     """Attributed, unlike the built-in ingest's — a workflow write happens inside
-    a run. The dedupe predicate has to match on `run_id` as well as `node_id`,
-    because `= NULL` is never true and ingest's rows carry NULL, so a predicate
-    written for one would silently stop deduping the other."""
+    a run. 1.7: each pass embedded and was billed, so each is a row, numbered by
+    `attempt`; the old "first row wins" hid every retry's spend. The match is on
+    `run_id` as well as `node_id`, because `= NULL` is never true and ingest's
+    rows carry NULL."""
     ws, _kb = await _seed_kb(admin_engine)
     run_id = await _seed_run(admin_engine, ws)
     writer = _writer(engine_role_engine, registry)
-    for _ in range(3):  # the activity's retries
+    for _ in range(3):  # the activity's retries, each of which embedded again
         await writer.ledger_embedding(ws, _PricedBatch(), node_id="kb-upsert:doc-1", run_id=run_id)
 
     async with admin_engine.connect() as conn:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT run_id, node_id, tokens_in, tokens_out, cost_usd FROM usage_ledger"
-                    " WHERE workspace_id = CAST(:ws AS uuid)"
+                    "SELECT run_id, node_id, attempt, tokens_in, tokens_out, cost_usd"
+                    " FROM usage_ledger WHERE workspace_id = CAST(:ws AS uuid) ORDER BY attempt"
                 ),
                 {"ws": ws},
             )
         ).all()
-    assert len(rows) == 1
+    assert [row.attempt for row in rows] == [1, 2, 3]
     assert str(rows[0].run_id) == run_id
     assert rows[0].node_id == "kb-upsert:doc-1"
     # Embedding is input-only: writing 0 out says so, rather than leaving a
@@ -757,3 +758,64 @@ async def test_a_document_deleted_mid_write_leaves_no_vectors(
         await service.upsert(ws, kb, [IndexItem(text="Body.", doc_key="k")])
 
     assert memory_chunks(kb) == []
+
+
+# -- knowledge indexing 1.7: safer writes --------------------------------------
+
+
+async def test_writing_the_same_document_twice_names_the_same_chunks(
+    admin_engine: AsyncEngine, service: KnowledgeIndexService
+) -> None:
+    ws, kb = await _seed_kb(admin_engine)
+    await service.upsert(ws, kb, [IndexItem(text="Body one. Body two.", doc_key="k")])
+    first = sorted(chunk.id for chunk in memory_chunks(kb))
+    await service.upsert(ws, kb, [IndexItem(text="Body one. Body two.", doc_key="k")])
+    assert sorted(chunk.id for chunk in memory_chunks(kb)) == first
+
+
+async def test_a_failed_rewrite_leaves_the_old_version_searchable(
+    admin_engine: AsyncEngine, service: KnowledgeIndexService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upsert first, prune after: the store held nothing for this document for
+    the whole of a delete-then-upsert, and nothing at all when the upsert
+    failed."""
+    from tamtree_testkit.vectorstore import InMemoryVectorStore
+
+    ws, kb = await _seed_kb(admin_engine)
+    await service.upsert(ws, kb, [IndexItem(text="The first version.", doc_key="k")])
+    before = [chunk.text for chunk in memory_chunks(kb)]
+
+    async def refuse(self: InMemoryVectorStore, workspace_id: str, kb_id: str, chunks: Any) -> None:
+        raise ConnectionError("store went away mid-write")
+
+    monkeypatch.setattr(InMemoryVectorStore, "upsert", refuse)
+    with pytest.raises(Exception):  # noqa: B017 — any failure; the point is what stays
+        await service.upsert(ws, kb, [IndexItem(text="A second, different version.", doc_key="k")])
+
+    assert [chunk.text for chunk in memory_chunks(kb)] == before
+
+
+async def test_a_large_document_is_upserted_in_batches() -> None:
+    from tamtree_server.knowledge_indexing import UPSERT_BATCH, _upsert_with_heartbeat
+
+    calls: list[int] = []
+    beats: list[int] = []
+
+    class Counting(_PlainAdapter):
+        async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+            calls.append(len(chunks))
+
+    chunks = [
+        Chunk(id=str(i), document_id="d", ord=i, text="t", embedding=[0.0])
+        for i in range(UPSERT_BATCH * 2 + 5)
+    ]
+    await _upsert_with_heartbeat(
+        Counting(),  # type: ignore[arg-type]
+        "ws",
+        "kb",
+        chunks,
+        heartbeat=lambda: beats.append(1),
+    )
+
+    assert calls == [UPSERT_BATCH, UPSERT_BATCH, 5]
+    assert len(beats) >= 3

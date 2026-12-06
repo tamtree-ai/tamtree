@@ -1368,4 +1368,22 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
     await screen.findAllByText('Ready');
     expect(screen.queryByTestId('worker-offline-banner')).toBeNull();
   });
+
+  it('shows how far a crawl has got through the pages it found', async () => {
+    stubApi(
+      [kb({})],
+      [
+        doc({ id: 'crawl', source_kind: 'crawl', uri: 'https://example.com', status: 'ready' }),
+        doc({ id: 'p1', parent_document_id: 'crawl', uri: 'https://example.com/a' }),
+        doc({
+          id: 'p2',
+          parent_document_id: 'crawl',
+          uri: 'https://example.com/b',
+          status: 'pending',
+        }),
+      ],
+    );
+    mount();
+    expect(await screen.findByText('1 of 2 pages indexed')).toBeTruthy();
+  });
 });

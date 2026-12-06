@@ -3088,7 +3088,35 @@ class KbIngestWorkflow:
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+        if workflow.patched("kb-ingest-children"):
+            await self._ingest_children(inp)
         return result
+
+    async def _ingest_children(self, inp: KbIngestInput) -> None:
+        """Knowledge indexing 1.3: start the ingest of everything this document
+        discovered (a crawl's pages, a folder's files). Before this, children
+        were only inserted, and ran only through the sync sweep — which skips
+        `manual`, the default — or a manual Sync or Re-index.
+
+        Abandoned children under their own one ingest id: each owns its status
+        and retries, and a child already being ingested refuses the start.
+        Bounded by the source's own limit on what it discovers (a crawl's page
+        limit), and in flight by the worker's activity slots."""
+        children: list[str] = await workflow.execute_activity_method(
+            KbIngestActivities.pending_children,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        for child in children:
+            with contextlib.suppress(WorkflowAlreadyStartedError):
+                await workflow.start_child_workflow(
+                    KbIngestWorkflow.run,
+                    KbIngestInput(workspace_id=inp.workspace_id, document_id=child),
+                    id=ingest_workflow_id(child),
+                    task_queue=TQ_HEAVY,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                )
 
 
 @workflow.defn

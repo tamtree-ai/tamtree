@@ -84,6 +84,9 @@ class FakeKbStore:
     async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None:
         raise AssertionError(f"unexpected ingest failure for {document_id}: {error}")
 
+    async def pending_children(self, workspace_id: str, document_id: str) -> list[str]:
+        return []
+
 
 class FakeIngestor:
     def __init__(self) -> None:

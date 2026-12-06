@@ -412,6 +412,23 @@ class PostgresKbStore:
         )
         await self._delete_original(workspace_id, document_id)
 
+    async def pending_children(self, workspace_id: str, document_id: str) -> list[str]:
+        """1.3: what this document discovered and nothing has started yet.
+        Bounded by the source's own limits (a crawl's page limit), which is
+        what bounds the fan-out."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM kb_documents WHERE parent_document_id = :doc"
+                        " AND workspace_id = :ws AND status = 'pending' ORDER BY created_at"
+                    ),
+                    {"doc": document_id, "ws": workspace_id},
+                )
+            ).all()
+        return [str(row.id) for row in rows]
+
     async def _delete_original(self, workspace_id: str, document_id: str) -> None:
         """Drop the bytes `source_config.content_ref` points at, if any.
 

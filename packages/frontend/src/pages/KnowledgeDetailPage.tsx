@@ -45,6 +45,7 @@ import {
   listDocuments,
   listIndexingRuns,
   listKnowledgeBases,
+  childProgressLabel,
   documentsRefetchInterval,
   getIndexingHealth,
   INDEXING_HEALTH_POLL_MS,
@@ -800,7 +801,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                             />
                           </Td>
                           <Td fit className={cn('font-medium', statusClass(doc.status))}>
-                            <DocumentStatusCell doc={doc} />
+                            <DocumentStatusCell
+                              doc={doc}
+                              progress={isChild ? '' : childProgressLabel(doc, docs)}
+                            />
                           </Td>
                           <Td fit className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
                           <Td fit numeric>
@@ -1902,7 +1906,7 @@ function SplitSettings({
  * Both can be present at once — a document that failed *this* run can still
  * carry a warning from the last one — so neither hides the other.
  */
-function DocumentStatusCell({ doc }: { doc: KbDocument }) {
+function DocumentStatusCell({ doc, progress = '' }: { doc: KbDocument; progress?: string }) {
   const [open, setOpen] = useState(false);
   const failure = doc.status === 'error' ? doc.error : '';
   const detail = [failure, doc.warning].filter(Boolean).join('\n\n');
@@ -1910,7 +1914,15 @@ function DocumentStatusCell({ doc }: { doc: KbDocument }) {
   // contract, so a document with no stage recorded still reads as "Processing".
   const label = ingestStageLabel(doc) || queuedForLabel(doc) || documentStatusLabel(doc.status);
 
-  if (!detail) return <>{label}</>;
+  if (!detail) {
+    if (!progress) return <>{label}</>;
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <span>{label}</span>
+        <span className="text-xs font-normal text-ink-3">{progress}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-start gap-0.5">

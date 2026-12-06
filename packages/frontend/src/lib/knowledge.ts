@@ -823,6 +823,25 @@ export function queuedForLabel(
   return `Queued for ${hours} h`;
 }
 
+/**
+ * Knowledge indexing 1.3: "12 of 25 pages indexed" on a crawl (or a folder)
+ * while what it found is still being ingested, `''` once every child has
+ * settled. The parent's own status says only that *it* finished, which is the
+ * least interesting part of a crawl.
+ */
+export function childProgressLabel(
+  parent: Pick<KbDocument, 'id' | 'source_kind'>,
+  docs: Pick<KbDocument, 'parent_document_id' | 'status'>[],
+): string {
+  const children = docs.filter((doc) => doc.parent_document_id === parent.id);
+  if (children.length === 0) return '';
+  const settled = children.every((doc) => doc.status !== 'pending' && doc.status !== 'ingesting');
+  if (settled) return '';
+  const done = children.filter((doc) => doc.status === 'ready').length;
+  const noun = parent.source_kind === 'crawl' ? 'pages' : 'documents';
+  return `${done} of ${children.length} ${noun} indexed`;
+}
+
 /** Whether anything in this list is still being worked on (P6.3). */
 export function hasActiveDocument(docs: KbDocument[] | undefined): boolean {
   return (docs ?? []).some((doc) => doc.status === 'pending' || doc.status === 'ingesting');

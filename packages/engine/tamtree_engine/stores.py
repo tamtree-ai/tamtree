@@ -936,6 +936,12 @@ class KbStore(Protocol):
 
     async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None: ...
 
+    async def pending_children(self, workspace_id: str, document_id: str) -> list[str]:
+        """The `pending` documents this one discovered — a crawl's pages, a
+        folder's files — oldest first. Knowledge indexing 1.3: the parent's
+        `KbIngestWorkflow` starts one ingest each once the parent is recorded."""
+        ...
+
 
 @runtime_checkable
 class Ingestor(Protocol):

@@ -389,7 +389,9 @@ async def test_a_discovered_child_lands_pending_with_its_kind_and_config(
             )
         ).first()
     assert row is not None
-    # Routable: the dispatch keys on `source_kind`, and `child` is served by nobody.
+    # Routable: the child's own ingest, which the parent's `KbIngestWorkflow`
+    # starts once the parent is recorded (knowledge indexing 1.3), resolves its
+    # source by `source_kind` — and `child` is served by nobody.
     assert row.source_kind == "url"
     assert row.status == "pending"
     assert str(row.parent_document_id) == document_id

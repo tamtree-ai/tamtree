@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { lastSyncedLabel, queuedForLabel, syncFrequencyLabel } from './knowledge';
+import {
+  childProgressLabel,
+  lastSyncedLabel,
+  queuedForLabel,
+  syncFrequencyLabel,
+} from './knowledge';
 
 const NOW = new Date('2026-08-02T12:00:00Z');
 
@@ -65,5 +70,30 @@ describe('queuedForLabel (knowledge indexing 1.4)', () => {
 
   it('is only about queued documents', () => {
     expect(queuedForLabel({ status: 'ingesting', updated_at: '2026-12-06T09:00:00Z' }, now)).toBe('');
+  });
+});
+
+describe('childProgressLabel (knowledge indexing 1.3)', () => {
+  const crawl = { id: 'crawl', source_kind: 'crawl' };
+  const page = (status: string) => ({ parent_document_id: 'crawl', status });
+
+  it('counts the pages indexed while some are still going', () => {
+    expect(childProgressLabel(crawl, [page('ready'), page('pending'), page('ingesting')])).toBe(
+      '1 of 3 pages indexed',
+    );
+  });
+
+  it('goes quiet once every page has settled, failures included', () => {
+    expect(childProgressLabel(crawl, [page('ready'), page('error')])).toBe('');
+  });
+
+  it('says nothing for a document that found nothing', () => {
+    expect(childProgressLabel(crawl, [{ parent_document_id: null, status: 'pending' }])).toBe('');
+  });
+
+  it('calls a folder\'s finds documents, not pages', () => {
+    expect(
+      childProgressLabel({ id: 'crawl', source_kind: 'local_volume' }, [page('pending')]),
+    ).toBe('0 of 1 documents indexed');
   });
 });

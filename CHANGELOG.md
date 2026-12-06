@@ -59,6 +59,11 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **A website or folder you add is indexed all the way through.** The pages a
+  crawl finds (and the files a folder holds) used to stay at Queued until a
+  scheduled sync, which a knowledge base set to manual sync never runs, or
+  until you pressed Sync. They now start as soon as the crawl finishes, and the
+  crawl's row shows how far it has got ("12 of 25 pages indexed").
 - **Documents no longer get stuck at Queued or Processing.** A sweep every
   five minutes starts again any document left waiting with nothing working on
   it (an ingest that failed to start, a worker that stopped mid-document).

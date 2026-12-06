@@ -20,7 +20,7 @@ from tamtree_engine.models import (
     KbIngestInput,
     ingest_workflow_id,
 )
-from tamtree_engine.runtime import TQ_DEFAULT
+from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import KbIngestWorkflow, _ingest_error_message
 from tamtree_kernel import PluginRegistry
@@ -36,6 +36,9 @@ class FakeKbStore:
         self.events: list[tuple[str, str]] = []
         self.completed: list[KbIngestComplete] = []
         self.failed: list[KbIngestFail] = []
+        #: 1.3: what each document discovered, handed out once.
+        self.children: dict[str, list[str]] = {}
+        self.asked_for_children: list[str] = []
 
     async def prepare_ingest(self, workspace_id: str, document_id: str) -> IngestPlan:
         self.events.append(("prepare", document_id))
@@ -65,6 +68,10 @@ class FakeKbStore:
         self.failed.append(
             KbIngestFail(workspace_id=workspace_id, document_id=document_id, error=error)
         )
+
+    async def pending_children(self, workspace_id: str, document_id: str) -> list[str]:
+        self.asked_for_children.append(document_id)
+        return self.children.pop(document_id, [])
 
 
 class FakeIngestor:
@@ -289,3 +296,29 @@ async def test_a_rerun_asked_for_mid_ingest_goes_round_once_more(client: Client)
 def test_every_ingest_of_a_document_shares_one_id() -> None:
     assert ingest_workflow_id("doc-1") == ingest_workflow_id("doc-1") == "kb-ingest-doc-1"
     assert ingest_workflow_id("doc-1") != ingest_workflow_id("doc-2")
+
+
+# -- knowledge indexing 1.3: ingest what was discovered -------------------------
+
+
+async def test_a_parent_starts_the_ingest_of_every_page_it_found(client: Client) -> None:
+    """A crawl on a manual-sync knowledge base used to leave every page it
+    found at `pending` until someone pressed Sync. Now the parent's ingest
+    starts one ingest per page, each under the page's own id."""
+    kb = FakeKbStore()
+    kb.children["crawl"] = ["page-1", "page-2"]
+    ingestor = FakeIngestor(result=IngestResult(chunk_count=1, embed_dim=8))
+    ctx = _ctx(kb, ingestor)
+    # The pages run on the ingest queue, as every ingest does.
+    async with create_worker(client, ctx, TQ_DEFAULT), create_worker(client, ctx, TQ_HEAVY):
+        await client.execute_workflow(
+            KbIngestWorkflow.run,
+            KbIngestInput(workspace_id="ws-1", document_id="crawl"),
+            id=ingest_workflow_id("crawl"),
+            task_queue=TQ_DEFAULT,
+        )
+        for page in ("page-1", "page-2"):
+            await client.get_workflow_handle(ingest_workflow_id(page)).result()
+
+    assert sorted(done.document_id for done in kb.completed) == ["crawl", "page-1", "page-2"]
+    assert kb.asked_for_children[0] == "crawl"

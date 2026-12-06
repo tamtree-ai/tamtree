@@ -81,6 +81,13 @@ class KbIngestActivities:
 
     @activity.defn
     @run_error_boundary
+    async def pending_children(self, inp: KbIngestInput) -> list[str]:
+        """Knowledge indexing 1.3: the documents this one discovered that still
+        wait for an ingest of their own."""
+        return await self._kb().pending_children(inp.workspace_id, inp.document_id)
+
+    @activity.defn
+    @run_error_boundary
     async def fail_ingest(self, inp: KbIngestFail) -> None:
         await self._kb().fail_ingest(inp.workspace_id, inp.document_id, error=inp.error)
 

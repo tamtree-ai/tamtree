@@ -531,7 +531,54 @@ def _ingest_error_message(error: ActivityError, plan: IngestPlan) -> str:
             " Very large or scanned documents can exceed it — try splitting it into"
             " smaller documents, or removing pages that are images rather than text."
         )
-    return _error_message(error)
+    found = _found_run_error(error)
+    # No classified record: a failure that never passed the boundary (an
+    # in-flight ingest across a deploy, an activity's own ApplicationError).
+    return ingest_failure_text(found) if found is not None else _error_message(error)
+
+
+#: Knowledge indexing 1.1: what a document's reader is told for a failure the
+#: boundary sanitized. The generic sentences talk about "this run" and "your
+#: workflow configuration", and an ingest is neither.
+_INGEST_TRANSIENT_TEXT: dict[str, str] = {
+    "transient.store_unreachable": (
+        "Couldn't reach this knowledge base's vector store, so the document wasn't"
+        " indexed. Check that the store is running and its connection is right,"
+        " then re-ingest."
+    ),
+    "transient.llm_provider": (
+        "The embedding provider is rate-limiting or unavailable, so the document"
+        " wasn't indexed. Re-ingest to try again, or try later."
+    ),
+    "transient.network": (
+        "A service this document needs (its source, the embedding provider or the"
+        " vector store) didn't answer, so it wasn't indexed. Re-ingest to try again."
+    ),
+}
+_INGEST_TRANSIENT_FALLBACK = (
+    "A temporary problem stopped this document from being indexed. Re-ingest to try again."
+)
+_INGEST_PLATFORM_TEXT = (
+    "Something went wrong on our side while indexing this document. It isn't"
+    " caused by the document or the knowledge base's settings."
+)
+
+
+def ingest_failure_text(run_error: RunError) -> str:
+    """The `kb_documents.error` sentence for a classified ingest failure.
+
+    A code whose sentence the boundary kept (a `workflow.`/`resource.` one,
+    such as `workflow.embedding_drift`) is already written for the reader and
+    is used as it stands. A sanitized one (`transient.`, `platform.`) gets
+    knowledge copy instead, after the retries are spent, with the support ref
+    the operator's error report is filed under."""
+    if run_error.category is ErrorCategory.TRANSIENT:
+        text = _INGEST_TRANSIENT_TEXT.get(run_error.code, _INGEST_TRANSIENT_FALLBACK)
+    elif run_error.category is ErrorCategory.PLATFORM:
+        text = _INGEST_PLATFORM_TEXT
+    else:
+        return run_error.message
+    return f"{text} Ref: {run_error.ref}."
 
 
 def _run_error(error: BaseException) -> RunError:
@@ -543,6 +590,12 @@ def _run_error(error: BaseException) -> RunError:
     workflow code itself — has none, and falls back to a sanitized
     `platform.unexpected`: the safe default, and never the raw text.
     """
+    found = _found_run_error(error)
+    return found if found is not None else RunError.sanitized("platform.unexpected")
+
+
+def _found_run_error(error: BaseException) -> RunError | None:
+    """The `RunError` the boundary attached somewhere in the cause chain."""
     seen: set[int] = set()
     cause: BaseException | None = error
     while cause is not None and id(cause) not in seen:
@@ -551,7 +604,7 @@ def _run_error(error: BaseException) -> RunError:
         if found is not None:
             return found
         cause = getattr(cause, "cause", None) or cause.__cause__
-    return RunError.sanitized("platform.unexpected")
+    return None
 
 
 def _step_findings(error: BaseException) -> list[dict[str, Any]] | None:

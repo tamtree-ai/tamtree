@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_kernel.ids import uuid7
 from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_plugin_sdk.extensions import SourceDocument
@@ -26,6 +27,12 @@ from tamtree_plugin_sdk.knowledge_provider import Ingestable, IngestDocument
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.knowledge_errors import (
+    CONTENT_MISSING,
+    SOURCE_KIND_MISSING,
+    as_knowledge_error,
+    knowledge_error,
+)
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
@@ -702,6 +709,18 @@ class _IngestContext:
         return str(child_id)
 
 
+def _content_missing(content_ref: str) -> TamtreeRunError:
+    """The fetched bytes are gone from Tamtree's store. For an upload this is
+    the common case — the original is deleted once indexed (ADR 0032) — so the
+    sentence says what to do rather than which key was missing."""
+    logger.info("ingest content %r missing from the object store", content_ref)
+    return knowledge_error(
+        CONTENT_MISSING,
+        "This document's file is no longer stored, so it cannot be read again."
+        " Upload it again to re-index it.",
+    )
+
+
 class ServerIngestor:
     """`Ingestor` seam: fetch (registry KnowledgeSource) → parse/chunk (nodes) →
     embed (AI) → ensure_collection + upsert (registry VectorStoreAdapter). Heavy
@@ -779,7 +798,7 @@ class ServerIngestor:
                 ctx.beat()
                 data = await self._object_store.get_bytes(doc.content_ref)
                 if data is None:
-                    raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
+                    raise _content_missing(doc.content_ref)
                 fetched.append((doc, data))
             if len(fetched) != 1:
                 raise RuntimeError(
@@ -876,6 +895,25 @@ class ServerIngestor:
     async def ingest(
         self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
     ) -> IngestResult:
+        """Fetch → parse → chunk → embed → write one document.
+
+        Knowledge indexing 1.1: what went wrong is put in words the document's
+        reader can act on. Errors this pipeline knows (a document too large for
+        its splitting, a store that refused or did not answer) are coded before
+        they reach the activity boundary, which keeps a coded sentence instead
+        of sanitizing it to the generic platform one. Anything else is re-raised
+        untouched, for the kernel's classifier."""
+        try:
+            return await self._ingest(plan, heartbeat=heartbeat)
+        except Exception as error:
+            coded = as_knowledge_error(error)
+            if coded is None:
+                raise
+            raise coded from error
+
+    async def _ingest(
+        self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+    ) -> IngestResult:
         from tamtree_nodes.chunking import field_map_from_config
         from tamtree_nodes.prep import prep_config_from
 
@@ -891,7 +929,11 @@ class ServerIngestor:
                 block_private=self._block_private,
             )
         except KeyError as exc:
-            raise RuntimeError(f"no knowledge source for kind {plan.source_kind!r}") from exc
+            raise knowledge_error(
+                SOURCE_KIND_MISSING,
+                f"This document comes from a “{plan.source_kind}” source, which is not"
+                " installed on this instance, so it cannot be read.",
+            ) from exc
         source = resolved.source
         # D-H1: record the version this run actually resolved, before fetching
         # rather than after, so a *failed* ingest is still attributable to the
@@ -1052,7 +1094,7 @@ class ServerIngestor:
             ctx.beat()
             data = await self._object_store.get_bytes(doc.content_ref)
             if data is None:
-                raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
+                raise _content_missing(doc.content_ref)
             fetched.append((doc, data))
 
         # P7.1: whatever the source chose to say about its own run — files a glob

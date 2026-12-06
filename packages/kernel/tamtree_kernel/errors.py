@@ -118,6 +118,22 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # A crew segment that made no progress for its stall budget, cancelled by
     # its own watchdog (`tamtree_ai.progress`) so the retry is not raced
     "transient.segment_stalled": ErrorCategory.TRANSIENT,
+    # Knowledge ingest (knowledge indexing 1.1): failures a document's reader
+    # can act on, raised by `tamtree_server.knowledge_errors` and named for
+    # knowledge under the usual category prefix. The first four are the
+    # knowledge base's settings or the document itself; the next five are
+    # something it needs that is missing or refused; the last is the
+    # customer's vector store not answering, worth another attempt.
+    "workflow.embedding_drift": ErrorCategory.WORKFLOW,
+    "workflow.document_too_large": ErrorCategory.WORKFLOW,
+    "workflow.unsupported_type": ErrorCategory.WORKFLOW,
+    "workflow.record_mapping": ErrorCategory.WORKFLOW,
+    "resource.embedding_profile_missing": ErrorCategory.RESOURCE,
+    "resource.knowledge_source_missing": ErrorCategory.RESOURCE,
+    "resource.content_missing": ErrorCategory.RESOURCE,
+    "resource.pii_detector_missing": ErrorCategory.RESOURCE,
+    "resource.store_auth_failed": ErrorCategory.RESOURCE,
+    "transient.store_unreachable": ErrorCategory.TRANSIENT,
 }
 
 #: Default when nothing matches. Non-retryable on purpose (D-E2).

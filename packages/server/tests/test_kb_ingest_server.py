@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
@@ -2348,10 +2349,12 @@ async def test_redaction_without_a_detector_refuses_rather_than_indexing_secrets
     store = InMemoryObjectStore()
     await store.put_bytes("REF", _SECRET_DOC.encode())
 
-    with pytest.raises(RuntimeError, match="no PII detector"):
+    with pytest.raises(TamtreeRunError, match="no PII detector") as refused:
         await ServerIngestor(
             engine=engine_role_engine, registry=bare, object_store=store, models=FakeModels()
         ).ingest(await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc))
+    # 1.1: coded, so the boundary keeps the sentence rather than apologising.
+    assert refused.value.error.code == "resource.pii_detector_missing"
 
 
 async def test_code_prep_is_refused_where_code_nodes_are(
@@ -2631,3 +2634,194 @@ def test_a_pipeline_moves_the_fingerprint_and_the_default_does_not() -> None:
     assert _config_fingerprint(plan, pipeline=parse_pipeline({"on_error": "fail"})) == base
     custom = parse_pipeline({"enrichers": [{"name": "prefixer"}]})
     assert _config_fingerprint(plan, pipeline=custom) != base
+
+
+# -- knowledge indexing 1.1: errors a user can act on --------------------------
+#
+# Through the real activity boundary, which is where a bare `RuntimeError` used
+# to become "An internal error occurred while running this workflow". Each case
+# ends where the user reads it: the document's `error` column.
+
+
+class _StoreClientError(Exception):
+    """Stands in for a vector-store client's HTTP error. `as_knowledge_error`
+    reads errors by module and status, never by import, so the module is
+    spelled the way `qdrant_client`'s own exceptions are."""
+
+    __module__ = "qdrant_client.http.exceptions"
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"Unexpected Response: {status_code}")
+        self.status_code = status_code
+
+
+async def _error_through_the_boundary(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    store: InMemoryObjectStore,
+    ws: str,
+    doc: str,
+) -> tuple[Any, str]:
+    """Run `run_ingest` as the worker does, then record the failure as the
+    workflow does. Returns the classified error and the document's `error`."""
+    from tamtree_engine.activities.boundary import run_error_of
+    from tamtree_engine.activities.knowledge import KbIngestActivities
+    from tamtree_engine.runtime import EngineSettings, RuntimeContext
+    from tamtree_engine.workflows import ingest_failure_text
+    from temporalio.exceptions import ApplicationError
+    from temporalio.testing import ActivityEnvironment
+
+    kb_store = PostgresKbStore(engine_role_engine)
+    activities = KbIngestActivities(
+        RuntimeContext(
+            registry=registry,
+            settings=EngineSettings(),
+            knowledge=kb_store,
+            ingestor=ServerIngestor(
+                engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+            ),
+        )
+    )
+    plan = await kb_store.prepare_ingest(ws, doc)
+    with pytest.raises(ApplicationError) as failed:
+        await ActivityEnvironment().run(activities.run_ingest, plan)
+    run_error = run_error_of(failed.value)
+    assert run_error is not None
+    await kb_store.fail_ingest(ws, doc, error=ingest_failure_text(run_error))
+    async with admin_engine.connect() as conn:
+        stored = (
+            await conn.execute(text("SELECT error FROM kb_documents WHERE id = :id"), {"id": doc})
+        ).scalar_one()
+    return run_error, str(stored)
+
+
+async def test_a_drifted_model_reads_as_drift_not_an_internal_error(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET embed_model = 'other/model' WHERE id = :kb"),
+            {"kb": kb},
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Some words to embed.")
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, store, ws, doc
+    )
+
+    assert error.code == "workflow.embedding_drift"
+    assert not error.retryable
+    assert "Embedding model changed" in stored and "Re-index" in stored
+    assert "internal error" not in stored and "workflow" not in stored
+
+
+async def test_a_document_too_large_for_whole_says_so(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    from tamtree_nodes.chunking import WHOLE_DOCUMENT_TOKEN_CAP
+
+    ws, _kb, doc = await _seed_with(admin_engine, strategy="whole", mime="text/plain")
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", " ".join(["word"] * (WHOLE_DOCUMENT_TOKEN_CAP * 2)).encode())
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, store, ws, doc
+    )
+
+    assert error.code == "workflow.document_too_large"
+    assert "too large to embed without splitting" in stored
+    assert "choose another split setting" in stored
+
+
+async def test_a_store_that_refuses_the_credentials_names_the_fix(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_testkit.vectorstore import InMemoryVectorStore
+
+    async def refuse(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+        raise _StoreClientError(401)
+
+    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", refuse)
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Some words to embed.")
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, store, ws, doc
+    )
+
+    assert error.code == "resource.store_auth_failed"
+    assert not error.retryable
+    assert "refused this knowledge base's connection (HTTP 401)" in stored
+    assert "credentials" in stored
+
+
+async def test_an_unreachable_store_is_retried_and_explained_as_knowledge(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_testkit.vectorstore import InMemoryVectorStore
+
+    async def unavailable(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+        raise _StoreClientError(503)
+
+    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", unavailable)
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Some words to embed.")
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, store, ws, doc
+    )
+
+    assert error.code == "transient.store_unreachable"
+    assert error.retryable
+    assert stored.startswith("Couldn't reach this knowledge base's vector store")
+    assert error.ref in stored
+    assert "this run" not in stored and "workflow" not in stored
+
+
+async def test_our_own_bug_still_reads_as_ours_but_not_as_a_workflow(
+    engine_role_engine: AsyncEngine,
+    admin_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_testkit.vectorstore import InMemoryVectorStore
+
+    async def broken(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+        raise KeyError("an internal detail nobody should read")
+
+    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", broken)
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Some words to embed.")
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, store, ws, doc
+    )
+
+    assert error.code == "platform.unexpected"
+    assert stored.startswith("Something went wrong on our side while indexing")
+    assert "internal detail" not in stored and "workflow" not in stored
+
+
+async def test_a_missing_upload_asks_for_the_file_again(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, _kb, doc = await _seed(admin_engine)
+
+    error, stored = await _error_through_the_boundary(
+        engine_role_engine, admin_engine, registry, InMemoryObjectStore(), ws, doc
+    )
+
+    assert error.code == "resource.content_missing"
+    assert "Upload it again" in stored

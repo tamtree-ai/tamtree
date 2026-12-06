@@ -35,11 +35,19 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.errors import RunError, TamtreeRunError
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.vectorstore import Chunk, CollectionWidthError, VectorStoreAdapter
 
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.knowledge_errors import (
+    EMBEDDING_DRIFT,
+    PII_DETECTOR_MISSING,
+    PROFILE_MISSING,
+    as_knowledge_error,
+    knowledge_error,
+)
 from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
@@ -88,14 +96,19 @@ _MAX_TITLE_LEN = 300
 _DERIVED_KEY_LEN = 32
 
 
-class EmbeddingDriftError(RuntimeError):
+class EmbeddingDriftError(TamtreeRunError):
     """The KB's vectors were produced by a different model than this write
     would use (P3.4).
 
-    Its own type because the message reaches the document's `error` verbatim and
-    the fix is a specific user action — re-index the knowledge base — rather
-    than anything a retry could achieve.
+    Coded `workflow.embedding_drift` (knowledge indexing 1.1), so the activity
+    boundary keeps its sentence for the document's `error` instead of replacing
+    it with the generic platform one — which is what happened while this was a
+    bare `RuntimeError`. Its own type because the fix is a specific user action,
+    re-indexing the knowledge base, that no retry could achieve.
     """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(RunError.of(EMBEDDING_DRIFT, message))
 
 
 def guard_embedding_drift(embed_model: str, profile: dict[str, Any]) -> None:
@@ -174,8 +187,9 @@ def resolve_redactor(
         return None
     detector = registry.guardrails().get("pii")
     if detector is None:
-        raise RuntimeError(
-            "this knowledge base asks for sensitive data to be redacted, but no PII "
+        raise knowledge_error(
+            PII_DETECTOR_MISSING,
+            "This knowledge base asks for sensitive data to be redacted, but no PII "
             "detector is installed on this deployment — install the guardrails pack "
             "or turn redaction off"
         )
@@ -246,7 +260,21 @@ class ChunkWriter:
         self._registry = registry
         self._models = models
 
-    async def write(
+    async def write(self, **kwargs: Any) -> StoredChunks:
+        """`_write`, with what went wrong put in words a reader of the document's
+        error can act on (knowledge indexing 1.1): a store's refusal or outage,
+        and the chunker's own errors, become coded `TamtreeRunError`s that the
+        activity boundary passes through rather than sanitizes. Anything it does
+        not recognize is re-raised untouched, for the kernel's classifier."""
+        try:
+            return await self._write(**kwargs)
+        except Exception as error:
+            coded = as_knowledge_error(error)
+            if coded is None:
+                raise
+            raise coded from error
+
+    async def _write(
         self,
         *,
         adapter: VectorStoreAdapter,
@@ -276,6 +304,7 @@ class ChunkWriter:
         a pipeline activity with its own heartbeat.
         """
         from tamtree_ai.embeddings import embed_texts
+        from tamtree_ai.models import provider_failure
 
         profile = (
             await self._models.resolve_profile(workspace_id, embed_profile)
@@ -283,10 +312,13 @@ class ChunkWriter:
             else await self._models.resolve_builtin(workspace_id, "embedding")
         )
         if profile is None:
-            raise RuntimeError(
-                f"embedding profile {embed_profile!r} not found"
+            raise knowledge_error(
+                PROFILE_MISSING,
+                f"This knowledge base's embedding model “{embed_profile}” no longer exists."
+                " Choose another one in its settings, then re-index."
                 if embed_profile
-                else "no embedding model configured — add one to the Embedding collection"
+                else "No embedding model is set up for this workspace. Add one to the"
+                " Embedding collection under Models, then re-ingest.",
             )
         guard_embedding_drift(embed_model, profile)
 
@@ -303,16 +335,28 @@ class ChunkWriter:
         to_embed = [
             i for i, piece in enumerate(pieces) if getattr(piece, "embedding", None) is None
         ]
-        batch = await embed_texts(
-            profile,
-            [getattr(pieces[i], "embed_text", None) or pieces[i].text for i in to_embed],
-            registry=self._registry,
-            # W2: `embed_texts` slices a document into provider-sized requests
-            # and beats once per slice. This is the stage that most reliably
-            # exceeds the 90 s window on its own, so the boundary report above
-            # is not enough on its own.
-            heartbeat=heartbeat,
-        )
+        try:
+            batch = await embed_texts(
+                profile,
+                [getattr(pieces[i], "embed_text", None) or pieces[i].text for i in to_embed],
+                registry=self._registry,
+                # W2: `embed_texts` slices a document into provider-sized
+                # requests and beats once per slice. This is the stage that most
+                # reliably exceeds the 90 s window on its own, so the boundary
+                # report above is not enough on its own.
+                heartbeat=heartbeat,
+            )
+        except Exception as error:
+            # 1.1: a refused key, a model the account cannot use, a rate limit —
+            # coded with the provider's own sentence, as a chat call's are.
+            coded = provider_failure(
+                error,
+                profile=str(profile.get("name") or ""),
+                provider=str(profile.get("provider") or ""),
+            )
+            if coded is None:
+                raise
+            raise coded from error
 
         vectors: list[list[float]] = [
             list(getattr(piece, "embedding", None) or []) for piece in pieces

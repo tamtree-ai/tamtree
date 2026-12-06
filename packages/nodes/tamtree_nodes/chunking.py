@@ -126,17 +126,20 @@ _GENERIC_MIMES = {"", "text/plain", "application/octet-stream", "binary/octet-st
 class DocumentTooLargeError(ValueError):
     """`whole` was asked for and the document does not fit one embedding call.
 
-    Its own type rather than a bare `ValueError` because the ingest turns it into
-    the document's `error` text verbatim: the user chose a setting that cannot
-    work for this document, and the fix is to choose another one."""
+    Its own type rather than a bare `ValueError` because the server codes it
+    `workflow.document_too_large` (`knowledge_errors.as_knowledge_error`), which
+    is what keeps its message as the document's `error` text rather than the
+    generic platform sentence: the user chose a setting that cannot work for
+    this document, and the fix is to choose another one."""
 
 
 class RecordMappingError(ValueError):
     """A structured document could not be mapped onto records (P4.1).
 
-    Same bargain as `DocumentTooLargeError`: the message becomes the document's
-    `error` verbatim, so it names what is wrong with *this file* — too many rows,
-    or rows that are not objects and so have no fields to pick from.
+    Same bargain as `DocumentTooLargeError`, coded `workflow.record_mapping`:
+    the message becomes the document's `error`, so it names what is wrong with
+    *this file* — too many rows, or rows that are not objects and so have no
+    fields to pick from.
     """
 
 

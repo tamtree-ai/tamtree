@@ -59,6 +59,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **A document that fails to index says why.** Most indexing failures used to
+  show "An internal error occurred while running this workflow". The
+  document's error now names the problem and the fix: the knowledge base was
+  indexed with another embedding model, the document is too large for its
+  split setting, the vector store refused the connection's credentials or
+  didn't answer, the embedding provider refused the key or is rate-limiting,
+  the embedding model or source type is missing, or an uploaded file is no
+  longer stored. A failure on our side still says so, with a reference for
+  support, and never talks about "workflows".
 - **Indexing one document no longer wipes a knowledge base.** When a
   knowledge base's embedding model had changed, indexing a single new document
   dropped the whole collection in Qdrant or OpenSearch, and every other

@@ -27,15 +27,15 @@ from tamtree_plugin_sdk.knowledge_provider import Ingestable, IngestDocument
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.declarative_extensions import (
+    declarative_source_specs,
+    resolve_knowledge_source,
+)
 from tamtree_server.knowledge_errors import (
     CONTENT_MISSING,
     SOURCE_KIND_MISSING,
     as_knowledge_error,
     knowledge_error,
-)
-from tamtree_server.declarative_extensions import (
-    declarative_source_specs,
-    resolve_knowledge_source,
 )
 from tamtree_server.knowledge_indexing import (
     STAGE_INDEXING,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tamtree_ai.harness import CrewConfig, crew_config_from_flow
+from tamtree_ai.harness import CrewConfig, MemberConfig, crew_config_from_flow
 from tamtree_ai.knowledge_tool import (
     KNOWLEDGE_TOOL_ID,
     knowledge_addendum,
@@ -125,7 +125,8 @@ async def test_knowledge_never_comes_from_the_flow_json() -> None:
         _registry(),
     )
     assert config.knowledge_bases == []
-    for target in (config, *config.members):
+    targets: list[CrewConfig | MemberConfig] = [config, *config.members]
+    for target in targets:
         assert all(spec.id != KNOWLEDGE_TOOL_ID for spec in target.tools)
         assert LINE not in target.instructions
 

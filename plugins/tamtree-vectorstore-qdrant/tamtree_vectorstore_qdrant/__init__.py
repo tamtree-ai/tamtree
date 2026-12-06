@@ -287,9 +287,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
                 return
             held = (await client.count(coll, exact=True)).count
             if held:
-                raise CollectionWidthError(
-                    coll, stored_dim=int(size or 0), requested_dim=dim
-                )
+                raise CollectionWidthError(coll, stored_dim=int(size or 0), requested_dim=dim)
             await client.delete_collection(coll)
         await client.create_collection(
             coll,

@@ -18,8 +18,10 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_ai.embeddings import FAKE_EMBED_DIMS
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.indexing import IndexItem
+from tamtree_plugin_sdk.vectorstore import Chunk
 from tamtree_server.knowledge_indexing import (
     ChunkWriter,
     EmbeddingDriftError,
@@ -28,8 +30,6 @@ from tamtree_server.knowledge_indexing import (
     _upsert_with_heartbeat,
 )
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
-from tamtree_ai.embeddings import FAKE_EMBED_DIMS
-from tamtree_plugin_sdk.vectorstore import Chunk
 from tamtree_testkit.vectorstore import (
     current_memory_store,
     install_memory_store,

@@ -145,9 +145,9 @@ from tamtree_ai.events import (
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key, crew_member_fs_key
-from tamtree_ai.knowledge_tool import KNOWLEDGE_TOOL_ID, with_knowledge
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
+from tamtree_ai.knowledge_tool import KNOWLEDGE_TOOL_ID, with_knowledge
 from tamtree_ai.last_step import LastStepMiddleware, forbids_tools_by_choice
 from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
@@ -563,9 +563,7 @@ async def crew_config_from_flow(
         else:
             # Knowledge comes from an agent's attachments, never from a node's
             # own params: an inline crew has no agent to have attached any.
-            config = _crew_config(
-                {k: v for k, v in node.params.items() if k != "knowledge_bases"}
-            )
+            config = _crew_config({k: v for k, v in node.params.items() if k != "knowledge_bases"})
         # CE16: the lead's own changes go first, because every member's
         # policies are merged with the lead's below.
         await _apply_lead_overrides(
@@ -590,16 +588,15 @@ def _apply_knowledge(config: CrewConfig) -> None:
     `instructions`, so an override of either (`tools: []`, a `tool_ids` list, a
     new `instructions`) used to drop the knowledge silently. Idempotent: the
     baked copy is replaced, never doubled. Mutates in place."""
-    for target in (config, *config.members):
+    targets: list[CrewConfig | MemberConfig] = [config, *config.members]
+    for target in targets:
         if not target.knowledge_bases:
             continue
         if isinstance(target, MemberConfig) and not target.agent_id:
             # Only an agent attaches knowledge; a member spelled out inline in
             # the flow JSON gets none, whatever that JSON says.
             continue
-        tools, target.instructions = with_knowledge(
-            [], target.instructions, target.knowledge_bases
-        )
+        tools, target.instructions = with_knowledge([], target.instructions, target.knowledge_bases)
         target.tools = [
             *(spec for spec in target.tools if spec.id != KNOWLEDGE_TOOL_ID),
             *(ToolSpec.model_validate(spec) for spec in tools),

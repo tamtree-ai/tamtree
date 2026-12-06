@@ -191,7 +191,7 @@ def resolve_redactor(
             PII_DETECTOR_MISSING,
             "This knowledge base asks for sensitive data to be redacted, but no PII "
             "detector is installed on this deployment — install the guardrails pack "
-            "or turn redaction off"
+            "or turn redaction off",
         )
     return Redactor(redact_one=_detector_redactor(detector, workspace_id))
 

@@ -2679,7 +2679,10 @@ async def _error_through_the_boundary(
             settings=EngineSettings(),
             knowledge=kb_store,
             ingestor=ServerIngestor(
-                engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+                engine=engine_role_engine,
+                registry=registry,
+                object_store=store,
+                models=FakeModels(),
             ),
         )
     )

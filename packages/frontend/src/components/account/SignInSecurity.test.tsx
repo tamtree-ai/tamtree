@@ -73,7 +73,9 @@ describe('SecondFactorRow', () => {
     });
     mount(<SecondFactorRow />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
+    // The button waits for the status to load.
+    await screen.findByText(/^Off\./);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
     fireEvent.change(screen.getByLabelText('Your password'), {
       target: { value: 'my password!' },
     });
@@ -84,7 +86,10 @@ describe('SecondFactorRow', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Code from the app'), { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Turn on' }).find((b) => dialog.contains(b))!,
+    );
 
     const list = await screen.findByRole('list', { name: 'Recovery codes' });
     expect(list.querySelectorAll('li')).toHaveLength(10);

@@ -69,7 +69,8 @@
  * per-member colour picker (tile hue is derived from node kind), an inline
  * editable name in the header (CF3.1 decided that), an in-panel capability
  * strip and jump rail (`MemberReadthrough` already puts both on the canvas), a
- * Knowledge card (members have no knowledge field), and client-side skill tiles
+ * Knowledge card (a member has no knowledge of its own; one based on an agent
+ * searches that agent's), and client-side skill tiles
  * (`PickerDialog` is this app's answer to the same problem, and it is
  * search-first).
  *

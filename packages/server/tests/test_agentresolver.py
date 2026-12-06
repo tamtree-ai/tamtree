@@ -720,6 +720,12 @@ async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngin
     assert resolved["instructions"].startswith("Be helpful.")
     assert f"Support docs ({docs})" in resolved["instructions"]
     assert f"Product specs ({specs})" in resolved["instructions"]
+    # Knowledge indexing 1.8: and the bases themselves, so the harness can put
+    # the tool and the line back after a crew override replaces either.
+    assert resolved["knowledge_bases"] == [
+        {"id": docs, "name": "Support docs", "description": "Refund policy."},
+        {"id": specs, "name": "Product specs", "description": ""},
+    ]
 
 
 async def test_an_agent_without_knowledge_is_untouched(admin_engine: AsyncEngine) -> None:
@@ -732,6 +738,7 @@ async def test_an_agent_without_knowledge_is_untouched(admin_engine: AsyncEngine
     assert resolved is not None
     assert resolved["tools"] == []
     assert resolved["instructions"] == "Be helpful."
+    assert resolved["knowledge_bases"] == []
 
 
 async def test_a_deleted_knowledge_base_cannot_widen_the_allowlist(

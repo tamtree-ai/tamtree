@@ -202,7 +202,10 @@ class ExecutionContext(Protocol):
     # model_profile / model_tier / persona (content) / policies (contents, with
     # the P7.2 mandatory ones auto-attached) / skills (skill_version_ids in
     # attachment order) / tools (ToolSpec-shaped dicts), plus the crew-only
-    # `allow_general_subagents` and `memory_mode`. None = the agent is gone or
+    # `allow_general_subagents` and `memory_mode`. Since 2.16.0 also
+    # `knowledge_bases` (`{id, name, description}` per attached base); the
+    # `knowledge_search` tool and its citation line are still baked into `tools`
+    # and `instructions` as before. None = the agent is gone or
     # has no published version. Workspace-bound by the engine: a node can never
     # name another tenant's agent. A dict (not a typed model) for the same
     # reason `model_profile` is one — the sdk stays free of the AI layer.

@@ -12,19 +12,20 @@
  * ## Five facets, not seven — and why
  *
  * A member's tiles are `model · tools · skills · persona · guardrails`.
- * **Knowledge** and **memory** are deliberately absent, because a member has
- * neither:
+ * **Knowledge** and **memory** are absent, for different reasons:
  *
  * - *memory* — `_AGENT_INHERITED_FIELDS` (harness.py) excludes `memory_mode` on
  *   purpose: members are depth-1 and own no memory identity (CW10). A member
  *   memory tile could only ever say "none".
- * - *knowledge* — nothing delivers knowledge-base content to any agent runtime
- *   today (`PromptAssemblyInput.knowledge_chunks` is populated by nothing), so
- *   the facet was deferred for members at batch 3. Rendering a tile for it
- *   would promise a capability that does not exist.
+ * - *knowledge* — a member has no knowledge of its own to set, but a member
+ *   based on an agent **does** search that agent's knowledge bases: the
+ *   harness gives it the `knowledge_search` tool and its citation line after
+ *   every override (`_apply_knowledge`, knowledge indexing 1.8). No tile yet,
+ *   because the member inspector has no knowledge section for one to lead to;
+ *   the agent's page is where it is changed.
  *
- * Both should gain tiles here if and when they gain behavior. Rendering the
- * lead's seven for symmetry would be symmetry bought with a lie.
+ * Memory should gain a tile if it ever gains behavior. Rendering the lead's
+ * seven for symmetry would be symmetry bought with a lie.
  *
  * ## Inheritance — mirrors `_resolve_member_agents`, key-presence and all
  *

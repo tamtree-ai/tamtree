@@ -2,7 +2,7 @@
 (crew-essentials CE4).
 
 A built-in is not a catalog row. Like the synthetic `knowledge_search`
-attachment (`agentresolver._knowledge_tool_spec`), its `ToolSpec` is built at
+attachment (`knowledge_tool.knowledge_tool_spec`), its `ToolSpec` is built at
 graph-build time from what the version or member has switched on, so turning
 one off takes effect on the next run with nothing to clean up. What is stored
 is only `{id, allow_autonomous}` per enabled tool (`agent_versions.builtin_tools`,

@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_ai.knowledge_tool import with_knowledge
 from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS
 
 from tamtree_server.db.tenant import set_tenant
@@ -185,117 +186,6 @@ def _tool_spec(row: Any) -> dict[str, Any]:
     }
 
 
-# The synthetic attachment's `ToolSpec.id`, which is also the name the model
-# calls it by (`runtime_tool` binds `name=spec.id`). A stable slug rather than a
-# uuid because there is no catalog row behind it — and it must stay in the
-# `[A-Za-z0-9_-]` alphabet every provider accepts, which is why it is not simply
-# the entrypoint `knowledge.search`.
-KNOWLEDGE_TOOL_ID = "knowledge_search"
-KNOWLEDGE_ENTRYPOINT = "knowledge.search"
-#: E1: turns of the conversation the knowledge tool reads, for `condense`.
-KNOWLEDGE_HISTORY_TURNS = 6
-
-
-def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
-    """The synthetic `knowledge.search` attachment for an agent with knowledge
-    bases (D-K10).
-
-    Synthetic because there is nothing to attach: `agent_knowledge` names bases,
-    not tools, and the runtime it dispatches to is managed rather than
-    catalogued. Rather than seed a `tools` row per workspace and hope it stays,
-    the resolver builds the spec at graph-build time from what the version
-    actually has attached — so detaching a base takes effect on the next run
-    with no cleanup anywhere.
-
-    `config.kb_ids` is the allowlist the runtime enforces; `config.kbs` carries
-    the names, which is what makes the refusal message and the instructions
-    addendum readable. Neither is per-call `input`, deliberately: the model
-    supplies that, so an allowlist there would be one the model can rewrite.
-
-    knowledge-plugins E1: `kb_ids` (an array of the attached ids, all of them
-    when left out) replaced the single `kb_id` enum, so one call can search
-    several bases as one ranked list; the runtime still accepts `kb_id`.
-
-    Contracts 1.33.0: the spec now also declares what it takes. `kb_id` and
-    `query` are what `KnowledgeSearchRuntime` requires and refuses without, and
-    until this existed the only place a model could learn either name was the
-    instructions addendum — a sentence it had to reverse-engineer an argument
-    shape from. The `kb_id` enum is the same allowlist restated where the model
-    can see it, so it picks a legal base instead of being refused for guessing
-    one; the runtime still enforces it, because a schema is a hint and the gate
-    has to hold against a model that ignores it. `mode`, `threshold` and the
-    other retrieval knobs are deliberately left off: each falls back to the
-    base's own configuration, which is a better default than a model's guess,
-    and naming them would invite it to guess."""
-    kb_ids = [base["id"] for base in bases]
-    return {
-        "id": KNOWLEDGE_TOOL_ID,
-        "kind": "native",
-        "side_effecting": False,
-        "endpoint": None,
-        "entrypoint": KNOWLEDGE_ENTRYPOINT,
-        "mcp_server_id": None,
-        # E1: `history_turns` asks the harness for the last turns of the
-        # conversation, so a follow-up ("and the second one?") can be condensed
-        # into a question that searches well.
-        # E2: `cites` asks the harness to number the passages this tool returns
-        # and resolve the answer's `[n]` markers against them.
-        "config": {
-            "kb_ids": kb_ids,
-            "kbs": bases,
-            "history_turns": KNOWLEDGE_HISTORY_TURNS,
-            "cites": True,
-            # G2: the run's end user, for restricted bases.
-            "pass_principal": True,
-        },
-        "description": (
-            "Search the attached knowledge bases and return the matching passages,"
-            " each with its document id, metadata and citation so you can cite it."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "What to search for, in natural language.",
-                },
-                "kb_ids": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": kb_ids},
-                    "description": (
-                        "Which attached knowledge bases to search. Leave it out to search"
-                        " all of them."
-                    ),
-                },
-                "k": {
-                    "type": "integer",
-                    "description": "How many passages to return. Defaults to the base's setting.",
-                },
-            },
-            "required": ["query"],
-        },
-    }
-
-
-def _knowledge_addendum(bases: list[dict[str, str]]) -> str:
-    """One line appended to the agent's instructions naming what it can search.
-
-    A line, not the chunks: the point of retrieval is that the agent fetches
-    what it needs when it needs it, and stuffing every attached base into the
-    prompt would be the thing RAG exists to avoid. What the model cannot infer
-    on its own is which base to *pick*: since contracts 1.33.0 the tool's schema
-    enumerates the legal ids, but an id is not a subject, and choosing between
-    two bases needs their names. So that is exactly what this says and all it
-    says — the pairing of id to name, and nothing about the shape of the call,
-    which the schema now carries."""
-    listed = ", ".join(f"{base['name']} ({base['id']})" for base in bases)
-    return (
-        f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
-        " Leave kb_ids out to search all of them at once. Each passage it returns has a"
-        " number n; when you use a passage, cite it as [n] right after what it supports."
-    )
-
-
 class PostgresAgentResolver:
     def __init__(self, db: AsyncEngine) -> None:
         self._db = db
@@ -425,12 +315,10 @@ class PostgresAgentResolver:
                 for row in (await conn.execute(_MANDATORY_POLICIES_SQL, {"ws": workspace_id})).all()
                 if str(row.id) not in listed and row.content_md
             )
-        instructions = head.instructions
-        if bases:
-            # Appended rather than prepended: the author's own instructions stay
-            # the first thing the model reads, and this is a capability note.
-            tools.append(_knowledge_tool_spec(bases))
-            instructions = f"{instructions.rstrip()}\n\n{_knowledge_addendum(bases)}".lstrip()
+        # Baked in, as before, for every caller that reads `tools` and
+        # `instructions` as they stand; `knowledge_bases` lets the harness put
+        # both back after a crew override replaces either (knowledge indexing 1.8).
+        tools, instructions = with_knowledge(tools, head.instructions, bases)
         return {
             "instructions": instructions,
             "model_profile": head.model_profile_name,  # None => workspace default
@@ -441,6 +329,8 @@ class PostgresAgentResolver:
             "memory_mode": head.memory_mode,  # P6.5 recall/extraction gate
             "skills": skills,
             "tools": tools,
+            # `{id, name, description}` per attached base, in attach order.
+            "knowledge_bases": bases,
             # CE4: `{id, allow_autonomous}` entries; the harness binds them as
             # native specs (`tamtree_ai.builtin_tools`), for the lead and for a
             # member that references this agent alike. An id the registry no

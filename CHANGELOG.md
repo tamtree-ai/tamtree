@@ -54,6 +54,11 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Fixed
 
+- **Crews keep their knowledge when you change their tools or brief.** A crew
+  lead or member based on an agent with knowledge bases stopped searching them,
+  silently, as soon as the crew replaced the agent's tools (including "no
+  tools") or its instructions. It now always searches its agent's knowledge
+  bases and cites them, whatever the crew overrides.
 - **Indexing one document no longer wipes a knowledge base.** When a
   knowledge base's embedding model had changed, indexing a single new document
   dropped the whole collection in Qdrant or OpenSearch, and every other

@@ -145,6 +145,7 @@ from tamtree_ai.events import (
     set_token_sink,
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key, crew_member_fs_key
+from tamtree_ai.knowledge_tool import KNOWLEDGE_TOOL_ID, with_knowledge
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
 from tamtree_ai.interrupted_calls import InterruptedCallsMiddleware
 from tamtree_ai.last_step import LastStepMiddleware, forbids_tools_by_choice
@@ -487,6 +488,11 @@ class MemberConfig(BaseModel):
     policy_ids: list[str] = Field(default_factory=list)
     persona: str = ""
     policies: list[str] = Field(default_factory=list)
+    # Knowledge indexing 1.8: the referenced agent's attached knowledge bases
+    # (`{id, name, description}`), always taken from the agent — a member cannot
+    # set or blank them. The knowledge tool and its line are rebuilt from these
+    # after every override (`_apply_knowledge`).
+    knowledge_bases: list[dict[str, str]] = Field(default_factory=list)
 
 
 class CrewConfig(BaseModel):
@@ -517,6 +523,9 @@ class CrewConfig(BaseModel):
     # CE14: the Agent root's `output_schema` — the lead answers with an object
     # of this shape (`structured_answer`). A Crew step's own schema wins.
     output_schema: dict[str, Any] | str | None = None
+    # Knowledge indexing 1.8: the lead agent's attached knowledge bases, from
+    # the resolver. Only the agent-reference path sets them; see `MemberConfig`.
+    knowledge_bases: list[dict[str, str]] = Field(default_factory=list)
 
 
 async def crew_config_from_flow(
@@ -552,7 +561,11 @@ async def crew_config_from_flow(
             data["output_schema"] = node.params.get("output_schema")
             config = _crew_config(data)
         else:
-            config = _crew_config(node.params)
+            # Knowledge comes from an agent's attachments, never from a node's
+            # own params: an inline crew has no agent to have attached any.
+            config = _crew_config(
+                {k: v for k, v in node.params.items() if k != "knowledge_bases"}
+            )
         # CE16: the lead's own changes go first, because every member's
         # policies are merged with the lead's below.
         await _apply_lead_overrides(
@@ -564,8 +577,33 @@ async def crew_config_from_flow(
         await _resolve_member_agents(config, agents=agents, workspace_id=workspace_id)
         await _resolve_member_tool_ids(config, agents=agents, workspace_id=workspace_id)
         await _resolve_member_prompt_parts(config, agents=agents, workspace_id=workspace_id)
+        # Last, so no override above can take the knowledge away (1.8).
+        _apply_knowledge(config)
         return config
     raise ValueError("crew flow has no Agent root node")
+
+
+def _apply_knowledge(config: CrewConfig) -> None:
+    """Knowledge indexing 1.8: give the lead and every member whose agent has
+    knowledge bases the `knowledge_search` tool and its citation line, after all
+    overrides. The resolver bakes both into the agent's `tools` and
+    `instructions`, so an override of either (`tools: []`, a `tool_ids` list, a
+    new `instructions`) used to drop the knowledge silently. Idempotent: the
+    baked copy is replaced, never doubled. Mutates in place."""
+    for target in (config, *config.members):
+        if not target.knowledge_bases:
+            continue
+        if isinstance(target, MemberConfig) and not target.agent_id:
+            # Only an agent attaches knowledge; a member spelled out inline in
+            # the flow JSON gets none, whatever that JSON says.
+            continue
+        tools, target.instructions = with_knowledge(
+            [], target.instructions, target.knowledge_bases
+        )
+        target.tools = [
+            *(spec for spec in target.tools if spec.id != KNOWLEDGE_TOOL_ID),
+            *(ToolSpec.model_validate(spec) for spec in tools),
+        ]
 
 
 # Fields a referenced agent supplies to a member that did not set them itself.
@@ -628,10 +666,12 @@ async def _apply_lead_overrides(
       (`POLICIES_ARE_ADDITIVE` in the editor).
 
     `policies` itself is never taken from here. `allow_general_subagents`,
-    `memory_mode` and knowledge stay the agent's. One param rather than flat
-    keys, because a flow from before the agent reference can still carry
-    inline `instructions`/`tools` keys on this node that were never meant to
-    apply beside an `agent_id`."""
+    `memory_mode` and knowledge stay the agent's: knowledge is not a field here
+    at all, and `_apply_knowledge` puts the agent's knowledge tool and citation
+    line back after these overrides replace `tools` or `instructions`. One param
+    rather than flat keys, because a flow from before the agent reference can
+    still carry inline `instructions`/`tools` keys on this node that were never
+    meant to apply beside an `agent_id`."""
     if not isinstance(raw, dict) or not raw:
         return
     own = MemberConfig.model_validate({**raw, "name": "lead"})
@@ -730,7 +770,11 @@ async def _resolve_member_agents(
         resolved[(agent_id, version_id)] = found
 
     for member in needs:
-        _inherit_from(member, resolved[_member_ref(member)], member.model_fields_set)
+        base = resolved[_member_ref(member)]
+        _inherit_from(member, base, member.model_fields_set)
+        # Never the member's to override: what it can search is what its agent
+        # has attached (1.8).
+        member.knowledge_bases = list(base.get("knowledge_bases") or [])
 
 
 async def _resolve_member_prompt_parts(

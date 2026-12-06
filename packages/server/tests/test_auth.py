@@ -369,6 +369,10 @@ def test_every_api_route_runs_inside_workspace_context(auth_app: FastAPI) -> Non
         "/api/auth/login",
         "/api/auth/logout",
         "/api/auth/mfa/verify",  # the second sign-in step, before a session exists
+        # Sign-in through identity providers, before a session exists.
+        "/api/auth/providers",
+        "/api/auth/providers/{provider_id}/login",
+        "/api/auth/callback/{provider_id}",
     }
     checked = 0
     for route, router in _api_routes(auth_app):

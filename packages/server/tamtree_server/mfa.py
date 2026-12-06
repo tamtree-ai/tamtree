@@ -583,7 +583,7 @@ async def mfa_verify(body: MfaVerifyBody, request: Request, response: Response) 
         response,
         deps,
         user_id=user_id,
-        invite_token=body.invite_token,
+        invite_token=body.invite_token or claims.get("inv"),
         audit_metadata={"second_factor": passed},
     )
     clear_mfa_pending_cookie(response, deps)

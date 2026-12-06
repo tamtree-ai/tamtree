@@ -7319,7 +7319,7 @@
           },
           "identities": {
             "items": {
-              "$ref": "#/components/schemas/IdentityOut"
+              "$ref": "#/components/schemas/tamtree_server__endusers_api__IdentityOut"
             },
             "title": "Identities",
             "type": "array"
@@ -10911,22 +10911,25 @@
         "title": "HttpResponseSpec",
         "type": "object"
       },
-      "IdentityOut": {
+      "IdentityList": {
         "properties": {
-          "channel": {
-            "title": "Channel",
-            "type": "string"
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
           },
-          "external_id": {
-            "title": "External Id",
-            "type": "string"
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__identities__IdentityOut"
+            },
+            "title": "Items",
+            "type": "array"
           }
         },
         "required": [
-          "channel",
-          "external_id"
+          "items",
+          "has_password"
         ],
-        "title": "IdentityOut",
+        "title": "IdentityList",
         "type": "object"
       },
       "ImportRequest": {
@@ -17872,6 +17875,86 @@
           "params"
         ],
         "title": "ProposeOut",
+        "type": "object"
+      },
+      "ProviderList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProviderList",
+        "type": "object"
+      },
+      "ProviderOut": {
+        "properties": {
+          "icon": {
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "icon"
+        ],
+        "title": "ProviderOut",
+        "type": "object"
+      },
+      "ProviderStartBody": {
+        "properties": {
+          "invite_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Token"
+          },
+          "return_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return To"
+          }
+        },
+        "title": "ProviderStartBody",
+        "type": "object"
+      },
+      "ProviderStartOut": {
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "ProviderStartOut",
         "type": "object"
       },
       "PublishIn": {
@@ -26441,6 +26524,78 @@
         "title": "TestConnectionResult",
         "type": "object"
       },
+      "tamtree_server__endusers_api__IdentityOut": {
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "external_id": {
+            "title": "External Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "external_id"
+        ],
+        "title": "IdentityOut",
+        "type": "object"
+      },
+      "tamtree_server__identities__IdentityOut": {
+        "properties": {
+          "email_at_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email At Link"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "linked_at": {
+            "format": "date-time",
+            "title": "Linked At",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "issuer",
+          "email_at_link",
+          "linked_at",
+          "last_login_at"
+        ],
+        "title": "IdentityOut",
+        "type": "object"
+      },
       "tamtree_server__skills_api__SkillImportOut": {
         "properties": {
           "created": {
@@ -28705,6 +28860,92 @@
         "summary": "List Audit"
       }
     },
+    "/api/auth/callback/{provider_id}": {
+      "get": {
+        "description": "Where the provider sends the browser back. Every outcome is a redirect\nto a fixed page on this site; errors travel as a short code.",
+        "operationId": "provider_callback_api_auth_callback__provider_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Provider Callback"
+      }
+    },
     "/api/auth/email/change": {
       "post": {
         "description": "Mail a one-hour confirmation link to the new address. The current\npassword gates it, with the same throttle and audit as a password change:\na hijacked session cannot quietly move the account to another inbox.",
@@ -28781,6 +29022,56 @@
           }
         },
         "summary": "Confirm Email Change"
+      }
+    },
+    "/api/auth/identities": {
+      "get": {
+        "operationId": "list_identities_api_auth_identities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Identities"
+      }
+    },
+    "/api/auth/identities/{identity_id}": {
+      "delete": {
+        "operationId": "unlink_identity_api_auth_identities__identity_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity_id",
+            "required": true,
+            "schema": {
+              "title": "Identity Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Identity"
       }
     },
     "/api/auth/invites/accept": {
@@ -29223,6 +29514,115 @@
           }
         },
         "summary": "Change Password"
+      }
+    },
+    "/api/auth/providers": {
+      "get": {
+        "description": "The configured providers for the login page. No secrets.",
+        "operationId": "list_providers_api_auth_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Providers"
+      }
+    },
+    "/api/auth/providers/{provider_id}/link": {
+      "post": {
+        "description": "Begin linking a provider to the signed-in account.",
+        "operationId": "start_link_api_auth_providers__provider_id__link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Link"
+      }
+    },
+    "/api/auth/providers/{provider_id}/login": {
+      "post": {
+        "description": "Begin a sign-in. The editor sends the browser to `authorize_url`.",
+        "operationId": "start_login_api_auth_providers__provider_id__login_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Login"
       }
     },
     "/api/auth/register": {

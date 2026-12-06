@@ -719,15 +719,21 @@ MFA_PENDING_TTL_S = 5 * 60
 MFA_PENDING_AUD = "mfa-pending"
 
 
-def _mint_mfa_pending(deps: AuthDeps, *, user_id: str, tv: int) -> str:
+def _mint_mfa_pending(
+    deps: AuthDeps, *, user_id: str, tv: int, invite_token: str | None = None
+) -> str:
+    """`invite_token`: the invite a provider sign-in carried, so the second
+    step still redeems it (the password login page sends it again itself)."""
     now = int(time.time())
-    claims = {
+    claims: dict[str, Any] = {
         "sub": user_id,
         "tv": tv,
         "aud": MFA_PENDING_AUD,
         "iat": now,
         "exp": now + MFA_PENDING_TTL_S,
     }
+    if invite_token:
+        claims["inv"] = invite_token
     return jwt.encode(claims, deps.jwt_secret, algorithm=JWT_ALG)
 
 
@@ -748,7 +754,7 @@ def mfa_pending_cookie_name(deps: AuthDeps) -> str:
     return SECURE_MFA_PENDING_COOKIE if deps.secure_cookies else MFA_PENDING_COOKIE
 
 
-def _set_mfa_pending_cookie(response: Response, deps: AuthDeps, token: str) -> None:
+def set_mfa_pending_cookie(response: Response, deps: AuthDeps, token: str) -> None:
     response.set_cookie(
         mfa_pending_cookie_name(deps),
         token,
@@ -1227,7 +1233,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut 
     async with deps.db.connect() as conn:
         second_factor = await has_second_factor(conn, str(user.id))
     if second_factor:
-        _set_mfa_pending_cookie(
+        set_mfa_pending_cookie(
             response, deps, _mint_mfa_pending(deps, user_id=str(user.id), tv=user.token_version)
         )
         return MfaRequiredOut()

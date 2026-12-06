@@ -58,6 +58,9 @@ NON_TENANT_TABLES = {
     # its recovery codes, account-wide for the same reason.
     "user_mfa",
     "user_recovery_codes",
+    # Linked identities (migration 1796000000): a provider sign-in belongs to
+    # an account too.
+    "user_identities",
 }
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 

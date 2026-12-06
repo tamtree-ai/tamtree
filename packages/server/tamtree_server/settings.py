@@ -539,6 +539,59 @@ class Settings(BaseSettings):
     # emails (comma-separated) may too, as owners of any workspace.
     instance_operators: str = Field(default="", validation_alias="TAMTREE_INSTANCE_OPERATORS")
 
+    # Sign-in through identity providers the operator configures for the whole
+    # install (`login_providers.py`). Each block is optional; a provider shows
+    # on the login page only when its client id and secret are both set. None
+    # of them opens sign-up: see `login_accounts.py` for who gets an account.
+    auth_google_client_id: str = Field(default="", validation_alias="TAMTREE_AUTH_GOOGLE_CLIENT_ID")
+    auth_google_client_secret: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_GOOGLE_CLIENT_SECRET"
+    )
+    # Optional: only accounts of this Google Workspace domain (the `hd` claim).
+    auth_google_hosted_domain: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_GOOGLE_HOSTED_DOMAIN"
+    )
+    auth_github_client_id: str = Field(default="", validation_alias="TAMTREE_AUTH_GITHUB_CLIENT_ID")
+    auth_github_client_secret: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_GITHUB_CLIENT_SECRET"
+    )
+    # GitHub Enterprise Server, e.g. `https://github.example.com`. Empty: github.com.
+    auth_github_base_url: str = Field(default="", validation_alias="TAMTREE_AUTH_GITHUB_BASE_URL")
+    auth_gitlab_client_id: str = Field(default="", validation_alias="TAMTREE_AUTH_GITLAB_CLIENT_ID")
+    auth_gitlab_client_secret: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_GITLAB_CLIENT_SECRET"
+    )
+    # A self-managed GitLab sets its own address here.
+    auth_gitlab_issuer: str = Field(
+        default="https://gitlab.com", validation_alias="TAMTREE_AUTH_GITLAB_ISSUER"
+    )
+    auth_microsoft_client_id: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_MICROSOFT_CLIENT_ID"
+    )
+    auth_microsoft_client_secret: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_MICROSOFT_CLIENT_SECRET"
+    )
+    # `organizations` (work and school accounts), `common`, `consumers`, or a tenant id.
+    auth_microsoft_tenant: str = Field(
+        default="organizations", validation_alias="TAMTREE_AUTH_MICROSOFT_TENANT"
+    )
+    # One generic OpenID Connect issuer (Okta, Keycloak, Auth0, Cognito, …).
+    auth_oidc_issuer: str = Field(default="", validation_alias="TAMTREE_AUTH_OIDC_ISSUER")
+    auth_oidc_client_id: str = Field(default="", validation_alias="TAMTREE_AUTH_OIDC_CLIENT_ID")
+    auth_oidc_client_secret: str = Field(
+        default="", validation_alias="TAMTREE_AUTH_OIDC_CLIENT_SECRET"
+    )
+    auth_oidc_scopes: str = Field(
+        default="openid email profile", validation_alias="TAMTREE_AUTH_OIDC_SCOPES"
+    )
+    auth_oidc_label: str = Field(
+        default="Single sign-on", validation_alias="TAMTREE_AUTH_OIDC_LABEL"
+    )
+    # `example.com=<workspace id>:editor,other.org=<workspace id>:viewer`: a
+    # provider sign-in with a verified email at that domain and no account yet
+    # joins that workspace with that role.
+    auth_domain_map: str = Field(default="", validation_alias="TAMTREE_AUTH_DOMAIN_MAP")
+
     def instance_operator_emails(self) -> frozenset[str]:
         return frozenset(
             email.strip().lower() for email in self.instance_operators.split(",") if email.strip()

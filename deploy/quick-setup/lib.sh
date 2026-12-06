@@ -248,11 +248,60 @@ wait_health() {
   done
 }
 
+# ensure_admin DIR  -> sets ADMIN_EMAIL / ADMIN_PASSWORD for the stack.
+#
+# `tamtree seed --dev` (what `make dev` prints a sign-in from) refuses under
+# TAMTREE_ENV=prod, which release stacks run as, and its password is public.
+# So on a stack's first run we create the first account through the app's own
+# sign-up, with a generated password, and keep it in DIR/admin (mode 600).
+# Sign-up closes after the first account, so a 403 means someone already made
+# one (e.g. in the browser); then there is nothing to print.
+ensure_admin() {
+  local dir=$1 file="$1/admin" password code body
+  ADMIN_EMAIL=""
+  ADMIN_PASSWORD=""
+  if [ -s "$file" ]; then
+    ADMIN_EMAIL="$(sed -n 's/^EMAIL=//p' "$file")"
+    ADMIN_PASSWORD="$(sed -n 's/^PASSWORD=//p' "$file")"
+    return 0
+  fi
+  password="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-20)"
+  body="$(printf '{"name":"Admin","email":"admin@tamtree.test","password":"%s"}' "$password")"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+    -H 'X-Tamtree-Client: studio' -H 'Content-Type: application/json' \
+    -d "$body" "http://localhost:$PORT_API/api/auth/register" || true)"
+  case "$code" in
+    200|201)
+      (
+        umask 077
+        printf 'EMAIL=%s\nPASSWORD=%s\n' "admin@tamtree.test" "$password" >"$file"
+      )
+      ADMIN_EMAIL="admin@tamtree.test"
+      ADMIN_PASSWORD="$password"
+      ;;
+    403) info "an account already exists on this stack (sign-up closes after the first); sign in with it" ;;
+    *) info "could not create the first account (HTTP ${code:-no answer}); create it in the browser" ;;
+  esac
+}
+
+# print_summary WHAT STATE_DIR TARGET
 print_summary() {
   step "$1 for $TAG is up"
   info "url      $PUBLIC_URL"
+  if [ -n "${ADMIN_EMAIL:-}" ]; then
+    info "email    $ADMIN_EMAIL"
+    info "password $ADMIN_PASSWORD"
+  fi
   info "tag      $TAG"
   info "sha      $SHA"
   info "image    $IMAGE"
   info "state    $2"
+}
+
+# print_lifecycle TARGET  -> the make commands to list, stop and delete it.
+print_lifecycle() {
+  local t=$1
+  info "list     make quick-ls"
+  info "stop     make quick-down TAG=$TAG ARGS=--$t                (data kept; re-run to start again)"
+  info "cleanup  make quick-down TAG=$TAG ARGS=\"--$t --purge\"      (deletes its data, secrets and port block)"
 }

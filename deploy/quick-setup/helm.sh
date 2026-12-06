@@ -177,7 +177,8 @@ step "probe /api/health"
 wait_health "http://localhost:$PORT_API/api/health" 60 ||
   fail "http://localhost:$PORT_API/api/health did not answer (port-forward log: $PF_LOG)"
 
+ensure_admin "$STACK_DIR"
 print_summary "helm release $RELEASE in namespace $NS ($CONTEXT)" "$STACK_DIR"
 info "pods     kubectl --context $CONTEXT -n $NS get pods"
-info "stop     deploy/quick-setup/down.sh $TAG --helm"
-info "note     the port-forward stops if the api pod restarts; re-run this script to restore it"
+print_lifecycle helm
+info "note     the port-forward stops if the api pod restarts; re-run make quick-helm TAG=$TAG to restore it"

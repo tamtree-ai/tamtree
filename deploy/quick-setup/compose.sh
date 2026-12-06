@@ -155,6 +155,7 @@ dc ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-build --wait --wait-timeou
 step "probe /api/health"
 wait_health "http://localhost:$PORT_API/api/health" 120 || fail "http://localhost:$PORT_API/api/health did not answer"
 
+ensure_admin "$STACK_DIR"
 print_summary "compose project $PROJECT" "$STACK_DIR"
 info "logs     docker compose -p $PROJECT logs -f"
-info "stop     deploy/quick-setup/down.sh $TAG --compose"
+print_lifecycle compose

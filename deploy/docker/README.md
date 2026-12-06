@@ -157,6 +157,13 @@ this directory:
 `TAMTREE_JWT_SECRET`, mode 600; add your own settings below the managed lines)
 and `ports.tsv`, the port registry.
 
+**Signing in.** On a new stack the script creates the first account through
+the app's sign-up (`admin@tamtree.test`, with a generated password), keeps it
+in the stack's `admin` file (mode 600) and prints it after every run, with the
+`make quick-down` commands to stop and clean up. The `make dev` sign-in does
+not exist here: release stacks run with `TAMTREE_ENV=prod`, where
+`tamtree seed --dev` refuses to run.
+
 **Re-running a tag upgrades its stack in place**: same secrets, same port, the
 volumes kept, and `migrate` runs again. Moving a stack *back* to an older tag
 is not supported. Start that tag as its own stack instead.

@@ -75,6 +75,13 @@ moves it): the generated `rootKey`/`jwtSecret` values file (mode 600; if it is
 lost they are read back from the release's Secret) and the port-forward's pid
 and log.
 
+**Signing in.** On a new stack the script creates the first account through
+the app's sign-up (`admin@tamtree.test`, with a generated password), keeps it
+in the stack's `admin` file (mode 600) and prints it after every run, with the
+`make quick-down` commands to stop and clean up. The `make dev` sign-in does
+not exist here: release stacks run with `TAMTREE_ENV=prod`, where
+`tamtree seed --dev` refuses to run.
+
 **Re-running a tag upgrades its release in place** (`helm upgrade`, next
 revision): same secrets, same port, PVCs kept. Moving a release *back* to an
 older tag is not supported. Start that tag as its own stack instead.

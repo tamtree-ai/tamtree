@@ -56,6 +56,11 @@ ALLOWED: tuple[tuple[str, str, str], ...] = (
         r"role=ctx\.role or \"\"",
         "builds `MeOut.role` for display, and re-mints the caller's own session unchanged",
     ),
+    (
+        "server/tamtree_server/mfa.py",
+        r"role=ctx\.role or \"\"",
+        "re-mints the caller's own session unchanged after the second factor turns on or off",
+    ),
     ("server/tamtree_server/audit.py", r"\"actor_role\": ctx\.role", "audit metadata"),
     ("server/tamtree_server/audit_sweep.py", r"\"role\": ctx\.role", "denial audit metadata"),
     (

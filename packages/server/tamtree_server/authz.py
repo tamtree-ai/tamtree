@@ -1046,6 +1046,10 @@ PATH_PARAMS: dict[str, str | None] = {
     "resource_id": None,
     "plugin_name": None,
     "node_type": None,
+    # The caller's own sign-in: a configured provider's id, and one of the
+    # caller's linked identities (checked against the session user in-handler).
+    "provider_id": None,
+    "identity_id": None,
 }
 
 

@@ -46,6 +46,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import (
     AuthDeps,
@@ -66,7 +67,6 @@ from tamtree_server.auth import (
 from tamtree_server.crypto import EnvelopeCrypto, account_secret_aad
 from tamtree_server.db.tenant import set_tenant
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError
 
 __all__ = [
     "RECOVERY_CODE_COUNT",

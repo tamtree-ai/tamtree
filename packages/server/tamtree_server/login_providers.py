@@ -44,6 +44,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import (
     JWT_ALG,
@@ -67,7 +68,6 @@ from tamtree_server.login_accounts import (
 )
 from tamtree_server.oauth import authorization_code_form, build_authorize_url, pkce_pair
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError
 
 __all__ = [
     "HttpFetcher",

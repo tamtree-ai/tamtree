@@ -18,10 +18,10 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, _auth_deps
 from tamtree_server.db.tenant import set_tenant
-from tamtree_server.v1 import ApiError
 
 __all__ = [
     "IdentityTaken",

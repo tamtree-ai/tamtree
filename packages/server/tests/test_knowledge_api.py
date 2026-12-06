@@ -2654,3 +2654,66 @@ async def test_documents_carry_their_progress(
     (listed,) = (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"]
     assert (listed["progress"]["pieces_done"], listed["progress"]["pieces_total"]) == (12, 40)
     assert listed["progress"]["started_at"]
+
+
+# -- knowledge indexing 4.5: an honest playground ------------------------------
+
+
+async def test_only_an_editor_may_search_without_the_bases_scoping(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, ws_app: FastAPI
+) -> None:
+    """`filters_mode: replace` and `no_floor` shed scoping the base's owner
+    chose, so they take the right to change the base — checked here, on the
+    server, whatever the playground shows."""
+    from argon2 import PasswordHasher
+
+    kb_id = await _create_kb(api, "Scoped KB")
+    owner_ok = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "q", "no_floor": True, "filters_mode": "replace", "filters": {}},
+        headers=CSRF,
+    )
+    assert owner_ok.status_code == 200, owner_ok.text
+
+    email = f"kb-viewer-{uuid.uuid4().hex[:10]}@example.com"
+    password = "viewer pass long enough"
+    hasher = PasswordHasher(time_cost=1, memory_cost=8 * 1024, parallelism=1)
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+            )
+        ).scalar_one()
+        user = (
+            await conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, display_name)"
+                    " VALUES (:email, :hash, 'Viewer') RETURNING id"
+                ),
+                {"email": email, "hash": hasher.hash(password)},
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_memberships (workspace_id, user_id, role)"
+                " VALUES (:ws, :user, 'viewer')"
+            ),
+            {"ws": workspace_id, "user": user},
+        )
+    transport = httpx.ASGITransport(app=ws_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as viewer:
+        login = await viewer.post(
+            "/api/auth/login", json={"email": email, "password": password}, headers=CSRF
+        )
+        assert login.status_code == 200, login.text
+        plain = await viewer.post(
+            f"/api/knowledge-bases/{kb_id}/search", json={"query": "q"}, headers=CSRF
+        )
+        assert plain.status_code == 200, plain.text
+        for widened in ({"no_floor": True}, {"filters_mode": "replace", "filters": {}}):
+            refused = await viewer.post(
+                f"/api/knowledge-bases/{kb_id}/search",
+                json={"query": "q", **widened},
+                headers=CSRF,
+            )
+            assert refused.status_code == 403, refused.text

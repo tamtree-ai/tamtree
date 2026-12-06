@@ -51,7 +51,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -165,6 +165,13 @@ class RetrievalCall:
     neighbor_radius: int | None = None
     rerank: bool | None = None
     explain: bool = False
+    #: 4.5, Studio's playground only (never `/v1`, the agent tool or a node):
+    #: `replace` searches with exactly `filters`, shedding the KB's own, which
+    #: are otherwise a scoping rule a caller can narrow but not drop.
+    #: `no_floor` searches with no relevance floor at all. The route that sets
+    #: either checks the caller can manage the knowledge base.
+    filters_mode: Literal["merge", "replace"] = "merge"
+    no_floor: bool = False
     #: Extra phrasings supplied by the caller. The question is always
     #: searched; these are searched beside it and fused.
     variants: list[QueryVariant] = field(default_factory=list)
@@ -677,14 +684,24 @@ class RetrievalPipeline:
                 reranked=payload.used.reranked,
             )
         )
-        if request.threshold is not None:
+        # 4.5: a source that counted what its floor removed reports it; that
+        # entry goes here, in order, rather than trailing after `cite`.
+        reported = [stage for stage in payload.used.stages if stage.name == "threshold"]
+        if reported:
+            stages.extend(
+                replace(stage, detail={**stage.detail, "by": "source"}) for stage in reported
+            )
+        elif request.threshold is not None:
             stages.append(
                 StageTrace(name="threshold", detail={"min": request.threshold, "by": "source"})
             )
         context = len(payload.chunks) - len(hits)
         if context:
             stages.append(StageTrace(name="expand", output_count=context, detail={"by": "source"}))
-        used = payload.used
+        used = replace(
+            payload.used,
+            stages=[stage for stage in payload.used.stages if stage.name != "threshold"],
+        )
         return RetrievalPayload(
             chunks=[_label(c, source) for c in payload.chunks],
             chunk_ids=list(payload.chunk_ids),
@@ -761,7 +778,25 @@ class RetrievalPipeline:
                 **({"unavailable": missing} if missing else {}),
             )
         )
-        if call.threshold is not None or any(s.config.min_score is not None for s in sources):
+        floors = [
+            stage
+            for ranking in rankings
+            for stage in ranking.payload.used.stages
+            if stage.name == "threshold"
+        ]
+        if floors:
+            # 4.5: summed across the bases and phrasings searched.
+            stages.append(
+                StageTrace(
+                    name="threshold",
+                    input_count=sum(stage.input_count for stage in floors),
+                    output_count=sum(stage.output_count for stage in floors),
+                    detail={"by": "source"},
+                )
+            )
+        elif not call.no_floor and (
+            call.threshold is not None or any(s.config.min_score is not None for s in sources)
+        ):
             stages.append(StageTrace(name="threshold", detail={"by": "source"}))
 
         # Fuse.
@@ -899,8 +934,12 @@ class RetrievalPipeline:
             # provider that filters by who is asking. Nobody else sees it.
             principal=call.principal if _needs_principal(source) else None,
             k=k if k is not None else _as_k(call.k, config.top_k),
-            filters={**config.filters, **call.filters},
-            threshold=_as_threshold(call.threshold, config.min_score),
+            filters=(
+                dict(call.filters)
+                if call.filters_mode == "replace"
+                else {**config.filters, **call.filters}
+            ),
+            threshold=None if call.no_floor else _as_threshold(call.threshold, config.min_score),
             provider_options={
                 "mode": call.mode,
                 "alpha": call.alpha,

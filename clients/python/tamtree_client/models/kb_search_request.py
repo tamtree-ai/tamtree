@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.kb_search_request_filters_mode import KbSearchRequestFiltersMode
 from ..models.kb_search_request_order import KbSearchRequestOrder
 from ..types import UNSET, Unset
 
@@ -24,11 +25,13 @@ class KbSearchRequest:
         budget_profile (Union[None, Unset, str]):
         explain (Union[Unset, bool]):  Default: False.
         filters (Union['KbSearchRequestFiltersType0', None, Unset]):
+        filters_mode (Union[Unset, KbSearchRequestFiltersMode]):  Default: KbSearchRequestFiltersMode.MERGE.
         full_context (Union[None, Unset, bool]):
         k (Union[None, Unset, int]):
         max_rounds (Union[None, Unset, int]):
         mode (Union[None, Unset, str]):
         neighbor_radius (Union[None, Unset, int]):
+        no_floor (Union[Unset, bool]):  Default: False.
         order (Union[Unset, KbSearchRequestOrder]):  Default: KbSearchRequestOrder.RANK.
         principal (Union[None, Unset, str]):
         rerank (Union[None, Unset, bool]):
@@ -43,11 +46,13 @@ class KbSearchRequest:
     budget_profile: Union[None, Unset, str] = UNSET
     explain: Union[Unset, bool] = False
     filters: Union["KbSearchRequestFiltersType0", None, Unset] = UNSET
+    filters_mode: Union[Unset, KbSearchRequestFiltersMode] = KbSearchRequestFiltersMode.MERGE
     full_context: Union[None, Unset, bool] = UNSET
     k: Union[None, Unset, int] = UNSET
     max_rounds: Union[None, Unset, int] = UNSET
     mode: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[None, Unset, int] = UNSET
+    no_floor: Union[Unset, bool] = False
     order: Union[Unset, KbSearchRequestOrder] = KbSearchRequestOrder.RANK
     principal: Union[None, Unset, str] = UNSET
     rerank: Union[None, Unset, bool] = UNSET
@@ -87,6 +92,10 @@ class KbSearchRequest:
         else:
             filters = self.filters
 
+        filters_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.filters_mode, Unset):
+            filters_mode = self.filters_mode.value
+
         full_context: Union[None, Unset, bool]
         if isinstance(self.full_context, Unset):
             full_context = UNSET
@@ -116,6 +125,8 @@ class KbSearchRequest:
             neighbor_radius = UNSET
         else:
             neighbor_radius = self.neighbor_radius
+
+        no_floor = self.no_floor
 
         order: Union[Unset, str] = UNSET
         if not isinstance(self.order, Unset):
@@ -171,6 +182,8 @@ class KbSearchRequest:
             field_dict["explain"] = explain
         if filters is not UNSET:
             field_dict["filters"] = filters
+        if filters_mode is not UNSET:
+            field_dict["filters_mode"] = filters_mode
         if full_context is not UNSET:
             field_dict["full_context"] = full_context
         if k is not UNSET:
@@ -181,6 +194,8 @@ class KbSearchRequest:
             field_dict["mode"] = mode
         if neighbor_radius is not UNSET:
             field_dict["neighbor_radius"] = neighbor_radius
+        if no_floor is not UNSET:
+            field_dict["no_floor"] = no_floor
         if order is not UNSET:
             field_dict["order"] = order
         if principal is not UNSET:
@@ -242,6 +257,13 @@ class KbSearchRequest:
 
         filters = _parse_filters(d.pop("filters", UNSET))
 
+        _filters_mode = d.pop("filters_mode", UNSET)
+        filters_mode: Union[Unset, KbSearchRequestFiltersMode]
+        if isinstance(_filters_mode, Unset):
+            filters_mode = UNSET
+        else:
+            filters_mode = KbSearchRequestFiltersMode(_filters_mode)
+
         def _parse_full_context(data: object) -> Union[None, Unset, bool]:
             if data is None:
                 return data
@@ -286,6 +308,8 @@ class KbSearchRequest:
             return cast(Union[None, Unset, int], data)
 
         neighbor_radius = _parse_neighbor_radius(d.pop("neighbor_radius", UNSET))
+
+        no_floor = d.pop("no_floor", UNSET)
 
         _order = d.pop("order", UNSET)
         order: Union[Unset, KbSearchRequestOrder]
@@ -354,11 +378,13 @@ class KbSearchRequest:
             budget_profile=budget_profile,
             explain=explain,
             filters=filters,
+            filters_mode=filters_mode,
             full_context=full_context,
             k=k,
             max_rounds=max_rounds,
             mode=mode,
             neighbor_radius=neighbor_radius,
+            no_floor=no_floor,
             order=order,
             principal=principal,
             rerank=rerank,

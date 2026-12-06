@@ -95,11 +95,21 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
   ...overrides,
 });
 
-function renderPlayground(base: KnowledgeBase = kb()) {
+const applyMock = vi.fn();
+const showDocumentsMock = vi.fn();
+
+/** An editor by default (4.5: `canManage`), since most tests are about what
+ *  tuning sends; the viewer tests say so. */
+function renderPlayground(base: KnowledgeBase = kb(), { canManage = true } = {}) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <SearchPlayground kb={base} />
+      <SearchPlayground
+        kb={base}
+        canManage={canManage}
+        onApply={applyMock}
+        onShowDocuments={showDocumentsMock}
+      />
     </QueryClientProvider>,
   );
 }
@@ -131,16 +141,19 @@ describe('SearchPlayground', () => {
     expect(searchMock.mock.calls[0][1].query).toBe('refunds');
   });
 
-  it('sends the KB defaults when nothing is tuned', async () => {
+  it('searches exactly as an agent would when nothing is tuned (4.5)', async () => {
+    // Sending the base's settings back as overrides would bypass its query
+    // pipeline and freeze them at mount; sending nothing lets the server apply
+    // them, as it does for an agent.
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ retriever_top_k: 7, retriever_mode: 'hybrid' }));
+    expect(screen.getByLabelText('Results')).toHaveValue(7);
     await runSearch();
-    expect(searchMock.mock.calls[0][1]).toMatchObject({
-      query: 'refunds',
-      mode: 'hybrid',
-      k: 7,
-      explain: false,
-    });
+    const body = searchMock.mock.calls[0][1];
+    expect(body).toMatchObject({ query: 'refunds', explain: false });
+    for (const key of ['mode', 'k', 'threshold', 'alpha', 'filters', 'rerank', 'no_floor']) {
+      expect(body).not.toHaveProperty(key);
+    }
   });
 
   it('sends tuned parameters, including the balance, from the tuning row', async () => {
@@ -154,8 +167,9 @@ describe('SearchPlayground', () => {
       k: 3,
       threshold: 0.01,
       explain: true,
-      alpha: 0.5,
     });
+    // Untouched, so the base's own balance applies.
+    expect(searchMock.mock.calls[0][1]).not.toHaveProperty('alpha');
   });
 
   it('shows the balance slider only for hybrid, and sends no balance otherwise', async () => {
@@ -165,15 +179,15 @@ describe('SearchPlayground', () => {
     // a setting with nowhere to apply.
     expect(screen.queryByLabelText('Keywords to Meaning')).not.toBeInTheDocument();
     await runSearch();
-    expect(searchMock.mock.calls[0][1].alpha).toBeNull();
+    expect(searchMock.mock.calls[0][1].alpha).toBeUndefined();
   });
 
-  it('starts from the KB’s own filters and sends them (P4.2)', async () => {
+  it('shows the KB’s own filters, and leaves them to the server (P4.2, 4.5)', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
     expect(screen.getByLabelText('Field')).toHaveTextContent('country');
     await runSearch();
-    expect(searchMock.mock.calls[0][1].filters).toEqual({ country: 'LK' });
+    expect(searchMock.mock.calls[0][1].filters).toBeUndefined();
   });
 
   it('sends no filters at all when there are none', async () => {
@@ -190,7 +204,8 @@ describe('SearchPlayground', () => {
     renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
     fireEvent.click(screen.getByLabelText('Remove filter country'));
     await runSearch();
-    expect(searchMock.mock.calls[0][1].filters).toBeUndefined();
+    // Replace, or the server would merge the removed filter straight back.
+    expect(searchMock.mock.calls[0][1]).toMatchObject({ filters: {}, filters_mode: 'replace' });
   });
 
   it('shows the balance slider for hybrid', () => {
@@ -212,9 +227,11 @@ describe('SearchPlayground', () => {
     await runSearch();
     // Relative to the top hit, so the best is always 100% — an RRF score has no
     // absolute meaning to report.
-    await screen.findByText('100% match');
-    expect(screen.getByText('50% match')).toBeInTheDocument();
-    expect(screen.getByText('25% match')).toBeInTheDocument();
+    await screen.findByText(/^100% match/);
+    expect(screen.getByText(/^50% match/)).toBeInTheDocument();
+    expect(screen.getByText(/^25% match/)).toBeInTheDocument();
+    // 4.5: and the raw score, which is what the floor is set in.
+    expect(screen.getByText(/score 0\.040/)).toBeInTheDocument();
     // Never "confidence": the number cannot support that reading.
     expect(screen.queryByText(/confidence/i)).not.toBeInTheDocument();
   });
@@ -252,13 +269,44 @@ describe('SearchPlayground', () => {
     expect(await screen.findByText(/is supported/)).toBeInTheDocument();
   });
 
-  it('suggests lowering the floor when nothing matched', async () => {
-    searchMock.mockResolvedValue(result({ chunks: [] }));
-    renderPlayground();
+  it('says the floor emptied the results, and offers to search without it (4.5)', async () => {
+    const empty = result({ chunks: [] });
+    searchMock.mockResolvedValue({
+      ...empty,
+      used: {
+        ...empty.used,
+        stages: [
+          { name: 'threshold', duration_ms: 0, input_count: 4, output_count: 0, detail: {} },
+        ],
+      },
+    });
+    renderPlayground(kb({ retriever_min_score: 0.5 }));
     await runSearch();
-    expect(
-      await screen.findByText('No matches — try lowering the relevance floor.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId('search-empty')).toHaveTextContent(
+      'The relevance floor of 0.5 removed 4 results.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Search without the floor' }));
+    expect(screen.getByText('Testing unsaved settings')).toBeInTheDocument();
+  });
+
+  it('says when nothing matched because there is nothing yet (4.5)', async () => {
+    searchMock.mockResolvedValue(result({ chunks: [] }));
+    renderPlayground(kb({ document_count: 0 }));
+    await runSearch();
+    expect(await screen.findByTestId('search-empty')).toHaveTextContent(
+      'This knowledge base has no documents yet.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add some' }));
+    expect(showDocumentsMock).toHaveBeenCalled();
+  });
+
+  it('says when documents are still being indexed (4.5)', async () => {
+    searchMock.mockResolvedValue(result({ chunks: [] }));
+    renderPlayground(kb({ active_document_count: 3 }));
+    await runSearch();
+    expect(await screen.findByTestId('search-empty')).toHaveTextContent(
+      '3 documents are still being indexed',
+    );
   });
 
   it('echoes the config the search actually used', async () => {
@@ -334,18 +382,21 @@ describe('SearchPlayground', () => {
 
   // -- P5.2: re-ranking ---------------------------------------------------------
 
-  it('starts re-ranking on for a KB that has it configured', async () => {
+  it('shows re-ranking on for a KB that has it configured, and inherits it', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ rerank_profile: 'reranker' }));
+    expect(screen.getByLabelText('Re-rank the results')).toBeChecked();
     await runSearch();
-    expect(searchMock.mock.calls[0][1].rerank).toBe(true);
+    expect(searchMock.mock.calls[0][1].rerank).toBeUndefined();
   });
 
-  it('leaves it off for a KB that does not', async () => {
+  it('sends re-ranking only once it is switched for this test', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground();
+    expect(screen.getByLabelText('Re-rank the results')).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText('Re-rank the results'));
     await runSearch();
-    expect(searchMock.mock.calls[0][1].rerank).toBe(false);
+    expect(searchMock.mock.calls[0][1].rerank).toBe(true);
   });
 
   it('turns re-ranking on from the tuning row', async () => {
@@ -519,5 +570,69 @@ describe('SearchPlayground — restricted bases (knowledge-plugins G2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     expect(searchMock.mock.calls[0][1].principal).toBe('alice');
+  });
+
+  // -- 4.5: an honest playground ---------------------------------------------
+
+  it('marks tuned searches, and resets back to the base', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ retriever_top_k: 5 }));
+    expect(screen.queryByText('Testing unsaved settings')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Results'), { target: { value: '9' } });
+    expect(screen.getByText('Testing unsaved settings')).toBeInTheDocument();
+    expect(screen.getByText(/Changed for this test/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.queryByText('Testing unsaved settings')).toBeNull();
+    expect(screen.getByLabelText('Results')).toHaveValue(5);
+  });
+
+  it('hands the tuning to Settings with Apply', async () => {
+    renderPlayground();
+    fireEvent.change(screen.getByLabelText('Results'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to knowledge base' }));
+    expect(applyMock).toHaveBeenCalledWith({ k: 9, threshold: 0.2 });
+  });
+
+  it('clearing a floor the base has means "no floor", for an editor', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ retriever_min_score: 0.3 }));
+    fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '' } });
+    await runSearch();
+    expect(searchMock.mock.calls[0][1]).toMatchObject({ no_floor: true });
+    expect(searchMock.mock.calls[0][1]).not.toHaveProperty('threshold');
+  });
+
+  it('keeps a viewer inside the base’s scoping', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ retriever_filters: { country: 'LK' }, retriever_min_score: 0.3 }), {
+      canManage: false,
+    });
+    // The filters are shown, not editable, and there is no Apply.
+    expect(screen.getByText('country = LK')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Field')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '' } });
+    expect(screen.queryByText('Testing unsaved settings')).toBeNull();
+    await runSearch();
+    expect(searchMock.mock.calls[0][1]).not.toHaveProperty('no_floor');
+  });
+
+  it('asks only an editor who to search as', () => {
+    renderPlayground(kb({ restricted: true }), { canManage: false });
+    expect(screen.queryByLabelText('Search as')).toBeNull();
+    expect(screen.getByText(/Only someone who can change it can test it/)).toBeInTheDocument();
+  });
+
+  it('turns an error code into what to do about it', async () => {
+    const { ApiError } = await import('../../lib/api');
+    searchMock.mockRejectedValue(
+      new ApiError(503, { code: 'store_unavailable', message: 'qdrant: connection refused' }),
+    );
+    renderPlayground();
+    await runSearch();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t reach the vector store. Check its connection in Settings, then try again.',
+    );
   });
 });

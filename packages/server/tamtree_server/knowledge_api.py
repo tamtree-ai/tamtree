@@ -40,6 +40,7 @@ from tamtree_plugin_sdk.knowledge_provider import (
 from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import AuthzDep
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
@@ -1083,6 +1084,11 @@ class KbSearchRequest(BaseModel):
     also_search: list[str] = Field(default_factory=list, max_length=9)
     #: G2: search as this end user — what a restricted base would show them.
     principal: str | None = Field(default=None, max_length=500)
+    #: 4.5, editors only: `replace` searches with exactly `filters`, without
+    #: the KB's own merged back in; `no_floor` with no relevance floor. The
+    #: playground's way to test what a setting change would do before saving it.
+    filters_mode: Literal["merge", "replace"] = "merge"
+    no_floor: bool = False
 
 
 class SearchChunkOut(BaseModel):
@@ -1135,7 +1141,7 @@ class KbSearchResponse(BaseModel):
 
 @knowledge_router.post("/{kb_id}/search")
 async def search_kb(
-    kb_id: str, body: KbSearchRequest, ctx: WorkspaceDep, deps: DepsDep
+    kb_id: str, body: KbSearchRequest, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
 ) -> KbSearchResponse:
     """Run a retrieval against a KB and return the ranked chunks (P1.2, D-K10).
 
@@ -1149,6 +1155,15 @@ async def search_kb(
     data, never fed to a model. Any path that does feed a model — the agent
     tool, the flow node — keeps the wrapping.
     """
+    if (body.filters_mode == "replace" or body.no_floor) and not authz.can("write:knowledge"):
+        # 4.5: a KB's filters and floor are scoping its owner chose; shedding
+        # them is a test of a settings change, so it takes the right to make one.
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only someone who can change this knowledge base can search without its"
+            " filters or its relevance floor.",
+        )
     service = _retrieval_service(deps)
     try:
         result = await service.search(
@@ -1171,6 +1186,8 @@ async def search_kb(
             full_context=body.full_context,
             max_rounds=body.max_rounds,
             principal=body.principal,
+            filters_mode=body.filters_mode,
+            no_floor=body.no_floor,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error

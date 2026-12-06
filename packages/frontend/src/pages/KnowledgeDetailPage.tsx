@@ -96,6 +96,7 @@ import {
   type SyncFrequency,
 } from '../lib/knowledge';
 import { useDocumentUploadRules } from '../lib/useDocumentUploadRules';
+import { useCan } from '../lib/session';
 import { formatDuration } from '../lib/format';
 import { cn } from '../lib/utils';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
@@ -439,6 +440,9 @@ export type KbTab = (typeof KB_TABS)[number];
 const DOC_PAGE_SIZE = 50;
 
 function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
+  // 4.5: whether the playground may shed the base's filters or floor, search
+  // as someone, or copy its tuning into Settings. The server checks it again.
+  const canManage = useCan('write:knowledge');
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
   const tab: KbTab = (KB_TABS as readonly string[]).includes(requested ?? '')
@@ -1209,7 +1213,29 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </TabsContent>
 
           <TabsContent value="test">
-            <SearchPlayground kb={kb} />
+            <SearchPlayground
+              kb={kb}
+              canManage={canManage}
+              onShowDocuments={() => setTab('documents')}
+              onApply={(tuning) => {
+                // 4.5: into the draft, not saved — the Settings tab shows it
+                // as unsaved, and Save is still the one way to change the base.
+                edit({
+                  ...(tuning.mode !== undefined && { retriever_mode: tuning.mode }),
+                  ...(tuning.k !== undefined && { retriever_top_k: String(tuning.k) }),
+                  ...(tuning.threshold !== undefined && {
+                    retriever_min_score: tuning.threshold === null ? '' : String(tuning.threshold),
+                  }),
+                  ...(tuning.alpha !== undefined && { retriever_hybrid_alpha: tuning.alpha }),
+                  ...(tuning.radius !== undefined && {
+                    retriever_neighbor_radius: tuning.radius,
+                  }),
+                  ...(tuning.filters !== undefined && { retriever_filters: tuning.filters }),
+                });
+                setTab('settings');
+                toast('Copied to the settings. Save to make agents use them.', 'success');
+              }}
+            />
           </TabsContent>
 
           <TabsContent value="settings">

@@ -401,6 +401,7 @@ from .kb_pipeline import KbPipeline
 from .kb_pipeline_on_error import KbPipelineOnError
 from .kb_query_pipeline import KbQueryPipeline
 from .kb_search_request import KbSearchRequest
+from .kb_search_request_filters_mode import KbSearchRequestFiltersMode
 from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
 from .kb_search_request_order import KbSearchRequestOrder
 from .kb_search_response import KbSearchResponse
@@ -1301,6 +1302,7 @@ __all__ = (
     "KbPipelineOnError",
     "KbQueryPipeline",
     "KbSearchRequest",
+    "KbSearchRequestFiltersMode",
     "KbSearchRequestFiltersType0",
     "KbSearchRequestOrder",
     "KbSearchResponse",

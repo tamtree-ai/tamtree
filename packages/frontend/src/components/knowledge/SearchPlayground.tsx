@@ -39,11 +39,12 @@ import {
   type SearchStageTrace,
   type SearchUsedConfig,
 } from '../../lib/knowledge';
+import { ApiError } from '../../lib/api';
 import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import { degradedNotice } from '../../lib/vectorStores';
 import { FilterBuilder, type FilterMap } from './FilterBuilder';
-import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '../ui';
+import { Badge, Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '../ui';
 
 /** Escape a query term before it goes into a `RegExp` — a query is free text,
  *  and `c++` or `a(b` would otherwise throw rather than highlight. */
@@ -290,28 +291,77 @@ function Contributions({
   );
 }
 
-export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
+/**
+ * 4.5: what the tuning sidebar changes for this test. Absent means "the
+ * knowledge base's own setting", which is what an agent searches with, so an
+ * untouched playground sends nothing and searches exactly as an agent would.
+ * `threshold: null` is "no floor at all"; `filters` replaces the base's own.
+ */
+export interface PlaygroundTuning {
+  mode?: RetrieverMode;
+  k?: number;
+  threshold?: number | null;
+  alpha?: number;
+  radius?: number;
+  filters?: FilterMap;
+  rerank?: boolean;
+}
+
+export function SearchPlayground({
+  kb,
+  canManage = false,
+  onApply,
+  onShowDocuments,
+}: {
+  kb: KnowledgeBase;
+  /** Whether the viewer may change this knowledge base. Shedding its filters
+   *  or floor, searching as someone, and Apply all take that right; the
+   *  server checks it again. */
+  canManage?: boolean;
+  /** Copy the tuning into the base's unsaved Settings. */
+  onApply?: (tuning: PlaygroundTuning) => void;
+  /** Open the documents, from an empty result that is explained by them. */
+  onShowDocuments?: () => void;
+}) {
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
-  const [topK, setTopK] = useState(String(kb.retriever_top_k));
-  const [threshold, setThreshold] = useState(
-    kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
-  );
-  // Starts from the KB's own balance; `null` there means unweighted, which the
-  // slider shows as the midpoint without claiming the user chose it.
-  const [alpha, setAlpha] = useState(kb.retriever_hybrid_alpha ?? 0.5);
-  const [radius, setRadius] = useState(kb.retriever_neighbor_radius);
-  const [filters, setFilters] = useState<FilterMap>(kb.retriever_filters ?? {});
-  // Starts from whether the KB has re-ranking configured, so the playground
-  // shows what an agent would get before anything is touched.
-  const [rerank, setRerank] = useState(kb.rerank_profile !== '');
+  // 4.5: the inherited values are read from `kb` on every render, so they
+  // re-seed by themselves when the stored base changes; only the override
+  // layer is state.
+  const [tuning, setTuning] = useState<PlaygroundTuning>({});
+  const inherited = {
+    mode: kb.retriever_mode as RetrieverMode,
+    k: kb.retriever_top_k,
+    threshold: kb.retriever_min_score,
+    // `null` on the base means unweighted, which the slider shows as the
+    // midpoint without claiming anyone chose it.
+    alpha: kb.retriever_hybrid_alpha ?? 0.5,
+    radius: kb.retriever_neighbor_radius,
+    filters: kb.retriever_filters ?? {},
+    rerank: kb.rerank_profile !== '',
+  };
+  const mode = tuning.mode ?? inherited.mode;
+  const topK = tuning.k ?? inherited.k;
+  const threshold = tuning.threshold !== undefined ? tuning.threshold : inherited.threshold;
+  const alpha = tuning.alpha ?? inherited.alpha;
+  const radius = tuning.radius ?? inherited.radius;
+  const filters = tuning.filters ?? inherited.filters;
+  const rerank = tuning.rerank ?? inherited.rerank;
+  const tuned = Object.keys(tuning).length > 0;
+  const change = <K extends keyof PlaygroundTuning>(key: K, value: PlaygroundTuning[K]) =>
+    setTuning((current) => ({ ...current, [key]: value }));
+  const undo = (key: keyof PlaygroundTuning) =>
+    setTuning((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   const [explain, setExplain] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // F3: other knowledge bases to search with this one, as one ranked list —
   // what an agent with several attached bases sees.
   const [alsoSearch, setAlsoSearch] = useState<string[]>([]);
   // G2: a restricted base answers only for a known user, so the playground
-  // asks who to search as rather than failing every search.
+  // asks who to search as rather than failing every search. Editors only.
   const [principal, setPrincipal] = useState('');
   const others = useQuery({
     queryKey: ['knowledge-bases'],
@@ -325,21 +375,27 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   );
 
   const search = useMutation({
+    // 4.5: only what was changed is sent. Everything else is the base's own
+    // setting, resolved by the server exactly as for an agent — including the
+    // query pipeline, which a request that names every knob would bypass.
     mutationFn: () =>
       searchKnowledgeBase(kb.id, {
         query: query.trim(),
-        mode,
-        k: Number(topK),
-        threshold: threshold.trim() === '' ? null : Number(threshold),
-        // Only hybrid fuses two lists, so sending a balance in any other mode
-        // would be a setting with nowhere to apply.
-        alpha: mode === 'hybrid' ? alpha : null,
-        neighbor_radius: radius,
-        // Sent as `undefined` rather than `{}` when empty: an empty object is a
-        // filter that matches everything, which is the same result by luck, but
-        // the `used` echo should say the search ran unfiltered.
-        filters: Object.keys(filters).length > 0 ? filters : undefined,
-        rerank,
+        ...(tuning.mode !== undefined && { mode: tuning.mode }),
+        ...(tuning.k !== undefined && { k: tuning.k }),
+        ...(tuning.threshold !== undefined &&
+          (tuning.threshold === null ? { no_floor: true } : { threshold: tuning.threshold })),
+        // Only hybrid fuses two lists, so a balance in any other mode would be
+        // a setting with nowhere to apply.
+        ...(tuning.alpha !== undefined && mode === 'hybrid' && { alpha: tuning.alpha }),
+        ...(tuning.radius !== undefined && { neighbor_radius: tuning.radius }),
+        // Replace, not merge: the sidebar shows the whole filter set, so that
+        // set is what runs. Merging would put back a key just removed.
+        ...(tuning.filters !== undefined && {
+          filters: tuning.filters,
+          filters_mode: 'replace' as const,
+        }),
+        ...(tuning.rerank !== undefined && { rerank: tuning.rerank }),
         explain,
         also_search: alsoSearch.length > 0 ? alsoSearch : undefined,
         principal: principal.trim() || undefined,
@@ -357,6 +413,9 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const maxScore = matches.length > 0 ? Math.max(...matches.map((c) => c.score)) : 0;
   const canSearch =
     query.trim() !== '' && !search.isPending && (!kb.restricted || principal.trim() !== '');
+  // 4.5: what the relevance floor took, from the stage that applied it.
+  const floorStage = search.data?.used.stages?.find((stage) => stage.name === 'threshold');
+  const floorRemoved = floorStage ? floorStage.input_count - floorStage.output_count : 0;
 
   const submit = () => {
     if (canSearch) search.mutate();
@@ -391,7 +450,13 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             </Button>
           </div>
 
-          {kb.restricted && (
+          {kb.restricted && !canManage && (
+            <p className="mt-2 text-xs text-ink-3">
+              This knowledge base is restricted: each person sees only what they are allowed to. Only
+              someone who can change it can test it as a particular person.
+            </p>
+          )}
+          {kb.restricted && canManage && (
             <div className="mt-2 flex flex-col gap-1">
               <Input
                 aria-label="Search as"
@@ -406,15 +471,24 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
           )}
 
           {search.isError && (
-            <p className="mt-3 text-sm text-danger-ink">
-              {search.error instanceof Error ? search.error.message : 'Something went wrong.'}
+            <p className="mt-3 text-sm text-danger-ink" role="alert">
+              {searchErrorCopy(search.error)}
             </p>
           )}
 
           {search.isSuccess && search.data && (
             <div className="mt-3">
               {matches.length === 0 ? (
-                <p className="text-sm text-ink-3">No matches — try lowering the relevance floor.</p>
+                <EmptyReason
+                  kb={kb}
+                  floorRemoved={floorRemoved}
+                  threshold={threshold}
+                  filters={filters}
+                  canManage={canManage}
+                  onShowDocuments={onShowDocuments}
+                  onDropFloor={() => change('threshold', null)}
+                  onDropFilters={() => change('filters', {})}
+                />
               ) : (
                 <>
                 {federated && <Contributions matches={matches} nameOf={nameOf} />}
@@ -447,7 +521,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                             </span>
                           ) : (
                             <span className="shrink-0 text-xs text-ink-3">
-                              {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
+                              {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match{' · '}score {chunk.score.toFixed(3)}
                             </span>
                           )}
                         </div>
@@ -479,6 +553,11 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                 </ol>
                 </>
               )}
+              {matches.length > 0 && floorRemoved > 0 && (
+                <p className="mt-2 text-xs text-ink-3">
+                  The relevance floor removed {floorRemoved} more.
+                </p>
+              )}
               <UsedSummary used={search.data.used} nameOf={nameOf} />
             </div>
           )}
@@ -489,13 +568,32 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
           className="flex flex-col gap-3 self-start rounded border border-line-2 bg-surface p-4"
         >
           <div>
-            <h3 className="text-sm font-semibold text-ink">Tuning</h3>
-            <p className="mt-0.5 text-xs text-ink-3">For this test only. Nothing here is saved.</p>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-ink">Tuning</h3>
+              {tuned && <Badge tone="warn">Testing unsaved settings</Badge>}
+            </div>
+            <p className="mt-0.5 text-xs text-ink-3">
+              {tuned
+                ? 'These searches use the changes below, not what agents use.'
+                : 'Searches use this knowledge base’s own settings, as an agent would.'}
+            </p>
+            {tuned && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button variant="ghost" onClick={() => setTuning({})}>
+                  Reset
+                </Button>
+                {canManage && onApply && (
+                  <Button variant="secondary" onClick={() => onApply(tuning)}>
+                    Apply to knowledge base
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           <div className="grid gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pg-mode-${kb.id}`}>Search mode</Label>
-              <Select value={mode} onValueChange={(value) => setMode(value as RetrieverMode)}>
+              <Select value={mode} onValueChange={(value) => change('mode', value as RetrieverMode)}>
                 <SelectTrigger id={`pg-mode-${kb.id}`} aria-label="Search mode">
                   <SelectValue />
                 </SelectTrigger>
@@ -507,6 +605,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                   ))}
                 </SelectContent>
               </Select>
+              <Origin changed={tuning.mode !== undefined} onUndo={() => undo('mode')} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pg-k-${kb.id}`}>Results</Label>
@@ -515,9 +614,14 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                 type="number"
                 min={1}
                 max={50}
-                value={topK}
-                onChange={(event) => setTopK(event.target.value)}
+                value={String(topK)}
+                onChange={(event) =>
+                  event.target.value === ''
+                    ? undo('k')
+                    : change('k', Number(event.target.value))
+                }
               />
+              <Origin changed={tuning.k !== undefined} onUndo={() => undo('k')} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pg-threshold-${kb.id}`}>Relevance floor</Label>
@@ -527,9 +631,17 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                 min={0}
                 step={0.01}
                 placeholder="none"
-                value={threshold}
-                onChange={(event) => setThreshold(event.target.value)}
+                value={threshold === null ? '' : String(threshold)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  // Clearing it means "no floor" — which, over a base that has
+                  // one, is a change only an editor may test.
+                  if (value !== '') change('threshold', Number(value));
+                  else if (inherited.threshold !== null && canManage) change('threshold', null);
+                  else undo('threshold');
+                }}
               />
+              <Origin changed={tuning.threshold !== undefined} onUndo={() => undo('threshold')} />
             </div>
           </div>
 
@@ -543,19 +655,20 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
                 max={1}
                 step={0.05}
                 value={[alpha]}
-                onValueChange={([next]) => setAlpha(next)}
+                onValueChange={([next]) => change('alpha', next)}
               />
               <div className="flex justify-between text-xs text-ink-3">
                 <span>Keywords</span>
                 <span>{Math.round(alpha * 100)}% meaning</span>
                 <span>Meaning</span>
               </div>
+              <Origin changed={tuning.alpha !== undefined} onUndo={() => undo('alpha')} />
             </div>
           )}
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`pg-neighbors-${kb.id}`}>Include surrounding text</Label>
-            <Select value={String(radius)} onValueChange={(value) => setRadius(Number(value))}>
+            <Select value={String(radius)} onValueChange={(value) => change('radius', Number(value))}>
               <SelectTrigger id={`pg-neighbors-${kb.id}`} aria-label="Include surrounding text">
                 <SelectValue />
               </SelectTrigger>
@@ -570,16 +683,30 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             <p className="text-xs text-ink-3">
               Adds the pieces next to each match. Useful when an answer straddles a boundary.
             </p>
+            <Origin changed={tuning.radius !== undefined} onUndo={() => undo('radius')} />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <Label>Only search documents where…</Label>
-            <FilterBuilder
-              value={filters}
-              onChange={setFilters}
-              kbId={kb.id}
-              idPrefix={`pg-${kb.id}`}
-            />
+            {canManage ? (
+              <FilterBuilder
+                value={filters}
+                onChange={(next) => change('filters', next)}
+                kbId={kb.id}
+                idPrefix={`pg-${kb.id}`}
+              />
+            ) : (
+              // A base's filters scope what it answers; only an editor may
+              // test without them.
+              <p className="text-xs text-ink-2">
+                {Object.keys(filters).length > 0
+                  ? Object.entries(filters)
+                      .map(([key, value]) => `${key} = ${String(value)}`)
+                      .join(', ')
+                  : 'No filters'}
+              </p>
+            )}
+            <Origin changed={tuning.filters !== undefined} onUndo={() => undo('filters')} />
           </div>
 
           {searchable.length > 0 && (
@@ -612,7 +739,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             <input
               type="checkbox"
               checked={rerank}
-              onChange={(event) => setRerank(event.target.checked)}
+              onChange={(event) => change('rerank', event.target.checked)}
             />
             Re-rank the results
           </label>
@@ -628,5 +755,108 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** 4.5: where a tuning value comes from, under its control. An inherited row
+ *  says so in grey; a changed one says it is for this test and offers Undo. */
+function Origin({ changed, onUndo }: { changed: boolean; onUndo: () => void }) {
+  if (!changed) return <span className="text-xs text-ink-3">From this knowledge base</span>;
+  return (
+    <span className="text-xs text-warn-ink">
+      Changed for this test ·{' '}
+      <button type="button" className="underline underline-offset-2" onClick={onUndo}>
+        Undo
+      </button>
+    </span>
+  );
+}
+
+/** 4.5: what a failed search means for the person testing, by its code. */
+function searchErrorCopy(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'needs_storage':
+        return 'Choose where this knowledge lives (Settings › Storage) before searching it.';
+      case 'draft':
+        return 'Finish setting up this knowledge base before searching it.';
+      case 'store_unavailable':
+        return 'Couldn’t reach the vector store. Check its connection in Settings, then try again.';
+      case 'provider_error':
+        return `The knowledge provider returned an error: ${error.message}`;
+      default:
+        return error.message || 'The search failed.';
+    }
+  }
+  return error instanceof Error ? error.message : 'The search failed.';
+}
+
+/** 4.5: why a search found nothing, most specific cause first. It used to
+ *  say "try lowering the relevance floor" whatever the cause. */
+function EmptyReason({
+  kb,
+  floorRemoved,
+  threshold,
+  filters,
+  canManage,
+  onShowDocuments,
+  onDropFloor,
+  onDropFilters,
+}: {
+  kb: KnowledgeBase;
+  floorRemoved: number;
+  threshold: number | null;
+  filters: FilterMap;
+  canManage: boolean;
+  onShowDocuments?: () => void;
+  onDropFloor: () => void;
+  onDropFilters: () => void;
+}) {
+  const link = (label: string, onClick: () => void) => (
+    <button type="button" className="text-brand-ink hover:underline" onClick={onClick}>
+      {label}
+    </button>
+  );
+  const filterCount = Object.keys(filters).length;
+  let reason: React.ReactNode;
+  if (kb.document_count === 0) {
+    reason = (
+      <>
+        This knowledge base has no documents yet.{' '}
+        {onShowDocuments && link('Add some', onShowDocuments)}
+      </>
+    );
+  } else if (kb.active_document_count > 0) {
+    reason = (
+      <>
+        Nothing matched, but {kb.active_document_count} document
+        {kb.active_document_count === 1 ? ' is' : 's are'} still being indexed and can’t be found
+        yet. {onShowDocuments && link('See the documents', onShowDocuments)}
+      </>
+    );
+  } else if (floorRemoved > 0 && threshold !== null) {
+    reason = (
+      <>
+        The relevance floor of {threshold} removed {floorRemoved} result
+        {floorRemoved === 1 ? '' : 's'}. {canManage && link('Search without the floor', onDropFloor)}
+      </>
+    );
+  } else if (filterCount > 0) {
+    reason = (
+      <>
+        Nothing matched the filter{filterCount === 1 ? '' : 's'}{' '}
+        {Object.entries(filters)
+          .map(([key, value]) => `${key} = ${String(value)}`)
+          .join(', ')}
+        . {canManage && link('Search without filters', onDropFilters)}
+      </>
+    );
+  } else {
+    reason = 'Nothing in this knowledge base matched. Try other words.';
+  }
+  return (
+    <p className="text-sm text-ink-3" data-testid="search-empty">
+      {reason}
+    </p>
   );
 }

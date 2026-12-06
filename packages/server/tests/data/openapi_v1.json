@@ -12797,6 +12797,15 @@
             ],
             "title": "Filters"
           },
+          "filters_mode": {
+            "default": "merge",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "title": "Filters Mode",
+            "type": "string"
+          },
           "full_context": {
             "anyOf": [
               {
@@ -12858,6 +12867,11 @@
               }
             ],
             "title": "Neighbor Radius"
+          },
+          "no_floor": {
+            "default": false,
+            "title": "No Floor",
+            "type": "boolean"
           },
           "order": {
             "default": "rank",

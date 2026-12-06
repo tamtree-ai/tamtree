@@ -509,6 +509,11 @@ export interface DocumentPatch {
 /** A tuned one-off retrieval from the playground (P1.2). */
 export interface KnowledgeSearchRequest {
   query: string;
+  /** 4.5, editors only: search with exactly `filters`, not merged over the
+   *  base's own. */
+  filters_mode?: 'merge' | 'replace';
+  /** 4.5, editors only: search with no relevance floor at all. */
+  no_floor?: boolean;
   k?: number;
   mode?: string;
   alpha?: number | null;

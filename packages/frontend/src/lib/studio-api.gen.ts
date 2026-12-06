@@ -11354,6 +11354,12 @@ export interface components {
             filters?: {
                 [key: string]: string | number | boolean;
             } | null;
+            /**
+             * Filters Mode
+             * @default merge
+             * @enum {string}
+             */
+            filters_mode: "merge" | "replace";
             /** Full Context */
             full_context?: boolean | null;
             /** K */
@@ -11364,6 +11370,11 @@ export interface components {
             mode?: string | null;
             /** Neighbor Radius */
             neighbor_radius?: number | null;
+            /**
+             * No Floor
+             * @default false
+             */
+            no_floor: boolean;
             /**
              * Order
              * @default rank

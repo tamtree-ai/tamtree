@@ -70,6 +70,19 @@ section as the GitHub Release notes (see `RELEASING.md`).
   documents index, and once something is ready the page suggests what to do
   with it. Adds migration `1796100000` and
   `POST /api/knowledge-bases/{kb_id}/documents/{document_id}/cancel`.
+- **Testing a question searches exactly as an agent would.** The Test tab used
+  to send every setting as it stood when the page opened, which skipped the
+  knowledge base's query steps and went stale after a save. Now an untouched
+  test sends nothing extra and the knowledge base's own settings apply. Each
+  tuning control says whether its value comes from the knowledge base or was
+  changed for this test; a changed test is marked "Testing unsaved settings",
+  with Reset, and "Apply to knowledge base" copies the changes into Settings
+  for you to save. Results show their raw score beside the match percentage.
+  When nothing matches, the page says why — no documents yet, documents still
+  indexing, the relevance floor removed them (with how many), or the filters —
+  and errors say what to do. Searching without the knowledge base's filters or
+  floor, and searching as a particular person, are for people who can change
+  the knowledge base.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

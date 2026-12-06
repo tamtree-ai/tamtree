@@ -27,6 +27,7 @@ from tamtree_plugin_sdk.retrieval import (
     RetrievalPayload,
     RetrievalUsed,
     RetrievedChunk,
+    StageTrace,
 )
 from tamtree_plugin_sdk.vectorstore import ScoredChunk
 from tamtree_server.knowledge_pipeline import StageRef
@@ -651,3 +652,56 @@ async def test_the_principal_reaches_only_sources_that_use_it() -> None:
     assert [r.principal for r in restricted.requests] == ["alice"]
     assert [r.principal for r in open_base.requests] == [None]
     assert [r.principal for r in acl_provider.requests] == ["alice"]
+
+
+# -- knowledge indexing 4.5: the playground's override layer -------------------
+
+
+async def test_filters_merge_over_the_bases_unless_replaced() -> None:
+    source = FakeSource({"q": [_chunk("a")]})
+    pipeline = _pipeline({"kb1": (source, _config(filters={"country": "LK"}))})
+
+    await pipeline.run(WS, ["kb1"], RetrievalCall("q", filters={"lang": "en"}))
+    await pipeline.run(
+        WS, ["kb1"], RetrievalCall("q", filters={"lang": "en"}, filters_mode="replace")
+    )
+    await pipeline.run(WS, ["kb1"], RetrievalCall("q", filters={}, filters_mode="replace"))
+
+    merged, replaced, none = (request.filters for request in source.requests)
+    assert merged == {"country": "LK", "lang": "en"}, "a caller narrows, never sheds"
+    assert replaced == {"lang": "en"}
+    assert none == {}
+
+
+async def test_no_floor_drops_the_bases_floor() -> None:
+    source = FakeSource({"q": [_chunk("a")]})
+    pipeline = _pipeline({"kb1": (source, _config(min_score=0.4))})
+
+    await pipeline.run(WS, ["kb1"], RetrievalCall("q"))
+    await pipeline.run(WS, ["kb1"], RetrievalCall("q", no_floor=True))
+
+    assert [request.threshold for request in source.requests] == [0.4, None]
+
+
+async def test_the_threshold_stage_says_what_the_floor_removed() -> None:
+    """A source that counts its floor reports it; the trace carries it in
+    order, so the playground can say "the floor removed 2"."""
+
+    class Counting(FakeSource):
+        async def search(self, request: RetrievalRequest) -> RetrievalPayload:
+            payload = await super().search(request)
+            payload.used.stages.append(
+                StageTrace(name="threshold", input_count=3, output_count=1, detail={"min": 0.4})
+            )
+            return payload
+
+    source = Counting({"q": [_chunk("a", 0.9)]})
+    payload = await _pipeline({"kb1": (source, _config(min_score=0.4))}).run(
+        WS, ["kb1"], RetrievalCall("q")
+    )
+
+    floors = [stage for stage in payload.used.stages if stage.name == "threshold"]
+    assert len(floors) == 1, "lifted into place, not duplicated at the end"
+    assert (floors[0].input_count, floors[0].output_count) == (3, 1)
+    names = _stages(payload)
+    assert names.index("threshold") < names.index("cite")

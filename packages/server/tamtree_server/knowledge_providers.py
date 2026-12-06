@@ -41,7 +41,12 @@ from tamtree_plugin_sdk.knowledge_provider import (
     StoreUnavailableError,
 )
 from tamtree_plugin_sdk.registrar import PluginRegistrar
-from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk.retrieval import (
+    RetrievalPayload,
+    RetrievalUsed,
+    RetrievedChunk,
+    StageTrace,
+)
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkIterable,
@@ -306,8 +311,20 @@ class VectorStoreProvider:
                 degraded.append("rerank_unavailable")
         if not reranked:
             scored = scored[:effective_k]
+        floor: list[StageTrace] = []
         if effective_threshold is not None:
+            before = len(scored)
             scored = [s for s in scored if s.score >= effective_threshold]
+            # 4.5: what the floor took, so the playground can say "the floor
+            # removed 4" instead of leaving an empty result to guesswork.
+            floor.append(
+                StageTrace(
+                    name="threshold",
+                    input_count=before,
+                    output_count=len(scored),
+                    detail={"min": effective_threshold},
+                )
+            )
 
         # After the score floor, deliberately: context is expanded around the
         # hits the caller is actually getting. Expanding first would pull
@@ -357,6 +374,7 @@ class VectorStoreProvider:
                 vector_store=config.vector_store,
                 neighbor_radius=effective_radius,
                 reranked=reranked,
+                stages=floor,
                 # P8.2 (D-K12): read from the adapter's declared capabilities,
                 # never from its name, so it holds for adapters that do not
                 # exist yet.

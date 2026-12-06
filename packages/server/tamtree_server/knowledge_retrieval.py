@@ -33,7 +33,7 @@ unmodified.
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -235,6 +235,8 @@ class KnowledgeRetrievalService:
         full_context: bool | None = None,
         max_rounds: int | None = None,
         principal: str | None = None,
+        filters_mode: Literal["merge", "replace"] = "merge",
+        no_floor: bool = False,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -272,6 +274,8 @@ class KnowledgeRetrievalService:
             order=order,
             full_context=full_context,
             principal=principal or None,
+            filters_mode=filters_mode,
+            no_floor=no_floor,
         )
         if max_rounds is not None and max_rounds > 1:
             payload = await self._pipeline.deep(workspace_id, bases, call, max_rounds=max_rounds)

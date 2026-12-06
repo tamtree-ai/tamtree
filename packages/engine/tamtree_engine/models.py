@@ -75,6 +75,8 @@ __all__ = [
     "KbIngestComplete",
     "KbIngestFail",
     "KbIngestInput",
+    "KbStrandedSweepInput",
+    "KbStrandedSweepResult",
     "LoopCollected",
     "LoopFailure",
     "LoopStage",
@@ -1999,6 +2001,23 @@ class KbSyncSweepInput(BaseModel):
     one (most-overdue-first)."""
 
     max_kbs: int = Field(default=50, gt=0)
+
+
+class KbStrandedSweepInput(BaseModel):
+    """`KbStrandedSweepWorkflow` argument (tamtree-system, knowledge indexing
+    1.4). A document `pending` or `ingesting` with no change for `older_than_s`
+    is re-dispatched; `max_documents` bounds one tick."""
+
+    older_than_s: int = Field(default=600, gt=0)
+    max_documents: int = Field(default=200, gt=0)
+
+
+class KbStrandedSweepResult(BaseModel):
+    """`found` stranded-looking documents; `started` of them had no live
+    ingest and were started again. The rest were already being worked on."""
+
+    found: int = 0
+    started: int = 0
 
 
 class KbSyncSweepResult(BaseModel):

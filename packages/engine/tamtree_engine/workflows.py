@@ -117,6 +117,8 @@ with workflow.unsafe.imports_passed_through():
         KbIngestComplete,
         KbIngestFail,
         KbIngestInput,
+        KbStrandedSweepInput,
+        KbStrandedSweepResult,
         KbSyncScan,
         KbSyncSweepInput,
         KbSyncSweepResult,
@@ -215,6 +217,7 @@ __all__ = [
     "EvalRunWorkflow",
     "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
+    "KbStrandedSweepWorkflow",
     "KbSyncSweepWorkflow",
     "OnlineEvalWorkflow",
     "PartitionMaintenanceWorkflow",
@@ -3086,6 +3089,46 @@ class KbIngestWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return result
+
+
+@workflow.defn
+class KbStrandedSweepWorkflow:
+    """Knowledge indexing 1.4 (tamtree-system): every 5 minutes, start again
+    the documents left `pending` or `ingesting` — an API start that failed
+    after its row committed, a worker that died mid-pass, a queue nobody
+    polled. Nothing a user has to notice and click.
+
+    Each is started under its one ingest id (1.2), so a document whose ingest
+    is genuinely alive — queued for a worker that is coming back, or simply
+    slow — refuses the start, and the refusal is suppressed. That is the
+    liveness check: no query of Temporal from here, and no reset of a row that
+    something is still working on. Children are abandoned, as in
+    `KbSyncSweepWorkflow`."""
+
+    @workflow.run
+    async def run(self, inp: KbStrandedSweepInput) -> KbStrandedSweepResult:
+        scan: KbSyncScan = await workflow.execute_activity_method(
+            KbIngestActivities.scan_stranded_documents,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        found = started = 0
+        for kb in scan.kbs:
+            for document_id in kb.document_ids:
+                found += 1
+                try:
+                    await workflow.start_child_workflow(
+                        KbIngestWorkflow.run,
+                        KbIngestInput(workspace_id=kb.workspace_id, document_id=document_id),
+                        id=ingest_workflow_id(document_id),
+                        task_queue=TQ_HEAVY,
+                        parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                    )
+                except WorkflowAlreadyStartedError:
+                    continue  # alive: not stranded after all
+                started += 1
+        return KbStrandedSweepResult(found=found, started=started)
 
 
 @workflow.defn

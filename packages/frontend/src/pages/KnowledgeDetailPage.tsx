@@ -46,6 +46,9 @@ import {
   listIndexingRuns,
   listKnowledgeBases,
   documentsRefetchInterval,
+  getIndexingHealth,
+  INDEXING_HEALTH_POLL_MS,
+  queuedForLabel,
   ingestActivityLabel,
   ingestStageLabel,
   lastSyncedLabel,
@@ -513,6 +516,16 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   });
 
   const docs = documents.data?.items ?? [];
+  // 1.4: only asked while something is queued — a settled base has nothing
+  // waiting on the worker, and a banner about it would be noise.
+  const waiting = docs.some((doc) => doc.status === 'pending');
+  const indexingHealth = useQuery({
+    queryKey: ['kb-indexing-health'],
+    queryFn: getIndexingHealth,
+    enabled: waiting,
+    refetchInterval: waiting ? INDEXING_HEALTH_POLL_MS : false,
+  });
+  const workerOffline = waiting && indexingHealth.data?.worker === 'offline';
   // P9.3: only ask when something in this base actually came from a pipeline.
   // A KB filled by uploads would otherwise pay for a join on every visit to
   // render nothing, and "no workflows feed this" is already visible from the
@@ -684,6 +697,21 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand-ink hover:underline">
               Choose storage
             </a>
+          </div>
+        )}
+
+        {workerOffline && (
+          <div
+            role="status"
+            className={cn('mb-4 rounded border p-4', noticeBox('warn'))}
+            data-testid="worker-offline-banner"
+          >
+            <p className={cn('text-sm font-semibold', noticeInk('warn'))}>
+              The indexing worker is offline
+            </p>
+            <p className="mt-1 text-sm text-ink-2">
+              Documents start when it is back. Nothing you added is lost.
+            </p>
           </div>
         )}
 
@@ -1880,7 +1908,7 @@ function DocumentStatusCell({ doc }: { doc: KbDocument }) {
   const detail = [failure, doc.warning].filter(Boolean).join('\n\n');
   // The stage refines the status rather than replacing it: it is best-effort by
   // contract, so a document with no stage recorded still reads as "Processing".
-  const label = ingestStageLabel(doc) || documentStatusLabel(doc.status);
+  const label = ingestStageLabel(doc) || queuedForLabel(doc) || documentStatusLabel(doc.status);
 
   if (!detail) return <>{label}</>;
 

@@ -13,11 +13,17 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime
 
 import pytest
-from tamtree_engine import EngineSettings, KbSyncDueKb, KbSyncSweepInput, RuntimeContext
+from tamtree_engine import (
+    EngineSettings,
+    KbStrandedSweepInput,
+    KbSyncDueKb,
+    KbSyncSweepInput,
+    RuntimeContext,
+)
 from tamtree_engine.models import IngestPlan, IngestResult, ingest_workflow_id
 from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
 from tamtree_engine.temporal import create_worker
-from tamtree_engine.workflows import KbSyncSweepWorkflow
+from tamtree_engine.workflows import KbStrandedSweepWorkflow, KbSyncSweepWorkflow
 from tamtree_kernel import PluginRegistry
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -25,8 +31,14 @@ from temporalio.testing import WorkflowEnvironment
 
 
 class FakeKbSyncScanner:
-    def __init__(self, due: list[KbSyncDueKb] | None = None) -> None:
+    def __init__(
+        self,
+        due: list[KbSyncDueKb] | None = None,
+        stranded: list[KbSyncDueKb] | None = None,
+    ) -> None:
         self._due = due or []
+        self._stranded = stranded or []
+        self.stranded_scans: list[tuple[int, int]] = []
         self.scanned: list[int] = []
         self.stamped: list[list[str]] = []
 
@@ -37,6 +49,12 @@ class FakeKbSyncScanner:
     async def mark_synced(self, *, now: datetime, kbs: Sequence[KbSyncDueKb]) -> int:
         self.stamped.append([kb.kb_id for kb in kbs])
         return len(kbs)
+
+    async def scan_stranded(
+        self, *, now: datetime, older_than_s: int, limit: int
+    ) -> list[KbSyncDueKb]:
+        self.stranded_scans.append((older_than_s, limit))
+        return list(self._stranded)
 
 
 class FakeKbStore:
@@ -187,3 +205,52 @@ async def test_a_worker_without_the_scan_seam_reports_zero(client: Client) -> No
         )
 
     assert (result.knowledge_bases, result.documents) == (0, 0)
+
+
+# -- knowledge indexing 1.4: the stranded-document sweep -----------------------
+
+
+async def test_stranded_documents_are_started_again(client: Client) -> None:
+    scanner = FakeKbSyncScanner(
+        stranded=[KbSyncDueKb(workspace_id="ws-1", kb_id="kb-a", document_ids=["s-1", "s-2"])]
+    )
+    store, ingestor = FakeKbStore(), FakeIngestor()
+    async with _workers(client, _ctx(scanner, store, ingestor)):
+        result = await client.execute_workflow(
+            KbStrandedSweepWorkflow.run,
+            KbStrandedSweepInput(older_than_s=120, max_documents=9),
+            id="kb-stranded-started",
+            task_queue=TQ_DEFAULT,
+        )
+        for document_id in ("s-1", "s-2"):
+            await client.get_workflow_handle(ingest_workflow_id(document_id)).result()
+
+    assert (result.found, result.started) == (2, 2)
+    assert scanner.stranded_scans == [(120, 9)]
+    assert sorted(store.completed) == ["s-1", "s-2"]
+
+
+async def test_a_document_whose_ingest_is_alive_is_left_to_it(client: Client) -> None:
+    """The one ingest id is the liveness check: a start refused because the
+    document's ingest is running means it was never stranded."""
+    scanner = FakeKbSyncScanner(
+        stranded=[KbSyncDueKb(workspace_id="ws-1", kb_id="kb-a", document_ids=["alive"])]
+    )
+    store, ingestor = FakeKbStore(), FakeIngestor()
+    async with _workers(client, _ctx(scanner, store, ingestor)):
+        # Something already holds the id, as an ingest still running would.
+        holder = await client.start_workflow(
+            KbStrandedSweepWorkflow.run,
+            KbStrandedSweepInput(),
+            id=ingest_workflow_id("alive"),
+            task_queue="nobody-polls-this",
+        )
+        result = await client.execute_workflow(
+            KbStrandedSweepWorkflow.run,
+            KbStrandedSweepInput(),
+            id="kb-stranded-alive",
+            task_queue=TQ_DEFAULT,
+        )
+        await holder.terminate()
+
+    assert (result.found, result.started) == (1, 0)

@@ -289,3 +289,78 @@ def test_upload_source_declares_itself_unsyncable() -> None:
 
     assert not is_re_syncable(UploadKnowledgeSource())
     assert is_re_syncable(UrlKnowledgeSource())
+
+
+# -- knowledge indexing 1.4: stranded documents -------------------------------
+
+
+async def _bound_kb(admin: AsyncEngine, workspace_id: str, *, status: str = "active") -> str:
+    from tamtree_testkit.vectorstore import memory_kb_columns
+
+    kb = str(uuid.uuid4())
+    columns = await memory_kb_columns(admin, workspace_id)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile, status,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, :name, 'fake', :status,"
+                " :backing, :vector_store, :vector_store_connection_id)"
+            ),
+            {"id": kb, "ws": workspace_id, "name": f"KB-{kb[:8]}", "status": status, **columns},
+        )
+    return kb
+
+
+async def _age(admin: AsyncEngine, document_id: str, *, minutes: int) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET updated_at = now() - make_interval(mins => :m)"
+                " WHERE id = :id"
+            ),
+            {"m": minutes, "id": document_id},
+        )
+
+
+async def test_stranded_documents_are_found_and_live_ones_are_not(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _workspace(admin_engine)
+    kb = await _bound_kb(admin_engine, ws)
+    draft = await _bound_kb(admin_engine, ws, status="draft")
+    unbound = await _kb(admin_engine, ws, frequency="manual")
+
+    stuck_pending = await _document(admin_engine, ws, kb, status="pending")
+    stuck_ingesting = await _document(admin_engine, ws, kb, status="ingesting")
+    fresh_pending = await _document(admin_engine, ws, kb, status="pending")
+    old_ready = await _document(admin_engine, ws, kb, status="ready")
+    waiting_for_finish = await _document(admin_engine, ws, draft, status="pending")
+    nowhere_to_write = await _document(admin_engine, ws, unbound, status="pending")
+    for doc in (stuck_pending, stuck_ingesting, old_ready, waiting_for_finish, nowhere_to_write):
+        await _age(admin_engine, doc, minutes=30)
+
+    found = await _scanner(engine_role_engine, registry).scan_stranded(
+        now=datetime.now(UTC), older_than_s=600, limit=50
+    )
+
+    mine = [kb_ for kb_ in found if kb_.workspace_id == ws]
+    assert [kb_.kb_id for kb_ in mine] == [kb]
+    assert sorted(mine[0].document_ids) == sorted([stuck_pending, stuck_ingesting])
+
+
+async def test_the_stranded_scan_is_capped(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _workspace(admin_engine)
+    kb = await _bound_kb(admin_engine, ws)
+    for _ in range(3):
+        await _age(
+            admin_engine, await _document(admin_engine, ws, kb, status="pending"), minutes=30
+        )
+
+    found = await _scanner(engine_role_engine, registry).scan_stranded(
+        now=datetime.now(UTC), older_than_s=600, limit=2
+    )
+
+    assert sum(len(kb_.document_ids) for kb_ in found if kb_.workspace_id == ws) <= 2

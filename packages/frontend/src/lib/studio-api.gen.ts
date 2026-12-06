@@ -3774,6 +3774,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-bases/indexing-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Indexing Health
+         * @description Is the indexing worker there? Studio's banner reads it, so a document
+         *     stuck at `pending` says why instead of spinning. Declared before `/{kb_id}`
+         *     so that route does not take the name for an id. Answers about the
+         *     deployment, not the workspace, so one cached answer serves every caller.
+         */
+        get: operations["indexing_health_api_knowledge_bases_indexing_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/{kb_id}": {
         parameters: {
             query?: never;
@@ -4039,6 +4062,13 @@ export interface paths {
          *     every document of the re-index it asked for. The first document through
          *     re-establishes `embed_model`/`embed_dim`, and the rest are then checked
          *     against it, so a re-index cannot itself mix two models.
+         *
+         *     A KB on a vector store is **purged first** (a stopgap until index
+         *     generations): an adapter never drops a populated collection of another width
+         *     (`CollectionWidthError`), so a re-index onto a new model needs it empty. A
+         *     purge that fails rolls the whole request back, and the KB is left as it was.
+         *     Uploads that cannot be re-read lose their vectors and are flagged for
+         *     re-upload, which is what Studio's confirm dialog warns about.
          */
         post: operations["reindex_kb_api_knowledge_bases__kb_id__reindex_post"];
         delete?: never;
@@ -10641,6 +10671,27 @@ export interface components {
             };
             /** Updated */
             updated?: string[];
+        };
+        /**
+         * IndexingHealthOut
+         * @description Whether anything is polling the ingest queue (knowledge indexing 1.4).
+         *
+         *     `online` when both a workflow and an activity poller are attached to
+         *     `tq-heavy`; `offline` when either is missing, which is when a new document
+         *     sits `pending` with nobody to pick it up; `unknown` when this API has no
+         *     Temporal client or could not ask.
+         */
+        IndexingHealthOut: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Worker
+             * @enum {string}
+             */
+            worker: "online" | "offline" | "unknown";
         };
         /**
          * IndexingRunOut
@@ -23286,6 +23337,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    indexing_health_api_knowledge_bases_indexing_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingHealthOut"];
                 };
             };
         };

@@ -10,8 +10,9 @@ import base64
 import binascii
 import json
 import logging
+import time
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -686,6 +687,72 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 409, "conflict", f"a knowledge base named {body.name!r} already exists"
             ) from error
         return await _load(conn, kb_id)
+
+
+class IndexingHealthOut(BaseModel):
+    """Whether anything is polling the ingest queue (knowledge indexing 1.4).
+
+    `online` when both a workflow and an activity poller are attached to
+    `tq-heavy`; `offline` when either is missing, which is when a new document
+    sits `pending` with nobody to pick it up; `unknown` when this API has no
+    Temporal client or could not ask."""
+
+    worker: Literal["online", "offline", "unknown"]
+    checked_at: datetime
+
+
+#: How long one answer is reused. Studio polls this while documents are
+#: queued, and the poller list only changes when a worker comes or goes.
+_HEALTH_TTL_S = 30.0
+_health_cache: dict[str, tuple[float, IndexingHealthOut]] = {}
+
+
+@knowledge_router.get("/indexing-health")
+async def indexing_health(ctx: WorkspaceDep, deps: DepsDep) -> IndexingHealthOut:
+    """Is the indexing worker there? Studio's banner reads it, so a document
+    stuck at `pending` says why instead of spinning. Declared before `/{kb_id}`
+    so that route does not take the name for an id. Answers about the
+    deployment, not the workspace, so one cached answer serves every caller."""
+    del ctx
+    client = deps.temporal_system
+    if client is None:
+        return IndexingHealthOut(worker="unknown", checked_at=datetime.now(UTC))
+    key = str(getattr(client, "namespace", ""))
+    now = time.monotonic()
+    cached = _health_cache.get(key)
+    if cached is not None and cached[0] > now:
+        return cached[1]
+    answer = IndexingHealthOut(
+        worker=await _ingest_queue_health(client), checked_at=datetime.now(UTC)
+    )
+    _health_cache[key] = (now + _HEALTH_TTL_S, answer)
+    return answer
+
+
+async def _ingest_queue_health(client: Any) -> Literal["online", "offline", "unknown"]:
+    from tamtree_engine.runtime import TQ_HEAVY
+    from temporalio.api.enums.v1 import TaskQueueType
+    from temporalio.api.taskqueue.v1 import TaskQueue
+    from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
+
+    try:
+        for queue_type in (
+            TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW,
+            TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY,
+        ):
+            described = await client.workflow_service.describe_task_queue(
+                DescribeTaskQueueRequest(
+                    namespace=client.namespace,
+                    task_queue=TaskQueue(name=TQ_HEAVY),
+                    task_queue_type=queue_type,
+                )
+            )
+            if not described.pollers:
+                return "offline"
+    except Exception:  # Temporal unreachable: say so rather than guess
+        _log.warning("could not describe the ingest task queue", exc_info=True)
+        return "unknown"
+    return "online"
 
 
 @knowledge_router.get("/{kb_id}")

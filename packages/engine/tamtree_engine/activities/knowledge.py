@@ -22,6 +22,7 @@ from tamtree_engine.models import (
     KbIngestComplete,
     KbIngestFail,
     KbIngestInput,
+    KbStrandedSweepInput,
     KbSyncScan,
     KbSyncSweepInput,
 )
@@ -96,6 +97,19 @@ class KbIngestActivities:
         if self._ctx.kb_sync is None:
             return KbSyncScan()
         kbs = await self._ctx.kb_sync.scan_due(now=datetime.now(UTC), limit=inp.max_kbs)
+        return KbSyncScan(kbs=kbs)
+
+    @activity.defn
+    @run_error_boundary
+    async def scan_stranded_documents(self, inp: KbStrandedSweepInput) -> KbSyncScan:
+        """Knowledge indexing 1.4: documents left `pending` or `ingesting` —
+        an ingest whose start failed after its row committed, a worker that died
+        mid-pass. Empty without the scan seam, like `scan_due_kbs`."""
+        if self._ctx.kb_sync is None:
+            return KbSyncScan()
+        kbs = await self._ctx.kb_sync.scan_stranded(
+            now=datetime.now(UTC), older_than_s=inp.older_than_s, limit=inp.max_documents
+        )
         return KbSyncScan(kbs=kbs)
 
     @activity.defn

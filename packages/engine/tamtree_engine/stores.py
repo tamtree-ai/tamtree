@@ -1424,6 +1424,16 @@ class KbSyncScanner(Protocol):
         tick's size is predictable; the remainder stay due for the next one."""
         ...
 
+    async def scan_stranded(
+        self, *, now: "datetime", older_than_s: int, limit: int
+    ) -> list["KbSyncDueKb"]:
+        """Documents that look stranded: `pending` or `ingesting` with no change
+        for `older_than_s`, in knowledge bases that can ingest (bound, not a
+        draft). Knowledge indexing 1.4. Liveness is not decided here: the sweep
+        re-dispatches each under its one ingest id, and Temporal refuses the
+        start for any document whose ingest is still running."""
+        ...
+
     async def mark_synced(self, *, now: "datetime", kbs: "Sequence[KbSyncDueKb]") -> int:
         """Stamp `last_synced_at`, returning how many rows were stamped.
 

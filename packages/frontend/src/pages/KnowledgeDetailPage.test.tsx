@@ -99,6 +99,8 @@ function stubApi(
   // the page only asks when a workflow-written document is present, so every
   // test that is not about provenance never reaches it.
   indexingRuns: Record<string, unknown>[] = [],
+  // 1.4: what `/indexing-health` answers. Online unless a test says otherwise.
+  workerHealth: 'online' | 'offline' | 'unknown' = 'online',
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -119,6 +121,8 @@ function stubApi(
     }
     if (url.endsWith('/documents/preview')) return json(preview);
     if (url.endsWith('/indexing-runs')) return json({ items: indexingRuns });
+    if (url.endsWith('/indexing-health'))
+      return json({ worker: workerHealth, checked_at: '2026-12-06T10:00:00Z' });
     if (url.endsWith('/metadata-keys'))
       return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
     if (init?.method === 'POST' && url.endsWith('/sync')) return json({ items: [] });
@@ -1338,5 +1342,30 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
     expect(
       await screen.findByText('Could not clear this knowledge base’s vector store.'),
     ).toBeTruthy();
+  });
+
+  it('says the indexing worker is offline while a document waits for it', async () => {
+    stubApi(
+      [kb({})],
+      [doc({ status: 'pending', updated_at: new Date(Date.now() - 4 * 60_000).toISOString() })],
+      PREVIEW,
+      [],
+      [],
+      [],
+      'offline',
+    );
+    mount();
+
+    expect(await screen.findByTestId('worker-offline-banner')).toHaveTextContent(
+      'The indexing worker is offline',
+    );
+    expect(await screen.findByText('Queued for 4 min')).toBeTruthy();
+  });
+
+  it('says nothing about the worker when nothing is waiting', async () => {
+    stubApi([kb({})], [doc({ status: 'ready' })], PREVIEW, [], [], [], 'offline');
+    mount();
+    await screen.findAllByText('Ready');
+    expect(screen.queryByTestId('worker-offline-banner')).toBeNull();
   });
 });

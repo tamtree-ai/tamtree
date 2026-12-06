@@ -23,6 +23,7 @@ from tamtree_engine import (
     ConversationQueueSweepInput,
     DigestSweepInput,
     GuardrailDriftInput,
+    KbStrandedSweepInput,
     KbSyncSweepInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
@@ -41,6 +42,7 @@ from tamtree_engine.workflows import (
     ConversationQueueSweepWorkflow,
     DigestSweepWorkflow,
     GuardrailDriftWorkflow,
+    KbStrandedSweepWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
@@ -76,6 +78,7 @@ __all__ = [
     "CONVERSATION_QUEUE_SWEEP_SCHEDULE_ID",
     "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
+    "KB_STRANDED_SWEEP_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
@@ -91,6 +94,7 @@ __all__ = [
     "ensure_conversation_queue_sweep_schedule",
     "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
+    "ensure_kb_stranded_sweep_schedule",
     "ensure_kb_sync_schedule",
     "ensure_online_eval_schedule",
     "ensure_partition_maintenance_schedule",
@@ -459,6 +463,32 @@ async def ensure_kb_sync_schedule(client: Client) -> None:
             spec=ScheduleSpec(
                 intervals=[ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))]
             ),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        ),
+    )
+
+
+KB_STRANDED_SWEEP_SCHEDULE_ID = "tamtree-kb-stranded-sweep"
+# Knowledge indexing 1.4: a stranded document waits at most this long for the
+# sweep, on top of `KbStrandedSweepInput.older_than_s` before it counts.
+_KB_STRANDED_SWEEP_INTERVAL = timedelta(minutes=5)
+
+
+async def ensure_kb_stranded_sweep_schedule(client: Client) -> None:
+    """Create the 5-minute stranded-document Schedule if it does not exist yet
+    (knowledge indexing 1.4). Overlap SKIP, like the other sweeps: the next tick
+    re-reads what is still stranded, so a skipped one loses nothing."""
+    await _ensure_schedule(
+        client,
+        KB_STRANDED_SWEEP_SCHEDULE_ID,
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                KbStrandedSweepWorkflow.run,
+                KbStrandedSweepInput(),
+                id="kb-stranded-sweep",
+                task_queue=TQ_DEFAULT,
+            ),
+            spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=_KB_STRANDED_SWEEP_INTERVAL)]),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
         ),
     )

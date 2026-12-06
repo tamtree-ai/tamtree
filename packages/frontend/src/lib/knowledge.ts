@@ -789,6 +789,40 @@ export function ingestStageLabel(doc: Pick<KbDocument, 'status' | 'ingest_stage'
   return INGEST_STAGE_LABEL[doc.ingest_stage] ?? '';
 }
 
+/** Knowledge indexing 1.4: whether the indexing worker is there to pick up a
+ *  queued document. `unknown` when the server could not ask. */
+export interface IndexingHealth {
+  worker: 'online' | 'offline' | 'unknown';
+  checked_at: string;
+}
+
+export const getIndexingHealth = () =>
+  api<IndexingHealth>('/api/knowledge-bases/indexing-health');
+
+/** How often to re-ask while something is queued; the server caches for 30 s. */
+export const INDEXING_HEALTH_POLL_MS = 30_000;
+
+/**
+ * Knowledge indexing 1.4: "Queued for 4 min" for a document that has waited
+ * long enough for the wait itself to be news, `''` otherwise. A plain "Queued"
+ * reads the same at one second and at one hour, and only one of those is fine.
+ */
+export function queuedForLabel(
+  doc: Pick<KbDocument, 'status' | 'updated_at'>,
+  now: number = Date.now(),
+): string {
+  if (doc.status !== 'pending') return '';
+  // The API sends naive UTC; read it as UTC unless it names a zone itself.
+  const zoned = /([zZ]|[+-]\d\d:?\d\d)$/.test(doc.updated_at);
+  const since = Date.parse(zoned ? doc.updated_at : `${doc.updated_at}Z`);
+  if (Number.isNaN(since)) return '';
+  const minutes = Math.floor((now - since) / 60_000);
+  if (minutes < 1) return '';
+  if (minutes < 60) return `Queued for ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `Queued for ${hours} h`;
+}
+
 /** Whether anything in this list is still being worked on (P6.3). */
 export function hasActiveDocument(docs: KbDocument[] | undefined): boolean {
   return (docs ?? []).some((doc) => doc.status === 'pending' || doc.status === 'ingesting');

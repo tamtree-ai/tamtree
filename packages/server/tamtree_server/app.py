@@ -422,6 +422,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_conversation_queue_sweep_schedule,
                     ensure_digest_sweep_schedule,
                     ensure_guardrail_drift_schedule,
+                    ensure_kb_stranded_sweep_schedule,
                     ensure_kb_sync_schedule,
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
@@ -479,6 +480,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_kb_sync_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("kb-sync schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_kb_stranded_sweep_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("kb-stranded-sweep schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_conversation_queue_sweep_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above

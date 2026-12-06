@@ -2377,3 +2377,61 @@ async def test_an_ingest_that_ends_before_the_signal_is_started_again() -> None:
         ("signal", "kb-ingest-doc-1", "request_rerun"),
         ("start", "kb-ingest-doc-1"),
     ]
+
+
+# -- knowledge indexing 1.4: is the indexing worker there? ---------------------
+
+
+async def test_indexing_health_is_unknown_without_temporal(api: httpx.AsyncClient) -> None:
+    from tamtree_server import knowledge_api
+
+    knowledge_api._health_cache.clear()
+    health = await api.get("/api/knowledge-bases/indexing-health")
+    assert health.status_code == 200, health.text
+    assert health.json()["worker"] == "unknown"
+
+
+class _FakeWorkflowService:
+    def __init__(self, pollers: dict[int, int]) -> None:
+        self._pollers = pollers
+        self.asked: list[int] = []
+
+    async def describe_task_queue(self, request: Any) -> Any:
+        self.asked.append(request.task_queue_type)
+        return type(
+            "Described", (), {"pollers": [object()] * self._pollers.get(request.task_queue_type, 0)}
+        )()
+
+
+class _FakeSystemClient:
+    namespace = "tamtree-system"
+
+    def __init__(self, pollers: dict[int, int]) -> None:
+        self.workflow_service = _FakeWorkflowService(pollers)
+
+
+async def test_the_worker_is_online_only_with_both_kinds_of_poller() -> None:
+    from tamtree_server.knowledge_api import _ingest_queue_health
+    from temporalio.api.enums.v1 import TaskQueueType
+
+    workflow_type = TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW
+    activity_type = TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY
+
+    both = _FakeSystemClient({workflow_type: 1, activity_type: 2})
+    assert await _ingest_queue_health(both) == "online"
+    assert await _ingest_queue_health(_FakeSystemClient({workflow_type: 1})) == "offline"
+    assert await _ingest_queue_health(_FakeSystemClient({})) == "offline"
+
+
+async def test_a_temporal_that_cannot_answer_is_unknown_not_offline() -> None:
+    from tamtree_server.knowledge_api import _ingest_queue_health
+
+    class Broken(_FakeSystemClient):
+        def __init__(self) -> None:
+            class Service:
+                async def describe_task_queue(self, request: Any) -> Any:
+                    raise ConnectionError("temporal is down")
+
+            self.workflow_service = Service()
+
+    assert await _ingest_queue_health(Broken()) == "unknown"

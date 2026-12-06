@@ -59,6 +59,12 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **Documents no longer get stuck at Queued or Processing.** A sweep every
+  five minutes starts again any document left waiting with nothing working on
+  it (an ingest that failed to start, a worker that stopped mid-document).
+  When the indexing worker isn't running, the knowledge base page says so, and
+  a document that has waited a while shows "Queued for 4 min" instead of a
+  bare "Queued". New endpoint: `GET /api/knowledge-bases/indexing-health`.
 - **One ingest per document.** Clicking Re-ingest twice, or a scheduled sync
   arriving while a document is being indexed, used to start two ingests that
   raced each other. Now a document has one ingest at a time; asking again while

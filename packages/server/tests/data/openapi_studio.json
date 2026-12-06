@@ -11121,6 +11121,31 @@
         "title": "ImportResponse",
         "type": "object"
       },
+      "IndexingHealthOut": {
+        "description": "Whether anything is polling the ingest queue (knowledge indexing 1.4).\n\n`online` when both a workflow and an activity poller are attached to\n`tq-heavy`; `offline` when either is missing, which is when a new document\nsits `pending` with nobody to pick it up; `unknown` when this API has no\nTemporal client or could not ask.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "worker": {
+            "enum": [
+              "online",
+              "offline",
+              "unknown"
+            ],
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker",
+          "checked_at"
+        ],
+        "title": "IndexingHealthOut",
+        "type": "object"
+      },
       "IndexingRunOut": {
         "description": "One pipeline run that wrote into this knowledge base (P9.3).",
         "properties": {
@@ -36320,6 +36345,25 @@
         "summary": "Create Kb"
       }
     },
+    "/api/knowledge-bases/indexing-health": {
+      "get": {
+        "description": "Is the indexing worker there? Studio's banner reads it, so a document\nstuck at `pending` says why instead of spinning. Declared before `/{kb_id}`\nso that route does not take the name for an id. Answers about the\ndeployment, not the workspace, so one cached answer serves every caller.",
+        "operationId": "indexing_health_api_knowledge_bases_indexing_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingHealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Indexing Health"
+      }
+    },
     "/api/knowledge-bases/{kb_id}": {
       "delete": {
         "operationId": "delete_kb_api_knowledge_bases__kb_id__delete",
@@ -36975,7 +37019,7 @@
     },
     "/api/knowledge-bases/{kb_id}/reindex": {
       "post": {
-        "description": "Re-ingest every document (e.g. after an embedding-profile change).\n\nClears the KB's recorded embedding provenance first (P3.4). Re-index is\nexactly the action the drift guard's message tells a user to take, so it has\nto be the thing that releases the guard \u2014 otherwise the guard would refuse\nevery document of the re-index it asked for. The first document through\nre-establishes `embed_model`/`embed_dim`, and the rest are then checked\nagainst it, so a re-index cannot itself mix two models.",
+        "description": "Re-ingest every document (e.g. after an embedding-profile change).\n\nClears the KB's recorded embedding provenance first (P3.4). Re-index is\nexactly the action the drift guard's message tells a user to take, so it has\nto be the thing that releases the guard \u2014 otherwise the guard would refuse\nevery document of the re-index it asked for. The first document through\nre-establishes `embed_model`/`embed_dim`, and the rest are then checked\nagainst it, so a re-index cannot itself mix two models.\n\nA KB on a vector store is **purged first** (a stopgap until index\ngenerations): an adapter never drops a populated collection of another width\n(`CollectionWidthError`), so a re-index onto a new model needs it empty. A\npurge that fails rolls the whole request back, and the KB is left as it was.\nUploads that cannot be re-read lose their vectors and are flagged for\nre-upload, which is what Studio's confirm dialog warns about.",
         "operationId": "reindex_kb_api_knowledge_bases__kb_id__reindex_post",
         "parameters": [
           {

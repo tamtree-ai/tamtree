@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { lastSyncedLabel, syncFrequencyLabel } from './knowledge';
+import { lastSyncedLabel, queuedForLabel, syncFrequencyLabel } from './knowledge';
 
 const NOW = new Date('2026-08-02T12:00:00Z');
 
@@ -42,5 +42,28 @@ describe('syncFrequencyLabel', () => {
     // A server that grows a cadence before the client does should render the
     // value, not a blank.
     expect(syncFrequencyLabel('fortnightly')).toBe('fortnightly');
+  });
+});
+
+describe('queuedForLabel (knowledge indexing 1.4)', () => {
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const queued = (updated_at: string) => ({ status: 'pending', updated_at });
+
+  it('says nothing for the first minute', () => {
+    expect(queuedForLabel(queued('2026-12-06T09:59:30Z'), now)).toBe('');
+  });
+
+  it('counts minutes, then hours', () => {
+    expect(queuedForLabel(queued('2026-12-06T09:56:00Z'), now)).toBe('Queued for 4 min');
+    expect(queuedForLabel(queued('2026-12-06T07:30:00Z'), now)).toBe('Queued for 2 h');
+  });
+
+  it('reads a naive server timestamp as UTC', () => {
+    expect(queuedForLabel(queued('2026-12-06T09:50:00'), now)).toBe('Queued for 10 min');
+    expect(queuedForLabel(queued('2026-12-06T09:50:00+00:00'), now)).toBe('Queued for 10 min');
+  });
+
+  it('is only about queued documents', () => {
+    expect(queuedForLabel({ status: 'ingesting', updated_at: '2026-12-06T09:00:00Z' }, now)).toBe('');
   });
 });

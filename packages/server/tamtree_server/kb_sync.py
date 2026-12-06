@@ -102,6 +102,19 @@ _SYNCABLE_DOCS = (
 )
 
 
+# Knowledge indexing 1.4: documents nothing has touched for a while, in
+# knowledge bases that can ingest at all. A draft's documents wait for Finish on
+# purpose, and an unbound KB has nowhere to write, so neither is stranded.
+_STRANDED_DOCS = (
+    "SELECT d.id, d.kb_id FROM kb_documents d"
+    " JOIN knowledge_bases k ON k.id = d.kb_id AND k.workspace_id = d.workspace_id"
+    " WHERE d.workspace_id = :ws AND d.status IN ('pending', 'ingesting')"
+    " AND d.updated_at < CAST(:now AS timestamptz) - make_interval(secs => :older)"
+    " AND k.backing IS NOT NULL AND k.status <> 'draft'"
+    " ORDER BY d.updated_at LIMIT :limit"
+)
+
+
 def is_re_syncable(source: object) -> bool:
     """Whether this resolved `KnowledgeSource` can re-read its origin.
 
@@ -169,6 +182,40 @@ class PgKbSyncScanner:
         # NULL (never synced) is the most overdue there is, so it sorts first.
         due.sort(key=lambda item: item[0] or _NEVER_SYNCED)
         return [kb for _, kb in due[:limit]]
+
+    async def scan_stranded(
+        self, *, now: datetime, older_than_s: int, limit: int
+    ) -> list[KbSyncDueKb]:
+        """Stranded-looking documents, oldest first, grouped by knowledge base.
+        Re-syncability does not matter here: an upload left `pending` still has
+        its file, and that is exactly the document a failed start strands."""
+        found: list[KbSyncDueKb] = []
+        remaining = limit
+        for workspace_id in await self._workspaces():
+            if remaining <= 0:
+                break
+            async with self._engine.begin() as conn:
+                await set_tenant(conn, workspace_id)
+                rows = (
+                    await conn.execute(
+                        text(_STRANDED_DOCS),
+                        {
+                            "ws": workspace_id,
+                            "now": now,
+                            "older": float(older_than_s),
+                            "limit": remaining,
+                        },
+                    )
+                ).all()
+            by_kb: dict[str, list[str]] = {}
+            for row in rows:
+                by_kb.setdefault(str(row.kb_id), []).append(str(row.id))
+            found.extend(
+                KbSyncDueKb(workspace_id=workspace_id, kb_id=kb_id, document_ids=document_ids)
+                for kb_id, document_ids in by_kb.items()
+            )
+            remaining -= len(rows)
+        return found
 
     async def mark_synced(self, *, now: datetime, kbs: Sequence[KbSyncDueKb]) -> int:
         """Stamp `last_synced_at` on the KBs this tick enqueued."""

@@ -1,9 +1,13 @@
+import { useQuery } from '@tanstack/react-query';
+import { KeyRound } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { Button, Card, Input, Label } from '../components/ui';
+import { extensionLoginOptions } from '../ext/registry';
 import { useSessionActions, type SessionUser } from '../lib/session';
+import { listProviders, providerErrorMessage, startProviderLogin } from '../lib/sign-in';
 import { startPath } from '../lib/start-pages';
 import { authErrorMessage } from './RegisterPage';
 
@@ -15,15 +19,20 @@ export function LoginPage() {
   const inviteToken = searchParams.get('invite') ?? '';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  // A provider sign-in that failed comes back as `/login?error=<code>`.
+  const providerError = searchParams.get('error');
+  const [error, setError] = useState<string | null>(
+    providerError ? providerErrorMessage(providerError) : null,
+  );
   const [busy, setBusy] = useState(false);
-  // The password was right and the account has a second factor: ask for it.
-  const [secondStep, setSecondStep] = useState(false);
+  // The password (or a provider) was right and the account has a second
+  // factor: ask for it. A provider sign-in arrives as `/login?step=mfa`.
+  const [secondStep, setSecondStep] = useState(searchParams.get('step') === 'mfa');
+  const from = (location.state as { from?: string } | null)?.from;
 
   function land(user: SessionUser) {
     // A deep link wins: someone sent to sign in from a page goes back to it.
     // Otherwise they land on the start page they chose for their account.
-    const from = (location.state as { from?: string } | null)?.from;
     navigate(from ?? startPath(user), { replace: true });
   }
 
@@ -71,6 +80,11 @@ export function LoginPage() {
           You’re joining an existing workspace — signing in adds this account to it.
         </p>
       )}
+      <ProviderOptions
+        inviteToken={inviteToken || undefined}
+        returnTo={from}
+        onError={setError}
+      />
       <Card className="p-4.5">
         <form className="space-y-4" onSubmit={onSubmit}>
           <div>
@@ -117,6 +131,58 @@ export function LoginPage() {
         </Link>
       </p>
     </AuthLayout>
+  );
+}
+
+/** One button per identity provider the operator configured, then whatever
+ *  an extension adds (`loginOptions`). Nothing configured draws nothing, so
+ *  the page is unchanged. */
+function ProviderOptions({
+  inviteToken,
+  returnTo,
+  onError,
+}: {
+  inviteToken?: string;
+  returnTo?: string;
+  onError: (message: string) => void;
+}) {
+  const providers = useQuery({ queryKey: ['login-providers'], queryFn: listProviders });
+  const [starting, setStarting] = useState<string | null>(null);
+  const items = providers.data?.items ?? [];
+  const extra = extensionLoginOptions({ inviteToken, returnTo });
+  if (items.length === 0 && extra.length === 0) return null;
+
+  async function start(providerId: string) {
+    setStarting(providerId);
+    try {
+      await startProviderLogin(providerId, { inviteToken, returnTo });
+    } catch {
+      onError(providerErrorMessage('failed'));
+      setStarting(null);
+    }
+  }
+
+  return (
+    <div className="mb-4 flex flex-col gap-2">
+      {items.map((provider) => (
+        <Button
+          key={provider.id}
+          variant="secondary"
+          className="w-full"
+          icon={<KeyRound className="h-4 w-4" aria-hidden />}
+          disabled={starting !== null}
+          onClick={() => void start(provider.id)}
+        >
+          {starting === provider.id ? 'Opening…' : `Continue with ${provider.label}`}
+        </Button>
+      ))}
+      {extra}
+      <div className="my-2 flex items-center gap-3 text-xs text-ink-3" aria-hidden>
+        <span className="h-px flex-1 bg-line" />
+        or with your password
+        <span className="h-px flex-1 bg-line" />
+      </div>
+    </div>
   );
 }
 

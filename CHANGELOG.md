@@ -19,8 +19,17 @@ section as the GitHub Release notes (see `RELEASING.md`).
   lose both their device and their recovery codes
   (`POST /api/workspaces/members/{user_id}/mfa/reset`). The secret is sealed
   with `TAMTREE_ROOT_KEY`, and `tamtree keys rotate-root` now re-seals it too.
-  For now the factor is turned on through `/api/auth/mfa/totp/start` and
-  `/confirm`; a screen in the profile follows. Adds migration `1795900000`.
+  Turn it on under **Your account → Security**. Adds migration `1795900000`.
+- **Sign in with Google, GitHub, GitLab, Microsoft or your own OpenID Connect
+  provider.** Set the provider's `TAMTREE_AUTH_*` variables (see
+  `deploy/docker/.env.example`) and its button appears on the login page;
+  register `$TAMTREE_PUBLIC_URL/api/auth/callback/<provider>` as the callback.
+  Signing in this way never opens sign-up: a new person needs an invite, or an
+  email domain you list in `TAMTREE_AUTH_DOMAIN_MAP`. An existing account is
+  linked by its verified email (not for Microsoft, whose email claim is not
+  verified; link it from **Your account → Sign-in methods** instead). Accounts
+  with the second factor are still asked for a code. Adds migration
+  `1796000000`. Front end adds the `uqr` package (MIT) for the QR code.
 - **Database guardrails.** Every API, webhook and worker connection now starts
   with a statement timeout (30 s for requests, 5 min for the worker), a 5 min
   idle-in-transaction timeout and JIT off, so one runaway query or leaked

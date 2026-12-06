@@ -79,8 +79,10 @@ describe('LoginPage', () => {
     mount('/login?invite=tti_tok');
     fillAndSubmit();
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const body = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
+    const loginCall = () =>
+      fetchMock.mock.calls.find(([url]) => String(url).includes('/api/auth/login'));
+    await waitFor(() => expect(loginCall()).toBeDefined());
+    const body = JSON.parse(String((loginCall()![1] as RequestInit).body));
     expect(body.invite_token).toBe('tti_tok');
   });
 
@@ -159,6 +161,67 @@ describe('LoginPage', () => {
       expect(await screen.findByText('That code is not right')).toBeInTheDocument();
       expect(verifyBody(fetchMock)).toEqual({ recovery_code: 'abcde-fghjk' });
       await waitFor(() => expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled());
+    });
+  });
+
+  describe('with identity providers', () => {
+    function stubProviders() {
+      const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async (input) => {
+          const url = String(input);
+          const body = url.endsWith('/api/auth/providers')
+            ? { items: [{ id: 'google', label: 'Google', icon: 'google' }] }
+            : { authorize_url: 'https://accounts.example/authorize?x=1' };
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        },
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    it('draws a button per provider and sends the browser there with the invite', async () => {
+      const fetchMock = stubProviders();
+      const assign = vi.fn();
+      vi.stubGlobal('location', { ...window.location, assign });
+      mount('/login?invite=tti_tok');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.example/authorize?x=1'));
+      const start = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes('/api/auth/providers/google/login'),
+      );
+      expect(JSON.parse(String((start![1] as RequestInit).body))).toEqual({
+        invite_token: 'tti_tok',
+      });
+      // The password form is still there.
+      expect(screen.getByLabelText('Password')).toBeInTheDocument();
+    });
+
+    it('says why a provider sign-in came back refused', async () => {
+      stubProviders();
+      mount('/login?error=no_account');
+      expect(
+        await screen.findByText(/No account for this email. Ask a workspace owner/),
+      ).toBeInTheDocument();
+    });
+
+    it('opens on the code step when a provider sign-in needs the second factor', async () => {
+      stubProviders();
+      mount('/login?step=mfa');
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Check your authenticator app' }),
+      ).toBeInTheDocument();
+    });
+
+    it('draws nothing extra when no provider is configured', async () => {
+      stubLogin({ status: 200, body: { items: [] } });
+      mount();
+      await waitFor(() => expect(screen.queryByText(/or with your password/)).toBeNull());
+      expect(screen.queryByRole('button', { name: /Continue with/ })).toBeNull();
     });
   });
 });

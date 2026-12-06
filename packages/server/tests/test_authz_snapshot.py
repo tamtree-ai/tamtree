@@ -55,6 +55,8 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     # Knowledge indexing 1.4: why a document is still queued, for anyone who
     # can see the document.
     "GET /api/knowledge-bases/indexing-health": list(FIXED_ROLES),
+    # Knowledge indexing 1.6: the upload types and size limit.
+    "GET /api/knowledge-bases/document-types": list(FIXED_ROLES),
 }
 SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
 

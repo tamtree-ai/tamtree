@@ -2513,3 +2513,83 @@ async def test_a_temporal_that_cannot_answer_is_unknown_not_offline() -> None:
     broken = _FakeSystemClient({})
     broken.workflow_service = Down({})
     assert await _ingest_queue_health(broken) == "unknown"
+
+
+# -- knowledge indexing 1.6: upload validation ---------------------------------
+
+
+async def _upload(
+    api: httpx.AsyncClient, kb_id: str, data: bytes, filename: str, **extra: Any
+) -> httpx.Response:
+    return await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={
+            "source_kind": "upload",
+            "content_base64": base64.b64encode(data).decode(),
+            "filename": filename,
+            "mime_type": "application/octet-stream",
+            **extra,
+        },
+        headers=CSRF,
+    )
+
+
+async def test_the_supported_document_types_are_served(api: httpx.AsyncClient) -> None:
+    served = await api.get("/api/knowledge-bases/document-types")
+    assert served.status_code == 200, served.text
+    body = served.json()
+    assert "Word" in [kind["label"] for kind in body["types"]]
+    assert body["max_bytes"] == 25 * 1024 * 1024
+
+
+async def test_an_unreadable_file_is_refused_with_what_is_supported(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api)
+    refused = await _upload(api, kb_id, b"\x89PNG\r\n\x1a\n\x00\x00", "photo.png")
+    assert refused.status_code == 422, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "unsupported_type"
+    assert "photo.png" in error["message"] and "Word" in error["message"]
+    assert ".pdf" in error["detail"]["supported"]
+
+
+async def test_a_file_over_the_limit_is_refused_before_it_is_stored(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tamtree_server import knowledge_api
+
+    monkeypatch.setattr(knowledge_api, "MAX_DOCUMENT_BYTES", 10)
+    kb_id = await _create_kb(api)
+    refused = await _upload(api, kb_id, b"x" * 11, "big.txt")
+    assert refused.status_code == 413, refused.text
+    assert refused.json()["error"]["code"] == "document_too_large"
+
+
+async def test_a_pdf_with_a_generic_type_is_stored_as_a_pdf(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api)
+    created = await _upload(api, kb_id, b"%PDF-1.4 body", "scan.pdf")
+    assert created.status_code == 201, created.text
+    assert created.json()["mime_type"] == "application/pdf"
+
+
+async def test_the_same_file_twice_asks_before_adding_it_again(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api)
+    first = (await _upload(api, kb_id, b"the same words", "a.txt")).json()
+
+    again = await _upload(api, kb_id, b"the same words", "a copy.txt")
+    assert again.status_code == 409, again.text
+    error = again.json()["error"]
+    assert error["code"] == "duplicate"
+    assert error["detail"]["document_id"] == first["id"]
+
+    replaced = await _upload(
+        api, kb_id, b"the same words", "a copy.txt", on_duplicate="replace", tags=["v2"]
+    )
+    assert replaced.status_code == 201, replaced.text
+    assert replaced.json()["id"] == first["id"], "replace keeps the document"
+    assert replaced.json()["tags"] == ["v2"]
+
+    both = await _upload(api, kb_id, b"the same words", "b.txt", on_duplicate="keep_both")
+    assert both.status_code == 201
+    assert both.json()["id"] != first["id"]

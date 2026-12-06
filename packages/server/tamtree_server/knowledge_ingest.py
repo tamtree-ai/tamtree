@@ -746,6 +746,20 @@ def _safe_beat(heartbeat: Callable[[], None] | None) -> Callable[[], None] | Non
     return beat
 
 
+def _no_text_warning(fetched: "list[tuple[SourceDocument, bytes]]") -> str:
+    """Knowledge indexing 1.6: why a document ended Ready with no chunks. A PDF
+    with no text is almost always a scan — pages that are pictures of text."""
+    if any(
+        doc.mime_type == "application/pdf" or doc.uri.lower().endswith(".pdf")
+        for doc, _data in fetched
+    ):
+        return (
+            "No text found — this PDF looks scanned (its pages are images), so nothing was"
+            " indexed. Tamtree can't read scanned PDFs yet; a PDF with selectable text will work."
+        )
+    return "No text found in this document, so nothing was indexed."
+
+
 def _content_missing(content_ref: str) -> TamtreeRunError:
     """The fetched bytes are gone from Tamtree's store. For an upload this is
     the common case — the original is deleted once indexed (ADR 0032) — so the
@@ -1293,6 +1307,10 @@ class ServerIngestor:
 
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
+            # 1.6: Ready with nothing in it reads as success. Say so — unless it
+            # is a crawl or a folder, whose content is the children it found.
+            if fetched and not ctx.emitted_uris:
+                warnings.append(_no_text_warning(fetched))
             await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
             # Recorded even though nothing was indexed: "these bytes under this
             # config produce no chunks" is a real result, and re-deriving it

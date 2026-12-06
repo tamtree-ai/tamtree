@@ -36,6 +36,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
+from tamtree_kernel.kb_config import SUPPORTED_DOCUMENT_TYPES
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
 from tamtree_plugin_sdk.extensions import IngestContext, SourceDocument
 from tamtree_plugin_sdk.manifest import ParamField
@@ -70,12 +71,15 @@ MAX_VOLUME_FILES = 1000
 #: everything) is one nobody would choose on purpose. An explicit allowlist
 #: overrides this entirely: the user naming a type is a better signal than any
 #: guess made here.
+#
+#: Knowledge indexing 1.6: built from `SUPPORTED_DOCUMENT_TYPES`, the table an
+#: upload and Studio's dropzone use, so a folder and an upload accept the same
+#: types (Word included). The extras are text-like types a folder has always
+#: indexed as text.
 _INDEXABLE_MIME_PREFIXES = ("text/",)
 _INDEXABLE_MIMES = frozenset(
-    {
-        "application/pdf",
-        "application/json",
-        "application/x-ndjson",
+    {kind.mime for kind in SUPPORTED_DOCUMENT_TYPES}
+    | {
         "application/xml",
         "application/xhtml+xml",
         "application/yaml",

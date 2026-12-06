@@ -84,9 +84,6 @@ import { USE_CASES, missingFor, presetFor, type Installed } from '../lib/knowled
 import { cn } from '../lib/utils';
 import { builtinHead, listModelCollections } from '../lib/model-collections';
 import {
-  DOCUMENT_UPLOAD_ACCEPT,
-  DOCUMENT_UPLOAD_ACCEPT_HINT,
-  MAX_DOCUMENT_UPLOAD_BYTES,
   type DocumentCreate,
   type KnowledgeBase,
   type KnowledgeDraftState,
@@ -102,6 +99,7 @@ import {
   storedQueryPipeline,
   updateKnowledgeBase,
 } from '../lib/knowledge';
+import { useDocumentUploadRules } from '../lib/useDocumentUploadRules';
 import { KnowledgeIndexedWithEmpty } from './KnowledgeRail';
 
 /** The two options that are not extensions, because they resolve no source. */
@@ -191,6 +189,7 @@ export function stepsDone(input: {
 }
 
 export function KnowledgeNewPage() {
+  const uploadRules = useDocumentUploadRules();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -955,9 +954,9 @@ export function KnowledgeNewPage() {
                             <Dropzone
                               staged={staged}
                               onAdd={addFiles}
-                              accept={DOCUMENT_UPLOAD_ACCEPT}
-                              maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
-                              hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
+                              accept={uploadRules.accept}
+                              maxBytes={uploadRules.maxBytes}
+                              hint={uploadRules.hint}
                               label="Choose documents"
                             />
                             {files.length > 0 && (

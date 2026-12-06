@@ -416,6 +416,10 @@ export interface FieldMap {
 }
 
 export interface DocumentCreate {
+  /** Knowledge indexing 1.6, uploads only: what to do when this knowledge base
+   *  already has the same bytes. `ask` (the server's default) answers 409
+   *  `duplicate`; `replace` refreshes that document; `keep_both` adds anyway. */
+  on_duplicate?: 'ask' | 'replace' | 'keep_both';
   /** The four built-ins, or any *extension* source's kind (P7.2) — a
    *  declarative source names itself, so a closed union here would mean the
    *  frontend shipped a release per source. The union survives as
@@ -620,17 +624,51 @@ export const listIndexingRuns = (kbId: string) =>
   api<{ items: IndexingRun[] }>(`/api/knowledge-bases/${kbId}/indexing-runs`);
 
 /**
- * What the built-in pipeline can actually parse (`parse_blocks`, P3.1).
- *
- * **Word is deliberately absent** — the pre-wizard copy advertised
- * "PDF/Word/MD/text" while no phase ever specified a `.docx` parser. A dropzone
- * that accepts a file the pipeline cannot read produces a document that fails
- * at ingest, which is a worse experience than not offering it. Shared between
- * every place a document dropzone appears, so the two never drift apart.
+ * What the built-in pipeline can actually parse — the fallback for the first
+ * render only. Knowledge indexing 1.6: the server serves the real list
+ * (`GET /api/knowledge-bases/document-types`, from `SUPPORTED_DOCUMENT_TYPES`)
+ * and `documentUploadRules` builds the dropzone from it, so this copy can no
+ * longer drift from what an upload accepts. Word is in: the parser has read
+ * `.docx` since P3.1, and leaving it out only turned away files that work.
  */
-export const DOCUMENT_UPLOAD_ACCEPT = '.pdf,.md,.markdown,.txt,.html,.htm,.json,.jsonl,.csv';
+export const DOCUMENT_UPLOAD_ACCEPT =
+  '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.json,.jsonl,.ndjson,.csv';
 export const DOCUMENT_UPLOAD_ACCEPT_HINT =
-  'PDF, Markdown, text, HTML, JSON or CSV. Up to 25 MB each — large PDFs can take a few minutes to process.';
+  'PDF, Word, Markdown, text, HTML, JSON or CSV. Up to 25 MB each — large PDFs can take a few minutes to process.';
+
+/** Knowledge indexing 1.6: what an upload may be, as the server serves it. */
+export interface DocumentTypes {
+  types: { label: string; mime: string; extensions: string[] }[];
+  max_bytes: number;
+}
+
+export const getDocumentTypes = () =>
+  api<DocumentTypes>('/api/knowledge-bases/document-types');
+
+/** The dropzone's `accept`, size limit and hint, from the served table when it
+ *  has arrived and from the constants above until then. */
+export function documentUploadRules(served?: DocumentTypes): {
+  accept: string;
+  maxBytes: number;
+  hint: string;
+} {
+  if (!served || served.types.length === 0) {
+    return {
+      accept: DOCUMENT_UPLOAD_ACCEPT,
+      maxBytes: MAX_DOCUMENT_UPLOAD_BYTES,
+      hint: DOCUMENT_UPLOAD_ACCEPT_HINT,
+    };
+  }
+  const labels = served.types.map((type) => type.label);
+  const named =
+    labels.length > 1 ? `${labels.slice(0, -1).join(', ')} or ${labels[labels.length - 1]}` : labels[0];
+  const mb = Math.round(served.max_bytes / (1024 * 1024));
+  return {
+    accept: served.types.flatMap((type) => type.extensions).join(','),
+    maxBytes: served.max_bytes,
+    hint: `${named}. Up to ${mb} MB each — large PDFs can take a few minutes to process.`,
+  };
+}
 
 /**
  * Must stay equal to `MAX_DOCUMENT_BYTES` in `packages/nodes/tamtree_nodes/knowledge.py`,

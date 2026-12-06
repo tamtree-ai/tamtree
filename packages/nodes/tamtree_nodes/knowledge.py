@@ -13,7 +13,7 @@ Registry keys each source by its ``name`` (== its ``kind``), so
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tamtree_kernel.kb_config import DEFAULT_CRAWL_PAGES, MAX_CRAWL_PAGES
+from tamtree_kernel.kb_config import DEFAULT_CRAWL_PAGES, MAX_CRAWL_PAGES, MAX_DOCUMENT_BYTES
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
 from tamtree_plugin_sdk.extensions import IngestContext, SourceDocument
 from tamtree_plugin_sdk.http_client import SafeHttpClient
@@ -27,6 +27,7 @@ __all__ = [
     "DEFAULT_CRAWL_PAGES",
     "KNOWLEDGE_SOURCES",
     "MAX_CRAWL_PAGES",
+    "MAX_DOCUMENT_BYTES",
     "CrawlKnowledgeSource",
     "UploadKnowledgeSource",
     "UrlKnowledgeSource",
@@ -49,7 +50,9 @@ __all__ = [
 #
 # Mirrored by `MAX_DOCUMENT_UPLOAD_BYTES` in `packages/frontend/src/lib/knowledge.ts`
 # so the dropzone can refuse without a round trip. This one is the gate.
-MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+# Knowledge indexing 1.6: `MAX_DOCUMENT_BYTES` is now defined beside the
+# supported document types in `tamtree_kernel.kb_config` and imported above, so
+# the API can enforce it without importing this plugin package.
 
 #: Identifies the crawler to `robots.txt`. A real token rather than a browser
 #: string: a site operator who wants to exclude this crawler must have something

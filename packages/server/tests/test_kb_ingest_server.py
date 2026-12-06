@@ -2846,3 +2846,33 @@ async def test_a_missing_upload_asks_for_the_file_again(
 
     assert error.code == "resource.content_missing"
     assert "Upload it again" in stored
+
+
+async def test_a_pdf_with_no_text_says_it_looks_scanned(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Knowledge indexing 1.6: Ready with nothing in it read as success. A PDF
+    whose pages are pictures yields no text, and the document now says so."""
+    import io
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+
+    ws, _kb, doc = await _seed_with(admin_engine, strategy="auto", mime="application/pdf")
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", buffer.getvalue())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    assert result.chunk_count == 0
+    async with admin_engine.connect() as conn:
+        warning = (
+            await conn.execute(text("SELECT warning FROM kb_documents WHERE id = :d"), {"d": doc})
+        ).scalar_one()
+    assert "looks scanned" in warning

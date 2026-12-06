@@ -3774,6 +3774,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-bases/document-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Document Types
+         * @description Knowledge indexing 1.6: the file types an upload may be, and how large.
+         *     Declared before `/{kb_id}`, like `indexing-health`.
+         */
+        get: operations["document_types_api_knowledge_bases_document_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/indexing-health": {
         parameters: {
             query?: never;
@@ -8715,6 +8736,12 @@ export interface components {
              */
             mime_type: string;
             /**
+             * On Duplicate
+             * @default ask
+             * @enum {string}
+             */
+            on_duplicate: "ask" | "replace" | "keep_both";
+            /**
              * Path
              * @default
              */
@@ -8810,6 +8837,26 @@ export interface components {
             format: string;
             /** Record Count Estimate */
             record_count_estimate: number;
+        };
+        /** DocumentTypeOut */
+        DocumentTypeOut: {
+            /** Extensions */
+            extensions: string[];
+            /** Label */
+            label: string;
+            /** Mime */
+            mime: string;
+        };
+        /**
+         * DocumentTypesOut
+         * @description What an upload may be (knowledge indexing 1.6). Studio's dropzone reads
+         *     this rather than keeping its own list, so the two cannot drift.
+         */
+        DocumentTypesOut: {
+            /** Max Bytes */
+            max_bytes: number;
+            /** Types */
+            types: components["schemas"]["DocumentTypeOut"][];
         };
         /**
          * DownloadBlock
@@ -23337,6 +23384,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_types_api_knowledge_bases_document_types_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentTypesOut"];
                 };
             };
         };

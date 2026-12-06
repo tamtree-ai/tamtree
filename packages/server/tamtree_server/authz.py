@@ -508,6 +508,8 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     # it says why a document is still queued, which anyone who can see the
     # document may ask, and it names no workspace data.
     ("GET", "/api/knowledge-bases/indexing-health"): Rule("read:workspace"),
+    # Knowledge indexing 1.6: what an upload may be. Public vocabulary.
+    ("GET", "/api/knowledge-bases/document-types"): Rule("read:workspace"),
     ("GET", "/api/knowledge-bases/{kb_id}"): Rule("read:workspace"),
     ("PATCH", "/api/knowledge-bases/{kb_id}"): Rule("write:knowledge"),
     ("POST", "/api/knowledge-bases/{kb_id}/publish"): Rule("write:knowledge"),

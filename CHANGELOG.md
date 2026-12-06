@@ -72,6 +72,16 @@ section as the GitHub Release notes (see `RELEASING.md`).
   silently, as soon as the crew replaced the agent's tools (including "no
   tools") or its instructions. It now always searches its agent's knowledge
   bases and cites them, whatever the crew overrides.
+- **Uploads are checked before they are stored.** A file Tamtree can't read
+  (an image, a spreadsheet, an archive, a file named `.pdf` that isn't one) is
+  refused straight away, with the list of supported types, instead of being
+  indexed as unreadable characters; a file over 25 MB is refused too. Word
+  (`.docx`) is now accepted by the upload box, which had left it out although
+  it was always readable. Uploading a file the knowledge base already holds
+  asks whether to replace the existing document or keep both. Adding several
+  files reports each one that failed and why. A PDF that indexes no text now
+  says it looks scanned, instead of showing as Ready with nothing in it. New
+  endpoint: `GET /api/knowledge-bases/document-types`.
 - **A website or folder you add is indexed all the way through.** The pages a
   crawl finds (and the files a folder holds) used to stay at Queued until a
   scheduled sync, which a knowledge base set to manual sync never runs, or

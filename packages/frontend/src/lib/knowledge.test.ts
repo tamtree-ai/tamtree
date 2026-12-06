@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   childProgressLabel,
+  documentUploadRules,
   lastSyncedLabel,
   matchReuploads,
   queuedForLabel,
@@ -131,5 +132,27 @@ describe('matchReuploads (knowledge indexing 1.5)', () => {
   it('also matches on the title', () => {
     const { matched } = matchReuploads([{ name: 'Policy.docx' }], [waiting('1', 'x', 'Policy.docx')]);
     expect(matched[0].documentId).toBe('1');
+  });
+});
+
+describe('documentUploadRules (knowledge indexing 1.6)', () => {
+  it('falls back to the built-in list, Word included, until the server answers', () => {
+    const rules = documentUploadRules();
+    expect(rules.accept).toContain('.docx');
+    expect(rules.maxBytes).toBe(25 * 1024 * 1024);
+  });
+
+  it('is built from what the server serves', () => {
+    const rules = documentUploadRules({
+      types: [
+        { label: 'PDF', mime: 'application/pdf', extensions: ['.pdf'] },
+        { label: 'Word', mime: 'x', extensions: ['.docx'] },
+        { label: 'Text', mime: 'text/plain', extensions: ['.txt'] },
+      ],
+      max_bytes: 10 * 1024 * 1024,
+    });
+    expect(rules.accept).toBe('.pdf,.docx,.txt');
+    expect(rules.maxBytes).toBe(10 * 1024 * 1024);
+    expect(rules.hint).toMatch(/^PDF, Word or Text\. Up to 10 MB each/);
   });
 });

@@ -66,9 +66,6 @@ import {
   CHUNK_STRATEGY_HINT,
   CHUNK_STRATEGY_LABEL,
   DISTANCE_METRICS,
-  DOCUMENT_UPLOAD_ACCEPT,
-  DOCUMENT_UPLOAD_ACCEPT_HINT,
-  MAX_DOCUMENT_UPLOAD_BYTES,
   NEIGHBOR_RADII,
   NEIGHBOR_RADIUS_LABEL,
   RETRIEVER_MODES,
@@ -91,6 +88,7 @@ import {
   type RetrieverMode,
   type SyncFrequency,
 } from '../lib/knowledge';
+import { useDocumentUploadRules } from '../lib/useDocumentUploadRules';
 import { formatDuration } from '../lib/format';
 import { cn } from '../lib/utils';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
@@ -1242,6 +1240,7 @@ function DocumentProvenance({ doc, run }: { doc: KbDocument; run: IndexingRun | 
  * which are kept as filters is the whole difference.
  */
 function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void }) {
+  const uploadRules = useDocumentUploadRules();
   const { toast } = useToast();
   const [form, setForm] = useState(EMPTY_DOC);
   const [preview, setPreview] = useState<DocumentPreview | null>(null);
@@ -1369,17 +1368,46 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       // document, same as the create-knowledge-base wizard — while every
       // other source still resolves to the single document `payload()` builds.
       if (pendingFiles.length > 0) {
+        // 1.6: each file settles on its own and says why, so one unreadable
+        // file in a batch of twenty is named rather than counted, and a file
+        // already in the base is a question rather than a failure.
         // H4: through Assets › knowledge, so Re-ingest can read them again.
-        const docs = await Promise.all(pendingFiles.map((entry) => uploadToKnowledge(entry.file)));
-        let failed = 0;
-        for (const document of docs) {
-          try {
-            await createDocument(kbId, document);
-          } catch {
-            failed += 1;
-          }
-        }
-        return { queued: docs.length - failed, failed };
+        const settled = await Promise.allSettled(
+          pendingFiles.map(async (entry) => {
+            const document = await uploadToKnowledge(entry.file);
+            try {
+              await createDocument(kbId, document);
+              return { name: entry.file.name, document, duplicate: false };
+            } catch (error) {
+              if (error instanceof ApiError && error.code === 'duplicate') {
+                return { name: entry.file.name, document, duplicate: true };
+              }
+              throw error;
+            }
+          }),
+        );
+        const failures = settled.flatMap((outcome, index) =>
+          outcome.status === 'rejected'
+            ? [
+                {
+                  name: pendingFiles[index].file.name,
+                  reason:
+                    outcome.reason instanceof ApiError
+                      ? outcome.reason.message
+                      : 'Couldn’t upload it.',
+                },
+              ]
+            : [],
+        );
+        const added = settled.filter(
+          (outcome) => outcome.status === 'fulfilled' && !outcome.value.duplicate,
+        ).length;
+        const duplicates = settled.flatMap((outcome) =>
+          outcome.status === 'fulfilled' && outcome.value.duplicate
+            ? [{ name: outcome.value.name, document: outcome.value.document }]
+            : [],
+        );
+        return { queued: added, failed: failures.length, failures, duplicates };
       }
       const body = payload();
       await createDocument(
@@ -1388,17 +1416,42 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           ? { ...body, field_map: { embed: embedKeys, metadata: chosen('metadata') } }
           : body,
       );
-      return { queued: 1, failed: 0 };
+      return { queued: 1, failed: 0, failures: [], duplicates: [] };
     },
-    onSuccess: ({ queued, failed }) => {
+    onSuccess: ({ queued, failed, failures, duplicates }) => {
       setForm(EMPTY_DOC);
       setPreview(null);
       setPicks({});
       setExtensionConfig({ config: {}, credentials: {} });
       setFiles([]);
       if (failed > 0) {
-        toast(`Added ${queued} document${queued === 1 ? '' : 's'}, but ${failed} failed.`, 'error');
+        const named = failures.map((f) => `${f.name}: ${f.reason}`).join(' ');
+        toast(
+          `Added ${queued} document${queued === 1 ? '' : 's'}; ${failed} couldn’t be added. ${named}`,
+          'error',
+        );
       }
+      if (duplicates.length > 0) {
+        setDuplicates(duplicates);
+        return;
+      }
+      onAdded();
+    },
+  });
+
+  // 1.6: files the base already holds, waiting for Replace or Keep both.
+  const [duplicates, setDuplicates] = useState<{ name: string; document: DocumentCreate }[]>([]);
+  const [duplicateChoice, setDuplicateChoice] = useState<'replace' | 'keep_both'>('replace');
+  const resolveDuplicates = useMutation({
+    mutationFn: async (choice: 'replace' | 'keep_both') => {
+      await Promise.allSettled(
+        duplicates.map(({ document }) =>
+          createDocument(kbId, { ...document, on_duplicate: choice }),
+        ),
+      );
+    },
+    onSettled: () => {
+      setDuplicates([]);
       onAdded();
     },
   });
@@ -1414,6 +1467,7 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
   const mappingIncomplete = preview !== null && embedKeys.length === 0;
 
   return (
+    <>
     <form
       className="mt-5 grid gap-3 rounded border border-line-2 bg-nested p-4"
       onSubmit={(event) => {
@@ -1426,9 +1480,9 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         <Dropzone
           staged={files}
           onAdd={(next) => setFiles((prev) => [...prev, ...next])}
-          accept={DOCUMENT_UPLOAD_ACCEPT}
-          maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
-          hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
+          accept={uploadRules.accept}
+          maxBytes={uploadRules.maxBytes}
+          hint={uploadRules.hint}
           label="Choose documents"
         />
         <p className="text-xs text-ink-3">
@@ -1666,6 +1720,46 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
         </Button>
       </div>
     </form>
+    <ConfirmDialog
+      isOpen={duplicates.length > 0}
+      title={
+        duplicates.length === 1
+          ? `“${duplicates[0].name}” is already in this knowledge base`
+          : `${duplicates.length} files are already in this knowledge base`
+      }
+      description="The same file is there under its existing document. Replace keeps that document and indexes it again with this name and tags; Keep both adds a second copy."
+      confirmLabel={duplicateChoice === 'replace' ? 'Replace' : 'Keep both'}
+      cancelLabel="Skip"
+      isConfirming={resolveDuplicates.isPending}
+      onClose={() => {
+        setDuplicates([]);
+        onAdded();
+      }}
+      onConfirm={() => resolveDuplicates.mutate(duplicateChoice)}
+    >
+      <fieldset className="mt-3 flex flex-col gap-2 text-sm">
+        <legend className="sr-only">What to do with the duplicates</legend>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="duplicate-choice"
+            checked={duplicateChoice === 'replace'}
+            onChange={() => setDuplicateChoice('replace')}
+          />
+          Replace the existing document
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="duplicate-choice"
+            checked={duplicateChoice === 'keep_both'}
+            onChange={() => setDuplicateChoice('keep_both')}
+          />
+          Keep both
+        </label>
+      </fieldset>
+    </ConfirmDialog>
+    </>
   );
 }
 

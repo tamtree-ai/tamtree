@@ -8,6 +8,7 @@ tool live alongside the `KbIngestWorkflow`.
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import time
@@ -25,7 +26,10 @@ from tamtree_kernel.kb_config import (
     CHUNK_STRATEGIES,
     DEFAULT_CRAWL_PAGES,
     MAX_CRAWL_PAGES,
+    MAX_DOCUMENT_BYTES,
     PREP_MODES,
+    SUPPORTED_DOCUMENT_TYPES,
+    sniff_document_type,
 )
 from tamtree_plugin_sdk.knowledge_provider import (
     Deletable,
@@ -687,6 +691,34 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                 409, "conflict", f"a knowledge base named {body.name!r} already exists"
             ) from error
         return await _load(conn, kb_id)
+
+
+class DocumentTypeOut(BaseModel):
+    label: str
+    mime: str
+    extensions: list[str]
+
+
+class DocumentTypesOut(BaseModel):
+    """What an upload may be (knowledge indexing 1.6). Studio's dropzone reads
+    this rather than keeping its own list, so the two cannot drift."""
+
+    types: list[DocumentTypeOut]
+    max_bytes: int
+
+
+@knowledge_router.get("/document-types")
+async def document_types(ctx: WorkspaceDep) -> DocumentTypesOut:
+    """Knowledge indexing 1.6: the file types an upload may be, and how large.
+    Declared before `/{kb_id}`, like `indexing-health`."""
+    del ctx
+    return DocumentTypesOut(
+        types=[
+            DocumentTypeOut(label=t.label, mime=t.mime, extensions=list(t.extensions))
+            for t in SUPPORTED_DOCUMENT_TYPES
+        ],
+        max_bytes=MAX_DOCUMENT_BYTES,
+    )
 
 
 class IndexingHealthOut(BaseModel):
@@ -1482,6 +1514,12 @@ class DocumentCreate(BaseModel):
     #: declares one. Stored in `source_config` because that is where the binding
     #: lives; the ingest resolves it through `IngestContext.credential`.
     credential_id: str = Field(default="", max_length=100)
+    #: Knowledge indexing 1.6, uploads only: what to do when this knowledge base
+    #: already has a document with the same bytes. `ask` (the default) refuses
+    #: with 409 `duplicate`, naming the document; `replace` refreshes that
+    #: document — same id, this upload's name and tags — and re-indexes it;
+    #: `keep_both` adds a second document anyway.
+    on_duplicate: Literal["ask", "replace", "keep_both"] = "ask"
 
 
 class DocumentPatch(BaseModel):
@@ -1888,15 +1926,29 @@ async def create_document(
             data, filename, upload_mime = await _asset_upload(deps, ctx.workspace_id, body)
         else:
             data, filename, upload_mime = _upload_bytes(body), body.filename, body.mime_type
-        # A copy, not a reference to the asset's bytes: ingest deletes what
-        # `content_ref` points at once indexed (A4), and the asset keeps its own
-        # clock in the library.
+        # 1.6: refused here, with a reason, rather than failing at ingest — or,
+        # worse, indexing an image as replacement characters.
+        upload_mime = _validated_upload(data, filename, upload_mime)
+        sha256 = hashlib.sha256(data).hexdigest()
+        duplicate = await _duplicate_of(deps, ctx.workspace_id, kb_id, sha256)
+        if duplicate is not None and body.on_duplicate == "ask":
+            raise ApiError(
+                409,
+                "duplicate",
+                f"This knowledge base already has this file, as “{duplicate['label']}”.",
+                detail={"document_id": duplicate["id"], "choices": ["replace", "keep_both"]},
+            )
+        if duplicate is not None and body.on_duplicate == "replace":
+            return await _replace_duplicate(deps, ctx.workspace_id, kb_id, duplicate["id"], body)
+        # A copy, not a reference to the asset's bytes: the asset keeps its own
+        # clock in the library, and this copy is the document's original (1.5).
         content_ref = f"kb/{ctx.workspace_id}/{kb_id}/{uuid7()}"
         await deps.object_store.put_bytes(content_ref, data)
         source_config = {
             "content_ref": content_ref,
             "mime_type": upload_mime,
             "filename": filename,
+            "sha256": sha256,
         }
         # H4: remembered, so a re-ingest can read the file from Assets again
         # for as long as it is there.
@@ -2032,7 +2084,6 @@ async def _preview_fetch(url: str) -> tuple[bytes, str, str]:
     URL the preview accepts is one the ingest can also fetch — the alternative
     is a picker that works against an address the ingest then refuses.
     """
-    from tamtree_nodes.knowledge import MAX_DOCUMENT_BYTES
     from tamtree_plugin_sdk.http_client import SafeHttpClient
 
     from tamtree_server.settings import Settings
@@ -2584,6 +2635,78 @@ async def _asset_upload(
     if data is None:
         raise ApiError(409, "asset_expired", "that file is no longer in Assets; upload it again")
     return data, body.filename or record.name, record.mime_type
+
+
+def _validated_upload(data: bytes, filename: str, mime: str) -> str:
+    """Refuse an upload the pipeline cannot take, and return the mime type to
+    store: the caller's own when it names one, the sniffed type's when it was
+    generic (empty, octet-stream). Knowledge indexing 1.6."""
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise ApiError(
+            413,
+            "document_too_large",
+            f"This file is {len(data) / 1_048_576:.1f} MB; the limit for one document is"
+            f" {MAX_DOCUMENT_BYTES // 1_048_576} MB. Split it into smaller files.",
+        )
+    kind = sniff_document_type(data, filename, mime)
+    if kind is None:
+        supported = ", ".join(t.label for t in SUPPORTED_DOCUMENT_TYPES)
+        raise ApiError(
+            422,
+            "unsupported_type",
+            f"{filename or 'This file'} isn't a type Tamtree can read. Supported: {supported}.",
+            detail={"supported": [ext for t in SUPPORTED_DOCUMENT_TYPES for ext in t.extensions]},
+        )
+    generic = mime.split(";", 1)[0].strip().lower() in ("", "application/octet-stream")
+    return kind.mime if generic or kind.binary else mime
+
+
+async def _duplicate_of(
+    deps: V1Deps, workspace_id: str, kb_id: str, sha256: str
+) -> dict[str, str] | None:
+    """An upload in this knowledge base with exactly these bytes, if any."""
+    async with _tx(deps, workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT id, title, uri FROM kb_documents WHERE kb_id = :kb"
+                    " AND source_kind = 'upload' AND source_config->>'sha256' = :hash"
+                    " ORDER BY created_at LIMIT 1"
+                ),
+                {"kb": kb_id, "hash": sha256},
+            )
+        ).first()
+    if row is None:
+        return None
+    return {"id": str(row.id), "label": str(row.title or row.uri or row.id)}
+
+
+async def _replace_duplicate(
+    deps: V1Deps, workspace_id: str, kb_id: str, document_id: str, body: DocumentCreate
+) -> DocumentOut:
+    """`on_duplicate: replace`: the same bytes are already there, so keep that
+    document — its id, its file — take this upload's name and tags, and
+    index it again."""
+    async with _tx(deps, workspace_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET title = COALESCE(NULLIF(:title, ''), title),"
+                " tags = CAST(:tags AS jsonb), content_hash = '', config_fingerprint = '',"
+                " status = 'pending', updated_at = now()"
+                " WHERE id = :id AND kb_id = :kb"
+            ),
+            {
+                "title": body.title or "",
+                "tags": _json(_clean_tags(body.tags)),
+                "id": document_id,
+                "kb": kb_id,
+            },
+        )
+        row = (
+            await conn.execute(text(f"{_DOC_SELECT} WHERE id = :id"), {"id": document_id})
+        ).first()
+    await _trigger_ingest(deps, workspace_id, document_id)
+    return _document_out(row)
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:

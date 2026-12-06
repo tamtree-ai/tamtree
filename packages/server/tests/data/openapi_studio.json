@@ -6301,6 +6301,16 @@
             "title": "Mime Type",
             "type": "string"
           },
+          "on_duplicate": {
+            "default": "ask",
+            "enum": [
+              "ask",
+              "replace",
+              "keep_both"
+            ],
+            "title": "On Duplicate",
+            "type": "string"
+          },
           "path": {
             "default": "",
             "maxLength": 1024,
@@ -6574,6 +6584,54 @@
           "record_count_estimate"
         ],
         "title": "DocumentPreview",
+        "type": "object"
+      },
+      "DocumentTypeOut": {
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mime": {
+            "title": "Mime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "mime",
+          "extensions"
+        ],
+        "title": "DocumentTypeOut",
+        "type": "object"
+      },
+      "DocumentTypesOut": {
+        "description": "What an upload may be (knowledge indexing 1.6). Studio's dropzone reads\nthis rather than keeping its own list, so the two cannot drift.",
+        "properties": {
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentTypeOut"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "types",
+          "max_bytes"
+        ],
+        "title": "DocumentTypesOut",
         "type": "object"
       },
       "DownloadBlock": {
@@ -36343,6 +36401,25 @@
           }
         },
         "summary": "Create Kb"
+      }
+    },
+    "/api/knowledge-bases/document-types": {
+      "get": {
+        "description": "Knowledge indexing 1.6: the file types an upload may be, and how large.\nDeclared before `/{kb_id}`, like `indexing-health`.",
+        "operationId": "document_types_api_knowledge_bases_document_types_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTypesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Document Types"
       }
     },
     "/api/knowledge-bases/indexing-health": {

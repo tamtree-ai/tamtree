@@ -1803,9 +1803,9 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           label="Choose documents"
         />
         <p className="text-xs text-ink-3">
-          Files go to <Link to="/assets?folder=knowledge" className="underline">Assets › knowledge</Link>{' '}
-          and are deleted 24 hours after upload. Until then, Re-ingest reads them from there; after
-          that, re-upload the file.
+          Each file is kept with its document, so re-indexing never needs it again. A copy also
+          waits in <Link to="/assets?folder=knowledge" className="underline">Assets › knowledge</Link>{' '}
+          for 24 hours.
         </p>
       </div>
 

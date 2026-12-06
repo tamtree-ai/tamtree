@@ -47,6 +47,7 @@ import {
   listKnowledgeBases,
   childProgressLabel,
   documentsRefetchInterval,
+  matchReuploads,
   getIndexingHealth,
   INDEXING_HEALTH_POLL_MS,
   queuedForLabel,
@@ -484,6 +485,35 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   // collection of another width), so it is confirmed, and its outcome — or
   // its failure — is said out loud rather than left to the table to imply.
   const [confirmingReindex, setConfirmingReindex] = useState(false);
+  // 1.5: one pass for every file a set of old uploads needs, matched by name,
+  // each file its own request so one bad file does not sink the rest.
+  const bulkInput = useRef<HTMLInputElement>(null);
+  const bulkReupload = useMutation({
+    mutationFn: async (files: File[]) => {
+      const { matched, unmatched } = matchReuploads(files, documents.data?.items ?? []);
+      const byId = new Map((documents.data?.items ?? []).map((doc) => [doc.id, doc]));
+      const outcomes = await Promise.allSettled(
+        matched.map(async ({ file, documentId }) => {
+          const doc = byId.get(documentId)!;
+          const body = await uploadToKnowledge(file);
+          await createDocument(kb.id, { ...body, tags: doc.tags });
+          await deleteDocument(kb.id, doc.id);
+        }),
+      );
+      const failed = outcomes.filter((outcome) => outcome.status === 'rejected').length;
+      return { done: matched.length - failed, failed, unmatched: unmatched.map((f) => f.name) };
+    },
+    onSuccess: ({ done, failed, unmatched }) => {
+      const parts = [`Re-uploaded ${done} file${done === 1 ? '' : 's'}.`];
+      if (failed > 0) parts.push(`${failed} failed.`);
+      if (unmatched.length > 0)
+        parts.push(`No document was waiting for ${unmatched.join(', ')}.`);
+      toast(parts.join(' '), failed > 0 || unmatched.length > 0 ? 'error' : 'success');
+    },
+    onError: () => toast('Couldn’t re-upload those files.', 'error'),
+    onSettled: invalidate,
+  });
+
   const reindex = useMutation({
     mutationFn: () => reindexKnowledgeBase(kb.id),
     onSuccess: (page) => {
@@ -540,14 +570,17 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const runs = indexingRuns.data?.items ?? [];
   const runById = new Map(runs.map((run) => [run.run_id, run]));
 
-  // Documents a re-index cannot read again: a top-level upload whose file is no
-  // longer in Assets, and anything a workflow wrote. Their vectors go with the
-  // purge, so the confirm counts them first.
+  // Documents a re-index cannot read again: an upload whose file is gone (one
+  // indexed before 1.5 kept files: `needs_reupload`), and anything a workflow
+  // wrote. Their vectors go with the purge, so the confirm counts them first.
   const unreadable = docs.filter(
     (doc) =>
       doc.parent_document_id === null &&
-      ((doc.source_kind === 'upload' && !doc.asset_id) || doc.source_kind === 'workflow'),
+      ((doc.source_kind === 'upload' && doc.status === 'needs_reupload') ||
+        doc.source_kind === 'workflow'),
   ).length;
+  // 1.5: the uploads still waiting for their file, for the bulk re-upload.
+  const missingFiles = docs.filter((doc) => doc.status === 'needs_reupload');
   const storeMoving =
     kb.chunk_count > 0 &&
     (draft.storage.vector_store !== kb.vector_store ||
@@ -677,6 +710,44 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             if (file && reuploading) reupload.mutate({ doc: reuploading, file });
           }}
         />
+
+        <input
+          ref={bulkInput}
+          type="file"
+          multiple
+          className="hidden"
+          aria-label="Choose the missing files to re-upload"
+          onChange={(event) => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = '';
+            if (files.length > 0) bulkReupload.mutate(files);
+          }}
+        />
+
+        {missingFiles.length > 0 && (
+          <div
+            role="status"
+            className={cn('mb-4 rounded border p-4', noticeBox('warn'))}
+            data-testid="missing-files-banner"
+          >
+            <p className={cn('text-sm font-semibold', noticeInk('warn'))}>
+              {missingFiles.length} document{missingFiles.length === 1 ? ' needs its' : 's need their'}{' '}
+              file again
+            </p>
+            <p className="mt-1 text-sm text-ink-2">
+              {missingFiles.length === 1 ? 'It was' : 'They were'} indexed before Tamtree kept
+              uploaded files. Choose the files and each is matched to its document by name.
+            </p>
+            <Button
+              variant="secondary"
+              className="mt-2"
+              disabled={bulkReupload.isPending}
+              onClick={() => bulkInput.current?.click()}
+            >
+              {bulkReupload.isPending ? 'Re-uploading…' : 'Re-upload missing files…'}
+            </Button>
+          </div>
+        )}
 
         {kb.backing === null && (
           // F4 (ADR D1): a knowledge base from a template never decides where

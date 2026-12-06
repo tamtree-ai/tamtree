@@ -404,13 +404,13 @@ class PostgresKbStore:
         await self._set_status(
             workspace_id, document_id, status="ready", chunk_count=chunk_count, error=""
         )
-        await self._delete_original(workspace_id, document_id)
+        await self._release_fetched_bytes(workspace_id, document_id)
 
     async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None:
         await self._set_status(
             workspace_id, document_id, status="error", error=error[:_MAX_ERROR_LEN]
         )
-        await self._delete_original(workspace_id, document_id)
+        await self._release_fetched_bytes(workspace_id, document_id)
 
     async def pending_children(self, workspace_id: str, document_id: str) -> list[str]:
         """1.3: what this document discovered and nothing has started yet.
@@ -429,29 +429,34 @@ class PostgresKbStore:
             ).all()
         return [str(row.id) for row in rows]
 
-    async def _delete_original(self, workspace_id: str, document_id: str) -> None:
-        """Drop the bytes `source_config.content_ref` points at, if any.
+    async def _release_fetched_bytes(self, workspace_id: str, document_id: str) -> None:
+        """Drop a *fetched* document's bytes once its ingest has ended.
 
-        An upload's file, or a fetched child's bytes. `content_ref` stays in the
-        config, so the row still says "this was fetched" rather than looking
-        like a child that was only discovered; re-ingesting it then needs the
-        file again, which the API reports as `needs_reupload`.
+        Knowledge indexing 1.5 (keep-originals ADR, amending ADR 0032): an
+        upload's file is the original, the one thing a re-index can read it
+        from, so it stays at `content_ref` for as long as its document exists,
+        and document and knowledge-base deletes remove it. A URL's, a crawled
+        page's or a connector's bytes are only a transit copy of something that
+        can be fetched again, so those go now. `content_ref` stays in the
+        config either way, so the row still says "this was fetched" rather than
+        looking like a child that was only discovered.
 
-        Best-effort: the document's status is already terminal, and a blob that
-        outlived it is swept by the object-store GC. Raising here would retry an
-        activity whose real work is done.
+        Best-effort: the document's status is already terminal, and raising
+        here would retry an activity whose real work is done.
         """
         if self._object_store is None:
             return
         async with self._engine.begin() as conn:
             await set_tenant(conn, workspace_id)
-            config = (
+            row = (
                 await conn.execute(
-                    text("SELECT source_config FROM kb_documents WHERE id = :doc"),
+                    text("SELECT source_kind, source_config FROM kb_documents WHERE id = :doc"),
                     {"doc": document_id},
                 )
-            ).scalar()
-        content_ref = _as_dict(config).get("content_ref")
+            ).first()
+        if row is None or str(row.source_kind) == "upload":
+            return
+        content_ref = _as_dict(row.source_config).get("content_ref")
         if not content_ref:
             return
         try:

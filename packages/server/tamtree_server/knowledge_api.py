@@ -1011,6 +1011,13 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
         # ADR D1: no DB cascade reaches the store, so its content goes first.
         await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
         await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
+    # 1.5: and every file kept under it — uploads' originals included. Nothing
+    # else swept this prefix: the binary GC only walks `ws/{ws}/binary`.
+    if deps.object_store is not None:
+        try:
+            await deps.object_store.delete_prefix(f"kb/{ctx.workspace_id}/{kb_id}/")
+        except Exception:  # the base is gone; an orphaned file is logged, not fatal
+            _log.warning("could not delete the stored files of kb %s", kb_id, exc_info=True)
     return Response(status_code=204)
 
 
@@ -1675,6 +1682,18 @@ async def _trigger_ingest(deps: V1Deps, workspace_id: str, document_id: str) -> 
     await start_ingest(deps.temporal_system, workspace_id, document_id)
 
 
+async def _delete_objects(deps: V1Deps, keys: list[str]) -> None:
+    """Delete stored files after their rows are gone. Best-effort: the rows
+    are the record, and a file that outlives them is logged, not fatal."""
+    if deps.object_store is None:
+        return
+    for key in keys:
+        try:
+            await deps.object_store.delete(key)
+        except Exception:  # the document is gone either way
+            _log.warning("could not delete stored file %s", key, exc_info=True)
+
+
 async def _cancel_ingests(deps: V1Deps, document_ids: list[str]) -> None:
     """Ask each document's in-flight ingest to stop. Best-effort: most have
     none, and a delete must not fail because Temporal is away."""
@@ -2194,17 +2213,43 @@ async def reingest_document(
             ),
             {"id": document_id, "kb": kb_id},
         )
-    if not await _refetchable(deps, ctx.workspace_id, row) and not await _restore_from_asset(
-        deps, ctx.workspace_id, row
-    ):
+    if not await _readable_again(deps, ctx.workspace_id, row):
         return await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, [str(row.id)], row)
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
 
 
-#: knowledge-plugins A4 (ADR D1): an upload's file is deleted once its ingest
-#: finishes, so re-indexing it needs the file again. Studio flags the row.
+#: A document whose re-ingest needs its file again. Since knowledge indexing
+#: 1.5 an upload keeps its file, so this is left only for uploads indexed before
+#: that, whose file was deleted once indexed (ADR 0032's original rule) and is
+#: no longer in Assets either. Studio flags the row.
 NEEDS_REUPLOAD = "needs_reupload"
+
+
+async def _readable_again(deps: V1Deps, workspace_id: str, row: Any) -> bool:
+    """Whether a re-ingest can get this document's content back: from its
+    origin, from the original Tamtree kept (1.5), or from the Assets copy an
+    older upload may still have (H4). In that order — cheapest first."""
+    return (
+        await _refetchable(deps, workspace_id, row)
+        or await _original_kept(deps, row)
+        or await _restore_from_asset(deps, workspace_id, row)
+    )
+
+
+async def _original_kept(deps: V1Deps, row: Any) -> bool:
+    """1.5: an upload's file is kept at its `content_ref` while the document
+    exists. Asked of the store by key listing, so a re-index of a hundred
+    uploads does not read a hundred files to find out."""
+    if str(row.source_kind) != "upload" or deps.object_store is None:
+        return False
+    content_ref = _as_dict(row.source_config).get("content_ref")
+    if not content_ref:
+        return False
+    async for key, _modified in deps.object_store.iter_keys(str(content_ref)):
+        if key == content_ref:
+            return True
+    return False
 
 
 async def _refetchable(deps: V1Deps, workspace_id: str, row: Any) -> bool:
@@ -2225,9 +2270,10 @@ async def _restore_from_asset(deps: V1Deps, workspace_id: str, row: Any) -> bool
 
     The bytes go back to the document's own `content_ref` — the same key, so
     the source config (and with it the change-detection fingerprint) is
-    unchanged, and ingest deletes the copy once indexed exactly as before. A
-    trashed, expired or deleted asset is not "in Assets", and the document
-    falls back to needing a re-upload.
+    unchanged, and since 1.5 they then stay there like any upload's original.
+    Reached only for an upload indexed before 1.5, whose file was deleted once
+    indexed. A trashed, expired or deleted asset is not "in Assets", and the
+    document falls back to needing a re-upload.
     """
     if str(row.source_kind) != "upload" or deps.object_store is None:
         return False
@@ -2324,10 +2370,25 @@ async def delete_document(
             raise ApiError(503, "store_unavailable", f"{error}; nothing was deleted") from error
         except KnowledgeProviderError as error:
             raise ApiError(409, "cannot_delete", str(error)) from error
+        # 1.5: the files this subtree kept (an upload's original, a fetched
+        # page's bytes not yet released), read before the rows go.
+        refs = [
+            str(row.ref)
+            for row in (
+                await conn.execute(
+                    text(
+                        "SELECT source_config->>'content_ref' AS ref FROM kb_documents"
+                        " WHERE id = ANY(:ids) AND source_config->>'content_ref' IS NOT NULL"
+                    ),
+                    {"ids": subtree},
+                )
+            ).all()
+        ]
         await conn.execute(
             text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb"),
             {"id": document_id, "kb": kb_id},
         )
+    await _delete_objects(deps, refs)
     return Response(status_code=204)
 
 
@@ -2383,9 +2444,7 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
     # because its parent's re-ingest re-emits it with fresh bytes.
     reupload: list[str] = []
     for row in rows:
-        if await _refetchable(deps, ctx.workspace_id, row) or await _restore_from_asset(
-            deps, ctx.workspace_id, row
-        ):
+        if await _readable_again(deps, ctx.workspace_id, row):
             await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
         elif row.parent_document_id is None:
             reupload.append(str(row.id))

@@ -1294,8 +1294,10 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
       [kb({})],
       [
         doc({ id: 'url-doc' }),
-        doc({ id: 'gone-upload', source_kind: 'upload', uri: 'a.pdf', asset_id: null }),
-        doc({ id: 'kept-upload', source_kind: 'upload', uri: 'b.pdf', asset_id: 'asset-b' }),
+        // 1.5: an upload keeps its file, so only one indexed before that, whose
+        // file is gone, cannot be read again.
+        doc({ id: 'gone-upload', source_kind: 'upload', uri: 'a.pdf', status: 'needs_reupload' }),
+        doc({ id: 'kept-upload', source_kind: 'upload', uri: 'b.pdf', asset_id: null }),
       ],
     );
     mount();
@@ -1385,5 +1387,21 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
     );
     mount();
     expect(await screen.findByText('1 of 2 pages indexed')).toBeTruthy();
+  });
+
+  it('offers one re-upload for every document still missing its file', async () => {
+    stubApi(
+      [kb({})],
+      [
+        doc({ id: 'old-1', source_kind: 'upload', uri: 'a.pdf', status: 'needs_reupload' }),
+        doc({ id: 'old-2', source_kind: 'upload', uri: 'b.pdf', status: 'needs_reupload' }),
+        doc({ id: 'fine', source_kind: 'upload', uri: 'c.pdf' }),
+      ],
+    );
+    mount();
+    expect(await screen.findByTestId('missing-files-banner')).toHaveTextContent(
+      '2 documents need their file again',
+    );
+    expect(screen.getByRole('button', { name: 'Re-upload missing files…' })).toBeTruthy();
   });
 });

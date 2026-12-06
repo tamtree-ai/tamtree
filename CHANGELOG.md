@@ -52,6 +52,19 @@ section as the GitHub Release notes (see `RELEASING.md`).
   them, `make setup-down` stops one. See "Quick setup from a release tag" in
   `deploy/docker/README.md` and `deploy/helm/README.md`.
 
+### Changed
+
+- **Uploaded files are kept while their document exists.** Tamtree used to
+  delete an uploaded file once it was indexed (after 24 hours in Assets), so
+  changing a knowledge base's embedding model or splitting meant uploading
+  every file again. Now the file stays in Tamtree's file storage for as long
+  as the document does, and re-indexing reads it from there. Deleting the
+  document, the knowledge base, or a person's data with the privacy erase
+  removes it. Pages fetched from a website are still not kept: they are
+  fetched again. Documents indexed before this release whose files are gone
+  show a "Re-upload missing files" button that takes them all at once,
+  matched by file name.
+
 ### Fixed
 
 - **Crews keep their knowledge when you change their tools or brief.** A crew

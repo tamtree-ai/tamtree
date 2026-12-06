@@ -842,6 +842,39 @@ export function childProgressLabel(
   return `${done} of ${children.length} ${noun} indexed`;
 }
 
+/**
+ * Knowledge indexing 1.5: pair the files chosen in "Re-upload missing files"
+ * with the documents that need them, by name. A document needs its file when it
+ * was indexed before uploads were kept and its file is gone (`needs_reupload`).
+ * Matched on the name the document shows (its uri, which for an upload is the
+ * file name, or its title); each document takes at most one file.
+ */
+export function matchReuploads<F extends { name: string }>(
+  files: F[],
+  docs: Pick<KbDocument, 'id' | 'status' | 'uri' | 'title'>[],
+): { matched: { file: F; documentId: string }[]; unmatched: F[] } {
+  const waiting = docs.filter((doc) => doc.status === 'needs_reupload');
+  const taken = new Set<string>();
+  const matched: { file: F; documentId: string }[] = [];
+  const unmatched: F[] = [];
+  for (const file of files) {
+    const doc = waiting.find(
+      (candidate) =>
+        !taken.has(candidate.id) &&
+        (candidate.uri === file.name ||
+          candidate.title === file.name ||
+          candidate.uri.split('/').pop() === file.name),
+    );
+    if (doc) {
+      taken.add(doc.id);
+      matched.push({ file, documentId: doc.id });
+    } else {
+      unmatched.push(file);
+    }
+  }
+  return { matched, unmatched };
+}
+
 /** Whether anything in this list is still being worked on (P6.3). */
 export function hasActiveDocument(docs: KbDocument[] | undefined): boolean {
   return (docs ?? []).some((doc) => doc.status === 'pending' || doc.status === 'ingesting');

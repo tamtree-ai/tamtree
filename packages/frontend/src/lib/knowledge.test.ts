@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   childProgressLabel,
   lastSyncedLabel,
+  matchReuploads,
   queuedForLabel,
   syncFrequencyLabel,
 } from './knowledge';
@@ -95,5 +96,40 @@ describe('childProgressLabel (knowledge indexing 1.3)', () => {
     expect(
       childProgressLabel({ id: 'crawl', source_kind: 'local_volume' }, [page('pending')]),
     ).toBe('0 of 1 documents indexed');
+  });
+});
+
+describe('matchReuploads (knowledge indexing 1.5)', () => {
+  const waiting = (id: string, uri: string, title = '') => ({
+    id,
+    status: 'needs_reupload',
+    uri,
+    title,
+  });
+
+  it('pairs each file with the document waiting for it, by name', () => {
+    const { matched, unmatched } = matchReuploads(
+      [{ name: 'b.pdf' }, { name: 'a.pdf' }, { name: 'stray.pdf' }],
+      [waiting('1', 'a.pdf'), waiting('2', 'b.pdf'), { ...waiting('3', 'stray.pdf'), status: 'ready' }],
+    );
+    expect(matched.map((m) => [m.file.name, m.documentId])).toEqual([
+      ['b.pdf', '2'],
+      ['a.pdf', '1'],
+    ]);
+    expect(unmatched.map((f) => f.name)).toEqual(['stray.pdf']);
+  });
+
+  it('gives each document one file, even when two share a name', () => {
+    const { matched, unmatched } = matchReuploads(
+      [{ name: 'a.pdf' }, { name: 'a.pdf' }, { name: 'a.pdf' }],
+      [waiting('1', 'a.pdf'), waiting('2', 'folder/a.pdf')],
+    );
+    expect(matched.map((m) => m.documentId)).toEqual(['1', '2']);
+    expect(unmatched).toHaveLength(1);
+  });
+
+  it('also matches on the title', () => {
+    const { matched } = matchReuploads([{ name: 'Policy.docx' }], [waiting('1', 'x', 'Policy.docx')]);
+    expect(matched[0].documentId).toBe('1');
   });
 });

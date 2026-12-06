@@ -90,7 +90,13 @@ class _FakeStore(VectorStoreAdapterBase):
 
 
 @pytest.fixture
-def ws_app(app_engine: AsyncEngine) -> FastAPI:
+def kb_object_store() -> InMemoryObjectStore:
+    """The API's object store, for tests that look at what it keeps (1.5)."""
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine, kb_object_store: InMemoryObjectStore) -> FastAPI:
     # Register the pgvector adapter so the vector_store validation (P6.3) accepts
     # the default 'pgvector' on create/patch and DELETE can purge its vectors.
     registry = PluginRegistry()
@@ -101,7 +107,7 @@ def ws_app(app_engine: AsyncEngine) -> FastAPI:
             db=app_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
-            object_store=InMemoryObjectStore(),
+            object_store=kb_object_store,
             # temporal_system is None → ingest is not fired; documents stay pending.
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="p6-test-secret-0123456789abcdef"),
@@ -2197,12 +2203,12 @@ async def test_an_upload_document_reads_its_bytes_from_an_asset(api: httpx.Async
     assert gone.status_code == 409 and gone.json()["error"]["code"] == "asset_expired"
 
 
-async def test_reingest_reads_an_upload_from_its_asset_while_it_is_in_assets(
+async def test_an_upload_from_assets_outlives_its_asset(
     api: httpx.AsyncClient,
 ) -> None:
-    """H4: an upload made from an asset remembers it. Re-ingest and re-index
-    read the file from Assets while it is there; once it is gone (trashed,
-    expired, deleted) the document needs a re-upload, as before."""
+    """1.5: the document keeps its own copy of the file, so re-ingest and
+    re-index read it whether or not the asset is still in Assets (which used to
+    be the only place left to read it from, for 24 hours)."""
     kb_id = await _create_kb(api)
     asset = (
         await api.post(
@@ -2230,15 +2236,15 @@ async def test_reingest_reads_an_upload_from_its_asset_while_it_is_in_assets(
     assert [d["status"] for d in reindexed["items"]] != ["needs_reupload"]
 
     await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)  # to the trash
-    gone = await api.post(
+    still = await api.post(
         f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
     )
-    assert gone.json()["status"] == "needs_reupload"
+    assert still.json()["status"] != "needs_reupload"
 
 
-async def test_reingest_of_an_upload_with_no_asset_still_needs_the_file(
-    api: httpx.AsyncClient,
-) -> None:
+async def test_an_inline_upload_is_re_readable_too(api: httpx.AsyncClient) -> None:
+    """1.5: an upload with no asset behind it used to need its file again on
+    every re-index. Its own copy is kept now."""
     kb_id = await _create_kb(api)
     doc = (
         await api.post(
@@ -2251,7 +2257,81 @@ async def test_reingest_of_an_upload_with_no_asset_still_needs_the_file(
     again = await api.post(
         f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
     )
+    assert again.json()["status"] != "needs_reupload"
+
+
+async def _content_ref(admin_engine: AsyncEngine, document_id: str) -> str:
+    async with admin_engine.connect() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT source_config->>'content_ref' FROM kb_documents WHERE id = :id"),
+                    {"id": document_id},
+                )
+            ).scalar_one()
+        )
+
+
+async def test_an_upload_indexed_before_its_file_was_kept_still_needs_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, kb_object_store: InMemoryObjectStore
+) -> None:
+    """The one case `needs_reupload` is left for: an upload whose file was
+    deleted once indexed, under the rule 1.5 replaced, with no asset left."""
+    kb_id = await _create_kb(api)
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    await kb_object_store.delete(await _content_ref(admin_engine, doc["id"]))
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
     assert again.json()["status"] == "needs_reupload"
+
+
+async def test_deleting_a_document_deletes_its_kept_file(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, kb_object_store: InMemoryObjectStore
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    ref = await _content_ref(admin_engine, doc["id"])
+    assert await kb_object_store.get_bytes(ref) is not None
+
+    await api.delete(f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}", headers=CSRF)
+
+    assert await kb_object_store.get_bytes(ref) is None
+
+
+async def test_deleting_a_knowledge_base_leaves_no_file_behind(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, kb_object_store: InMemoryObjectStore
+) -> None:
+    """Nothing else swept `kb/{ws}/{kb}/`: the binary GC walks `ws/{ws}/binary`."""
+    kb_id = await _create_kb(api)
+    refs = []
+    for name in ("a.txt", "b.txt"):
+        doc = (
+            await api.post(
+                f"/api/knowledge-bases/{kb_id}/documents",
+                json={"source_kind": "upload", "text": name, "filename": name},
+                headers=CSRF,
+            )
+        ).json()
+        refs.append(await _content_ref(admin_engine, doc["id"]))
+
+    deleted = await api.delete(f"/api/knowledge-bases/{kb_id}", headers=CSRF)
+
+    assert deleted.status_code == 204
+    for ref in refs:
+        assert await kb_object_store.get_bytes(ref) is None
 
 
 async def test_document_list_pages_newest_first(api: httpx.AsyncClient) -> None:

@@ -2442,12 +2442,13 @@ async def test_code_prep_output_is_redacted_again(
 # -- knowledge-plugins A4 (ADR D1): no knowledge content rests in Tamtree ------------
 
 
-async def test_the_original_is_deleted_once_ingest_is_terminal(
+async def test_an_uploads_original_is_kept_once_ingest_is_terminal(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
-    """An uploaded file is held only while an ingest might still need it: after
-    `ready` (or `error` after the last retry) the object store holds no copy,
-    and Tamtree's database holds no chunk text — the store is the only copy."""
+    """Knowledge indexing 1.5 (keep-originals, amending ADR 0032): an uploaded
+    file is the one thing a re-index can read it from, so it stays for as long
+    as its document does. Tamtree's database still holds no chunk text — the
+    vector store is the only copy of those."""
     ws, kb, doc = await _seed(admin_engine)
     store = InMemoryObjectStore()
     await store.put_bytes("REF", b"# Handbook\n\n" + b"word " * 80)
@@ -2460,7 +2461,7 @@ async def test_the_original_is_deleted_once_ingest_is_terminal(
 
     await kb_store.complete_ingest(ws, doc, chunk_count=result.chunk_count)
 
-    assert await store.get_bytes("REF") is None
+    assert await store.get_bytes("REF") is not None, "the original outlives the ingest"
     assert memory_chunks(kb), "the chunks live in the store"
     async with admin_engine.connect() as conn:
         row = (
@@ -2476,17 +2477,34 @@ async def test_the_original_is_deleted_once_ingest_is_terminal(
     assert "title" in row.metadata_keys, "key names only, never their values"
 
 
-async def test_a_failed_ingest_drops_the_original_too(
+async def test_a_failed_upload_keeps_its_original_to_retry_from(
     engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
 ) -> None:
-    """`fail_ingest` runs only after the workflow's last retry, so nothing will
-    read the file again; keeping it would be content resting in Tamtree."""
+    """A failed upload is the one most likely to be re-ingested, once its
+    settings are fixed; without its file that would need a re-upload."""
     ws, _kb, doc = await _seed(admin_engine)
     store = InMemoryObjectStore()
     await store.put_bytes("REF", b"anything")
     kb_store = PostgresKbStore(engine_role_engine, store)
     await kb_store.prepare_ingest(ws, doc)
     await kb_store.fail_ingest(ws, doc, error="boom")
+    assert await store.get_bytes("REF") == b"anything"
+
+
+async def test_a_fetched_documents_bytes_are_still_dropped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """A URL's or a crawled page's bytes are a transit copy of something that
+    can be fetched again, so they do not rest in Tamtree once indexed."""
+    ws, _kb, doc = await _seed(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET source_kind = 'url' WHERE id = :d"), {"d": doc}
+        )
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"fetched page")
+    kb_store = PostgresKbStore(engine_role_engine, store)
+    await kb_store.complete_ingest(ws, doc, chunk_count=1)
     assert await store.get_bytes("REF") is None
 
 

@@ -54,6 +54,11 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Changed
 
+- **A knowledge base's page has three tabs: Documents, Test and Settings.**
+  Testing a question now has the full width of its own tab, with the results
+  beside an always-open tuning panel, instead of a narrow box at the side of
+  the page. The tab is in the address (`?tab=test`), and unsaved settings are
+  kept, and marked on the Settings tab, while you look at the others.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

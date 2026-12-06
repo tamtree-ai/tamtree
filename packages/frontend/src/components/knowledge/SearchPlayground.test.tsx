@@ -146,7 +146,6 @@ describe('SearchPlayground', () => {
   it('sends tuned parameters, including the balance, from the tuning row', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     fireEvent.change(screen.getByLabelText('Results'), { target: { value: '3' } });
     fireEvent.change(screen.getByLabelText('Relevance floor'), { target: { value: '0.01' } });
     fireEvent.click(screen.getByLabelText('Show why each result matched'));
@@ -162,7 +161,6 @@ describe('SearchPlayground', () => {
   it('shows the balance slider only for hybrid, and sends no balance otherwise', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ retriever_mode: 'dense' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     // Only hybrid fuses two lists, so a balance in dense/keyword mode would be
     // a setting with nowhere to apply.
     expect(screen.queryByLabelText('Keywords to Meaning')).not.toBeInTheDocument();
@@ -173,7 +171,6 @@ describe('SearchPlayground', () => {
   it('starts from the KB’s own filters and sends them (P4.2)', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     expect(screen.getByLabelText('Field')).toHaveTextContent('country');
     await runSearch();
     expect(searchMock.mock.calls[0][1].filters).toEqual({ country: 'LK' });
@@ -191,7 +188,6 @@ describe('SearchPlayground', () => {
   it('drops a filter the user removed in the tuning row', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground(kb({ retriever_filters: { country: 'LK' } }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     fireEvent.click(screen.getByLabelText('Remove filter country'));
     await runSearch();
     expect(searchMock.mock.calls[0][1].filters).toBeUndefined();
@@ -199,7 +195,6 @@ describe('SearchPlayground', () => {
 
   it('shows the balance slider for hybrid', () => {
     renderPlayground(kb({ retriever_mode: 'hybrid' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     expect(screen.getByLabelText('Keywords to Meaning')).toBeInTheDocument();
   });
 
@@ -231,7 +226,6 @@ describe('SearchPlayground', () => {
       }),
     );
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     fireEvent.click(screen.getByLabelText('Show why each result matched'));
     await runSearch();
     await screen.findByText('#2');
@@ -357,7 +351,6 @@ describe('SearchPlayground', () => {
   it('turns re-ranking on from the tuning row', async () => {
     searchMock.mockResolvedValue(result());
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     fireEvent.click(screen.getByLabelText('Re-rank the results'));
     await runSearch();
     expect(searchMock.mock.calls[0][1].rerank).toBe(true);
@@ -403,7 +396,6 @@ describe('SearchPlayground', () => {
 
   it('offers surrounding text as an amount, not a radius (P3.2)', async () => {
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     expect(screen.getByLabelText('Include surrounding text')).toBeInTheDocument();
     // "±1" is a retrieval term; "one piece either side" is what it does.
     expect(screen.getByText('Off')).toBeInTheDocument();
@@ -473,7 +465,6 @@ describe('SearchPlayground — the retrieval engine on show (knowledge-plugins F
       }),
     );
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     // An unbound knowledge base cannot be searched, so it is not offered.
     const policies = await screen.findByLabelText('Policies');
     expect(screen.queryByLabelText('Draft')).not.toBeInTheDocument();
@@ -507,7 +498,6 @@ describe('SearchPlayground — the retrieval engine on show (knowledge-plugins F
       }),
     );
     renderPlayground();
-    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
     await screen.findByLabelText('Policies');
     await runSearch();
 

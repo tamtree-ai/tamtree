@@ -292,7 +292,6 @@ function Contributions({
 
 export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const [query, setQuery] = useState('');
-  const [tuningOpen, setTuningOpen] = useState(false);
   const [mode, setMode] = useState<RetrieverMode>(kb.retriever_mode as RetrieverMode);
   const [topK, setTopK] = useState(String(kb.retriever_top_k));
   const [threshold, setThreshold] = useState(
@@ -317,7 +316,6 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   const others = useQuery({
     queryKey: ['knowledge-bases'],
     queryFn: listKnowledgeBases,
-    enabled: tuningOpen,
   });
   const names = new Map((others.data?.items ?? []).map((base) => [base.id, base.name]));
   names.set(kb.id, kb.name);
@@ -364,55 +362,137 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
     if (canSearch) search.mutate();
   };
 
+  // 4.1: a full-width tab of its own, no longer a 320px rail widget. The
+  // results get the width; tuning is a sidebar beside them, always open, and
+  // stacks under them when the tab is narrow (a container query on the tab,
+  // not the window, like the detail grid).
   return (
-    <section className="rounded border border-line-2 bg-nested p-4">
-      <h3 className="text-sm font-semibold text-ink">Test a question</h3>
-      <p className="mt-0.5 text-xs text-ink-3">See exactly what agents would find.</p>
+    <div className="@container/test">
+      <div className="grid grid-cols-1 gap-6 @[880px]/test:grid-cols-[minmax(0,1fr)_320px]">
+        <section className="flex min-w-0 flex-col rounded border border-line-2 bg-surface p-5">
+          <h2 className="text-lg font-semibold text-ink">Test a question</h2>
+          <p className="mt-0.5 text-sm text-ink-2">See exactly what agents would find.</p>
 
-      <div className="mt-3 flex gap-2">
-        <Input
-          aria-label="Question"
-          placeholder="What does the policy say about refunds?"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <Button size="sm" disabled={!canSearch} onClick={submit}>
-          {search.isPending ? 'Searching…' : 'Search'}
-        </Button>
-      </div>
+          <div className="mt-3 flex gap-2">
+            <Input
+              aria-label="Question"
+              placeholder="What does the policy say about refunds?"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            <Button disabled={!canSearch} onClick={submit}>
+              {search.isPending ? 'Searching…' : 'Search'}
+            </Button>
+          </div>
 
-      {kb.restricted && (
-        <div className="mt-2 flex flex-col gap-1">
-          <Input
-            aria-label="Search as"
-            placeholder="Search as (a user id)"
-            value={principal}
-            onChange={(event) => setPrincipal(event.target.value)}
-          />
-          <p className="text-xs text-ink-3">
-            This knowledge base is restricted: each person sees only what they are allowed to.
-          </p>
-        </div>
-      )}
+          {kb.restricted && (
+            <div className="mt-2 flex flex-col gap-1">
+              <Input
+                aria-label="Search as"
+                placeholder="Search as (a user id)"
+                value={principal}
+                onChange={(event) => setPrincipal(event.target.value)}
+              />
+              <p className="text-xs text-ink-3">
+                This knowledge base is restricted: each person sees only what they are allowed to.
+              </p>
+            </div>
+          )}
 
-      <button
-        type="button"
-        className="mt-2 text-xs text-brand-ink hover:underline"
-        onClick={() => setTuningOpen((open) => !open)}
-        aria-expanded={tuningOpen}
-      >
-        {tuningOpen ? 'Hide tuning' : 'Tuning'}
-      </button>
+          {search.isError && (
+            <p className="mt-3 text-sm text-danger-ink">
+              {search.error instanceof Error ? search.error.message : 'Something went wrong.'}
+            </p>
+          )}
 
-      {tuningOpen && (
-        <div className="mt-2 grid gap-3 rounded border border-line bg-nested p-3">
-          <div className="grid gap-3 sm:grid-cols-3">
+          {search.isSuccess && search.data && (
+            <div className="mt-3">
+              {matches.length === 0 ? (
+                <p className="text-sm text-ink-3">No matches — try lowering the relevance floor.</p>
+              ) : (
+                <>
+                {federated && <Contributions matches={matches} nameOf={nameOf} />}
+                <ol className="grid gap-3">
+                  {chunks.map((chunk) => {
+                    const isOpen = expanded[chunk.id] ?? false;
+                    // Context chunks are not results: no number and no match
+                    // percentage, because they were never ranked — and a 0%
+                    // beside real text reads as "a bad match" rather than "not
+                    // a match at all".
+                    return (
+                      <li
+                        key={chunk.id}
+                        className={cn(
+                          'rounded border p-3',
+                          chunk.is_context
+                            ? 'ml-4 border-dashed border-line-2 bg-nested'
+                            : 'border-line bg-surface',
+                        )}
+                      >
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {chunk.is_context
+                              ? 'Surrounding text'
+                              : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
+                          </span>
+                          {chunk.is_context ? (
+                            <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
+                              Context
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-xs text-ink-3">
+                              {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={cn(
+                            'mt-1.5 whitespace-pre-wrap text-sm text-ink-2',
+                            !isOpen && 'line-clamp-6',
+                          )}
+                        >
+                          <Highlighted text={chunk.text} query={query} />
+                        </p>
+                        <button
+                          type="button"
+                          className="mt-1 text-xs text-brand-ink hover:underline"
+                          onClick={() =>
+                            setExpanded((current) => ({ ...current, [chunk.id]: !isOpen }))
+                          }
+                        >
+                          {isOpen ? 'Show less' : 'Show more'}
+                        </button>
+                        {federated && chunk.kb_id && !chunk.is_context && (
+                          <p className="mt-1 text-xs text-ink-3">From {nameOf(chunk.kb_id)}</p>
+                        )}
+                        <ChunkMeta metadata={chunk.metadata ?? {}} />
+                        {explain && !chunk.is_context && <ExplainBars chunk={chunk} />}
+                      </li>
+                    );
+                  })}
+                </ol>
+                </>
+              )}
+              <UsedSummary used={search.data.used} nameOf={nameOf} />
+            </div>
+          )}
+        </section>
+
+        <aside
+          aria-label="Tuning"
+          className="flex flex-col gap-3 self-start rounded border border-line-2 bg-surface p-4"
+        >
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Tuning</h3>
+            <p className="mt-0.5 text-xs text-ink-3">For this test only. Nothing here is saved.</p>
+          </div>
+          <div className="grid gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pg-mode-${kb.id}`}>Search mode</Label>
               <Select value={mode} onValueChange={(value) => setMode(value as RetrieverMode)}>
@@ -545,86 +625,8 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
             />
             Show why each result matched
           </label>
-        </div>
-      )}
-
-      {search.isError && (
-        <p className="mt-3 text-sm text-danger-ink">
-          {search.error instanceof Error ? search.error.message : 'Something went wrong.'}
-        </p>
-      )}
-
-      {search.isSuccess && search.data && (
-        <div className="mt-3">
-          {matches.length === 0 ? (
-            <p className="text-sm text-ink-3">No matches — try lowering the relevance floor.</p>
-          ) : (
-            <>
-            {federated && <Contributions matches={matches} nameOf={nameOf} />}
-            <ol className="grid gap-3">
-              {chunks.map((chunk) => {
-                const isOpen = expanded[chunk.id] ?? false;
-                // Context chunks are not results: no number and no match
-                // percentage, because they were never ranked — and a 0%
-                // beside real text reads as "a bad match" rather than "not
-                // a match at all".
-                return (
-                  <li
-                    key={chunk.id}
-                    className={cn(
-                      'rounded border p-3',
-                      chunk.is_context
-                        ? 'ml-4 border-dashed border-line-2 bg-nested'
-                        : 'border-line bg-surface',
-                    )}
-                  >
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="truncate text-sm font-medium text-ink">
-                        {chunk.is_context
-                          ? 'Surrounding text'
-                          : `${position.get(chunk.id)}. ${chunk.document_title || 'Untitled document'}`}
-                      </span>
-                      {chunk.is_context ? (
-                        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
-                          Context
-                        </span>
-                      ) : (
-                        <span className="shrink-0 text-xs text-ink-3">
-                          {maxScore > 0 ? Math.round((chunk.score / maxScore) * 100) : 0}% match
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={cn(
-                        'mt-1.5 whitespace-pre-wrap text-sm text-ink-2',
-                        !isOpen && 'line-clamp-6',
-                      )}
-                    >
-                      <Highlighted text={chunk.text} query={query} />
-                    </p>
-                    <button
-                      type="button"
-                      className="mt-1 text-xs text-brand-ink hover:underline"
-                      onClick={() =>
-                        setExpanded((current) => ({ ...current, [chunk.id]: !isOpen }))
-                      }
-                    >
-                      {isOpen ? 'Show less' : 'Show more'}
-                    </button>
-                    {federated && chunk.kb_id && !chunk.is_context && (
-                      <p className="mt-1 text-xs text-ink-3">From {nameOf(chunk.kb_id)}</p>
-                    )}
-                    <ChunkMeta metadata={chunk.metadata ?? {}} />
-                    {explain && !chunk.is_context && <ExplainBars chunk={chunk} />}
-                  </li>
-                );
-              })}
-            </ol>
-            </>
-          )}
-          <UsedSummary used={search.data.used} nameOf={nameOf} />
-        </div>
-      )}
-    </section>
+        </aside>
+      </div>
+    </div>
   );
 }

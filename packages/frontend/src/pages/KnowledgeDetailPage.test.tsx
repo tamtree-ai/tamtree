@@ -164,12 +164,14 @@ async function openAddDocument() {
   fireEvent.click(await screen.findByRole('button', { name: /Add documents/ }));
 }
 
-function mount() {
+/** 4.1: the page opens on Documents; a test about settings or the playground
+ *  mounts on the tab it is about, as a link to `?tab=` would. */
+function mount(tab?: 'test' | 'settings') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[`/knowledge/${KB_ID}`]}>
+        <MemoryRouter initialEntries={[`/knowledge/${KB_ID}${tab ? `?tab=${tab}` : ''}`]}>
           <HeaderHarness>
             <Routes>
               <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
@@ -220,7 +222,7 @@ describe('KnowledgeDetailPage', () => {
         },
       },
     ]);
-    mount();
+    mount('settings');
     expect(await screen.findByText(/Storage:/)).toBeTruthy();
     expect(await screen.findByText('Novel Store')).toBeTruthy();
   });
@@ -281,7 +283,7 @@ describe('KnowledgeDetailPage', () => {
 
   it('saves retrieval settings as a PATCH', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.change(await screen.findByLabelText('Results per search'), {
       target: { value: '9' },
     });
@@ -308,7 +310,7 @@ describe('KnowledgeDetailPage', () => {
 
   it('sends a balance the user actually moved', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     const slider = await screen.findByLabelText('Keywords to Meaning');
     // Radix drives the value from the keyboard as well as the pointer;
     // ArrowRight is the one interaction jsdom can carry out faithfully, having
@@ -330,23 +332,28 @@ describe('KnowledgeDetailPage', () => {
 
   it('offers the distance metric in plain language', async () => {
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     expect(await screen.findByLabelText('How closeness is measured')).toBeInTheDocument();
     // Plain-language UX: the label says what it does for the user, and the
     // metric's own jargon rides along in parentheses rather than leading.
     expect(screen.getByText('Meaning match (cosine) — recommended')).toBeInTheDocument();
   });
 
-  it('renders the playground alongside the documents list', async () => {
+  it('gives the playground a full-width tab of its own (4.1)', async () => {
     stubApi([kb({})], []);
     mount();
+    // Not on Documents any more: it was a 320px rail widget beside them.
+    await screen.findByRole('heading', { name: 'Documents' });
+    expect(screen.queryByText('Test a question')).toBeNull();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Test' }));
     expect(await screen.findByText('Test a question')).toBeInTheDocument();
-    expect(screen.getByText('See exactly what agents would find.')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Tuning' })).toBeInTheDocument();
   });
 
   it('offers the split strategies in plain language (P3.1)', async () => {
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     expect(await screen.findByLabelText('Split by')).toBeInTheDocument();
     expect(screen.getByText('Automatic (recommended)')).toBeInTheDocument();
     // The hint explains what the choice does, since "auto" alone says nothing
@@ -362,14 +369,14 @@ describe('KnowledgeDetailPage', () => {
     // settings that wait for a re-ingest" is what tells someone which knob to
     // reach for, and it is exactly as true before the edit as after it.
     stubApi([kb({ chunk_target_tokens: 800 })], []);
-    mount();
+    mount('settings');
     await screen.findByLabelText('Words per piece');
     expect(screen.getByText(/Applies the next time each document is re-read/)).toBeTruthy();
   });
 
   it('saves the split settings together', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.change(await screen.findByLabelText('Words per piece'), {
       target: { value: '400' },
     });
@@ -392,14 +399,14 @@ describe('KnowledgeDetailPage', () => {
 
   it('hides the size controls for the one strategy that does not size (P3.1)', async () => {
     stubApi([kb({ chunk_strategy: 'whole' })], []);
-    mount();
+    mount('settings');
     expect(await screen.findByLabelText('Split by')).toBeInTheDocument();
     expect(screen.queryByLabelText('Words per piece')).toBeNull();
   });
 
   it('saves the neighbour setting with the rest of retrieval (P3.2)', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     // Same card as mode and top-k: it changes what the next search returns,
     // unlike the splitting settings, which wait for a re-ingest.
     // P11.2: the bar only appears once something is dirty, so the setting has
@@ -572,7 +579,7 @@ describe('KnowledgeDetailPage', () => {
     // summary line describing filters nobody could set was the last thing
     // between the filter machinery and anyone using it.
     const fetchMock = stubApi([kb({ retriever_filters: { country: 'LK' } })], []);
-    mount();
+    mount('settings');
     const value = await screen.findByLabelText('Value');
     expect((value as HTMLInputElement).value).toBe('LK');
     fireEvent.change(value, { target: { value: 'AU' } });
@@ -592,7 +599,7 @@ describe('KnowledgeDetailPage', () => {
 
   it('saves the re-ranking settings with the rest of the card (P5.2)', async () => {
     const fetchMock = stubApi([kb({ rerank_profile: 'reranker', rerank_top_n: 3 })], []);
-    mount();
+    mount('settings');
     const topN = await screen.findByLabelText('Results to keep after re-ranking');
     expect((topN as HTMLInputElement).value).toBe('3');
     fireEvent.change(topN, { target: { value: '4' } });
@@ -615,7 +622,7 @@ describe('KnowledgeDetailPage', () => {
     // Nothing to size when nothing runs — and a box with no effect reads as a
     // setting that is not working.
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     await screen.findByLabelText('Re-ranking');
     expect(screen.queryByLabelText('Results to keep after re-ranking')).toBeNull();
   });
@@ -638,7 +645,7 @@ describe('KnowledgeDetailPage', () => {
 
   it('saves a chosen sync cadence', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
 
     // P11.2's intent is unchanged — the page never offers to write back what is
     // already stored — but Save now lives in the sticky hero, so it is on screen
@@ -928,7 +935,7 @@ describe('KnowledgeDetailPage', () => {
     // meaning — burying it in a dropdown beside "Summarize" would make the safe
     // choice the one you have to find.
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
 
     fireEvent.click(await screen.findByLabelText('Redact sensitive data'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -947,7 +954,7 @@ describe('KnowledgeDetailPage', () => {
 
   it('shows the summarize fields only when summarizing', async () => {
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     await screen.findByLabelText('Rewrite the content');
     expect(screen.queryByLabelText('What to keep')).toBeNull();
 
@@ -1069,7 +1076,7 @@ describe('fed by workflow (P9.3)', () => {
     // a heading claiming a workflow feeds it would read as a bug.
     const fetchMock = stubApi([kb({})], [doc({})]);
     mount();
-    expect(await screen.findByText('Documents')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Documents' })).toBeTruthy();
     expect(screen.queryByText('Fed by workflow')).toBeNull();
     expect(
       fetchMock.mock.calls.some((call) => String(call[0]).endsWith('/indexing-runs')),
@@ -1090,7 +1097,7 @@ describe('fed by workflow (P9.3)', () => {
     // "Retrieval and Splitting have unsaved changes" tells you where to look;
     // "2 unsaved changes" does not.
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.change(await screen.findByLabelText('Results per search'), {
       target: { value: '9' },
     });
@@ -1104,7 +1111,7 @@ describe('fed by workflow (P9.3)', () => {
     // The failure this replaces: six cards with six Save buttons, where
     // changing two things and pressing one button silently dropped the other.
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.change(await screen.findByLabelText('Results per search'), {
       target: { value: '9' },
     });
@@ -1130,7 +1137,7 @@ describe('fed by workflow (P9.3)', () => {
 
   it('discards every edit at once, back to what is stored', async () => {
     stubApi([kb({ retriever_top_k: 5 })], []);
-    mount();
+    mount('settings');
     const k = await screen.findByLabelText('Results per search');
     fireEvent.change(k, { target: { value: '9' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
@@ -1145,7 +1152,7 @@ describe('fed by workflow (P9.3)', () => {
   it('refuses to save a value the endpoint would reject', async () => {
     // One answer for the whole page, because there is one Save.
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.change(await screen.findByLabelText('Results per search'), {
       target: { value: '900' },
     });
@@ -1173,25 +1180,38 @@ describe('fed by workflow (P9.3)', () => {
     );
   });
 
-  it('leads with the documents rather than the settings', async () => {
-    // Content first: the documents used to sit below the playground in a
-    // half-width column, under three settings cards and an add form.
+  it('opens on the documents, with the settings a tab away (4.1)', async () => {
+    // Content first. The documents used to sit under the settings cards, then
+    // above them in one long column; now each has a tab, and Documents opens.
     stubApi([kb({})], [doc({})]);
     mount();
-    // `findAllByRole('heading')` resolves on the shell's own `<h1>`, which is
-    // there from the first render — wait for the page's own content instead.
-    await screen.findByText('Retrieval');
-    const headings = screen.getAllByRole('heading').map((h) => h.textContent ?? '');
-    const at = (text: string) => headings.findIndex((h) => h.includes(text));
-    expect(at('Documents')).toBeGreaterThanOrEqual(0);
-    expect(at('Documents')).toBeLessThan(at('Retrieval'));
+    expect(await screen.findByRole('heading', { name: 'Documents' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Documents' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('heading', { name: 'Retrieval' })).toBeNull();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Retrieval' })).toBeTruthy();
+  });
+
+  it('keeps an unsaved edit, and says so on the tab, when switching away', async () => {
+    stubApi([kb({})], []);
+    mount('settings');
+    fireEvent.change(await screen.findByLabelText('Results per search'), {
+      target: { value: '9' },
+    });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Documents' }));
+    await screen.findByRole('heading', { name: 'Documents' });
+    expect(screen.getByRole('img', { name: 'unsaved changes' })).toBeTruthy();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Settings/ }));
+    expect(await screen.findByLabelText('Results per search')).toHaveValue(9);
   });
 
   it('keeps preparation out of the way, but on the page', async () => {
     // Advanced last and collapsed — plumbing must not compete with the settings
     // people actually reach for, and must not be hidden on another page.
     stubApi([kb({})], []);
-    mount();
+    mount('settings');
     expect(await screen.findByText('Advanced settings')).toBeTruthy();
     expect(screen.getByText('Prepare content')).toBeTruthy();
   });
@@ -1204,15 +1224,20 @@ describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4
     mount();
     const banner = await screen.findByTestId('unbound-banner');
     expect(banner).toHaveTextContent('Choose where this knowledge lives');
-    expect(screen.getByRole('link', { name: 'Choose storage' })).toHaveAttribute(
-      'href',
-      '#kb-storage',
+    // 4.1: the storage field is on the Settings tab, so the link opens it.
+    const link = screen.getByRole('link', { name: 'Choose storage' });
+    expect(link).toHaveAttribute('href', '?tab=settings#kb-storage');
+    fireEvent.click(link);
+    expect(await screen.findByRole('tab', { name: /Settings/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
     );
+    expect(document.getElementById('kb-storage')).not.toBeNull();
   });
 
   it('says to connect a vector store when none is installed', async () => {
     stubApi([kb({ backing: null })], []);
-    mount();
+    mount('settings');
     expect(await screen.findByTestId('no-vector-store')).toHaveTextContent(
       'Connect a vector store',
     );
@@ -1276,7 +1301,7 @@ describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4
 describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () => {
   it('saves a pipeline change as the pipeline alone', async () => {
     const fetchMock = stubApi([kb({})], []);
-    mount();
+    mount('settings');
     fireEvent.click(await screen.findByRole('combobox', { name: 'If a plugin stage fails' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Fail the document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

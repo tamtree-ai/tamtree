@@ -7,9 +7,9 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2, Workflow } from 'lucide-react';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Settings2, Trash2, Wand2, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
@@ -18,7 +18,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
@@ -384,6 +384,8 @@ export function KnowledgeDetailPage() {
       <div className={DETAIL_PAGE_FRAME_STICKY}>
         <div className={DETAIL_PAGE_WRAPPER}>
           <Skeleton className="h-9 w-64" />
+          {/* 4.1: the tab strip, so it does not push the grid down on arrival. */}
+          <Skeleton className="h-10 w-80" />
           <div className={DETAIL_GRID}>
             <div className={DETAIL_COLUMN}>
               <Skeleton className="h-48 w-full" />
@@ -415,7 +417,27 @@ export function KnowledgeDetailPage() {
   return <KnowledgeBaseDetail kb={kb} />;
 }
 
+/** 4.1: the page's three tabs, kept in `?tab=` so a link or a reload lands on
+ *  the right one. Documents is the default and leaves the URL bare. */
+export const KB_TABS = ['documents', 'test', 'settings'] as const;
+export type KbTab = (typeof KB_TABS)[number];
+
 function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('tab');
+  const tab: KbTab = (KB_TABS as readonly string[]).includes(requested ?? '')
+    ? (requested as KbTab)
+    : 'documents';
+  const setTab = (next: string) =>
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        if (next === 'documents') updated.delete('tab');
+        else updated.set('tab', next);
+        return updated;
+      },
+      { replace: true },
+    );
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const documents = useQuery({
@@ -584,6 +606,17 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     (draft.storage.vector_store !== kb.vector_store ||
       draft.storage.vector_store_connection_id !== kb.vector_store_connection_id);
   const [confirmingMove, setConfirmingMove] = useState(false);
+
+  // 4.1: the rail is read-only facts, the same beside Documents and Settings.
+  const rail = (
+    <div className={DETAIL_RAIL_SCROLLING}>
+      {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
+          renders in its place, so the two cannot drift. */}
+      <KnowledgeIndexedWith kb={kb} />
+
+      {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
+    </div>
+  );
 
   const draftDirty = dirtySections(kb, draft);
   const dirty = draftDirty.length > 0;
@@ -764,7 +797,19 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               you choose a vector store connection or a provider, it can&apos;t take documents or
               answer searches.
             </p>
-            <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand-ink hover:underline">
+            <a
+              href="?tab=settings#kb-storage"
+              className="mt-2 inline-block text-sm text-brand-ink hover:underline"
+              onClick={(event) => {
+                // The field lives on the Settings tab, which is only mounted
+                // while it is open: switch first, then scroll once it renders.
+                event.preventDefault();
+                setTab('settings');
+                requestAnimationFrame(() =>
+                  document.getElementById('kb-storage')?.scrollIntoView({ block: 'center' }),
+                );
+              }}
+            >
               Choose storage
             </a>
           </div>
@@ -785,242 +830,273 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </div>
         )}
 
-        <div className={DETAIL_GRID}>
-          <div className={DETAIL_COLUMN}>
-            {/* Content first: the documents are what this page is about, and
-                they used to sit below the playground in a half-width column. */}
-            <Section
-              density="page"
-              icon={FileText}
-              title="Documents"
-              description="What this knowledge base can answer from. Each one is split into pieces and indexed."
-              count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
-            >
-              {adding && (
-                <div className="border-b border-line-2 p-5">
-                  <AddDocumentForm
-                    kbId={kb.id}
-                    onAdded={() => {
-                      invalidate();
-                      setAdding(false);
-                    }}
-                  />
-                </div>
-              )}
-              {documents.isLoading && <p className="p-5 text-sm text-ink-3">Loading documents…</p>}
-              {docs.length === 0 && !documents.isLoading && !adding && (
-                <div className="p-5">
-                  <EmptyState
-                    title="No documents yet."
-                    detail="Add a file, a web page or anything else this deployment can read, and it will be indexed for retrieval."
-                    action={
-                      <Button variant="secondary" onClick={() => setAdding(true)}>
-                        Add documents
-                      </Button>
-                    }
-                  />
-                </div>
-              )}
-              {docs.length > 0 && (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <thead>
-                      <Tr>
-                        <Th>Document</Th>
-                        <Th>Tags</Th>
-                        <Th fit>Status</Th>
-                        <Th fit>Chunks</Th>
-                        <Th fit />
-                      </Tr>
-                    </thead>
-                    <tbody>
-                      {orderDocuments(docs).map(({ doc, isChild }) => (
-                        <Tr key={doc.id}>
-                          <Td
-                            className={cn('max-w-[16rem] text-ink', isChild && 'pl-9')}
-                            title={doc.uri}
-                          >
-                            <span className="block truncate">
-                              {/* A crawled page sits under the crawl that found
-                                  it. Indented rather than in a collapsible
-                                  group: 25 rows is a list worth reading, and a
-                                  group that has to be opened hides exactly the
-                                  per-page status the crawl exists to give. */}
-                              {isChild && <span className="text-ink-3">↳ </span>}
-                              {documentLabel(doc)}
-                            </span>
-                            {/* The uri stays visible under a real title: the
-                                title says what the document is, the uri says
-                                which file it came from. */}
-                            {doc.title && doc.uri && doc.title !== doc.uri && (
-                              <span className="block truncate text-xs text-ink-3">
-                                {doc.uri}
-                              </span>
-                            )}
-                            <DocumentProvenance
-                              doc={doc}
-                              run={doc.run_id ? runById.get(doc.run_id) : undefined}
-                            />
-                          </Td>
-                          <Td className="max-w-[12rem]">
-                            <TagsCell
-                              tags={doc.tags}
-                              disabled={retag.isPending}
-                              onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
-                            />
-                          </Td>
-                          <Td fit className={cn('font-medium', statusClass(doc.status))}>
-                            <DocumentStatusCell
-                              doc={doc}
-                              progress={isChild ? '' : childProgressLabel(doc, docs)}
-                            />
-                          </Td>
-                          <Td fit className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
-                          <Td fit numeric>
-                            <Menu>
-                              <Tooltip content={`Actions for ${documentLabel(doc)}`}>
-                                <MenuTrigger
-                                  aria-label={`Actions for ${documentLabel(doc)}`}
-                                  className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                                >
-                                  <MoreHorizontal size={15} aria-hidden />
-                                </MenuTrigger>
-                              </Tooltip>
-                              <MenuContent>
-                                {/* H4: an upload with its file still in Assets
-                                    re-ingests from there, even after it was
-                                    flagged — the file may have been restored. */}
-                                {(doc.status !== 'needs_reupload' || doc.asset_id) && (
-                                  <MenuItem
-                                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
-                                    disabled={reingest.isPending}
-                                    onSelect={() => reingest.mutate(doc.id)}
-                                  >
-                                    Re-ingest
-                                  </MenuItem>
-                                )}
-                                {doc.status === 'needs_reupload' && (
-                                  <MenuItem
-                                    icon={<Upload className="h-4 w-4" aria-hidden />}
-                                    disabled={reupload.isPending}
-                                    onSelect={() => {
-                                      setReuploading(doc);
-                                      reuploadInput.current?.click();
-                                    }}
-                                  >
-                                    Re-upload…
-                                  </MenuItem>
-                                )}
-                                <MenuSeparator />
-                                <MenuItem
-                                  danger
-                                  icon={<Trash2 className="h-4 w-4" aria-hidden />}
-                                  disabled={removeDoc.isPending}
-                                  onSelect={() => setConfirmingDoc(doc)}
-                                >
-                                  Remove
-                                </MenuItem>
-                              </MenuContent>
-                            </Menu>
-                          </Td>
-                        </Tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                </div>
-              )}
-            </Section>
-
-            <Section
-              density="page"
-              icon={Workflow}
-              title="Pipeline"
-              description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Re-index for everything already here."
-            >
-              <div className="p-5">
-                <PipelineSettings
-                  kb={kb}
-                  value={{
-                    pipeline: draft.pipeline,
-                    query: draft.query_pipeline,
-                    restricted: draft.restricted,
-                  }}
-                  onChange={(next) =>
-                    edit({
-                      pipeline: next.pipeline,
-                      query_pipeline: next.query,
-                      restricted: Boolean(next.restricted),
-                    })
-                  }
+        {/* 4.1: three tabs. Documents is what the base holds, Test asks it a
+            question at full width (it was a 320px rail widget), and Settings is
+            how it indexes and searches. The draft lives above the tabs, so
+            switching keeps unsaved edits and the bar that warns about them. */}
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList aria-label={`${kb.name} views`} variant="underline" className="mb-6">
+            <TabsTrigger value="documents">
+              <FileText className="h-4 w-4" aria-hidden />
+              Documents
+            </TabsTrigger>
+            <TabsTrigger value="test">
+              <Search className="h-4 w-4" aria-hidden />
+              Test
+            </TabsTrigger>
+            <TabsTrigger value="settings">
+              <Settings2 className="h-4 w-4" aria-hidden />
+              Settings
+              {dirty && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-warn"
+                  role="img"
+                  aria-label="unsaved changes"
                 />
+              )}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="documents">
+            <div className={DETAIL_GRID}>
+              <div className={DETAIL_COLUMN}>
+                {/* The documents are what this page is about, so they open it. */}
+                <Section
+                  density="page"
+                  icon={FileText}
+                  title="Documents"
+                  description="What this knowledge base can answer from. Each one is split into pieces and indexed."
+                  count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
+                >
+                  {adding && (
+                    <div className="border-b border-line-2 p-5">
+                      <AddDocumentForm
+                        kbId={kb.id}
+                        onAdded={() => {
+                          invalidate();
+                          setAdding(false);
+                        }}
+                      />
+                    </div>
+                  )}
+                  {documents.isLoading && <p className="p-5 text-sm text-ink-3">Loading documents…</p>}
+                  {docs.length === 0 && !documents.isLoading && !adding && (
+                    <div className="p-5">
+                      <EmptyState
+                        title="No documents yet."
+                        detail="Add a file, a web page or anything else this deployment can read, and it will be indexed for retrieval."
+                        action={
+                          <Button variant="secondary" onClick={() => setAdding(true)}>
+                            Add documents
+                          </Button>
+                        }
+                      />
+                    </div>
+                  )}
+                  {docs.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <thead>
+                          <Tr>
+                            <Th>Document</Th>
+                            <Th>Tags</Th>
+                            <Th fit>Status</Th>
+                            <Th fit>Chunks</Th>
+                            <Th fit />
+                          </Tr>
+                        </thead>
+                        <tbody>
+                          {orderDocuments(docs).map(({ doc, isChild }) => (
+                            <Tr key={doc.id}>
+                              <Td
+                                className={cn('max-w-[16rem] text-ink', isChild && 'pl-9')}
+                                title={doc.uri}
+                              >
+                                <span className="block truncate">
+                                  {/* A crawled page sits under the crawl that found
+                                      it. Indented rather than in a collapsible
+                                      group: 25 rows is a list worth reading, and a
+                                      group that has to be opened hides exactly the
+                                      per-page status the crawl exists to give. */}
+                                  {isChild && <span className="text-ink-3">↳ </span>}
+                                  {documentLabel(doc)}
+                                </span>
+                                {/* The uri stays visible under a real title: the
+                                    title says what the document is, the uri says
+                                    which file it came from. */}
+                                {doc.title && doc.uri && doc.title !== doc.uri && (
+                                  <span className="block truncate text-xs text-ink-3">
+                                    {doc.uri}
+                                  </span>
+                                )}
+                                <DocumentProvenance
+                                  doc={doc}
+                                  run={doc.run_id ? runById.get(doc.run_id) : undefined}
+                                />
+                              </Td>
+                              <Td className="max-w-[12rem]">
+                                <TagsCell
+                                  tags={doc.tags}
+                                  disabled={retag.isPending}
+                                  onChange={(tags) => retag.mutate({ docId: doc.id, tags })}
+                                />
+                              </Td>
+                              <Td fit className={cn('font-medium', statusClass(doc.status))}>
+                                <DocumentStatusCell
+                                  doc={doc}
+                                  progress={isChild ? '' : childProgressLabel(doc, docs)}
+                                />
+                              </Td>
+                              <Td fit className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
+                              <Td fit numeric>
+                                <Menu>
+                                  <Tooltip content={`Actions for ${documentLabel(doc)}`}>
+                                    <MenuTrigger
+                                      aria-label={`Actions for ${documentLabel(doc)}`}
+                                      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                                    >
+                                      <MoreHorizontal size={15} aria-hidden />
+                                    </MenuTrigger>
+                                  </Tooltip>
+                                  <MenuContent>
+                                    {/* H4: an upload with its file still in Assets
+                                        re-ingests from there, even after it was
+                                        flagged — the file may have been restored. */}
+                                    {(doc.status !== 'needs_reupload' || doc.asset_id) && (
+                                      <MenuItem
+                                        icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+                                        disabled={reingest.isPending}
+                                        onSelect={() => reingest.mutate(doc.id)}
+                                      >
+                                        Re-ingest
+                                      </MenuItem>
+                                    )}
+                                    {doc.status === 'needs_reupload' && (
+                                      <MenuItem
+                                        icon={<Upload className="h-4 w-4" aria-hidden />}
+                                        disabled={reupload.isPending}
+                                        onSelect={() => {
+                                          setReuploading(doc);
+                                          reuploadInput.current?.click();
+                                        }}
+                                      >
+                                        Re-upload…
+                                      </MenuItem>
+                                    )}
+                                    <MenuSeparator />
+                                    <MenuItem
+                                      danger
+                                      icon={<Trash2 className="h-4 w-4" aria-hidden />}
+                                      disabled={removeDoc.isPending}
+                                      onSelect={() => setConfirmingDoc(doc)}
+                                    >
+                                      Remove
+                                    </MenuItem>
+                                  </MenuContent>
+                                </Menu>
+                              </Td>
+                            </Tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </div>
+                  )}
+                </Section>
               </div>
-            </Section>
+              {rail}
+            </div>
+          </TabsContent>
 
-            <Section
-              density="page"
-              icon={Search}
-              title="Retrieval"
-              description="How agents search this knowledge base by default. Takes effect on the next search — they can still override it per call."
-            >
-              <RetrievalSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
-            <Section
-              density="page"
-              icon={Scissors}
-              title="Splitting"
-              description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Re-index to apply it to everything already here."
-            >
-              <SplitSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
-            <Section
-              density="page"
-              icon={Database}
-              title="Storage & embedding"
-              description="What turns text into vectors, and where those vectors live. Both are identity: changing either means the existing vectors no longer match, so re-index after saving."
-            >
-              <EmbeddingSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
-            <Section
-              density="page"
-              icon={RefreshCw}
-              title="Sync"
-              description="Documents that came from a web page or another system can be fetched again on a schedule. Uploaded files are left alone — there is nowhere to re-read them from."
-            >
-              <SyncSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
-            {/* Advanced last and collapsed: preparation rewrites content before
-                it is indexed, which most bases never need, and it must not
-                compete for attention with the settings that do. */}
-            <Disclosure
-              icon={Wand2}
-              title="Advanced settings"
-              description="You usually don’t need to touch these."
-            >
-              <Section
-                density="compact"
-                icon={Wand2}
-                title="Prepare content"
-                description="Applied when a document is read, before it is split. Takes effect the next time each document is re-read."
-              >
-                <PrepSettings kb={kb} draft={draft} onChange={edit} />
-              </Section>
-            </Disclosure>
-          </div>
-
-          <div className={DETAIL_RAIL_SCROLLING}>
+          <TabsContent value="test">
             <SearchPlayground kb={kb} />
+          </TabsContent>
 
-            {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
-                renders in its place, so the two cannot drift. */}
-            <KnowledgeIndexedWith kb={kb} />
+          <TabsContent value="settings">
+            <div className={DETAIL_GRID}>
+              <div className={DETAIL_COLUMN}>
+                <Section
+                  density="page"
+                  icon={Workflow}
+                  title="Pipeline"
+                  description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Re-index for everything already here."
+                >
+                  <div className="p-5">
+                    <PipelineSettings
+                      kb={kb}
+                      value={{
+                        pipeline: draft.pipeline,
+                        query: draft.query_pipeline,
+                        restricted: draft.restricted,
+                      }}
+                      onChange={(next) =>
+                        edit({
+                          pipeline: next.pipeline,
+                          query_pipeline: next.query,
+                          restricted: Boolean(next.restricted),
+                        })
+                      }
+                    />
+                  </div>
+                </Section>
 
-            {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
-          </div>
-        </div>
+                <Section
+                  density="page"
+                  icon={Search}
+                  title="Retrieval"
+                  description="How agents search this knowledge base by default. Takes effect on the next search — they can still override it per call."
+                >
+                  <RetrievalSettings kb={kb} draft={draft} onChange={edit} />
+                </Section>
+
+                <Section
+                  density="page"
+                  icon={Scissors}
+                  title="Splitting"
+                  description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Re-index to apply it to everything already here."
+                >
+                  <SplitSettings kb={kb} draft={draft} onChange={edit} />
+                </Section>
+
+                <Section
+                  density="page"
+                  icon={Database}
+                  title="Storage & embedding"
+                  description="What turns text into vectors, and where those vectors live. Both are identity: changing either means the existing vectors no longer match, so re-index after saving."
+                >
+                  <EmbeddingSettings kb={kb} draft={draft} onChange={edit} />
+                </Section>
+
+                <Section
+                  density="page"
+                  icon={RefreshCw}
+                  title="Sync"
+                  description="Documents that came from a web page or another system can be fetched again on a schedule. Uploaded files are left alone — there is nowhere to re-read them from."
+                >
+                  <SyncSettings kb={kb} draft={draft} onChange={edit} />
+                </Section>
+
+                {/* Advanced last and collapsed: preparation rewrites content before
+                    it is indexed, which most bases never need, and it must not
+                    compete for attention with the settings that do. */}
+                <Disclosure
+                  icon={Wand2}
+                  title="Advanced settings"
+                  description="You usually don’t need to touch these."
+                >
+                  <Section
+                    density="compact"
+                    icon={Wand2}
+                    title="Prepare content"
+                    description="Applied when a document is read, before it is split. Takes effect the next time each document is re-read."
+                  >
+                    <PrepSettings kb={kb} draft={draft} onChange={edit} />
+                  </Section>
+                </Disclosure>
+              </div>
+              {rail}
+            </div>
+          </TabsContent>
+        </Tabs>
       </div>
 
       <StickyActionBar

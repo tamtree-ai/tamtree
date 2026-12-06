@@ -90,7 +90,9 @@ down_helm() {
 
   if kubectl --context "$ctx" get namespace "$ns" >/dev/null 2>&1; then
     owner="$(kubectl --context "$ctx" get namespace "$ns" -o "jsonpath={.metadata.labels.tamtree\.io/quick-setup}")"
-    [ "$owner" = "$TAG" ] || fail "namespace $ns is not labelled tamtree.io/quick-setup=$TAG; refusing to touch it"
+    # Compare slugs, so the slug `quick-ls` prints works as well as the tag.
+    [ -n "$owner" ] && [ "$(slug_of "$owner")" = "$SLUG" ] \
+      || fail "namespace $ns is not labelled tamtree.io/quick-setup for $TAG (label: '${owner:-none}'); refusing to touch it"
     if [ "$PURGE" = 1 ]; then
       if helm --kube-context "$ctx" -n "$ns" status tt >/dev/null 2>&1; then
         helm --kube-context "$ctx" -n "$ns" uninstall tt --wait --timeout 300s
@@ -103,7 +105,7 @@ down_helm() {
       # restores replica counts after the hooks have run.
       kubectl --context "$ctx" annotate --overwrite namespace "$ns" tamtree.io/quick-setup-stopped=true >/dev/null
       kubectl --context "$ctx" -n "$ns" scale deploy --all --replicas=0 >/dev/null
-      info "scaled to 0; data kept. Re-run helm.sh $TAG to start it again"
+      info "scaled to 0; data kept. Re-run helm.sh $owner to start it again"
     fi
   else
     info "namespace $ns not found"

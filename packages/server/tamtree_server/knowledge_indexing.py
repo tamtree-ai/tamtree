@@ -338,6 +338,7 @@ class ChunkWriter:
         run_id: str | None = None,
         report_stage: Callable[[str], Awaitable[None]] | None = None,
         heartbeat: Callable[[], None] | None = None,
+        report_progress: Callable[[int, int], Awaitable[None]] | None = None,
     ) -> StoredChunks:
         """Resolve → guard → embed → replace → record. In that order, and the
         order is load-bearing: the guard runs before the embedding call so a
@@ -394,6 +395,8 @@ class ChunkWriter:
                 # reliably exceeds the 90 s window on its own, so the boundary
                 # report above is not enough on its own.
                 heartbeat=heartbeat,
+                # 4.2: the passage count Studio shows while this runs.
+                progress=report_progress,
             )
         except Exception as error:
             # 1.1: a refused key, a model the account cannot use, a rate limit —

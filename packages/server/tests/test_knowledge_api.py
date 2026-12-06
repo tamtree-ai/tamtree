@@ -2593,3 +2593,64 @@ async def test_the_same_file_twice_asks_before_adding_it_again(api: httpx.AsyncC
     both = await _upload(api, kb_id, b"the same words", "b.txt", on_duplicate="keep_both")
     assert both.status_code == 201
     assert both.json()["id"] != first["id"]
+
+
+# -- knowledge indexing 4.2: indexing visibility -------------------------------
+
+
+async def test_a_queued_document_can_be_cancelled(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api)
+    doc = (await _upload(api, kb_id, b"cancel me", "c.txt")).json()
+    assert doc["status"] == "pending"
+
+    cancelled = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/cancel", headers=CSRF
+    )
+
+    assert cancelled.status_code == 200, cancelled.text
+    body = cancelled.json()
+    assert body["status"] == "error"
+    assert body["error"].startswith("Cancelled")
+    # And nothing left for the stranded-document sweep to restart.
+    listed = (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"]
+    assert [d["status"] for d in listed] == ["error"]
+
+
+async def test_cancelling_a_finished_document_changes_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (await _upload(api, kb_id, b"already done", "d.txt")).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kb_documents SET status = 'ready' WHERE id = :id"), {"id": doc["id"]}
+        )
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/cancel", headers=CSRF
+    )
+    assert again.json()["status"] == "ready"
+
+
+async def test_documents_carry_their_progress(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (await _upload(api, kb_id, b"in flight", "f.txt")).json()
+    assert doc["progress"] == {
+        "started_at": None,
+        "pieces_done": None,
+        "pieces_total": None,
+        "finished_at": None,
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = 'ingesting', ingest_progress ="
+                " jsonb_build_object('started_at', now(), 'pieces_done', 12, 'pieces_total', 40)"
+                " WHERE id = :id"
+            ),
+            {"id": doc["id"]},
+        )
+    (listed,) = (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"]
+    assert (listed["progress"]["pieces_done"], listed["progress"]["pieces_total"]) == (12, 40)
+    assert listed["progress"]["started_at"]

@@ -2877,3 +2877,28 @@ async def test_a_pdf_with_no_text_says_it_looks_scanned(
             await conn.execute(text("SELECT warning FROM kb_documents WHERE id = :d"), {"d": doc})
         ).scalar_one()
     assert "looks scanned" in warning
+
+
+async def test_an_ingest_records_how_far_it_got(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Knowledge indexing 4.2: `ingest_progress` carries when the pass started
+    and how many pieces it embedded, for Studio's progress line."""
+    ws, _kb, doc = await _seed(admin_engine)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", (" ".join(f"word{i}" for i in range(300))).encode())
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    async with admin_engine.connect() as conn:
+        progress = (
+            await conn.execute(
+                text("SELECT ingest_progress FROM kb_documents WHERE id = :d"), {"d": doc}
+            )
+        ).scalar_one()
+    progress = _as_json(progress)
+    assert progress["started_at"]
+    assert progress["pieces_total"] == result.chunk_count > 0
+    assert progress["pieces_done"] == progress["pieces_total"]

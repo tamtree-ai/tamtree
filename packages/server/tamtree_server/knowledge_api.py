@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -1531,6 +1531,19 @@ class DocumentPatch(BaseModel):
     tags: list[str] | None = None
 
 
+class DocumentProgress(BaseModel):
+    """Knowledge indexing 4.2: how far a document's ingest has got, for Studio's
+    "1,200 / 3,400 passages" and "started 2 min ago". Best-effort, reported by
+    the pipeline as it runs; each field is absent until it has been reported."""
+
+    started_at: datetime | None = None
+    pieces_done: int | None = None
+    pieces_total: int | None = None
+    #: When the document last finished indexing — not `updated_at`, which a
+    #: retag moves too.
+    finished_at: datetime | None = None
+
+
 class DocumentOut(BaseModel):
     id: str
     kb_id: str
@@ -1574,6 +1587,8 @@ class DocumentOut(BaseModel):
     #: `source_config` like `run_id`. While that asset is live in Assets, a
     #: re-ingest reads the file from it instead of asking for a re-upload.
     asset_id: str | None = None
+    #: 4.2: what the current or last ingest reported about itself.
+    progress: DocumentProgress = Field(default_factory=lambda: DocumentProgress())
 
 
 class DocumentPage(BaseModel):
@@ -1607,7 +1622,20 @@ def _document_out(row: object) -> DocumentOut:
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
         asset_id=_source_asset_id(r),
+        progress=_document_progress(r),
     )
+
+
+def _document_progress(row: object) -> DocumentProgress:
+    raw = getattr(row, "ingest_progress", None)
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, dict):
+        return DocumentProgress()
+    try:
+        return DocumentProgress.model_validate(raw)
+    except ValidationError:  # best-effort data: show nothing rather than fail the list
+        return DocumentProgress()
 
 
 def _source_asset_id(row: object) -> str | None:
@@ -1635,7 +1663,7 @@ def _workflow_run_id(row: object) -> str | None:
 _DOC_SELECT = (
     "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, ingest_stage, error,"
     " warning, parent_document_id, chunk_count, source_version, source_config,"
-    " created_at, updated_at FROM kb_documents"
+    " ingest_progress, created_at, updated_at FROM kb_documents"
 )
 
 
@@ -2239,6 +2267,46 @@ async def update_document(
     if row is None:
         raise ApiError(404, "not_found", f"document {document_id} not found")
     return _document_out(row)
+
+
+@knowledge_router.post("/{kb_id}/documents/{document_id}/cancel")
+async def cancel_document_ingest(
+    kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentOut:
+    """Knowledge indexing 4.2: stop a document's queued or running ingest.
+
+    The workflow is cancelled (1.2's one id), and the row is marked failed with
+    "Cancelled" so the stranded-document sweep (1.4) leaves it alone and a
+    Re-ingest can start it again. A document that is not queued or processing
+    is returned unchanged: there is nothing to stop."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+        if str(row.status) not in ("pending", "ingesting"):
+            return _document_out(row)
+    await _cancel_ingests(deps, [document_id])
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = 'error', ingest_stage = '',"
+                " error = 'Cancelled. Re-ingest to start it again.', updated_at = now()"
+                " WHERE id = :id AND kb_id = :kb AND status IN ('pending', 'ingesting')"
+            ),
+            {"id": document_id, "kb": kb_id},
+        )
+        updated = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+    return _document_out(updated if updated is not None else row)
 
 
 @knowledge_router.post("/{kb_id}/documents/{document_id}/reingest")

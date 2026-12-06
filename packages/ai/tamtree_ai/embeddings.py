@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import math
 import struct
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from tamtree_kernel import PluginRegistry
@@ -139,6 +139,7 @@ async def embed_texts(
     heartbeat: Callable[[], None] | None = None,
     timeout: float | None = None,
     num_retries: int | None = None,
+    progress: Callable[[int, int], Awaitable[None]] | None = None,
 ) -> EmbeddingBatch:
     """Embed `texts` with a resolved `model_profiles` row (the dict shape the
     engine's `ModelResolver.resolve_profile` returns, credential decrypted).
@@ -166,6 +167,10 @@ async def embed_texts(
     `heartbeat` is the ingest activity's, beaten once per slice. Stage-boundary
     beats cannot carry this step: embedding a whole document is one stage, and
     it is the one that most reliably exceeds the 90 s heartbeat window.
+
+    `progress(done, total)` is awaited as each slice finishes, with the texts
+    embedded so far (knowledge indexing 4.2: Studio's "1,200 / 3,400
+    passages"). Slices finish out of order, so `done` counts, not positions.
     """
     profile = ModelProfile.model_validate(profile_data)
     provider = None if registry is None else registry.embedding_providers().get(profile.provider)
@@ -202,6 +207,8 @@ async def embed_texts(
     # provider's latency times the slice count.
     gate = asyncio.Semaphore(EMBED_CONCURRENCY)
 
+    finished = [0]  # texts embedded so far, across the concurrent slices
+
     async def embed_slice(start: int, end: int) -> tuple[list[list[float]], int]:
         window = texts[start:end]
         async with gate:
@@ -209,6 +216,9 @@ async def embed_texts(
                 response = await router.aembedding(model=profile.name, input=window, **limits)
         if heartbeat is not None:
             heartbeat()
+        if progress is not None:
+            finished[0] += len(window)
+            await progress(finished[0], len(texts))
         # Ordered by the provider's own `index` where it gives one. The single
         # call this replaced could take `data` order on trust; a dozen calls
         # zipped back against the original pieces cannot, and a silent

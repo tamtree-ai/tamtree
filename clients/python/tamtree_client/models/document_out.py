@@ -1,12 +1,16 @@
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.document_progress import DocumentProgress
+
 
 T = TypeVar("T", bound="DocumentOut")
 
@@ -33,6 +37,10 @@ class DocumentOut:
         uri (str):
         warning (str):
         asset_id (Union[None, Unset, str]):
+        progress (Union[Unset, DocumentProgress]): Knowledge indexing 4.2: how far a document's ingest has got, for
+            Studio's
+            "1,200 / 3,400 passages" and "started 2 min ago". Best-effort, reported by
+            the pipeline as it runs; each field is absent until it has been reported.
     """
 
     chunk_count: int
@@ -53,6 +61,7 @@ class DocumentOut:
     uri: str
     warning: str
     asset_id: Union[None, Unset, str] = UNSET
+    progress: Union[Unset, "DocumentProgress"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -99,6 +108,10 @@ class DocumentOut:
         else:
             asset_id = self.asset_id
 
+        progress: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.progress, Unset):
+            progress = self.progress.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -124,11 +137,15 @@ class DocumentOut:
         )
         if asset_id is not UNSET:
             field_dict["asset_id"] = asset_id
+        if progress is not UNSET:
+            field_dict["progress"] = progress
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.document_progress import DocumentProgress
+
         d = dict(src_dict)
         chunk_count = d.pop("chunk_count")
 
@@ -188,6 +205,13 @@ class DocumentOut:
 
         asset_id = _parse_asset_id(d.pop("asset_id", UNSET))
 
+        _progress = d.pop("progress", UNSET)
+        progress: Union[Unset, DocumentProgress]
+        if isinstance(_progress, Unset):
+            progress = UNSET
+        else:
+            progress = DocumentProgress.from_dict(_progress)
+
         document_out = cls(
             chunk_count=chunk_count,
             created_at=created_at,
@@ -207,6 +231,7 @@ class DocumentOut:
             uri=uri,
             warning=warning,
             asset_id=asset_id,
+            progress=progress,
         )
 
         document_out.additional_properties = d

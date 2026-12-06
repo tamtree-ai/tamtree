@@ -7,7 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Settings2, Trash2, Wand2, Workflow } from 'lucide-react';
+import { ArrowRight, BookOpen, CircleStop, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Settings2, Trash2, Wand2, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
@@ -18,7 +18,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, FilterChipGroup, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Meter, MetaBar, noticeBox, noticeInk, PageHeader, Pagination, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
@@ -45,8 +45,15 @@ import {
   listDocuments,
   listIndexingRuns,
   listKnowledgeBases,
+  knowledgeBasesRefetchInterval,
+  cancelDocument,
+  documentCounts,
+  documentFilterOf,
+  type DocumentFilter,
   childProgressLabel,
   documentsRefetchInterval,
+  documentProgressLabel,
+  isStuck,
   matchReuploads,
   getIndexingHealth,
   INDEXING_HEALTH_POLL_MS,
@@ -373,7 +380,13 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
 
 export function KnowledgeDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const kbs = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
+  // 4.2: polled while any document is in flight, so the header and rail
+  // counts move with the table instead of going stale until a reload.
+  const kbs = useQuery({
+    queryKey: ['knowledge-bases'],
+    queryFn: listKnowledgeBases,
+    refetchInterval: (query) => knowledgeBasesRefetchInterval(query.state.data?.items),
+  });
   const kb = kbs.data?.items.find((entry) => entry.id === id) ?? null;
   usePageHeader({ title: kb?.name || 'Knowledge Base', icon: BookOpen, back: '/knowledge' });
 
@@ -421,6 +434,9 @@ export function KnowledgeDetailPage() {
  *  the right one. Documents is the default and leaves the URL bare. */
 export const KB_TABS = ['documents', 'test', 'settings'] as const;
 export type KbTab = (typeof KB_TABS)[number];
+
+/** 4.2: documents table rows per page. */
+const DOC_PAGE_SIZE = 50;
 
 function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const [params, setParams] = useSearchParams();
@@ -475,6 +491,35 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const reingest = useMutation({
     mutationFn: (docId: string) => reingestDocument(kb.id, docId),
     onSuccess: invalidate,
+  });
+  // 4.2: stop a queued or running ingest.
+  const cancelDoc = useMutation({
+    mutationFn: (docId: string) => cancelDocument(kb.id, docId),
+    onSuccess: invalidate,
+    onError: () => toast('Couldn’t stop that ingest.', 'error'),
+  });
+  // 4.2: one action over many documents — each its own request, so one
+  // refusal does not sink the rest, and the toast says how many landed.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
+  const bulk = useMutation({
+    mutationFn: async ({ action, ids }: { action: 'reingest' | 'delete'; ids: string[] }) => {
+      const outcomes = await Promise.allSettled(
+        ids.map((id) => (action === 'reingest' ? reingestDocument(kb.id, id) : deleteDocument(kb.id, id))),
+      );
+      return { action, done: outcomes.filter((o) => o.status === 'fulfilled').length, of: ids.length };
+    },
+    onSuccess: ({ action, done, of }) => {
+      const verb = action === 'reingest' ? 'Re-ingesting' : 'Removed';
+      toast(
+        done === of
+          ? `${verb} ${done} document${done === 1 ? '' : 's'}.`
+          : `${verb} ${done} of ${of}; the rest couldn’t be ${action === 'reingest' ? 'started' : 'removed'}.`,
+        done === of ? 'success' : 'error',
+      );
+      setSelected(new Set());
+    },
+    onSettled: invalidate,
   });
   const retag = useMutation({
     mutationFn: ({ docId, tags }: { docId: string; tags: string[] }) =>
@@ -567,6 +612,27 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   });
 
   const docs = documents.data?.items ?? [];
+  // 4.2: the summary bar's buckets double as the table's filter; the table
+  // pages at DOC_PAGE_SIZE rows so a 100-page crawl is not one long scroll.
+  const [docFilter, setDocFilter] = useState<DocumentFilter>('all');
+  const [docPage, setDocPage] = useState(1);
+  const counts = documentCounts(docs);
+  const filteredRows = orderDocuments(
+    docFilter === 'all' ? docs : docs.filter((doc) => documentFilterOf(doc.status) === docFilter),
+  );
+  const docPageCount = Math.max(1, Math.ceil(filteredRows.length / DOC_PAGE_SIZE));
+  const pageRows = filteredRows.slice(
+    (Math.min(docPage, docPageCount) - 1) * DOC_PAGE_SIZE,
+    Math.min(docPage, docPageCount) * DOC_PAGE_SIZE,
+  );
+  const failedIds = docs.filter((doc) => doc.status === 'error').map((doc) => doc.id);
+  const toggleSelected = (id: string, on: boolean) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   // 1.4: only asked while something is queued — a settled base has nothing
   // waiting on the worker, and a banner about it would be noise.
   const waiting = docs.some((doc) => doc.status === 'pending');
@@ -610,6 +676,32 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   // 4.1: the rail is read-only facts, the same beside Documents and Settings.
   const rail = (
     <div className={DETAIL_RAIL_SCROLLING}>
+      {/* 4.2: once there is something to search, say what to do with it. */}
+      {counts.ready > 0 && (
+        <RailWidget icon={ArrowRight} label="Next steps">
+          <ul className="flex flex-col gap-2 text-sm">
+            <li>
+              <button
+                type="button"
+                className="text-brand-ink hover:underline"
+                onClick={() => setTab('test')}
+              >
+                Ask it a question
+              </button>
+            </li>
+            <li>
+              <Link className="text-brand-ink hover:underline" to="/agents">
+                Attach it to an agent
+              </Link>
+            </li>
+            <li>
+              <Link className="text-brand-ink hover:underline" to="/flows">
+                Use it in a workflow
+              </Link>
+            </li>
+          </ul>
+        </RailWidget>
+      )}
       {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
           renders in its place, so the two cannot drift. */}
       <KnowledgeIndexedWith kb={kb} />
@@ -894,10 +986,93 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                     </div>
                   )}
                   {docs.length > 0 && (
+                    <div
+                      className="flex flex-col gap-3 border-b border-line-2 p-4"
+                      data-testid="documents-summary"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <FilterChipGroup
+                          aria-label="Show documents"
+                          value={docFilter}
+                          onChange={(value) => {
+                            setDocFilter(value);
+                            setDocPage(1);
+                            setSelected(new Set());
+                          }}
+                          items={(
+                            [
+                              ['all', 'All'],
+                              ['ready', 'Ready'],
+                              ['processing', 'Processing'],
+                              ['failed', 'Failed'],
+                              ['needs_file', 'Needs file'],
+                            ] as const
+                          )
+                            .filter(([value]) => value === 'all' || counts[value] > 0)
+                            .map(([value, label]) => ({ value, label, count: counts[value] }))}
+                        />
+                        {failedIds.length > 0 && (
+                          <Button
+                            variant="secondary"
+                            disabled={bulk.isPending}
+                            onClick={() => bulk.mutate({ action: 'reingest', ids: failedIds })}
+                          >
+                            <RefreshCw className="h-4 w-4" aria-hidden />
+                            Retry failed
+                          </Button>
+                        )}
+                      </div>
+                      <Meter
+                        value={counts.all > 0 ? counts.ready / counts.all : 0}
+                        tone={counts.failed > 0 ? 'warn' : 'good'}
+                        label={`${counts.ready} of ${counts.all} document${counts.all === 1 ? '' : 's'} ready`}
+                      />
+                      {selected.size > 0 && (
+                        <div
+                          className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
+                          role="region"
+                          aria-label="Selected documents"
+                        >
+                          <span className="font-medium text-ink">{selected.size} selected</span>
+                          <Button
+                            variant="secondary"
+                            disabled={bulk.isPending}
+                            onClick={() => bulk.mutate({ action: 'reingest', ids: [...selected] })}
+                          >
+                            Re-ingest
+                          </Button>
+                          <Button
+                            variant="danger"
+                            disabled={bulk.isPending}
+                            onClick={() => setConfirmingBulkDelete(true)}
+                          >
+                            Remove
+                          </Button>
+                          <Button variant="ghost" onClick={() => setSelected(new Set())}>
+                            Clear
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {docs.length > 0 && (
                     <div className="overflow-x-auto">
                       <Table>
                         <thead>
                           <Tr>
+                            <Th fit>
+                              <Checkbox
+                                aria-label="Select every document on this page"
+                                checked={pageRows.length > 0 && pageRows.every(({ doc }) => selected.has(doc.id))}
+                                indeterminate={
+                                  pageRows.some(({ doc }) => selected.has(doc.id)) &&
+                                  !pageRows.every(({ doc }) => selected.has(doc.id))
+                                }
+                                onChange={(event) =>
+                                  pageRows.forEach(({ doc }) => toggleSelected(doc.id, event.target.checked))
+                                }
+                              />
+                            </Th>
                             <Th>Document</Th>
                             <Th>Tags</Th>
                             <Th fit>Status</Th>
@@ -906,8 +1081,15 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                           </Tr>
                         </thead>
                         <tbody>
-                          {orderDocuments(docs).map(({ doc, isChild }) => (
+                          {pageRows.map(({ doc, isChild }) => (
                             <Tr key={doc.id}>
+                              <Td fit>
+                                <Checkbox
+                                  aria-label={`Select ${documentLabel(doc)}`}
+                                  checked={selected.has(doc.id)}
+                                  onChange={(event) => toggleSelected(doc.id, event.target.checked)}
+                                />
+                              </Td>
                               <Td
                                 className={cn('max-w-[16rem] text-ink', isChild && 'pl-9')}
                                 title={doc.uri}
@@ -959,6 +1141,15 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                     </MenuTrigger>
                                   </Tooltip>
                                   <MenuContent>
+                                    {(doc.status === 'pending' || doc.status === 'ingesting') && (
+                                      <MenuItem
+                                        icon={<CircleStop className="h-4 w-4" aria-hidden />}
+                                        disabled={cancelDoc.isPending}
+                                        onSelect={() => cancelDoc.mutate(doc.id)}
+                                      >
+                                        Cancel
+                                      </MenuItem>
+                                    )}
                                     {/* H4: an upload with its file still in Assets
                                         re-ingests from there, even after it was
                                         flagged — the file may have been restored. */}
@@ -999,6 +1190,16 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                           ))}
                         </tbody>
                       </Table>
+                      {docPageCount > 1 && (
+                        <Pagination
+                          className="border-t border-line-2 px-4 py-3"
+                          page={Math.min(docPage, docPageCount)}
+                          pageCount={docPageCount}
+                          onPageChange={setDocPage}
+                          total={filteredRows.length}
+                          pageSize={DOC_PAGE_SIZE}
+                        />
+                      )}
                     </div>
                   )}
                 </Section>
@@ -1168,6 +1369,20 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         onConfirm={() => {
           setConfirmingMove(false);
           save.mutate();
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmingBulkDelete}
+        title={`Remove ${selected.size} document${selected.size === 1 ? '' : 's'}?`}
+        description="Everything indexed from them is removed too, and any page a removed crawl found."
+        confirmLabel="Remove"
+        danger
+        isConfirming={bulk.isPending}
+        onClose={() => setConfirmingBulkDelete(false)}
+        onConfirm={() => {
+          setConfirmingBulkDelete(false);
+          bulk.mutate({ action: 'delete', ids: [...selected] });
         }}
       />
 
@@ -2155,12 +2370,42 @@ function DocumentStatusCell({ doc, progress = '' }: { doc: KbDocument; progress?
   // contract, so a document with no stage recorded still reads as "Processing".
   const label = ingestStageLabel(doc) || queuedForLabel(doc) || documentStatusLabel(doc.status);
 
+  // 4.2: how far it has got, whether it has gone quiet, and when — each a
+  // line under the status, only when it has something to say.
+  const passagesLine = documentProgressLabel(doc);
+  const stuck = isStuck(doc);
+  const startedAt = doc.status === 'ingesting' ? doc.progress?.started_at : null;
+  const finishedAt = doc.status === 'ready' ? doc.progress?.finished_at : null;
+  const lines = (
+    <>
+      {passagesLine && (
+        <span className="text-xs font-normal text-ink-3 tabular-nums">{passagesLine}</span>
+      )}
+      {progress && <span className="text-xs font-normal text-ink-3">{progress}</span>}
+      {stuck && (
+        <span className="text-xs font-normal text-warn-ink">
+          No progress for 15 min — it may be stuck.
+        </span>
+      )}
+      {startedAt && !stuck && (
+        <span className="text-xs font-normal text-ink-3">
+          Started <Timestamp iso={startedAt} />
+        </span>
+      )}
+      {finishedAt && (
+        <span className="text-xs font-normal text-ink-3">
+          Indexed <Timestamp iso={finishedAt} />
+        </span>
+      )}
+    </>
+  );
+
   if (!detail) {
-    if (!progress) return <>{label}</>;
+    if (!passagesLine && !progress && !stuck && !startedAt && !finishedAt) return <>{label}</>;
     return (
       <div className="flex flex-col items-start gap-0.5">
         <span>{label}</span>
-        <span className="text-xs font-normal text-ink-3">{progress}</span>
+        {lines}
       </div>
     );
   }

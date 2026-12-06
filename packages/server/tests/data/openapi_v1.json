@@ -6423,6 +6423,9 @@
             ],
             "title": "Parent Document Id"
           },
+          "progress": {
+            "$ref": "#/components/schemas/DocumentProgress"
+          },
           "run_id": {
             "anyOf": [
               {
@@ -6584,6 +6587,59 @@
           "record_count_estimate"
         ],
         "title": "DocumentPreview",
+        "type": "object"
+      },
+      "DocumentProgress": {
+        "description": "Knowledge indexing 4.2: how far a document's ingest has got, for Studio's\n\"1,200 / 3,400 passages\" and \"started 2 min ago\". Best-effort, reported by\nthe pipeline as it runs; each field is absent until it has been reported.",
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "pieces_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pieces Done"
+          },
+          "pieces_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pieces Total"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "title": "DocumentProgress",
         "type": "object"
       },
       "DocumentTypeOut": {

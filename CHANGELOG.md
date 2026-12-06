@@ -59,6 +59,17 @@ section as the GitHub Release notes (see `RELEASING.md`).
   beside an always-open tuning panel, instead of a narrow box at the side of
   the page. The tab is in the address (`?tab=test`), and unsaved settings are
   kept, and marked on the Settings tab, while you look at the others.
+- **The documents list shows how indexing is going.** A summary bar counts
+  what is ready, processing, failed or waiting for its file, with a progress
+  bar, and each count filters the table. A document being indexed shows how
+  many passages are done ("1,200 / 3,400 passages") and when it started; a
+  finished one shows when it was indexed; one that has gone quiet for 15
+  minutes says it may be stuck. You can stop a queued or running ingest,
+  select documents to re-ingest or remove together, and retry every failed one
+  at once. Long lists page at 50, the counts at the top stay current while
+  documents index, and once something is ready the page suggests what to do
+  with it. Adds migration `1796100000` and
+  `POST /api/knowledge-bases/{kb_id}/documents/{document_id}/cancel`.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

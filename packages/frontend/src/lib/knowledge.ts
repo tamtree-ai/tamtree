@@ -391,6 +391,8 @@ export interface KbDocument {
   /** H4: the asset an upload came from. While it is in Assets, Re-ingest reads
    *  the file from it; once it is gone the document needs a re-upload. */
   asset_id?: string | null;
+  /** Knowledge indexing 4.2: what the current or last ingest reported. */
+  progress?: DocumentProgress;
   created_at: string;
   updated_at: string;
 }
@@ -911,6 +913,72 @@ export function matchReuploads<F extends { name: string }>(
     }
   }
   return { matched, unmatched };
+}
+
+/** Knowledge indexing 4.2: what an ingest reports as it runs. Each field is
+ *  `null` until it has been reported. */
+export interface DocumentProgress {
+  started_at: string | null;
+  pieces_done: number | null;
+  pieces_total: number | null;
+  /** When it last finished indexing — not `updated_at`, which a retag moves. */
+  finished_at?: string | null;
+}
+
+/** Stop a queued or running ingest (4.2). The document comes back failed with
+ *  "Cancelled", ready for a Re-ingest. */
+export const cancelDocument = (kbId: string, documentId: string) =>
+  api<KbDocument>(`/api/knowledge-bases/${kbId}/documents/${documentId}/cancel`, {
+    method: 'POST',
+  });
+
+/** 4.2: the summary bar's buckets, which are also the documents table's filter. */
+export type DocumentFilter = 'all' | 'ready' | 'processing' | 'failed' | 'needs_file';
+
+export function documentFilterOf(status: string): Exclude<DocumentFilter, 'all'> {
+  if (status === 'ready') return 'ready';
+  if (status === 'error') return 'failed';
+  if (status === 'needs_reupload') return 'needs_file';
+  return 'processing';
+}
+
+export function documentCounts(
+  docs: Pick<KbDocument, 'status'>[],
+): Record<DocumentFilter, number> {
+  const counts: Record<DocumentFilter, number> = {
+    all: docs.length,
+    ready: 0,
+    processing: 0,
+    failed: 0,
+    needs_file: 0,
+  };
+  for (const doc of docs) counts[documentFilterOf(doc.status)] += 1;
+  return counts;
+}
+
+const passages = new Intl.NumberFormat('en');
+
+/** 4.2: "1,200 / 3,400 passages" while a document is being embedded, `''`
+ *  otherwise — including before the pipeline has said how many there are. */
+export function documentProgressLabel(doc: Pick<KbDocument, 'status' | 'progress'>): string {
+  const progress = doc.progress;
+  if (doc.status !== 'ingesting' || !progress?.pieces_total) return '';
+  const done = Math.min(progress.pieces_done ?? 0, progress.pieces_total);
+  return `${passages.format(done)} / ${passages.format(progress.pieces_total)} passages`;
+}
+
+/** How long a running ingest may go without a word before Studio says it may
+ *  be stuck. The stranded-document sweep (1.4) restarts it at about this point. */
+export const STUCK_AFTER_MS = 15 * 60_000;
+
+export function isStuck(
+  doc: Pick<KbDocument, 'status' | 'updated_at'>,
+  now: number = Date.now(),
+): boolean {
+  if (doc.status !== 'ingesting') return false;
+  const zoned = /([zZ]|[+-]\d\d:?\d\d)$/.test(doc.updated_at);
+  const since = Date.parse(zoned ? doc.updated_at : `${doc.updated_at}Z`);
+  return !Number.isNaN(since) && now - since > STUCK_AFTER_MS;
 }
 
 /** Whether anything in this list is still being worked on (P6.3). */

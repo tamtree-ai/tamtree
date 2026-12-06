@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -190,8 +190,10 @@ describe('KnowledgeDetailPage', () => {
   it('shows documents with a plain-language status', async () => {
     stubApi([kb({})], [doc({ status: 'ingesting' })]);
     mount();
-    expect(await screen.findByText('Processing')).toBeTruthy();
-    expect(screen.getByText('https://example.com/policy.txt')).toBeTruthy();
+    // 4.2: the summary chips repeat the status words; read the table.
+    const table = await screen.findByRole('table');
+    expect(await within(table).findByText('Processing')).toBeTruthy();
+    expect(within(table).getByText('https://example.com/policy.txt')).toBeTruthy();
   });
 
   it('names the store the way the store names itself', async () => {
@@ -747,10 +749,12 @@ describe('KnowledgeDetailPage', () => {
       [doc({ status: 'ready', warning: 'Nothing on the page matched “#docs”.' })],
     );
     mount();
+    // 4.2: the summary chips repeat the status words; read the table.
+    const table = await screen.findByRole('table');
     // `ready`, not `error` — the document is searchable, just not scoped the
     // way it was set up.
-    expect(await screen.findByText('Ready')).toBeTruthy();
-    expect(screen.getByText(/Nothing on the page matched/)).toBeTruthy();
+    expect(await within(table).findByText('Ready')).toBeTruthy();
+    expect(within(table).getByText(/Nothing on the page matched/)).toBeTruthy();
   });
 
   it('nests crawled pages under the crawl that found them', async () => {
@@ -793,8 +797,10 @@ describe('KnowledgeDetailPage', () => {
   it('shows the ingest stage in place of the bare status while a document runs', async () => {
     stubApi([kb({})], [doc({ status: 'ingesting', ingest_stage: 'embedding' })]);
     mount();
-    expect(await screen.findByText('Indexing…')).toBeTruthy();
-    expect(screen.queryByText('Processing')).toBeNull();
+    // 4.2: the summary chips repeat the status words; read the table.
+    const table = await screen.findByRole('table');
+    expect(await within(table).findByText('Indexing…')).toBeTruthy();
+    expect(within(table).queryByText('Processing')).toBeNull();
   });
 
   it('falls back to the plain status for a stage it has no copy for', async () => {
@@ -802,7 +808,9 @@ describe('KnowledgeDetailPage', () => {
     // render a raw pipeline token.
     stubApi([kb({})], [doc({ status: 'ingesting', ingest_stage: 'reticulating' })]);
     mount();
-    expect(await screen.findByText('Processing')).toBeTruthy();
+    // 4.2: the summary chips repeat the status words; read the table.
+    const table = await screen.findByRole('table');
+    expect(await within(table).findByText('Processing')).toBeTruthy();
   });
 
   it('says how many documents are still processing', async () => {
@@ -1434,5 +1442,96 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
       '2 documents need their file again',
     );
     expect(screen.getByRole('button', { name: 'Re-upload missing files…' })).toBeTruthy();
+  });
+
+  // -- knowledge indexing 4.2: indexing visibility -----------------------------
+
+  it('sums the documents up and filters by what it counted', async () => {
+    stubApi(
+      [kb({})],
+      [
+        doc({ id: 'r1', uri: 'ready.txt' }),
+        doc({ id: 'f1', uri: 'broken.txt', status: 'error', error: 'boom' }),
+      ],
+    );
+    mount();
+    const summary = await screen.findByTestId('documents-summary');
+    expect(screen.getByRole('progressbar', { name: '1 of 2 documents ready' })).toBeTruthy();
+    expect(summary).toBeTruthy();
+
+    fireEvent.click(within(summary).getByRole('button', { name: /^Failed/ }));
+    expect(await screen.findByText('broken.txt')).toBeTruthy();
+    expect(screen.queryByText('ready.txt')).toBeNull();
+  });
+
+  it('retries every failed document in one go', async () => {
+    const fetchMock = stubApi(
+      [kb({})],
+      [
+        doc({ id: 'f1', status: 'error', error: 'boom' }),
+        doc({ id: 'f2', uri: 'b.txt', status: 'error', error: 'boom' }),
+        doc({ id: 'ok', uri: 'c.txt' }),
+      ],
+    );
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry failed' }));
+    await waitFor(() => {
+      const reingested = fetchMock.mock.calls
+        .filter(
+          ([u, init]) =>
+            String(u).endsWith('/reingest') && (init as RequestInit | undefined)?.method === 'POST',
+        )
+        .map(([u]) => String(u).split('/').at(-2));
+      expect(reingested.sort()).toEqual(['f1', 'f2']);
+    });
+  });
+
+  it('acts on the documents you select', async () => {
+    const fetchMock = stubApi([kb({})], [doc({ id: 'a' }), doc({ id: 'b', uri: 'b.txt' })]);
+    mount();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select b.txt' }));
+    expect(screen.getByRole('region', { name: 'Selected documents' })).toHaveTextContent(
+      '1 selected',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Re-ingest' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith('/documents/b/reingest')),
+      ).toBe(true),
+    );
+  });
+
+  it('shows how far a running ingest has got, and lets you stop it', async () => {
+    const fetchMock = stubApi(
+      [kb({})],
+      [
+        doc({
+          id: 'run',
+          status: 'ingesting',
+          updated_at: new Date().toISOString(),
+          progress: { started_at: new Date().toISOString(), pieces_done: 1200, pieces_total: 3400 },
+        }),
+      ],
+    );
+    mount();
+    expect(await screen.findByText('1,200 / 3,400 passages')).toBeTruthy();
+    openMenu(screen.getByRole('button', { name: /Actions for/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/documents/run/cancel'))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('suggests what to do next once something is ready', async () => {
+    stubApi([kb({})], [doc({})]);
+    mount();
+    expect(await screen.findByRole('link', { name: 'Attach it to an agent' })).toHaveAttribute(
+      'href',
+      '/agents',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Ask it a question' }));
+    expect(await screen.findByText('Test a question')).toBeTruthy();
   });
 });

@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -69,6 +70,8 @@ __all__ = ["EmbeddingDriftError", "PostgresKbStore", "ServerIngestor"]
 
 _MAX_ERROR_LEN = 500
 _MAX_STAGE_LEN = 200
+#: 4.2: how often an ingest writes its passage count while embedding.
+_PROGRESS_EVERY_S = 2.0
 _MAX_TITLE_LEN = 300
 # P6.2: advisory notes render on a table row, so they are one sentence long by
 # design. The cap is a backstop against a selector string pasted in wholesale.
@@ -371,7 +374,9 @@ class PostgresKbStore:
                 raise KeyError(f"kb document {document_id!r} not found")
             await conn.execute(
                 text(
-                    "UPDATE kb_documents SET status = 'ingesting', error = '', updated_at = now()"
+                    # 4.2: a fresh pass starts a fresh progress record.
+                    "UPDATE kb_documents SET status = 'ingesting', error = '', updated_at = now(),"
+                    " ingest_progress = jsonb_build_object('started_at', now())"
                     " WHERE id = :doc"
                 ),
                 {"doc": document_id},
@@ -404,7 +409,25 @@ class PostgresKbStore:
         await self._set_status(
             workspace_id, document_id, status="ready", chunk_count=chunk_count, error=""
         )
+        await self._stamp_finished(workspace_id, document_id)
         await self._release_fetched_bytes(workspace_id, document_id)
+
+    async def _stamp_finished(self, workspace_id: str, document_id: str) -> None:
+        """4.2: when this document was last indexed — its own field, because
+        `updated_at` also moves on a retag or a rename. Best-effort display."""
+        try:
+            async with self._engine.begin() as conn:
+                await set_tenant(conn, workspace_id)
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET ingest_progress ="
+                        " ingest_progress || jsonb_build_object('finished_at', now())"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {"doc": document_id, "ws": workspace_id},
+                )
+        except Exception:
+            logger.warning("could not stamp when %s was indexed", document_id, exc_info=True)
 
     async def fail_ingest(self, workspace_id: str, document_id: str, *, error: str) -> None:
         await self._set_status(
@@ -549,6 +572,7 @@ class _IngestContext:
         # from the sitemap must not stay in the KB answering questions — so this
         # is the record of "what the source says exists *now*".
         self.emitted_uris: list[str] = []
+        self._progress_written_at = float("-inf")
         # P7.1: advisory notes the source raised about its own run. Collected
         # rather than written here, so they land in the same `_record_warning`
         # call as the ingestor's own (a DOM selector that matched nothing) and
@@ -629,6 +653,42 @@ class _IngestContext:
             logger.warning(
                 "ingest stage %r for document %s could not be recorded; the ingest continues",
                 stage,
+                self._document_id,
+                exc_info=True,
+            )
+
+    async def report_progress(self, done: int, total: int) -> None:
+        """4.2: how many of this document's pieces are embedded, for Studio's
+        "1,200 / 3,400 passages". Best-effort like `report_stage`, and written
+        at most every `_PROGRESS_EVERY_S` (plus the last one), because the embed
+        loop calls it per slice and a row update per slice is wasted writes."""
+        self.beat()
+        if self._engine is None or not self._document_id:
+            return
+        now = time.monotonic()
+        if done < total and now - self._progress_written_at < _PROGRESS_EVERY_S:
+            return
+        self._progress_written_at = now
+        try:
+            async with self._engine.begin() as conn:
+                await set_tenant(conn, self.workspace_id)
+                await conn.execute(
+                    text(
+                        "UPDATE kb_documents SET updated_at = now(), ingest_progress ="
+                        " ingest_progress || jsonb_build_object('pieces_done', CAST(:done AS int),"
+                        " 'pieces_total', CAST(:total AS int))"
+                        " WHERE id = :doc AND workspace_id = :ws"
+                    ),
+                    {
+                        "done": done,
+                        "total": total,
+                        "doc": self._document_id,
+                        "ws": self.workspace_id,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "ingest progress for document %s could not be recorded; the ingest continues",
                 self._document_id,
                 exc_info=True,
             )
@@ -1338,6 +1398,7 @@ class ServerIngestor:
             # the long ones, so the beat has to reach inside its loops, not only
             # the boundaries `report_stage` already covers.
             heartbeat=ctx.beat,
+            report_progress=ctx.report_progress,
         )
         if title and title != plan.title:
             await self._record_title(plan, title)

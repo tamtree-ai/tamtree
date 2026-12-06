@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   childProgressLabel,
+  documentCounts,
+  documentProgressLabel,
+  isStuck,
   documentUploadRules,
   lastSyncedLabel,
   matchReuploads,
@@ -154,5 +157,33 @@ describe('documentUploadRules (knowledge indexing 1.6)', () => {
     expect(rules.accept).toBe('.pdf,.docx,.txt');
     expect(rules.maxBytes).toBe(10 * 1024 * 1024);
     expect(rules.hint).toMatch(/^PDF, Word or Text\. Up to 10 MB each/);
+  });
+});
+
+describe('indexing visibility helpers (knowledge indexing 4.2)', () => {
+  it('buckets documents the way the summary bar names them', () => {
+    const counts = documentCounts(
+      ['ready', 'ready', 'pending', 'ingesting', 'error', 'needs_reupload'].map((status) => ({
+        status,
+      })),
+    );
+    expect(counts).toEqual({ all: 6, ready: 2, processing: 2, failed: 1, needs_file: 1 });
+  });
+
+  it('counts passages only while embedding, and only once it knows the total', () => {
+    const running = (done: number | null, total: number | null) => ({
+      status: 'ingesting',
+      progress: { started_at: null, pieces_done: done, pieces_total: total },
+    });
+    expect(documentProgressLabel(running(1200, 3400))).toBe('1,200 / 3,400 passages');
+    expect(documentProgressLabel(running(null, null))).toBe('');
+    expect(documentProgressLabel({ ...running(5, 5), status: 'ready' })).toBe('');
+  });
+
+  it('calls a quiet ingest stuck after fifteen minutes', () => {
+    const now = Date.parse('2026-12-07T10:00:00Z');
+    expect(isStuck({ status: 'ingesting', updated_at: '2026-12-07T09:40:00' }, now)).toBe(true);
+    expect(isStuck({ status: 'ingesting', updated_at: '2026-12-07T09:50:00' }, now)).toBe(false);
+    expect(isStuck({ status: 'pending', updated_at: '2026-12-07T09:00:00' }, now)).toBe(false);
   });
 });

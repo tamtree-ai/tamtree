@@ -531,6 +531,11 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): Rule(
         "write:knowledge"
     ),
+    # Knowledge indexing 4.2: stopping an ingest is an edit of the base, like
+    # starting one.
+    ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/cancel"): Rule(
+        "write:knowledge"
+    ),
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): Rule("write:knowledge"),
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.

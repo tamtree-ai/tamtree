@@ -3810,6 +3810,7 @@ export interface components {
             mime_type: string;
             /** Parent Document Id */
             parent_document_id: string | null;
+            progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
             /** Source Kind */
@@ -3859,6 +3860,22 @@ export interface components {
             format: string;
             /** Record Count Estimate */
             record_count_estimate: number;
+        };
+        /**
+         * DocumentProgress
+         * @description Knowledge indexing 4.2: how far a document's ingest has got, for Studio's
+         *     "1,200 / 3,400 passages" and "started 2 min ago". Best-effort, reported by
+         *     the pipeline as it runs; each field is absent until it has been reported.
+         */
+        DocumentProgress: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Pieces Done */
+            pieces_done?: number | null;
+            /** Pieces Total */
+            pieces_total?: number | null;
+            /** Started At */
+            started_at?: string | null;
         };
         /** DocumentTypeOut */
         DocumentTypeOut: {

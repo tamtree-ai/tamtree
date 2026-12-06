@@ -176,6 +176,7 @@ from .document_out import DocumentOut
 from .document_page import DocumentPage
 from .document_patch import DocumentPatch
 from .document_preview import DocumentPreview
+from .document_progress import DocumentProgress
 from .document_type_out import DocumentTypeOut
 from .document_types_out import DocumentTypesOut
 from .download_block import DownloadBlock
@@ -1075,6 +1076,7 @@ __all__ = (
     "DocumentPage",
     "DocumentPatch",
     "DocumentPreview",
+    "DocumentProgress",
     "DocumentTypeOut",
     "DocumentTypesOut",
     "DownloadBlock",

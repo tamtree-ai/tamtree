@@ -3913,6 +3913,31 @@ export interface paths {
         patch: operations["update_document_api_knowledge_bases__kb_id__documents__document_id__patch"];
         trace?: never;
     };
+    "/api/knowledge-bases/{kb_id}/documents/{document_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Document Ingest
+         * @description Knowledge indexing 4.2: stop a document's queued or running ingest.
+         *
+         *     The workflow is cancelled (1.2's one id), and the row is marked failed with
+         *     "Cancelled" so the stranded-document sweep (1.4) leaves it alone and a
+         *     Re-ingest can start it again. A document that is not queued or processing
+         *     is returned unchanged: there is nothing to stop.
+         */
+        post: operations["cancel_document_ingest_api_knowledge_bases__kb_id__documents__document_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest": {
         parameters: {
             query?: never;
@@ -8788,6 +8813,7 @@ export interface components {
             mime_type: string;
             /** Parent Document Id */
             parent_document_id: string | null;
+            progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
             /** Source Kind */
@@ -8837,6 +8863,22 @@ export interface components {
             format: string;
             /** Record Count Estimate */
             record_count_estimate: number;
+        };
+        /**
+         * DocumentProgress
+         * @description Knowledge indexing 4.2: how far a document's ingest has got, for Studio's
+         *     "1,200 / 3,400 passages" and "started 2 min ago". Best-effort, reported by
+         *     the pipeline as it runs; each field is absent until it has been reported.
+         */
+        DocumentProgress: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Pieces Done */
+            pieces_done?: number | null;
+            /** Pieces Total */
+            pieces_total?: number | null;
+            /** Started At */
+            started_at?: string | null;
         };
         /** DocumentTypeOut */
         DocumentTypeOut: {
@@ -23672,6 +23714,38 @@ export interface operations {
                 "application/json": components["schemas"]["DocumentPatch"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_document_ingest_api_knowledge_bases__kb_id__documents__document_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

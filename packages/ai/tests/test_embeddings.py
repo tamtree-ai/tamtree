@@ -241,6 +241,25 @@ async def test_the_heartbeat_beats_once_per_slice(monkeypatch: pytest.MonkeyPatc
     assert beats == len(fake.calls) == 2
 
 
+async def test_progress_counts_the_texts_embedded_so_far(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Knowledge indexing 4.2: Studio's "1,200 / 3,400 passages". One report
+    per slice, counting texts done; the last one is the whole document."""
+    _install(monkeypatch, _FakeRouter())
+    total = EMBED_MAX_BATCH_TEXTS * 2 + 3
+    reports: list[tuple[int, int]] = []
+
+    async def progress(done: int, of: int) -> None:
+        reports.append((done, of))
+
+    await embed_texts(_ROUTER_PROFILE, [f"c{i}" for i in range(total)], progress=progress)
+
+    assert len(reports) == 3
+    assert all(of == total for _done, of in reports)
+    assert sorted(done for done, _of in reports)[-1] == total
+
+
 async def test_slices_run_a_few_at_a_time_and_come_back_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

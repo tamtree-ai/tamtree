@@ -347,6 +347,7 @@ async def test_stranded_documents_are_found_and_live_ones_are_not(
     mine = [kb_ for kb_ in found if kb_.workspace_id == ws]
     assert [kb_.kb_id for kb_ in mine] == [kb]
     assert sorted(mine[0].document_ids) == sorted([stuck_pending, stuck_ingesting])
+    assert fresh_pending not in mine[0].document_ids
 
 
 async def test_the_stranded_scan_is_capped(

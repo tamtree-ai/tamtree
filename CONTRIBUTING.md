@@ -82,6 +82,11 @@ Backing services (Postgres+pgvector, Redis,
 Temporal + UI on :8233, MailPit on :8025) run in Docker via
 `deploy/docker/docker-compose.dev.yml`; the product itself does not.
 
+To run a tagged release beside all this, for example to compare it with your
+branch, use `make quick-compose TAG=<tag>` or `make quick-helm TAG=<tag>`. Each
+tag gets its own stack and ports from 18000; see [Run a release
+locally](https://docs.tamtree.io/contributing/ship-it/run-a-release-locally/).
+
 ## Authoring a plugin
 
 Extensions (guardrails, eval judges, memory/knowledge/skill sources, vector

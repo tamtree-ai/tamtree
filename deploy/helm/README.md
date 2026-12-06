@@ -38,6 +38,54 @@ kubectl port-forward svc/tt-tamtree-api 8000:8000   # studio at :8000
 
 The bundled infra is **demo-grade only** (single replica, in-chart credentials).
 
+## Quick setup from a release tag
+
+To try a specific release on a local cluster (docker-desktop by default),
+isolated from anything else installed there:
+
+```sh
+make quick-helm TAG=v0.1.0-pre.6                        # or: deploy/quick-setup/helm.sh v0.1.0-pre.6
+make quick-helm TAG=v0.1.0-pre.6 ARGS="--context kind-dev --values my-values.yaml --set api.replicas=2"
+make quick-ls                                           # every quick-setup stack, URL and status
+make quick-down TAG=v0.1.0-pre.6 ARGS=--helm            # scale to 0; release, PVCs and namespace kept
+make quick-down TAG=v0.1.0-pre.6 ARGS="--helm --purge"  # uninstall and delete the namespace and its data
+```
+
+The script checks the tag out into its own worktree, builds `tamtree:<tag>`
+from it (once; `--rebuild` forces it) and installs **that tag's own** chart as
+release `tt` with `values-small.yaml` (or `--values`), `image.pullPolicy=Never`
+and KEDA off, the same flags as CI's kind job. docker-desktop's cluster uses
+the local image store; on a `kind-*` context the image is `kind load`ed first.
+
+**Isolation.** The tag becomes a slug (`v0.1.0-pre.6` → `v0-1-0-pre-6`) and the
+release lives in namespace `tt-<slug>`, labelled
+`tamtree.io/quick-setup=<tag>`. The script refuses a namespace of that name
+without the label, and never touches other namespaces. The chart has no
+cluster-scoped objects, NodePorts or hostPorts, so tags run side by side. Every
+`helm` and `kubectl` call names `--kube-context` explicitly.
+
+The API is reached through a `kubectl port-forward` on `127.0.0.1`, on the
+first free port block from 18000 (shared with the Compose quick setup). Open
+the studio at `http://<slug>.localhost:<port>`: browsers scope cookies by
+host, so signing in to one tag does not sign you out of another. The
+port-forward stops if the api pod restarts; re-run the script to restore it.
+
+**State** lives in `~/.tamtree-quick-setup/helm/<slug>/` (`TAMTREE_QUICK_STATE`
+moves it): the generated `rootKey`/`jwtSecret` values file (mode 600; if it is
+lost they are read back from the release's Secret) and the port-forward's pid
+and log.
+
+**Signing in.** On a new stack the script creates the first account through
+the app's sign-up (`admin@tamtree.test`, with a generated password), keeps it
+in the stack's `admin` file (mode 600) and prints it after every run, with the
+`make quick-down` commands to stop and clean up. The `make dev` sign-in does
+not exist here: release stacks run with `TAMTREE_ENV=prod`, where
+`tamtree seed --dev` refuses to run.
+
+**Re-running a tag upgrades its release in place** (`helm upgrade`, next
+revision): same secrets, same port, PVCs kept. Moving a release *back* to an
+older tag is not supported. Start that tag as its own stack instead.
+
 ## Production
 
 Turn the bundled infra **off** and point at managed services; supply secrets via

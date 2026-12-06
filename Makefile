@@ -6,7 +6,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke perf-seed perf-check kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs-reference docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check community-check gates test lint ci coverage license-audit deps-audit ci-smoke perf-seed perf-check kernel-smoke security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs-reference docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels quick-compose quick-helm quick-ls quick-down
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -327,6 +327,28 @@ ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, 
 	@if command -v trivy >/dev/null; then \
 	  trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --pkg-types os,library tamtree:ci; \
 	else echo "== trivy not installed (brew install trivy); image scan skipped"; fi
+
+# Run a release tag as its own isolated local stack ("Quick setup from a release
+# tag" in deploy/docker/README.md and deploy/helm/README.md).
+# Each tag gets its own Compose project or namespace (tt-<slug>) and port block
+# from 18000, so several tags run at once beside `make dev`. ARGS passes flags
+# through, e.g. ARGS="--profile local-ai --rebuild".
+QUICK_USAGE = { echo "usage: make $@ TAG=<git tag, e.g. v0.1.0-pre.6> [ARGS=...]"; exit 2; }
+
+quick-compose: ## run release TAG=<tag> with Docker Compose as an isolated stack (ports from 18000; ARGS=--profile …)
+	@test -n "$(TAG)" || $(QUICK_USAGE)
+	deploy/quick-setup/compose.sh "$(TAG)" $(ARGS)
+
+quick-helm: ## run release TAG=<tag> with its Helm chart in namespace tt-<slug> on docker-desktop (ARGS=--context …)
+	@test -n "$(TAG)" || $(QUICK_USAGE)
+	deploy/quick-setup/helm.sh "$(TAG)" $(ARGS)
+
+quick-ls: ## list the quick-setup stacks with their URLs and live status
+	@deploy/quick-setup/ls.sh
+
+quick-down: ## stop TAG=<tag>'s quick-setup stack, data kept (ARGS=--purge deletes it; --compose/--helm picks one)
+	@test -n "$(TAG)" || $(QUICK_USAGE)
+	deploy/quick-setup/down.sh "$(TAG)" $(ARGS)
 
 clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v

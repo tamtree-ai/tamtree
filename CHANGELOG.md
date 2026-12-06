@@ -12,6 +12,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Added
 
+- **Second factor from an authenticator app.** Any account can turn on
+  time-based one-time codes (Google Authenticator, 1Password, Authy and the
+  like) and gets ten single-use recovery codes. Signing in then asks for a code
+  after the password. A workspace owner can turn a member's factor off if they
+  lose both their device and their recovery codes
+  (`POST /api/workspaces/members/{user_id}/mfa/reset`). The secret is sealed
+  with `TAMTREE_ROOT_KEY`, and `tamtree keys rotate-root` now re-seals it too.
+  For now the factor is turned on through `/api/auth/mfa/totp/start` and
+  `/confirm`; a screen in the profile follows. Adds migration `1795900000`.
 - **Database guardrails.** Every API, webhook and worker connection now starts
   with a statement timeout (30 s for requests, 5 min for the worker), a 5 min
   idle-in-transaction timeout and JIT off, so one runaway query or leaked

@@ -102,4 +102,63 @@ describe('LoginPage', () => {
     // And the button comes back — `busy` left true means no second attempt.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled());
   });
+
+  describe('with a second factor', () => {
+    function stubTwoSteps(verify: { status: number; body: unknown }) {
+      const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        async (input) => {
+          const reply = String(input).includes('/api/auth/mfa/verify')
+            ? verify
+            : { status: 200, body: { mfa_required: true } };
+          return new Response(JSON.stringify(reply.body), {
+            status: reply.status,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        },
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    function verifyBody(fetchMock: ReturnType<typeof stubTwoSteps>) {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/mfa/verify'));
+      return JSON.parse(String((call![1] as RequestInit).body));
+    }
+
+    it('asks for the code after a correct password and sends it with the invite', async () => {
+      const fetchMock = stubTwoSteps({ status: 200, body: { id: 'u1', preferences: {} } });
+      mount('/login?invite=tti_tok');
+      fillAndSubmit();
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Check your authenticator app' }),
+      ).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Code'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+      await waitFor(() => expect(verifyBody(fetchMock)).toEqual({
+        code: '123456',
+        invite_token: 'tti_tok',
+      }));
+    });
+
+    it('takes a recovery code instead, and says when a code is wrong', async () => {
+      const fetchMock = stubTwoSteps({
+        status: 401,
+        body: { error: { code: 'unauthorized', message: 'That code is not right' } },
+      });
+      mount();
+      fillAndSubmit();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Use a recovery code instead' }));
+      fireEvent.change(screen.getByLabelText('Recovery code'), {
+        target: { value: 'abcde-fghjk' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+
+      expect(await screen.findByText('That code is not right')).toBeInTheDocument();
+      expect(verifyBody(fetchMock)).toEqual({ recovery_code: 'abcde-fghjk' });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled());
+    });
+  });
 });

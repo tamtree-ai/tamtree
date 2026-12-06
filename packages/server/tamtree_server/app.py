@@ -61,7 +61,12 @@ from tamtree_server.code_egress_api import code_egress_router
 from tamtree_server.composer_api import composer_router
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.credentials_api import credentials_router
-from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, resolve_root_key
+from tamtree_server.crypto import (
+    CredentialDecryptionError,
+    EnvelopeCrypto,
+    resolve_previous_root_key,
+    resolve_root_key,
+)
 from tamtree_server.db import (
     check_schema_revision,
     create_engine,
@@ -82,6 +87,7 @@ from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
+from tamtree_server.mfa import mfa_router
 from tamtree_server.model_collections_api import model_collections_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.observability_api import observability_router
@@ -362,6 +368,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             jwt_secret=resolve_jwt_secret(settings),
             secure_cookies=settings.env == "prod",
             object_store=object_store,
+            # The second factor's secret sits under the root key itself, so a
+            # sign-in mid-`rotate-root` needs the previous key to open it.
+            crypto=EnvelopeCrypto(
+                resolve_root_key(settings),
+                previous_root_key=resolve_previous_root_key(settings),
+            ),
         )
     try:
         # R3: `tamtree db upgrade` creates the default workspace as the owner;
@@ -608,6 +620,7 @@ def create_app(
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
     app.include_router(account_router)  # the caller's own profile (user-profile)
+    app.include_router(mfa_router)  # the authenticator-app second factor
     if feedback_v1_router is not None:
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     if evals_v1_router is not None:

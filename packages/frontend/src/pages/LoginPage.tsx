@@ -3,12 +3,12 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { Button, Card, Input, Label } from '../components/ui';
-import { useSessionActions } from '../lib/session';
+import { useSessionActions, type SessionUser } from '../lib/session';
 import { startPath } from '../lib/start-pages';
 import { authErrorMessage } from './RegisterPage';
 
 export function LoginPage() {
-  const { login } = useSessionActions();
+  const { login, verifySecondFactor } = useSessionActions();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -17,22 +17,45 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The password was right and the account has a second factor: ask for it.
+  const [secondStep, setSecondStep] = useState(false);
+
+  function land(user: SessionUser) {
+    // A deep link wins: someone sent to sign in from a page goes back to it.
+    // Otherwise they land on the start page they chose for their account.
+    const from = (location.state as { from?: string } | null)?.from;
+    navigate(from ?? startPath(user), { replace: true });
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const user = await login(email, password, inviteToken || undefined);
-      // A deep link wins: someone sent to sign in from a page goes back to it.
-      // Otherwise they land on the start page they chose for their account.
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from ?? startPath(user), { replace: true });
+      const result = await login(email, password, inviteToken || undefined);
+      if ('mfaRequired' in result) {
+        setSecondStep(true);
+        return;
+      }
+      land(result.user);
     } catch (cause) {
       setError(authErrorMessage(cause));
     } finally {
       setBusy(false);
     }
+  }
+
+  if (secondStep) {
+    return (
+      <SecondFactorStep
+        onVerify={async (proof) => land(await verifySecondFactor(proof, inviteToken || undefined))}
+        onStartOver={() => {
+          setSecondStep(false);
+          setPassword('');
+          setError(null);
+        }}
+      />
+    );
   }
 
   return (
@@ -93,6 +116,91 @@ export function LoginPage() {
           Create your workspace
         </Link>
       </p>
+    </AuthLayout>
+  );
+}
+
+type Proof = { code: string } | { recoveryCode: string };
+
+/** The second sign-in step: a code from the authenticator app, or one of the
+ *  recovery codes shown when the factor was turned on. */
+function SecondFactorStep({
+  onVerify,
+  onStartOver,
+}: {
+  onVerify: (proof: Proof) => Promise<void>;
+  onStartOver: () => void;
+}) {
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onVerify(useRecovery ? { recoveryCode: value } : { code: value });
+    } catch (cause) {
+      setError(authErrorMessage(cause));
+      setValue('');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthLayout>
+      <h1 className="text-2xl font-bold tracking-[-.01em] text-ink">Check your authenticator app</h1>
+      <p className="mt-[5px] mb-6 text-sm text-ink-3">
+        {useRecovery
+          ? 'Enter one of the recovery codes you saved when you turned on the second factor. Each works once.'
+          : 'Enter the 6-digit code your authenticator app shows for Tamtree.'}
+      </p>
+      <Card className="p-4.5">
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <div>
+            <Label className="mb-[5px] block" htmlFor="second-factor">
+              {useRecovery ? 'Recovery code' : 'Code'}
+            </Label>
+            <Input
+              id="second-factor"
+              autoComplete="one-time-code"
+              inputMode={useRecovery ? 'text' : 'numeric'}
+              placeholder={useRecovery ? 'xxxxx-xxxxx' : '123456'}
+              autoFocus
+              required
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+            />
+          </div>
+          {error && (
+            <p className="rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
+              {error}
+            </p>
+          )}
+          <Button type="submit" className="mt-1 w-full" disabled={busy}>
+            {busy ? 'Checking…' : 'Verify'}
+          </Button>
+        </form>
+      </Card>
+      <div className="mt-[18px] flex flex-col items-center gap-2 text-sm text-ink-3">
+        <button
+          type="button"
+          className="font-medium text-brand-ink hover:underline"
+          onClick={() => {
+            setUseRecovery(!useRecovery);
+            setValue('');
+            setError(null);
+          }}
+        >
+          {useRecovery ? 'Use a code from the app instead' : 'Use a recovery code instead'}
+        </button>
+        <button type="button" className="hover:underline" onClick={onStartOver}>
+          Start over
+        </button>
+      </div>
     </AuthLayout>
   );
 }

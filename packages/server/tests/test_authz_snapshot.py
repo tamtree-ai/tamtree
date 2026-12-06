@@ -50,6 +50,8 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     "POST /api/search/recent": list(FIXED_ROLES),
     # lead-agent follow-up LA5: Save as new agent creates an agent.
     "POST /api/agents/{agent_id}/derive": ["editor", "admin", "owner"],
+    # Second factor: only an owner resets a member's.
+    "POST /api/workspaces/members/{user_id}/mfa/reset": ["owner"],
 }
 SNAPSHOT["api"].update(ADDED_AFTER_BASELINE)
 

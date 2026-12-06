@@ -54,6 +54,10 @@ NON_TENANT_TABLES = {
     # user-profile (migration 1794800000): a pending email change belongs to an
     # account, like `users`, not to any one workspace.
     "email_change_requests",
+    # The second factor (migration 1795900000): an account's second factor and
+    # its recovery codes, account-wide for the same reason.
+    "user_mfa",
+    "user_recovery_codes",
 }
 ENGINE_ROLE_PASSWORD = "engine-test-password"  # test-container-only
 

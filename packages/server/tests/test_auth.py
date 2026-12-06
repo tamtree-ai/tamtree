@@ -363,7 +363,13 @@ def _api_routes(app: FastAPI) -> list[tuple[APIRoute, Any]]:
 def test_every_api_route_runs_inside_workspace_context(auth_app: FastAPI) -> None:
     """The accept line: every /api handler is workspace-gated. The only open
     routes are health and the session bootstrap itself."""
-    open_paths = {"/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/logout"}
+    open_paths = {
+        "/api/health",
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/mfa/verify",  # the second sign-in step, before a session exists
+    }
     checked = 0
     for route, router in _api_routes(auth_app):
         if not route.path.startswith("/api") or route.path in open_paths:

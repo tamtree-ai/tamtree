@@ -45,6 +45,7 @@ from tamtree_server.auth import (
 from tamtree_server.authz import Authz, AuthzDep
 from tamtree_server.db.tenant import set_app_setting
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.mfa import clear_second_factor
 from tamtree_server.profile import AvatarOut, avatar_out
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -746,6 +747,38 @@ async def remove_member(
             target_type="workspace_member",
             target_id=user_id,
             metadata={"role": str(current.role)},
+        )
+    return Response(status_code=204)
+
+
+@workspace_router.post("/workspaces/members/{user_id}/mfa/reset", status_code=204)
+async def reset_member_mfa(user_id: str, deps: DepsDep, ctx: WorkspaceDep) -> Response:
+    """Turn off a member's second factor, for one who lost their device and
+    their recovery codes. Owner only (`grant:admin`, in the route table): it
+    lowers the bar to the account. Their live sessions are revoked, so the
+    next sign-in is a password alone, after which they can turn the factor on
+    again."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        member = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM workspace_memberships"
+                    " WHERE workspace_id = :ws AND user_id = :user"
+                ),
+                {"ws": ctx.workspace_id, "user": user_id},
+            )
+        ).one_or_none()
+        if member is None:
+            raise ApiError(404, "not_found", "This account is not a member of the workspace")
+        if not await clear_second_factor(conn, user_id):
+            raise ApiError(409, "conflict", "This member has no second factor turned on")
+        await _revoke_sessions(conn, user_id)
+        await record_audit(
+            conn,
+            ctx,
+            action="member.mfa_reset",
+            target_type="workspace_member",
+            target_id=user_id,
         )
     return Response(status_code=204)
 

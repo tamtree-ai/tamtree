@@ -31,7 +31,7 @@ import uuid
 import weakref
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import jwt
 from argon2 import PasswordHasher
@@ -46,6 +46,7 @@ from tamtree_kernel.hooks import AuthorizationPolicy, Grants, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
+from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.db.tenant import set_app_setting, set_tenant
 from tamtree_server.profile import PROFILE_COLUMNS, ProfileFields, profile_from_row
 from tamtree_server.ratelimit import KeyLimits
@@ -639,6 +640,9 @@ class AuthDeps:
     throttle: LoginThrottle = field(default_factory=LoginThrottle)
     # Profile pictures (user-profile). None: uploads answer 503, reads 404.
     object_store: ObjectStore | None = None
+    # Seals the second factor's secret (`mfa.py`). None: turning the
+    # factor on answers 503; accounts without one sign in as before.
+    crypto: EnvelopeCrypto | None = None
 
 
 def _auth_deps(request: Request) -> AuthDeps:
@@ -697,6 +701,68 @@ def _set_session_cookie(response: Response, deps: AuthDeps, token: str) -> None:
         samesite="lax",
         path="/",
         secure=deps.secure_cookies,
+    )
+
+
+# -- second-factor pending sign-in (`mfa.py`) ----------------------------------
+#
+# A correct password for an account with a second factor gets this, not a
+# session: a 5-minute token naming the account, which `/api/auth/mfa/verify`
+# exchanges for a session with a code. Its `aud` keeps it from ever passing
+# as a session (`_decode_session` rejects a token with an audience) and a
+# session from passing as it. `tv` ties it to the password step: a password
+# change or an owner reset in between ends it.
+
+MFA_PENDING_COOKIE = "tamtree_mfa_pending"
+SECURE_MFA_PENDING_COOKIE = "__Host-tamtree_mfa_pending"
+MFA_PENDING_TTL_S = 5 * 60
+MFA_PENDING_AUD = "mfa-pending"
+
+
+def _mint_mfa_pending(deps: AuthDeps, *, user_id: str, tv: int) -> str:
+    now = int(time.time())
+    claims = {
+        "sub": user_id,
+        "tv": tv,
+        "aud": MFA_PENDING_AUD,
+        "iat": now,
+        "exp": now + MFA_PENDING_TTL_S,
+    }
+    return jwt.encode(claims, deps.jwt_secret, algorithm=JWT_ALG)
+
+
+def _decode_mfa_pending(deps: AuthDeps, token: str) -> dict[str, Any] | None:
+    try:
+        return jwt.decode(
+            token,
+            deps.jwt_secret,
+            algorithms=[JWT_ALG],
+            audience=MFA_PENDING_AUD,
+            options={"require": ["sub", "tv", "aud", "exp"]},
+        )
+    except jwt.InvalidTokenError:
+        return None
+
+
+def mfa_pending_cookie_name(deps: AuthDeps) -> str:
+    return SECURE_MFA_PENDING_COOKIE if deps.secure_cookies else MFA_PENDING_COOKIE
+
+
+def _set_mfa_pending_cookie(response: Response, deps: AuthDeps, token: str) -> None:
+    response.set_cookie(
+        mfa_pending_cookie_name(deps),
+        token,
+        max_age=MFA_PENDING_TTL_S,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=deps.secure_cookies,
+    )
+
+
+def clear_mfa_pending_cookie(response: Response, deps: AuthDeps) -> None:
+    response.delete_cookie(
+        mfa_pending_cookie_name(deps), path="/", secure=deps.secure_cookies, httponly=True
     )
 
 
@@ -783,6 +849,13 @@ class LoginBody(BaseModel):
     email: str
     password: str
     invite_token: str | None = None  # add this account to the inviting workspace
+
+
+class MfaRequiredOut(BaseModel):
+    """A correct password for an account with a second factor: no session
+    yet. Send a code to `POST /api/auth/mfa/verify` (`mfa.py`)."""
+
+    mfa_required: Literal[True] = True
 
 
 class MeCapabilities(BaseModel):
@@ -1061,7 +1134,9 @@ async def register(body: RegisterBody, request: Request, response: Response) -> 
     )
 
 
-async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> None:
+async def _audit_login_denied(
+    deps: AuthDeps, *, user_id: str, email: str, reason: str = "bad_password"
+) -> None:
     """One `auth.login` denied row in the account's landing workspace, in its
     own short transaction (the 401 raises right after). Best-effort: the
     uniform credentials error must never turn into a 500 over an audit
@@ -1095,14 +1170,14 @@ async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> No
                 target_type="user",
                 target_id=user_id,
                 outcome="denied",
-                metadata={"email": email, "reason": "bad_password"},
+                metadata={"email": email, "reason": reason},
             )
     except Exception:
         logger.warning("auth.login denied-audit write failed", exc_info=True)
 
 
 @auth_router.post("/login")
-async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
+async def login(body: LoginBody, request: Request, response: Response) -> MeOut | MfaRequiredOut:
     deps = _auth_deps(request)
     ip = _client_ip(request)
     settings: Settings = getattr(request.app.state, "settings", None) or Settings()
@@ -1136,25 +1211,63 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
         raise ApiError(*_INVALID_CREDENTIALS)
 
     # SEC-A1 parameter upgrade, hashed before the transaction opens (R12).
-    rehashed = (
-        await _hash_password(body.password)
-        if _HASHER.check_needs_rehash(user.password_hash)
-        else None
-    )
-    async with deps.db.begin() as conn:
-        if rehashed is not None:
+    if _HASHER.check_needs_rehash(user.password_hash):
+        rehashed = await _hash_password(body.password)
+        async with deps.db.begin() as conn:
             await conn.execute(
                 text("UPDATE users SET password_hash = :hash WHERE id = :id"),
                 {"hash": rehashed, "id": str(user.id)},
             )
-        if body.invite_token is not None:
+    await deps.throttle.clear(body.email, ip)
+
+    # The password was right; an account with a second
+    # factor gets a pending sign-in, and the session waits for the code.
+    from tamtree_server.mfa import has_second_factor
+
+    async with deps.db.connect() as conn:
+        second_factor = await has_second_factor(conn, str(user.id))
+    if second_factor:
+        _set_mfa_pending_cookie(
+            response, deps, _mint_mfa_pending(deps, user_id=str(user.id), tv=user.token_version)
+        )
+        return MfaRequiredOut()
+    return await _complete_login(
+        request, response, deps, user_id=str(user.id), invite_token=body.invite_token
+    )
+
+
+async def _complete_login(
+    request: Request,
+    response: Response,
+    deps: AuthDeps,
+    *,
+    user_id: str,
+    invite_token: str | None,
+    audit_metadata: dict[str, Any] | None = None,
+) -> MeOut:
+    """Issue the session for an account that has proven who it is: the
+    password, or the password and then a second factor (`mfa.py`). Redeems
+    the invite the sign-in carried, lands in a workspace (WM1), audits
+    `auth.login` (SEC-H1) and sets the cookie. Every sign-in path ends here,
+    so `token_version`, SEC-A3 and SEC-A4 apply the same to each."""
+    async with deps.db.begin() as conn:
+        user = (
+            await conn.execute(
+                text(
+                    "SELECT id, email, display_name, token_version, "
+                    f"last_workspace_id, {PROFILE_COLUMNS} FROM users WHERE id = :id"
+                ),
+                {"id": user_id},
+            )
+        ).one()
+        if invite_token is not None:
             # P9.3: an existing account joins the inviting workspace. Redeem
             # sets the RLS context; an existing membership keeps its role.
-            invite = await _redeem_and_join(conn, body.invite_token, str(user.id), str(user.email))
+            invite = await _redeem_and_join(conn, invite_token, str(user.id), str(user.email))
         await set_app_setting(conn, "user_id", str(user.id))
         membership_where = (
             "m.user_id = :user AND m.workspace_id = :ws"
-            if body.invite_token is not None
+            if invite_token is not None
             else "m.user_id = :user"
         )
         # WM1 landing rule: prefer the workspace this account last used (a NULL
@@ -1166,7 +1279,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
             "user": str(user.id),
             "last_ws": str(user.last_workspace_id) if user.last_workspace_id else None,
         }
-        if body.invite_token is not None:
+        if invite_token is not None:
             membership_params["ws"] = invite.workspace_id
         membership = (
             await conn.execute(
@@ -1196,7 +1309,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
                 action="auth.login",
                 target_type="user",
                 target_id=str(user.id),
-                metadata={"email": str(user.email)},
+                metadata={"email": str(user.email), **(audit_metadata or {})},
             )
             # WM1: remember where this login landed for the next one.
             await conn.execute(
@@ -1206,7 +1319,6 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     if membership is None:
         raise ApiError(403, "forbidden", "This account has no workspace")
 
-    await deps.throttle.clear(body.email, ip)
     token = _mint_session(
         deps,
         user_id=str(user.id),

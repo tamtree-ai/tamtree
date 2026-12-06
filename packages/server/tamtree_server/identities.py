@@ -94,7 +94,7 @@ async def touch_identity(conn: AsyncConnection, issuer: str, subject: str) -> No
 identities_router = APIRouter(prefix="/api/auth/identities")
 
 
-class IdentityOut(BaseModel):
+class LinkedIdentityOut(BaseModel):
     id: str
     #: The provider id from `/api/auth/providers` (`google`, `github`, …).
     provider: str
@@ -104,15 +104,15 @@ class IdentityOut(BaseModel):
     last_login_at: datetime | None
 
 
-class IdentityList(BaseModel):
-    items: list[IdentityOut]
+class LinkedIdentityList(BaseModel):
+    items: list[LinkedIdentityOut]
     #: Whether the account has a password, so the screen can say why the last
     #: identity cannot be unlinked.
     has_password: bool
 
 
 @identities_router.get("")
-async def list_identities(request: Request, ctx: WorkspaceDep) -> IdentityList:
+async def list_identities(request: Request, ctx: WorkspaceDep) -> LinkedIdentityList:
     deps = _auth_deps(request)
     user_id = ctx.principal.removeprefix("user:")
     async with deps.db.connect() as conn:
@@ -130,9 +130,9 @@ async def list_identities(request: Request, ctx: WorkspaceDep) -> IdentityList:
                 text("SELECT password_hash FROM users WHERE id = :id"), {"id": user_id}
             )
         ).scalar_one()
-    return IdentityList(
+    return LinkedIdentityList(
         items=[
-            IdentityOut(
+            LinkedIdentityOut(
                 id=str(row.id),
                 provider=str(row.provider),
                 issuer=str(row.issuer),

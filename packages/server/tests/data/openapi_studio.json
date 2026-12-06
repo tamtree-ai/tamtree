@@ -7319,7 +7319,7 @@
           },
           "identities": {
             "items": {
-              "$ref": "#/components/schemas/tamtree_server__endusers_api__IdentityOut"
+              "$ref": "#/components/schemas/IdentityOut"
             },
             "title": "Identities",
             "type": "array"
@@ -10911,25 +10911,22 @@
         "title": "HttpResponseSpec",
         "type": "object"
       },
-      "IdentityList": {
+      "IdentityOut": {
         "properties": {
-          "has_password": {
-            "title": "Has Password",
-            "type": "boolean"
+          "channel": {
+            "title": "Channel",
+            "type": "string"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/tamtree_server__identities__IdentityOut"
-            },
-            "title": "Items",
-            "type": "array"
+          "external_id": {
+            "title": "External Id",
+            "type": "string"
           }
         },
         "required": [
-          "items",
-          "has_password"
+          "channel",
+          "external_id"
         ],
-        "title": "IdentityList",
+        "title": "IdentityOut",
         "type": "object"
       },
       "ImportRequest": {
@@ -13560,6 +13557,81 @@
           "url"
         ],
         "title": "LinkBlock",
+        "type": "object"
+      },
+      "LinkedIdentityList": {
+        "properties": {
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedIdentityOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_password"
+        ],
+        "title": "LinkedIdentityList",
+        "type": "object"
+      },
+      "LinkedIdentityOut": {
+        "properties": {
+          "email_at_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email At Link"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "linked_at": {
+            "format": "date-time",
+            "title": "Linked At",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "issuer",
+          "email_at_link",
+          "linked_at",
+          "last_login_at"
+        ],
+        "title": "LinkedIdentityOut",
         "type": "object"
       },
       "LoadOptionsSpec": {
@@ -26524,78 +26596,6 @@
         "title": "TestConnectionResult",
         "type": "object"
       },
-      "tamtree_server__endusers_api__IdentityOut": {
-        "properties": {
-          "channel": {
-            "title": "Channel",
-            "type": "string"
-          },
-          "external_id": {
-            "title": "External Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "channel",
-          "external_id"
-        ],
-        "title": "IdentityOut",
-        "type": "object"
-      },
-      "tamtree_server__identities__IdentityOut": {
-        "properties": {
-          "email_at_link": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email At Link"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "issuer": {
-            "title": "Issuer",
-            "type": "string"
-          },
-          "last_login_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Login At"
-          },
-          "linked_at": {
-            "format": "date-time",
-            "title": "Linked At",
-            "type": "string"
-          },
-          "provider": {
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "provider",
-          "issuer",
-          "email_at_link",
-          "linked_at",
-          "last_login_at"
-        ],
-        "title": "IdentityOut",
-        "type": "object"
-      },
       "tamtree_server__skills_api__SkillImportOut": {
         "properties": {
           "created": {
@@ -29032,7 +29032,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IdentityList"
+                  "$ref": "#/components/schemas/LinkedIdentityList"
                 }
               }
             },

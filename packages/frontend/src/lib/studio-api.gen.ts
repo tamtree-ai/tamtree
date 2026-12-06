@@ -9132,7 +9132,7 @@ export interface components {
             /** Id */
             id: string;
             /** Identities */
-            identities: components["schemas"]["tamtree_server__endusers_api__IdentityOut"][];
+            identities: components["schemas"]["IdentityOut"][];
             /**
              * Updated At
              * Format: date-time
@@ -10554,12 +10554,12 @@ export interface components {
             /** Record Path */
             record_path?: string | null;
         };
-        /** IdentityList */
-        IdentityList: {
-            /** Has Password */
-            has_password: boolean;
-            /** Items */
-            items: components["schemas"]["tamtree_server__identities__IdentityOut"][];
+        /** IdentityOut */
+        IdentityOut: {
+            /** Channel */
+            channel: string;
+            /** External Id */
+            external_id: string;
         };
         /** ImportRequest */
         ImportRequest: {
@@ -11436,6 +11436,31 @@ export interface components {
             primary: boolean;
             /** Url */
             url: string;
+        };
+        /** LinkedIdentityList */
+        LinkedIdentityList: {
+            /** Has Password */
+            has_password: boolean;
+            /** Items */
+            items: components["schemas"]["LinkedIdentityOut"][];
+        };
+        /** LinkedIdentityOut */
+        LinkedIdentityOut: {
+            /** Email At Link */
+            email_at_link: string | null;
+            /** Id */
+            id: string;
+            /** Issuer */
+            issuer: string;
+            /** Last Login At */
+            last_login_at: string | null;
+            /**
+             * Linked At
+             * Format: date-time
+             */
+            linked_at: string;
+            /** Provider */
+            provider: string;
         };
         /**
          * LoadOptionsSpec
@@ -16747,31 +16772,6 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
-        /** IdentityOut */
-        tamtree_server__endusers_api__IdentityOut: {
-            /** Channel */
-            channel: string;
-            /** External Id */
-            external_id: string;
-        };
-        /** IdentityOut */
-        tamtree_server__identities__IdentityOut: {
-            /** Email At Link */
-            email_at_link: string | null;
-            /** Id */
-            id: string;
-            /** Issuer */
-            issuer: string;
-            /** Last Login At */
-            last_login_at: string | null;
-            /**
-             * Linked At
-             * Format: date-time
-             */
-            linked_at: string;
-            /** Provider */
-            provider: string;
-        };
         /** SkillImportOut */
         tamtree_server__skills_api__SkillImportOut: {
             /** Created */
@@ -18228,7 +18228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdentityList"];
+                    "application/json": components["schemas"]["LinkedIdentityList"];
                 };
             };
         };

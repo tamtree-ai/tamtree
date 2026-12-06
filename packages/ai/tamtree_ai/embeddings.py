@@ -176,6 +176,9 @@ async def embed_texts(
     provider = None if registry is None else registry.embedding_providers().get(profile.provider)
     if provider is not None:
         vectors = [] if not texts else [list(vector) for vector in await provider.embed(texts)]
+        # One call, so one report: everything is done at once.
+        if progress is not None and texts:
+            await progress(len(texts), len(texts))
         return EmbeddingBatch(
             vectors,
             provider=profile.provider,
@@ -187,6 +190,8 @@ async def embed_texts(
     if not texts:
         return EmbeddingBatch([], provider=profile.provider, model=profile.model, tokens=0)
     if profile.provider == FAKE_PROVIDER:
+        if progress is not None:
+            await progress(len(texts), len(texts))
         return EmbeddingBatch(
             [fake_embedding(text) for text in texts],
             provider=profile.provider,

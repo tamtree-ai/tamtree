@@ -2668,12 +2668,14 @@ async def test_only_an_editor_may_search_without_the_bases_scoping(
     from argon2 import PasswordHasher
 
     kb_id = await _create_kb(api, "Scoped KB")
-    owner_ok = await api.post(
+    # This app has no credential crypto, so a search fails after the permission
+    # check either way; what is asserted is which side of that check it lands.
+    owner = await api.post(
         f"/api/knowledge-bases/{kb_id}/search",
         json={"query": "q", "no_floor": True, "filters_mode": "replace", "filters": {}},
         headers=CSRF,
     )
-    assert owner_ok.status_code == 200, owner_ok.text
+    assert owner.status_code != 403, owner.text
 
     email = f"kb-viewer-{uuid.uuid4().hex[:10]}@example.com"
     password = "viewer pass long enough"
@@ -2709,7 +2711,7 @@ async def test_only_an_editor_may_search_without_the_bases_scoping(
         plain = await viewer.post(
             f"/api/knowledge-bases/{kb_id}/search", json={"query": "q"}, headers=CSRF
         )
-        assert plain.status_code == 200, plain.text
+        assert plain.status_code != 403, plain.text
         for widened in ({"no_floor": True}, {"filters_mode": "replace", "filters": {}}):
             refused = await viewer.post(
                 f"/api/knowledge-bases/{kb_id}/search",
@@ -2717,3 +2719,4 @@ async def test_only_an_editor_may_search_without_the_bases_scoping(
                 headers=CSRF,
             )
             assert refused.status_code == 403, refused.text
+            assert "can change this knowledge base" in refused.json()["error"]["message"]

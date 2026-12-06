@@ -260,6 +260,30 @@ async def test_progress_counts_the_texts_embedded_so_far(
     assert sorted(done for done, _of in reports)[-1] == total
 
 
+async def test_progress_is_reported_by_the_fake_provider_too() -> None:
+    """4.2: every path reports, or a document embedded in-process would show
+    no progress at all."""
+    reports: list[tuple[int, int]] = []
+
+    async def progress(done: int, of: int) -> None:
+        reports.append((done, of))
+
+    await embed_texts(
+        {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "name": "fake",
+            "provider": "fake",
+            "model": "fakemodel",
+            "params": {},
+            "api_key": None,
+            "is_default": True,
+        },
+        ["a", "b", "c"],
+        progress=progress,
+    )
+    assert reports == [(3, 3)]
+
+
 async def test_slices_run_a_few_at_a_time_and_come_back_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -91,8 +91,9 @@ down_helm() {
   if kubectl --context "$ctx" get namespace "$ns" >/dev/null 2>&1; then
     owner="$(kubectl --context "$ctx" get namespace "$ns" -o "jsonpath={.metadata.labels.tamtree\.io/quick-setup}")"
     # Compare slugs, so the slug `quick-ls` prints works as well as the tag.
-    [ -n "$owner" ] && [ "$(slug_of "$owner")" = "$SLUG" ] \
-      || fail "namespace $ns is not labelled tamtree.io/quick-setup for $TAG (label: '${owner:-none}'); refusing to touch it"
+    if [ -z "$owner" ] || [ "$(slug_of "$owner")" != "$SLUG" ]; then
+      fail "namespace $ns is not labelled tamtree.io/quick-setup for $TAG (label: '${owner:-none}'); refusing to touch it"
+    fi
     if [ "$PURGE" = 1 ]; then
       if helm --kube-context "$ctx" -n "$ns" status tt >/dev/null 2>&1; then
         helm --kube-context "$ctx" -n "$ns" uninstall tt --wait --timeout 300s

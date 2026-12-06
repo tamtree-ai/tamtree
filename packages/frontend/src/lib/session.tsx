@@ -38,6 +38,9 @@ export interface SessionUser {
 
 type RemintResponse = SessionUser | { workspaces_remaining: number };
 
+/** What the password step answers: a session, or a second factor to ask for. */
+export type LoginResult = { user: SessionUser } | { mfaRequired: true };
+
 export interface WorkspaceMembership {
   id: string; // the workspace id
   name: string;
@@ -139,14 +142,34 @@ export function useWorkspaceGuard(): void {
 export function useSessionActions() {
   const queryClient = useQueryClient();
   return {
-    async login(email: string, password: string, inviteToken?: string): Promise<SessionUser> {
-      const user = await api<SessionUser>('/api/auth/login', {
+    /** The password step. An account with a second factor gets no session
+     *  yet: the result says so, and `verifySecondFactor` finishes it. */
+    async login(email: string, password: string, inviteToken?: string): Promise<LoginResult> {
+      const result = await api<SessionUser | { mfa_required: true }>('/api/auth/login', {
         method: 'POST',
         body: { email, password, ...(inviteToken ? { invite_token: inviteToken } : {}) },
       });
+      if ('mfa_required' in result) return { mfaRequired: true };
       // Seed the cache directly: invalidateQueries only refetches *active*
       // queries, and the session query isn't mounted on /login — navigating
       // would race the redirect guard against a stale cached null.
+      signedOutOnPurpose = false;
+      queryClient.setQueryData(['session'], result);
+      return { user: result };
+    },
+    /** The second sign-in step: a code from the authenticator app, or one of
+     *  the recovery codes. Carries the invite the sign-in started with. */
+    async verifySecondFactor(
+      proof: { code: string } | { recoveryCode: string },
+      inviteToken?: string,
+    ): Promise<SessionUser> {
+      const user = await api<SessionUser>('/api/auth/mfa/verify', {
+        method: 'POST',
+        body: {
+          ...('code' in proof ? { code: proof.code } : { recovery_code: proof.recoveryCode }),
+          ...(inviteToken ? { invite_token: inviteToken } : {}),
+        },
+      });
       signedOutOnPurpose = false;
       queryClient.setQueryData(['session'], user);
       return user;

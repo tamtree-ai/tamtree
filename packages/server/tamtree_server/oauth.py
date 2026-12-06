@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import secrets
 import time
 from typing import Any
@@ -11,11 +13,13 @@ from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 __all__ = [
     "OAuthState",
+    "authorization_code_form",
     "build_authorize_url",
     "exchange_code",
     "oauth_redirect_uri",
     "oauth_status",
     "parse_token_response",
+    "pkce_pair",
     "refresh_access_token",
     "store_oauth_state",
 ]
@@ -79,7 +83,10 @@ def build_authorize_url(
     state: str,
     scopes: str = "",
     client_id_param: str = "client_id",
+    extra: dict[str, str] | None = None,
 ) -> str:
+    """`extra` adds parameters such as the PKCE challenge (`pkce_pair`) and an
+    OpenID Connect `nonce`; it cannot replace the ones above."""
     query = {
         "response_type": "code",
         client_id_param: client_id,
@@ -88,11 +95,44 @@ def build_authorize_url(
     }
     if scopes.strip():
         query["scope"] = scopes.strip()
+    for key, value in (extra or {}).items():
+        query.setdefault(key, value)
     parts = urlparse(authorize_url)
     merged = urlencode(query)
     separator = "&" if parts.query else "?"
     query_string = f"{parts.query}{separator}{merged}" if parts.query else merged
     return urlunparse(parts._replace(query=query_string))
+
+
+def pkce_pair() -> tuple[str, str]:
+    """RFC 7636: a fresh `(code_verifier, S256 code_challenge)`."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def authorization_code_form(
+    *,
+    client_id: str,
+    client_secret: str,
+    code: str,
+    redirect_uri: str,
+    client_id_param: str = "client_id",
+    code_verifier: str | None = None,
+) -> dict[str, str]:
+    """The token-endpoint form for an authorization code, with the PKCE
+    verifier when the authorize step sent a challenge."""
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        client_id_param: client_id,
+        "client_secret": client_secret,
+    }
+    if code_verifier is not None:
+        form["code_verifier"] = code_verifier
+    return form
 
 
 async def exchange_code(
@@ -104,18 +144,20 @@ async def exchange_code(
     redirect_uri: str,
     block_private: bool,
     client_id_param: str = "client_id",
+    code_verifier: str | None = None,
 ) -> dict[str, str]:
     client = SafeHttpClient(block_private=block_private)
     try:
         response = await client.post(
             token_url,
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": redirect_uri,
-                client_id_param: client_id,
-                "client_secret": client_secret,
-            },
+            data=authorization_code_form(
+                client_id=client_id,
+                client_secret=client_secret,
+                code=code,
+                redirect_uri=redirect_uri,
+                client_id_param=client_id_param,
+                code_verifier=code_verifier,
+            ),
             headers={"Accept": "application/json"},
         )
         response.raise_for_status()

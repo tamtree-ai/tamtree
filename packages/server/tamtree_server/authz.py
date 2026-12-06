@@ -149,6 +149,26 @@ STUDIO_AUTHZ_EXEMPT: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/auth/sessions/revoke-others"),
         ("POST", "/api/auth/email/change"),
         ("POST", "/api/auth/email/confirm"),
+        # The caller's own second factor: status, enrol, turn off. Each acts
+        # only on the session user's account.
+        ("GET", "/api/auth/mfa"),
+        ("POST", "/api/auth/mfa/totp/start"),
+        ("POST", "/api/auth/mfa/totp/confirm"),
+        ("POST", "/api/auth/mfa/disable"),
+        # The second sign-in step: no session yet, only the pending cookie a
+        # correct password set, like login itself.
+        ("POST", "/api/auth/mfa/verify"),
+        # Sign-in through identity providers: the list and the start are for
+        # the signed-out login page, and the callback is where the provider
+        # sends the browser back (its state cookie is the gate). Linking needs
+        # a session and acts only on the caller's own account.
+        ("GET", "/api/auth/providers"),
+        ("POST", "/api/auth/providers/{provider_id}/login"),
+        ("POST", "/api/auth/providers/{provider_id}/link"),
+        ("GET", "/api/auth/callback/{provider_id}"),
+        # The caller's own linked identities.
+        ("GET", "/api/auth/identities"),
+        ("DELETE", "/api/auth/identities/{identity_id}"),
         ("GET", "/api/users/{user_id}/avatar"),
         # Which edition is running and which features are on: the editor asks
         # before it knows anything else, so any signed-in member may read it.
@@ -735,6 +755,8 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("POST", "/api/workspaces/members"): Rule("manage:members"),
     ("DELETE", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
     ("PATCH", "/api/workspaces/members/{user_id}"): Rule("manage:members"),
+    # Owner only: it lowers the bar to a member's account.
+    ("POST", "/api/workspaces/members/{user_id}/mfa/reset"): Rule("grant:admin"),
 }
 
 
@@ -1024,6 +1046,10 @@ PATH_PARAMS: dict[str, str | None] = {
     "resource_id": None,
     "plugin_name": None,
     "node_type": None,
+    # The caller's own sign-in: a configured provider's id, and one of the
+    # caller's linked identities (checked against the session user in-handler).
+    "provider_id": None,
+    "identity_id": None,
 }
 
 

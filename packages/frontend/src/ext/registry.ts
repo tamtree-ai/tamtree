@@ -71,6 +71,18 @@ export interface EditorExtension {
   /** Where this run's trace can be read outside Tamtree, if anywhere. A
    *  rejection counts as no links: one extension's failure hides only its own. */
   runTraceLinks?: (runId: string) => Promise<ExtensionRunTraceLink[]>;
+  /** More ways to sign in, drawn on the login page beside the configured
+   *  identity providers (for example "Sign in with SSO" that asks for a work
+   *  email first). Rendered signed out, so it must not assume a session. */
+  loginOptions?: (context: LoginOptionsContext) => ReactNode;
+}
+
+/** What the login page knows when it draws `loginOptions`. */
+export interface LoginOptionsContext {
+  /** The invite the page was opened with, to carry through the sign-in. */
+  inviteToken?: string;
+  /** The page to return to afterwards, a path on this site. */
+  returnTo?: string;
 }
 
 const registered: EditorExtension[] = [];
@@ -122,6 +134,13 @@ export function extensionLanding(session: SessionUser, edition: Edition): string
     if (to !== null) return to;
   }
   return null;
+}
+
+/** Every extension's extra sign-in options, in registration order. */
+export function extensionLoginOptions(context: LoginOptionsContext): ReactNode[] {
+  return registered.flatMap((extension) =>
+    extension.loginOptions ? [extension.loginOptions(context)] : [],
+  );
 }
 
 /** Every extension's trace links for one run, in registration order. */

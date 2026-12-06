@@ -26,8 +26,9 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
+import { LinkedAccountsSection, SecondFactorRow } from '../components/account/SignInSecurity';
 import { isAvatarPreset, PresetGlyph, UserAvatar } from '../components/UserAvatar';
 import {
   Button,
@@ -70,6 +71,7 @@ import {
 import { deviceClock, deviceTimeZone, isValidTimeZone } from '../lib/format';
 import { identityClasses, monogram } from '../lib/identity';
 import { useCan, useSession, type SessionUser } from '../lib/session';
+import { providerErrorMessage } from '../lib/sign-in';
 import { START_PAGES } from '../lib/start-pages';
 import { currentChoice, setThemeChoice, type ThemeChoice } from '../lib/theme';
 import { cn } from '../lib/utils';
@@ -470,6 +472,24 @@ export function AccountPage() {
   const [saved, setSaved] = useState<AccountForm | null>(null);
   const [dialog, setDialog] = useState<'email' | 'password' | 'sessions' | null>(null);
 
+  // Back from linking a provider: `?linked=<id>` or `?link_error=<code>`.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const linked = searchParams.get('linked');
+    const failed = searchParams.get('link_error');
+    if (!linked && !failed) return;
+    if (linked) {
+      toast('Linked. You can now sign in with it.', 'success');
+      void queryClient.invalidateQueries({ queryKey: ['linked-identities'] });
+    } else if (failed) {
+      toast(providerErrorMessage(failed), 'error');
+    }
+    const rest = new URLSearchParams(searchParams);
+    rest.delete('linked');
+    rest.delete('link_error');
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams, toast, queryClient]);
+
   // Load once, and again after a save. Not on every session refetch: that
   // would overwrite what is being typed.
   useEffect(() => {
@@ -801,7 +821,7 @@ export function AccountPage() {
             density="page"
             icon={ShieldCheck}
             title="Security"
-            description="Your password, and the devices signed in to your account. These act straight away, not when you save."
+            description="Your password, the second factor, and the devices signed in to your account. These act straight away, not when you save."
           >
             <div className="flex flex-col gap-4 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -819,6 +839,7 @@ export function AccountPage() {
                   Change password
                 </Button>
               </div>
+              <SecondFactorRow />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium text-ink">Other devices</p>
@@ -837,6 +858,8 @@ export function AccountPage() {
               </div>
             </div>
           </Section>
+
+          <LinkedAccountsSection />
 
           {save.isError && (
             <Notice tone="error" title="Your changes were not saved">

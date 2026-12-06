@@ -483,6 +483,9 @@ const ALLOW: Record<string, string[]> = {
          would be the bug, not the fix (and AWS's mark is CC BY-ND, so it
          legally can't be altered at all — see that file's header). */
   'raw-hex': [
+    /* A QR code is black on white in every theme: a scanner needs that
+       contrast, so its two colours are fixed, not tokens. */
+    'src/components/account/QrCode.tsx',
     'src/components/auth/AuthLayout.tsx',
     'src/editor/brand-marks/aws.tsx',
     'src/editor/brand-marks/github.tsx',

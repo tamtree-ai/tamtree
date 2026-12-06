@@ -6510,6 +6510,31 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** LinkedIdentityList */
+        LinkedIdentityList: {
+            /** Has Password */
+            has_password: boolean;
+            /** Items */
+            items: components["schemas"]["LinkedIdentityOut"][];
+        };
+        /** LinkedIdentityOut */
+        LinkedIdentityOut: {
+            /** Email At Link */
+            email_at_link: string | null;
+            /** Id */
+            id: string;
+            /** Issuer */
+            issuer: string;
+            /** Last Login At */
+            last_login_at: string | null;
+            /**
+             * Linked At
+             * Format: date-time
+             */
+            linked_at: string;
+            /** Provider */
+            provider: string;
+        };
         /**
          * LoadOptionsSpec
          * @description A dropdown populated by calling the vendor's own API (D-H4).
@@ -6865,6 +6890,49 @@ export interface components {
         MetadataKeysOut: {
             /** Keys */
             keys: components["schemas"]["MetadataKeyOut"][];
+        };
+        /** MfaDisableBody */
+        MfaDisableBody: {
+            /** Code */
+            code?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Recovery Code */
+            recovery_code?: string | null;
+        };
+        /**
+         * MfaRequiredOut
+         * @description A correct password for an account with a second factor: no session
+         *     yet. Send a code to `POST /api/auth/mfa/verify` (`mfa.py`).
+         */
+        MfaRequiredOut: {
+            /**
+             * Mfa Required
+             * @default true
+             * @constant
+             */
+            mfa_required: true;
+        };
+        /** MfaStatusOut */
+        MfaStatusOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Enabled At */
+            enabled_at?: string | null;
+            /**
+             * Recovery Codes Left
+             * @default 0
+             */
+            recovery_codes_left: number;
+        };
+        /** MfaVerifyBody */
+        MfaVerifyBody: {
+            /** Code */
+            code?: string | null;
+            /** Invite Token */
+            invite_token?: string | null;
+            /** Recovery Code */
+            recovery_code?: string | null;
         };
         /** MissingOut */
         MissingOut: {
@@ -8287,6 +8355,32 @@ export interface components {
             usage?: {
                 [key: string]: number;
             };
+        };
+        /** ProviderList */
+        ProviderList: {
+            /** Items */
+            items: components["schemas"]["ProviderOut"][];
+        };
+        /** ProviderOut */
+        ProviderOut: {
+            /** Icon */
+            icon: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** ProviderStartBody */
+        ProviderStartBody: {
+            /** Invite Token */
+            invite_token?: string | null;
+            /** Return To */
+            return_to?: string | null;
+        };
+        /** ProviderStartOut */
+        ProviderStartOut: {
+            /** Authorize Url */
+            authorize_url: string;
         };
         /**
          * PublishIn
@@ -11024,6 +11118,28 @@ export interface components {
             tokens_out: number;
             /** Unpriced Calls */
             unpriced_calls: number;
+        };
+        /** TotpConfirmBody */
+        TotpConfirmBody: {
+            /** Code */
+            code: string;
+        };
+        /** TotpConfirmOut */
+        TotpConfirmOut: {
+            /** Recovery Codes */
+            recovery_codes: string[];
+        };
+        /** TotpStartBody */
+        TotpStartBody: {
+            /** Password */
+            password?: string | null;
+        };
+        /** TotpStartOut */
+        TotpStartOut: {
+            /** Otpauth Uri */
+            otpauth_uri: string;
+            /** Secret */
+            secret: string;
         };
         /**
          * TraceExportStatus

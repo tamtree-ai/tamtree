@@ -13559,6 +13559,81 @@
         "title": "LinkBlock",
         "type": "object"
       },
+      "LinkedIdentityList": {
+        "properties": {
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedIdentityOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_password"
+        ],
+        "title": "LinkedIdentityList",
+        "type": "object"
+      },
+      "LinkedIdentityOut": {
+        "properties": {
+          "email_at_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email At Link"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "linked_at": {
+            "format": "date-time",
+            "title": "Linked At",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "issuer",
+          "email_at_link",
+          "linked_at",
+          "last_login_at"
+        ],
+        "title": "LinkedIdentityOut",
+        "type": "object"
+      },
       "LoadOptionsSpec": {
         "additionalProperties": false,
         "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
@@ -14441,6 +14516,127 @@
           "keys"
         ],
         "title": "MetadataKeysOut",
+        "type": "object"
+      },
+      "MfaDisableBody": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "title": "MfaDisableBody",
+        "type": "object"
+      },
+      "MfaRequiredOut": {
+        "description": "A correct password for an account with a second factor: no session\nyet. Send a code to `POST /api/auth/mfa/verify` (`mfa.py`).",
+        "properties": {
+          "mfa_required": {
+            "const": true,
+            "default": true,
+            "title": "Mfa Required",
+            "type": "boolean"
+          }
+        },
+        "title": "MfaRequiredOut",
+        "type": "object"
+      },
+      "MfaStatusOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "recovery_codes_left": {
+            "default": 0,
+            "title": "Recovery Codes Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "MfaStatusOut",
+        "type": "object"
+      },
+      "MfaVerifyBody": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "invite_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Token"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "title": "MfaVerifyBody",
         "type": "object"
       },
       "MissingOut": {
@@ -17751,6 +17947,86 @@
           "params"
         ],
         "title": "ProposeOut",
+        "type": "object"
+      },
+      "ProviderList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProviderList",
+        "type": "object"
+      },
+      "ProviderOut": {
+        "properties": {
+          "icon": {
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "icon"
+        ],
+        "title": "ProviderOut",
+        "type": "object"
+      },
+      "ProviderStartBody": {
+        "properties": {
+          "invite_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Token"
+          },
+          "return_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return To"
+          }
+        },
+        "title": "ProviderStartBody",
+        "type": "object"
+      },
+      "ProviderStartOut": {
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "ProviderStartOut",
         "type": "object"
       },
       "PublishIn": {
@@ -24460,6 +24736,70 @@
           "tokens_out"
         ],
         "title": "Totals",
+        "type": "object"
+      },
+      "TotpConfirmBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TotpConfirmBody",
+        "type": "object"
+      },
+      "TotpConfirmOut": {
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "TotpConfirmOut",
+        "type": "object"
+      },
+      "TotpStartBody": {
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "title": "TotpStartBody",
+        "type": "object"
+      },
+      "TotpStartOut": {
+        "properties": {
+          "otpauth_uri": {
+            "title": "Otpauth Uri",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "title": "TotpStartOut",
         "type": "object"
       },
       "TraceExportStatus": {

@@ -772,6 +772,9 @@ def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
             if keys_command == "rotate-root":
                 count = await crypto.rotate_root(engine)
                 print(f"re-wrapped {count} data-encryption key(s) under the current root key")
+                # Account-wide secrets (the second factor) sit under the root key itself.
+                resealed = await crypto.reseal_account_secrets(engine)
+                print(f"re-sealed {resealed} second-factor secret(s) under the current root key")
             else:
                 assert workspace_id is not None
                 count = await crypto.rotate_dek(engine, workspace_id)

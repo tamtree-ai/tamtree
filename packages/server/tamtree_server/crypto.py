@@ -40,6 +40,7 @@ from tamtree_server.settings import Settings
 __all__ = [
     "CredentialDecryptionError",
     "EnvelopeCrypto",
+    "account_secret_aad",
     "credential_aad",
     "resolve_previous_root_key",
     "resolve_root_key",
@@ -120,6 +121,12 @@ def credential_aad(workspace_id: str, credential_id: str) -> bytes:
     credentials alike) must pass this, since `rotate_dek` upgrades the whole
     table to the `0x02` AAD-bound layout."""
     return f"{workspace_id}:{credential_id}".encode()
+
+
+def account_secret_aad(table: str, user_id: str) -> bytes:
+    """Associated data for an account-wide secret: `{table}:{user_id}`, so a
+    blob copied onto another account's row does not open."""
+    return f"{table}:{user_id}".encode()
 
 
 def _seal(key: bytes, plaintext: bytes, aad: bytes | None = None) -> bytes:
@@ -304,6 +311,68 @@ class EnvelopeCrypto:
             "this credential cannot be decrypted: it was encrypted under a key this instance no"
             " longer has. Re-enter the secret to store it under the current key."
         ) from last_error
+
+    # -- account-wide secrets ----------------------------------------------------
+    #
+    # A user spans workspaces, so a secret that belongs to the account (the
+    # second factor's TOTP seed) has no workspace DEK to sit under. It is
+    # sealed with the root key directly, AAD-bound to its row like a SEC-B1
+    # credential, and `rotate-root` re-seals it (`reseal_account_secrets`).
+
+    def seal_account_secret(self, plaintext: bytes, *, aad: bytes) -> bytes:
+        return _seal(self._root_key, plaintext, aad)
+
+    def open_account_secret(self, blob: bytes, *, aad: bytes) -> bytes:
+        """Open under the current root key, falling back to
+        `TAMTREE_ROOT_KEY_PREVIOUS` for a row a `rotate-root` has not reached."""
+        blob = bytes(blob)
+        for key in (self._root_key, self._previous_root_key):
+            if key is None:
+                continue
+            try:
+                return _open(key, blob, aad)
+            except (InvalidTag, ValueError):
+                continue
+        raise CredentialDecryptionError(
+            "an account secret cannot be decrypted with the current TAMTREE_ROOT_KEY -- run"
+            " `tamtree keys rotate-root` with TAMTREE_ROOT_KEY_PREVIOUS set to the previous key"
+        )
+
+    async def reseal_account_secrets(
+        self, engine: AsyncEngine, *, user_ids: list[str] | None = None
+    ) -> int:
+        """Re-seal every `user_mfa` secret under the current root key. Rows
+        already under it are skipped, so a re-run is safe. Returns how many
+        rows were re-sealed. `user_ids` scopes it to some accounts (default:
+        all), as `workspace_ids` does for `rotate_root`."""
+        resealed = 0
+        async with engine.begin() as conn:
+            select = "SELECT user_id, totp_secret_enc FROM user_mfa"
+            params: dict[str, Any] = {}
+            if user_ids is not None:
+                select += " WHERE user_id = ANY(CAST(:ids AS uuid[]))"
+                params["ids"] = user_ids
+            rows = (await conn.execute(text(select), params)).all()
+            for row in rows:
+                aad = account_secret_aad("user_mfa", str(row.user_id))
+                blob = bytes(row.totp_secret_enc)
+                try:
+                    _open(self._root_key, blob, aad)
+                    continue  # already under the current key
+                except (InvalidTag, ValueError):
+                    pass
+                if self._previous_root_key is None:
+                    raise RuntimeError(
+                        "a second-factor secret is not sealed under the current root key and"
+                        " TAMTREE_ROOT_KEY_PREVIOUS is unset -- cannot rotate"
+                    )
+                secret = _open(self._previous_root_key, blob, aad)
+                await conn.execute(
+                    text("UPDATE user_mfa SET totp_secret_enc = :blob WHERE user_id = :id"),
+                    {"blob": _seal(self._root_key, secret, aad), "id": row.user_id},
+                )
+                resealed += 1
+        return resealed
 
     # -- SEC-B2 rotation ------------------------------------------------------
 

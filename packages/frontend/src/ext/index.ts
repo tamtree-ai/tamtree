@@ -41,5 +41,6 @@ export type {
   ExtensionRunTraceLink,
   ExtensionSettingsSection,
   ExtensionShell,
+  LoginOptionsContext,
 } from './registry';
 export type { NavItem } from '../layouts/nav-map';

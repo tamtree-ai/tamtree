@@ -72,6 +72,7 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/api/policies/{policy_id}"),
         ("PATCH", "/api/workspaces"),
         ("PATCH", "/api/workspaces/members/{user_id}"),
+        ("POST", "/api/workspaces/members/{user_id}/mfa/reset"),
         # P9.5 hand events: the shared conversation handler audits only the
         # messages that *start* a run (a signal into a live run is input,
         # not a trigger) — the sweep's per-2xx row would double-count.
@@ -142,6 +143,7 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("DELETE", "/api/workspaces/invites/{invite_id}"): ("invite.revoke", "invite"),
     ("DELETE", "/api/workspaces/members/{user_id}"): ("member.remove", "member"),
     ("PATCH", "/api/workspaces/members/{user_id}"): ("member.role_change", "member"),
+    ("POST", "/api/workspaces/members/{user_id}/mfa/reset"): ("member.mfa_reset", "member"),
     ("PATCH", "/api/app-runtime"): ("app_runtime.channel_changed", "app_runtime"),
     ("POST", "/api/app-runtime"): ("app_runtime.requested", "app_runtime"),
     ("POST", "/api/change-proposals/{proposal_id}/dismiss"): (

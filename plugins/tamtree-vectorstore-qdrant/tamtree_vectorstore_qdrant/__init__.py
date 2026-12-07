@@ -52,7 +52,7 @@ import math
 import re
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -60,6 +60,7 @@ from tamtree_plugin_sdk import (
     GROUP_VECTOR_STORES,
     AdapterCapabilities,
     Chunk,
+    ClientCache,
     CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
@@ -164,6 +165,14 @@ _STOP_WORDS = frozenset(
         "your",
     ]
 )
+#: 3.5a: collections whose lookup indexes this process has already ensured.
+_INDEXED: set[str] = set()
+#: Points per scroll page in `iter_chunks`.
+_SCROLL_PAGE = 256
+
+#: 3.5a: one client per connection, shared by every adapter bound to it.
+_CLIENTS: ClientCache[Any] = ClientCache(close=lambda client: client.close())
+
 # Points ranked per keyword search at most, fetched rarest term first.
 _KEYWORD_CANDIDATES = 500
 # BM25's usual constants.
@@ -248,13 +257,20 @@ class QdrantAdapter(VectorStoreAdapterBase):
 
     @property
     def _client(self) -> AsyncQdrantClient:
-        """Lazily construct the async client (construction does not connect, so
-        this is safe to build once per adapter and reuse)."""
-        if self._client_obj is None:
-            from qdrant_client import AsyncQdrantClient
+        """The client for this connection, shared through `_CLIENTS` (3.5a).
 
-            self._client_obj = AsyncQdrantClient(url=self._url, api_key=self._api_key)
+        An adapter is bound per search and per ingest, and one client each time
+        was a connection pool each time, never closed."""
+        if self._client_obj is None:
+            self._client_obj = _CLIENTS.lease(
+                (self._url, self._api_key or ""), self._build_client, holder=self
+            )
         return self._client_obj
+
+    def _build_client(self) -> AsyncQdrantClient:
+        from qdrant_client import AsyncQdrantClient
+
+        return AsyncQdrantClient(url=self._url, api_key=self._api_key)
 
     async def probe(
         self, config: dict[str, Any], *, credential: dict[str, str] | None = None
@@ -279,7 +295,10 @@ class QdrantAdapter(VectorStoreAdapterBase):
         if not url:
             return found.model_copy(update={"detail": "Enter the Qdrant URL."}).model_dump()
         adapter = QdrantAdapter(url, api_key)
-        client = adapter._client
+        # Its own client, not a cached one: it is closed below, and a cached
+        # client is shared with every search on that connection.
+        adapter._client_obj = adapter._build_client()
+        client = adapter._client_obj
         try:
             try:
                 await client.get_collections()
@@ -401,11 +420,15 @@ class QdrantAdapter(VectorStoreAdapterBase):
             info = await client.get_collection(coll)
             size = getattr(info.config.params.vectors, "size", None)
             if size == dim:
+                # 3.5a: a collection made before the lookup indexes existed
+                # gets them on its next write, once per process.
+                await self._ensure_lookup_indexes(coll)
                 return
             held = (await client.count(coll, exact=True)).count
             if held:
                 raise CollectionWidthError(coll, stored_dim=int(size or 0), requested_dim=dim)
             await client.delete_collection(coll)
+            _INDEXED.discard(coll)  # recreated below, indexes and all
         await client.create_collection(
             coll,
             vectors_config=qm.VectorParams(size=dim, distance=qm.Distance.COSINE),
@@ -422,6 +445,90 @@ class QdrantAdapter(VectorStoreAdapterBase):
                 lowercase=True,
             ),
         )
+        await self._ensure_lookup_indexes(coll)
+
+    async def _ensure_lookup_indexes(self, coll: str) -> None:
+        """3.5a: `document_id` (keyword) and `ord` (integer) payload indexes.
+
+        Deleting or reading one document filtered on `document_id` scanned the
+        whole collection without the first; `iter_chunks` orders by `ord`,
+        which Qdrant only does on an indexed field. Creating an index that
+        exists is a no-op in Qdrant, and `_INDEXED` saves even that round trip
+        after the first time in this process."""
+        if coll in _INDEXED:
+            return
+        from qdrant_client import models as qm
+
+        await self._client.create_payload_index(
+            coll, field_name="document_id", field_schema=qm.PayloadSchemaType.KEYWORD
+        )
+        await self._client.create_payload_index(
+            coll, field_name="ord", field_schema=qm.PayloadSchemaType.INTEGER
+        )
+        _INDEXED.add(coll)
+
+    async def iter_chunks(
+        self, workspace_id: str, kb_id: str, *, document_id: str | None = None
+    ) -> AsyncIterator[Chunk]:
+        """`ChunkIterable` (3.5a): every chunk of the KB, or of one document, in
+        `(document_id, ord)` order, without vectors, streamed a page at a time.
+
+        Qdrant orders a scroll by one indexed field, not by a pair. So one
+        document is a scroll ordered by `ord`; the whole KB first gathers only
+        its document ids, then streams each document in turn — what is held is
+        a list of ids, never the text."""
+        coll = self._collection(workspace_id, kb_id)
+        if not await self._client.collection_exists(coll):
+            return
+        await self._ensure_lookup_indexes(coll)
+        documents = [document_id] if document_id is not None else await self._document_ids(coll)
+        for document in documents:
+            async for chunk in self._scroll_document(coll, document):
+                yield chunk
+
+    async def _document_ids(self, coll: str) -> list[str]:
+        ids: set[str] = set()
+        offset: Any = None
+        while True:
+            points, offset = await self._client.scroll(
+                coll,
+                limit=_SCROLL_PAGE,
+                offset=offset,
+                with_payload=["document_id"],
+                with_vectors=False,
+            )
+            ids.update(str((point.payload or {}).get("document_id", "")) for point in points)
+            if offset is None:
+                break
+        return sorted(ids - {""})
+
+    async def _scroll_document(self, coll: str, document_id: str) -> AsyncIterator[Chunk]:
+        from qdrant_client import models as qm
+
+        only = qm.Filter(
+            must=[qm.FieldCondition(key="document_id", match=qm.MatchValue(value=document_id))]
+        )
+        # Ordered scrolls page by the order value, not by an offset id: start
+        # past the last `ord` seen. One document's `ord`s are unique.
+        after: int | None = None
+        while True:
+            points, _ = await self._client.scroll(
+                coll,
+                scroll_filter=only,
+                limit=_SCROLL_PAGE,
+                with_payload=True,
+                with_vectors=False,
+                order_by=qm.OrderBy(
+                    key="ord",
+                    direction=qm.Direction.ASC,
+                    start_from=None if after is None else after + 1,
+                ),
+            )
+            for point in points:
+                yield _chunk_from_payload(point.payload)
+            if len(points) < _SCROLL_PAGE:
+                return
+            after = int((points[-1].payload or {})["ord"])
 
     async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
         from qdrant_client import models as qm

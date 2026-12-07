@@ -81,9 +81,7 @@ async def _close_cached_clients() -> AsyncIterator[None]:
     would leave its session dangling.
     """
     yield
-    for client in plugin._CLIENTS.values():
-        await client.close()
-    plugin._CLIENTS.clear()
+    await plugin._CLIENTS.aclose()
 
 
 def _adapter(url: str, prefix: str) -> OpenSearchAdapter:
@@ -554,3 +552,22 @@ async def test_the_probe_does_the_whole_job_on_a_real_cluster(opensearch_url: st
     )
     probe = check_store_probe(result)
     assert probe.authenticated is True and probe.version
+
+
+async def test_iter_chunks_pages_past_one_search(opensearch_url: str) -> None:
+    """3.5a: `search_after` paging, ordered by `(document_id, ord)`."""
+    adapter = _adapter(opensearch_url, _prefix())
+    ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
+    await adapter.ensure_collection(ws, kb, 4)
+    chunks = [_chunk("doc-b", n, f"b{n}", [1.0, 0.0, 0.0, 0.0]) for n in range(520)]
+    chunks += [_chunk("doc-a", n, f"a{n}", [0.0, 1.0, 0.0, 0.0]) for n in (1, 0)]
+    await adapter.upsert(ws, kb, chunks)
+
+    read = [chunk async for chunk in adapter.iter_chunks(ws, kb)]
+    assert [(c.document_id, c.ord) for c in read] == [
+        ("doc-a", 0),
+        ("doc-a", 1),
+        *[("doc-b", n) for n in range(520)],
+    ]
+    one = [chunk async for chunk in adapter.iter_chunks(ws, kb, document_id="doc-a")]
+    assert [c.text for c in one] == ["a0", "a1"]

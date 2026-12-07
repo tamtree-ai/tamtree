@@ -51,12 +51,13 @@ import contextlib
 import hashlib
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
+    ClientCache,
     CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
@@ -142,8 +143,15 @@ _UNSAFE = re.compile(r"[^a-z0-9._-]")
 #: or two connections; this is sized for many workspaces on one instance, and the
 #: oldest is closed rather than leaked when the bound is reached.
 _CLIENT_CACHE_MAX: Final = 32
+#: 3.5a: chunks per page in `iter_chunks`.
+_ITER_PAGE: Final = 500
 
-_CLIENTS: dict[str, AsyncOpenSearch] = {}
+#: 3.5a: one client per configuration, oldest out, closed only once no adapter
+#: that leased it is alive. It used to evict the *newest* entry, and close it
+#: under the request that had just built it.
+_CLIENTS: ClientCache[Any] = ClientCache(
+    close=lambda client: client.close(), max_size=_CLIENT_CACHE_MAX
+)
 
 
 def space_type_for(metric: str) -> str:
@@ -517,15 +525,9 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         an `AsyncOpenSearch` per call would open an aiohttp session per call and
         leak both the session and its pool.
         """
-        key = self._cache_key()
-        cached = _CLIENTS.get(key)
-        if cached is not None:
-            return cached
-        client = self._build_client()
-        while len(_CLIENTS) >= _CLIENT_CACHE_MAX:
-            _, evicted = _CLIENTS.popitem()
-            await evicted.close()
-        _CLIENTS[key] = client
+        client: AsyncOpenSearch = _CLIENTS.lease(
+            (self._cache_key(),), self._build_client, holder=self
+        )
         return client
 
     def _build_client(self) -> AsyncOpenSearch:
@@ -808,6 +810,41 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         chunks = [_chunk_from_source(hit["_source"]) for hit in _hits(response)]
         # The hit itself falls inside the range; the caller already has it.
         return [chunk for chunk in chunks if chunk.ord != ord]
+
+    async def iter_chunks(
+        self, workspace_id: str, kb_id: str, *, document_id: str | None = None
+    ) -> AsyncIterator[Chunk]:
+        """`ChunkIterable` (3.5a): every chunk of the KB, or of one document, in
+        `(document_id, ord)` order, without vectors, a page at a time.
+
+        `search_after` on a full sort rather than `from`, which OpenSearch caps
+        at 10,000 and re-scores from the start on every page. `chunk_id` breaks
+        any tie, so no page boundary can skip or repeat a chunk."""
+        index = self._index(workspace_id, kb_id)
+        if not await self._exists(index):
+            return
+        client = await self._client()
+        clauses = _scope(workspace_id, kb_id)
+        if document_id is not None:
+            clauses.append({"term": {"document_id": document_id}})
+        after: list[Any] | None = None
+        while True:
+            body: dict[str, Any] = {
+                "size": _ITER_PAGE,
+                "query": {"bool": {"filter": clauses}},
+                "sort": [{"document_id": "asc"}, {"ord": "asc"}, {"chunk_id": "asc"}],
+            }
+            if after is not None:
+                body["search_after"] = after
+            response: dict[str, Any] = dict(
+                await client.search(index=index, body=body, _source_excludes="embedding")
+            )
+            hits = _hits(response)
+            for hit in hits:
+                yield _chunk_from_source(hit["_source"])
+            if len(hits) < _ITER_PAGE:
+                return
+            after = list(hits[-1]["sort"])
 
     async def get_chunks(
         self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]

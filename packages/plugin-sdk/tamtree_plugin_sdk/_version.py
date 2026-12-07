@@ -836,4 +836,7 @@ from typing import Final
 # metrics, keyword (`none`/`filter`/`scored`) and hybrid. `testing.
 # check_store_probe` is its conformance check. A probe that returns only
 # `{ok, detail}` still validates.
+# Also in 2.16.0 (knowledge indexing 3.5a): `ClientCache`, a bounded LRU of
+# vendor clients keyed by a hash of the connection, closing an evicted client
+# only once no adapter that leased it is alive.
 CONTRACTS_VERSION: Final = "2.16.0"

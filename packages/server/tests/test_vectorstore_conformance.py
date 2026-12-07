@@ -20,6 +20,7 @@ import pytest
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
+    ChunkIterable,
     CollectionWidthError,
     DocumentPrunable,
     NeighborSearchable,
@@ -583,3 +584,35 @@ async def test_the_qdrant_probe_says_what_failed_without_echoing_it() -> None:
     result = await QdrantAdapter("", None).probe({"url": "http://127.0.0.1:1"})
     assert result["ok"] is False and result["reachable"] is False
     assert "Could not reach Qdrant" in result["detail"]
+
+
+# -- knowledge indexing 3.5a: reading a document back ------------------------
+
+
+async def test_iter_chunks_reads_back_in_document_then_ord_order(
+    harness: VectorStoreHarness,
+) -> None:
+    """`ChunkIterable`, which `full_context`, the golden set and the chunk
+    browser (4.3) read through. Written out of order and in pages bigger than
+    one scroll, it comes back ordered and whole; another tenant sees nothing."""
+    adapter = harness.make_adapter()
+    assert isinstance(adapter, ChunkIterable)
+    ws, kb, _doc = await harness.make_tenant()
+    await adapter.ensure_collection(ws, kb, 4)
+    long_doc = [_chunk("doc-b", n, f"b{n}", [1.0, 0.0, 0.0, 0.0]) for n in range(300)]
+    short_doc = [_chunk("doc-a", n, f"a{n}", [0.0, 1.0, 0.0, 0.0]) for n in (2, 0, 1)]
+    await adapter.upsert(ws, kb, list(reversed(long_doc)) + short_doc)
+
+    everything = [chunk async for chunk in adapter.iter_chunks(ws, kb)]
+    assert [(c.document_id, c.ord) for c in everything] == [
+        *[("doc-a", n) for n in range(3)],
+        *[("doc-b", n) for n in range(300)],
+    ]
+    assert everything[0].text == "a0"
+
+    one = [chunk async for chunk in adapter.iter_chunks(ws, kb, document_id="doc-a")]
+    assert [c.ord for c in one] == [0, 1, 2]
+
+    other_ws, other_kb, _ = await harness.make_tenant()
+    assert [chunk async for chunk in adapter.iter_chunks(other_ws, kb)] == []
+    assert [chunk async for chunk in adapter.iter_chunks(other_ws, other_kb)] == []

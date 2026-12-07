@@ -108,6 +108,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
   to run the store beside Tamtree or set it up in the cloud. Plugin authors:
   a vector store's probe can return the new `StoreProbe`, checked with
   `testing.check_store_probe` (contracts 2.16.0).
+- **Qdrant and OpenSearch hold up better under use.** Each connection now
+  keeps one client instead of opening a new one for every search and every
+  ingest (Qdrant's were never closed). Qdrant collections gain indexes on the
+  document and the passage position, added to existing collections on their
+  next write, so per-document reads and deletes no longer scan the whole
+  collection. Both stores can now read a knowledge base back in order, which
+  the "whole knowledge base as context" mode, test-question drafting and the
+  coming passage browser need. Plugin authors: `ClientCache` (contracts
+  2.16.0) is the shared, bounded client cache.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

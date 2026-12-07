@@ -496,9 +496,7 @@ async def _close_adapter_clients() -> None:
     process, which is right in a server and merely untidy in a one-shot script."""
     from tamtree_vectorstore_opensearch import _CLIENTS
 
-    for cached in list(_CLIENTS.values()):
-        await cached.close()
-    _CLIENTS.clear()
+    await _CLIENTS.aclose()
 
 
 def main(argv: list[str] | None = None) -> int:

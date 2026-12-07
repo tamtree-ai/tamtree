@@ -13,6 +13,7 @@ the class a plugin implements against is the class the registry checks.
 
 from tamtree_plugin_sdk._version import CONTRACTS_VERSION
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, AssetStore
+from tamtree_plugin_sdk.client_cache import ClientCache
 from tamtree_plugin_sdk.context import (
     ExecutionContext,
     Node,
@@ -333,6 +334,7 @@ __all__ = [
     "Chunker",
     "ChunkerConfig",
     "Citation",
+    "ClientCache",
     "CollectionWidthError",
     "CommandBlock",
     "CompiledCommand",

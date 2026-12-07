@@ -541,3 +541,16 @@ async def test_pruning_keeps_what_was_just_written(opensearch_url: str) -> None:
 
     hits = await adapter.dense_search(ws, kb, [0.5, 0.5, 0.5, 0.0], 10)
     assert sorted(hit.chunk.id for hit in hits) == sorted([new.id, other.id])
+
+
+async def test_the_probe_does_the_whole_job_on_a_real_cluster(opensearch_url: str) -> None:
+    """3.3: reach, authenticate, then create, write, search and delete a test
+    index, which is gone again afterwards."""
+    from tamtree_plugin_sdk.testing import check_store_probe
+
+    result = await OpenSearchAdapter().probe(
+        {"url": opensearch_url, "auth_mode": "basic", "index_prefix": _prefix()},
+        credential=CREDENTIAL,
+    )
+    probe = check_store_probe(result)
+    assert probe.authenticated is True and probe.version

@@ -13295,6 +13295,8 @@ export interface components {
         };
         /** ProbeResult */
         ProbeResult: {
+            /** Authenticated */
+            authenticated?: boolean | null;
             /** Capabilities */
             capabilities?: {
                 [key: string]: unknown;
@@ -13304,13 +13306,28 @@ export interface components {
              * @default
              */
             detail: string;
+            /** Hybrid */
+            hybrid?: boolean | null;
+            /** Keyword */
+            keyword?: ("none" | "filter" | "scored") | null;
+            /** Max Dims */
+            max_dims?: number | null;
+            /** Metrics */
+            metrics?: string[] | null;
             /** Ok */
             ok: boolean;
+            /** Reachable */
+            reachable?: boolean | null;
             /**
              * Record Count On Page
              * @description How many records the first page actually yielded.
              */
             record_count_on_page?: number | null;
+            /**
+             * Round Trip
+             * @description Created, wrote to, searched and removed a test collection.
+             */
+            round_trip?: boolean | null;
             /**
              * Sample Records
              * @description Up to 5 records from the first page, size-capped. A trailing "...truncated" marker means the list was shortened.
@@ -13321,6 +13338,8 @@ export interface components {
              * @description HTTP status of the probe request, when one was made.
              */
             status?: number | null;
+            /** Version */
+            version?: string | null;
         };
         /**
          * ProfilePatch

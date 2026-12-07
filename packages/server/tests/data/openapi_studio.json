@@ -17746,6 +17746,17 @@
       },
       "ProbeResult": {
         "properties": {
+          "authenticated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticated"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -17763,9 +17774,72 @@
             "title": "Detail",
             "type": "string"
           },
+          "hybrid": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hybrid"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "filter",
+                  "scored"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword"
+          },
+          "max_dims": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dims"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "reachable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reachable"
           },
           "record_count_on_page": {
             "anyOf": [
@@ -17778,6 +17852,18 @@
             ],
             "description": "How many records the first page actually yielded.",
             "title": "Record Count On Page"
+          },
+          "round_trip": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Created, wrote to, searched and removed a test collection.",
+            "title": "Round Trip"
           },
           "sample_records": {
             "anyOf": [
@@ -17803,6 +17889,17 @@
             ],
             "description": "HTTP status of the probe request, when one was made.",
             "title": "Status"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [

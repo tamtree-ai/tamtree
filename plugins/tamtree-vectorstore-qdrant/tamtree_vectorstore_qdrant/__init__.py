@@ -53,6 +53,7 @@ import re
 import time
 import uuid
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from tamtree_plugin_sdk import (
@@ -65,7 +66,9 @@ from tamtree_plugin_sdk import (
     ParamField,
     PluginRegistrar,
     ProviderHealth,
+    RequiredService,
     ScoredChunk,
+    StoreProbe,
     VectorStoreAdapterBase,
 )
 
@@ -204,11 +207,13 @@ class QdrantAdapter(VectorStoreAdapterBase):
         name="qdrant",
         display_name="Qdrant",
         description=(
-            "External vector store. Dense search is native; keyword is "
-            "filter-grade and hybrid fuses the two with RRF in-process."
+            "External vector store. Dense search is native; keyword search ranks "
+            "by approximate BM25, and hybrid fuses the two with RRF in-process."
         ),
         group_label="Bring your own",
-        badges=["local hybrid (RRF)", "filter-grade keyword"],
+        badges=["local hybrid (RRF)", "approximate BM25 keyword"],
+        # 3.3: Test connection does the whole job on a temporary collection.
+        supports_probe=True,
         params=[
             ParamField(
                 name="url",
@@ -221,6 +226,12 @@ class QdrantAdapter(VectorStoreAdapterBase):
         # Qdrant Cloud needs an API key; a local container on a trusted network
         # does not, which is a real deployment rather than a misconfiguration.
         credentials=[CredentialRequirement(type="api_key", required=False)],
+        # 3.3: the connection form's quick start. Compose's `qdrant` profile
+        # serves it at http://qdrant:6333.
+        requires_service=RequiredService(
+            docker_profile="qdrant",
+            cloud_docs_url="https://qdrant.tech/documentation/cloud/",
+        ),
     )
 
     def __init__(self, url: str, api_key: str | None) -> None:
@@ -244,6 +255,102 @@ class QdrantAdapter(VectorStoreAdapterBase):
 
             self._client_obj = AsyncQdrantClient(url=self._url, api_key=self._api_key)
         return self._client_obj
+
+    async def probe(
+        self, config: dict[str, Any], *, credential: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Test a candidate connection before it is saved (3.3, `StoreProbe`).
+
+        Reach the store, then do the whole job through this adapter's own code
+        on a temporary collection — create it, write a point, find it again —
+        and remove it whatever happened. "It answered" was all the old check
+        said, and a key that can read but not create collections passed it and
+        failed at the first ingest."""
+        url = str(config.get("url") or "").strip()
+        api_key = (credential or {}).get("api_key") or None
+        found = StoreProbe(
+            ok=False,
+            # Qdrant's own limits: 65,536 dimensions, and these three metrics.
+            max_dims=65_536,
+            metrics=["cosine", "dot", "l2"],
+            keyword="scored",
+            hybrid=False,
+        )
+        if not url:
+            return found.model_copy(update={"detail": "Enter the Qdrant URL."}).model_dump()
+        adapter = QdrantAdapter(url, api_key)
+        client = adapter._client
+        try:
+            try:
+                await client.get_collections()
+            except Exception as error:
+                if getattr(error, "status_code", None) in (401, 403):
+                    update = {
+                        "reachable": True,
+                        "authenticated": False,
+                        "detail": "Qdrant refused this API key.",
+                    }
+                else:
+                    reason = type(error).__name__
+                    update = {"detail": f"Could not reach Qdrant at that address ({reason})."}
+                return found.model_copy(update=update).model_dump()
+            version: str | None = None
+            with suppress(Exception):  # older servers answer without a version
+                version = str((await client.info()).version)
+            found = found.model_copy(
+                update={
+                    "reachable": True,
+                    "authenticated": True if api_key else None,
+                    "version": version,
+                }
+            )
+            label = f"Qdrant {version}" if version else "Qdrant"
+            workspace, kb = "probe", uuid.uuid4().hex
+            try:
+                await adapter.ensure_collection(workspace, kb, 4)
+                marker = Chunk(
+                    id=str(uuid.uuid4()),
+                    document_id="probe",
+                    ord=0,
+                    text="tamtree connection probe",
+                    embedding=[1.0, 0.0, 0.0, 0.0],
+                )
+                await adapter.upsert(workspace, kb, [marker])
+                hits = await adapter.dense_search(workspace, kb, [1.0, 0.0, 0.0, 0.0], 1)
+            except Exception as error:
+                return found.model_copy(
+                    update={
+                        "round_trip": False,
+                        "detail": (
+                            f"Reached {label}, but could not create, write and search a test"
+                            f" collection ({type(error).__name__}). Check this key may manage"
+                            " collections."
+                        ),
+                    }
+                ).model_dump()
+            finally:
+                with suppress(Exception):
+                    await client.delete_collection(self._collection(workspace, kb))
+            if [hit.chunk.id for hit in hits] != [marker.id]:
+                return found.model_copy(
+                    update={
+                        "round_trip": False,
+                        "detail": f"Reached {label}, but a test point written to it was not found.",
+                    }
+                ).model_dump()
+            return found.model_copy(
+                update={
+                    "ok": True,
+                    "round_trip": True,
+                    "detail": (
+                        f"Connected to {label}. Created, wrote to, searched and removed a test"
+                        " collection."
+                    ),
+                }
+            ).model_dump()
+        finally:
+            with suppress(Exception):
+                await client.close()
 
     async def health(self) -> ProviderHealth:
         """B5: a cheap reachability probe — list collections, search nothing.

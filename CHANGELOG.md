@@ -97,6 +97,17 @@ section as the GitHub Release notes (see `RELEASING.md`).
 - **The image includes the Qdrant and OpenSearch adapters.** A knowledge base
   can be connected to either without rebuilding the image. Neither is a
   default store: you still add a connection and choose it.
+- **"Test connection" for a vector store now proves it will work.** It used
+  to say "Connected." if anything answered. Now, for Qdrant and OpenSearch, it
+  checks the store can be reached and accepts the credential, then creates a
+  test collection, writes to it, searches it and removes it, and lists each
+  check with what the store can hold (dimensions, distance metrics, keyword and
+  hybrid search). Saving a new connection runs the test first and refuses one
+  that fails, with "Save without testing" for a store that is down for now.
+  Changing a field clears an earlier result, and the form offers a quick way
+  to run the store beside Tamtree or set it up in the cloud. Plugin authors:
+  a vector store's probe can return the new `StoreProbe`, checked with
+  `testing.check_store_probe` (contracts 2.16.0).
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

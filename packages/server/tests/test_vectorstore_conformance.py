@@ -560,3 +560,26 @@ async def test_get_chunks_cannot_cross_a_tenant_boundary(
     assert await adapter.get_chunks(other_ws, other_kb, ids) == []
     # And the same kb id armed with the other workspace is equally empty.
     assert await adapter.get_chunks(other_ws, kb, ids) == []
+
+
+async def test_the_qdrant_probe_does_the_whole_job(qdrant_container: str) -> None:
+    """3.3: reach the store, then create, write, search and delete a test
+    collection — and leave nothing behind."""
+    from qdrant_client import AsyncQdrantClient
+    from tamtree_plugin_sdk.testing import check_store_probe
+
+    client = AsyncQdrantClient(url=qdrant_container)
+    before = {c.name for c in (await client.get_collections()).collections}
+
+    probe = check_store_probe(await QdrantAdapter("", None).probe({"url": qdrant_container}))
+
+    assert probe.keyword == "scored"
+    after = {c.name for c in (await client.get_collections()).collections}
+    assert after == before, "the probe's test collection was left behind"
+    await client.close()
+
+
+async def test_the_qdrant_probe_says_what_failed_without_echoing_it() -> None:
+    result = await QdrantAdapter("", None).probe({"url": "http://127.0.0.1:1"})
+    assert result["ok"] is False and result["reachable"] is False
+    assert "Could not reach Qdrant" in result["detail"]

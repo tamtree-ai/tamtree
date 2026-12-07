@@ -96,6 +96,16 @@ export interface ProbeResult {
   status: number | null;
   sample_records: unknown[] | null;
   record_count_on_page: number | null;
+  /** 3.3, a vector store's probe (`StoreProbe`); absent or null for others. */
+  reachable?: boolean | null;
+  authenticated?: boolean | null;
+  version?: string | null;
+  /** Created, wrote to, searched and removed a test collection. */
+  round_trip?: boolean | null;
+  max_dims?: number | null;
+  metrics?: string[] | null;
+  keyword?: 'none' | 'filter' | 'scored' | null;
+  hybrid?: boolean | null;
 }
 
 export interface ExtensionOption {

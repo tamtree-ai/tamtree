@@ -830,4 +830,10 @@ from typing import Final
 # so core can upsert a document's new chunks first and prune the old ones after,
 # instead of deleting first. Asked for with `isinstance`; an adapter without it
 # keeps delete-then-upsert.
+# Also in 2.16.0 (knowledge indexing 3.3): `vectorstore.StoreProbe`, the shape
+# of a vector store's connection probe — reachable, authenticated, version, a
+# create/write/search/delete round trip on a temporary collection, max dims,
+# metrics, keyword (`none`/`filter`/`scored`) and hybrid. `testing.
+# check_store_probe` is its conformance check. A probe that returns only
+# `{ok, detail}` still validates.
 CONTRACTS_VERSION: Final = "2.16.0"

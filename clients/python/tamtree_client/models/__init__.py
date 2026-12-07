@@ -586,6 +586,7 @@ from .probe_request_config import ProbeRequestConfig
 from .probe_request_item_type_0 import ProbeRequestItemType0
 from .probe_result import ProbeResult
 from .probe_result_capabilities_type_0 import ProbeResultCapabilitiesType0
+from .probe_result_keyword_type_0 import ProbeResultKeywordType0
 from .profile_patch import ProfilePatch
 from .profile_patch_preferences_type_0 import ProfilePatchPreferencesType0
 from .project_in import ProjectIn
@@ -1487,6 +1488,7 @@ __all__ = (
     "ProbeRequestItemType0",
     "ProbeResult",
     "ProbeResultCapabilitiesType0",
+    "ProbeResultKeywordType0",
     "ProfilePatch",
     "ProfilePatchPreferencesType0",
     "ProjectIn",

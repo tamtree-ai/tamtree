@@ -30,6 +30,7 @@ from tamtree_plugin_sdk.testing.contracts import (
     TelemetryExporterContract,
     ToolRuntimeContract,
     VectorStoreAdapterContract,
+    check_store_probe,
 )
 from tamtree_plugin_sdk.testing.fakes import (
     FakeExecutionContext,
@@ -89,4 +90,5 @@ __all__ = [
     "TelemetryExporterContract",
     "ToolRuntimeContract",
     "VectorStoreAdapterContract",
+    "check_store_probe",
 ]

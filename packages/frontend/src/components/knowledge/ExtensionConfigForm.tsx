@@ -141,13 +141,20 @@ function ParamControl({
 export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe }: Props) {
   const { manifest } = extension;
   const docsUrl = safeHref(manifest.docs_url);
+  const service = manifest.requires_service ?? null;
+  const cloudUrl = safeHref(service?.cloud_docs_url ?? undefined);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
 
-  const setParam = (name: string, next: unknown) =>
+  // 3.3: a result is about the values it was run with; a change makes it stale.
+  const setParam = (name: string, next: unknown) => {
+    setProbe(null);
     onChange({ ...value, config: { ...value.config, [name]: next } });
-  const setCredential = (requirement: CredentialRequirement, id: string) =>
+  };
+  const setCredential = (requirement: CredentialRequirement, id: string) => {
+    setProbe(null);
     onChange({ ...value, credentials: { ...value.credentials, [requirement.type]: id } });
+  };
 
   async function runProbe() {
     setProbing(true);
@@ -257,6 +264,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}
             </p>
           )}
+          {probe && probe.reachable != null && <StoreChecks probe={probe} />}
           {probe?.sample_records && probe.sample_records.length > 0 && (
             // The declarative tier's inner loop (H4). "Connected." tells an
             // author nothing about whether `record_path` found the right thing;
@@ -284,6 +292,76 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
           Setup guide
         </a>
       )}
+      {/* 3.3: a quick start, from what the manifest says it needs — so a store
+          ships its own, and nothing here names a vendor. */}
+      {service && (service.docker_profile || cloudUrl) && (
+        <div className="flex flex-col gap-1 rounded border border-line-2 bg-nested p-3 text-xs text-ink-2">
+          <span className="font-semibold text-ink">Don’t have one yet?</span>
+          {service.docker_profile && (
+            <span>
+              Run it beside Tamtree:{' '}
+              <code className="font-mono">
+                docker compose --profile {service.docker_profile} up -d
+              </code>
+            </span>
+          )}
+          {cloudUrl && (
+            <a
+              href={cloudUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="self-start text-brand-ink hover:underline"
+            >
+              Set one up in the cloud ↗
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const METRIC_LABEL: Record<string, string> = {
+  cosine: 'cosine',
+  dot: 'dot product',
+  l2: 'euclidean',
+};
+
+/** 3.3: what a vector store's probe checked, one line each, then what the
+ *  store can hold. "Connected." alone said only that something answered. */
+function StoreChecks({ probe }: { probe: ProbeResult }) {
+  const checks: [string, boolean | null | undefined][] = [
+    ['Reached the store', probe.reachable],
+    ['Accepted the credential', probe.authenticated],
+    ['Created, wrote to, searched and removed a test collection', probe.round_trip],
+  ];
+  const facts = [
+    probe.version ? `Version ${probe.version}` : null,
+    probe.max_dims ? `Up to ${probe.max_dims.toLocaleString('en')} dimensions` : null,
+    probe.metrics?.length
+      ? probe.metrics.map((metric) => METRIC_LABEL[metric] ?? metric).join(', ')
+      : null,
+    probe.keyword === 'scored'
+      ? 'Ranked keyword search'
+      : probe.keyword === 'filter'
+        ? 'Match-only keyword search'
+        : probe.keyword === 'none'
+          ? 'No keyword search'
+          : null,
+    probe.hybrid ? 'Native hybrid search' : probe.hybrid === false ? 'Hybrid combined in Tamtree' : null,
+  ].filter(Boolean);
+  return (
+    <div className="flex flex-col gap-1 text-xs" data-testid="store-checks">
+      <ul className="flex flex-col gap-0.5">
+        {checks
+          .filter(([, result]) => result !== null && result !== undefined)
+          .map(([label, result]) => (
+            <li key={label} className={result ? 'text-good-ink' : 'text-danger-ink'}>
+              {result ? '✓' : '✗'} {label}
+            </li>
+          ))}
+      </ul>
+      {facts.length > 0 && <p className="text-ink-3">{facts.join(' · ')}</p>}
     </div>
   );
 }

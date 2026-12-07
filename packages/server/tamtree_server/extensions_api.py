@@ -249,6 +249,19 @@ class ProbeResult(BaseModel):
     record_count_on_page: int | None = Field(
         default=None, description="How many records the first page actually yielded."
     )
+    # Knowledge indexing 3.3: a vector store's `StoreProbe` — null for every
+    # other family's probe. What decides whether a knowledge base can live there.
+    reachable: bool | None = None
+    authenticated: bool | None = None
+    version: str | None = None
+    round_trip: bool | None = Field(
+        default=None,
+        description="Created, wrote to, searched and removed a test collection.",
+    )
+    max_dims: int | None = None
+    metrics: list[str] | None = None
+    keyword: Literal["none", "filter", "scored"] | None = None
+    hybrid: bool | None = None
 
 
 def _synthesized(name: str, group: str) -> ExtensionManifest:

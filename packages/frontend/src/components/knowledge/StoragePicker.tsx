@@ -16,7 +16,7 @@ import { Link } from 'react-router';
 
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { Button, Input, Label } from '../ui';
-import { listExtensions } from '../../lib/extensions';
+import { listExtensions, probeExtension } from '../../lib/extensions';
 import type { Extension } from '../../lib/extensions';
 import {
   createVectorStoreConnection,
@@ -50,6 +50,10 @@ function grouped(extensions: Extension[]): [string, Extension[]][] {
   return [...groups.entries()].filter(([, items]) => items.length > 0);
 }
 
+
+/** 3.3: a save the connection test refused, kept apart from a failed save. */
+class UntestedConnection extends Error {}
+
 export function StoragePicker({
   value,
   onChange,
@@ -79,14 +83,27 @@ export function StoragePicker({
   const items = stores.data?.items ?? [];
   const rows = connections.data?.items ?? [];
 
+  // 3.3: Save tests first, for a store that can be tested, and refuses a
+  // connection that fails — a saved connection is one a knowledge base will be
+  // pointed at. "Save without testing" is the deliberate way past it, for a
+  // store that is down for now.
   const save = useMutation({
-    mutationFn: () =>
-      createVectorStoreConnection({
+    mutationFn: async ({ untested = false }: { untested?: boolean } = {}) => {
+      const credential_id = Object.values(draft.credentials)[0] ?? null;
+      if (configuring?.manifest.supports_probe && !untested) {
+        const probe = await probeExtension(configuring.family, configuring.name, {
+          config: draft.config,
+          credential_id,
+        });
+        if (!probe.ok) throw new UntestedConnection(probe.detail || 'The connection test failed.');
+      }
+      return createVectorStoreConnection({
         name: draftName.trim(),
         provider: configuring?.name ?? '',
-        credential_id: Object.values(draft.credentials)[0] ?? null,
+        credential_id,
         params: draft.config,
-      }),
+      });
+    },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['vector-store-connections'] });
       onChange({ vector_store: created.provider, vector_store_connection_id: created.id });
@@ -219,8 +236,12 @@ export function StoragePicker({
                       onChange={setDraft}
                     />
                     {save.isError && (
-                      <p className="text-xs text-danger-ink">
-                        {save.error instanceof Error ? save.error.message : 'Could not save it.'}
+                      <p className="text-xs text-danger-ink" role="alert">
+                        {save.error instanceof UntestedConnection
+                          ? `Not saved: the connection test failed. ${save.error.message}`
+                          : save.error instanceof Error
+                            ? save.error.message
+                            : 'Could not save it.'}
                       </p>
                     )}
                     <div className="flex gap-2">
@@ -228,10 +249,21 @@ export function StoragePicker({
                         type="button"
                         size="sm"
                         disabled={draftName.trim() === '' || save.isPending}
-                        onClick={() => save.mutate()}
+                        onClick={() => save.mutate({})}
                       >
-                        Save connection
+                        {save.isPending ? 'Testing…' : 'Save connection'}
                       </Button>
+                      {save.error instanceof UntestedConnection && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={draftName.trim() === '' || save.isPending}
+                          onClick={() => save.mutate({ untested: true })}
+                        >
+                          Save without testing
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"

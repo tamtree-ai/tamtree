@@ -325,6 +325,62 @@ describe('ExtensionConfigForm', () => {
     );
   });
 
+  it('lists what a vector store’s probe checked, and what it can hold (3.3)', async () => {
+    form(extension({ supports_probe: true }), {
+      probe: {
+        ok: true,
+        detail: 'Connected to Qdrant 1.18.3.',
+        reachable: true,
+        authenticated: null,
+        version: '1.18.3',
+        round_trip: true,
+        max_dims: 65536,
+        metrics: ['cosine', 'dot', 'l2'],
+        keyword: 'scored',
+        hybrid: false,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /test connection/i }));
+    const checks = await screen.findByTestId('store-checks');
+    expect(checks).toHaveTextContent('✓ Reached the store');
+    expect(checks).toHaveTextContent(
+      '✓ Created, wrote to, searched and removed a test collection',
+    );
+    // No credential was asked for, so there is no line about one.
+    expect(checks).not.toHaveTextContent('credential');
+    expect(checks).toHaveTextContent('Up to 65,536 dimensions');
+    expect(checks).toHaveTextContent('cosine, dot product, euclidean');
+  });
+
+  it('drops a result once the values it was run with change (3.3)', async () => {
+    form(extension({ params: [FIELDS.string], supports_probe: true }), {
+      value: { config: { endpoint: 'https://acme.example' }, credentials: {} },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /test connection/i }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/connected/i));
+
+    fireEvent.change(screen.getByDisplayValue('https://acme.example'), {
+      target: { value: 'https://other.example' },
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('offers a quick start from what the manifest says it needs (3.3)', () => {
+    form(
+      extension({
+        requires_service: {
+          docker_profile: 'acme',
+          cloud_docs_url: 'https://acme.example/cloud',
+        },
+      }),
+    );
+    expect(screen.getByText('docker compose --profile acme up -d')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Set one up in the cloud/ })).toHaveAttribute(
+      'href',
+      'https://acme.example/cloud',
+    );
+  });
+
   it('labels the tier as provenance for both tiers', () => {
     const code = form(extension());
     expect(screen.getByText('Plugin')).toBeInTheDocument();

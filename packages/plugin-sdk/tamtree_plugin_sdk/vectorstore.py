@@ -14,7 +14,7 @@ names the distance metric the KB chose.
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
@@ -55,6 +55,36 @@ class AdapterCapabilities(BaseModel):
     #: name — to decide whether changing a populated KB's metric needs a
     #: reindex first (D-K2).
     fixed_metric: bool = False
+
+
+class StoreProbe(BaseModel):
+    """What a vector store's connection probe found (2.16.0, knowledge indexing
+    3.3). Returned, as a dict, by an adapter that declares `supports_probe`.
+
+    "Connected." from a `GET /` said only that something answered. A probe
+    answers the questions that decide whether a knowledge base can live there:
+    could it be reached, did it accept the credential, and could Tamtree do
+    the whole job — create a collection, write, search, delete — on a
+    temporary one that is removed again. Then what it can hold: the widest
+    vectors, the distance metrics, and whether keyword and hybrid search are
+    native. `ok` is the verdict; the rest is why.
+    """
+
+    ok: bool
+    detail: str = ""
+    reachable: bool = False
+    #: `None` when the store asks for no credential.
+    authenticated: bool | None = None
+    version: str | None = None
+    #: The create → write → search → delete round trip, `None` if not reached.
+    round_trip: bool | None = None
+    max_dims: int | None = None
+    #: In `DISTANCE_METRICS`' vocabulary.
+    metrics: list[str] = Field(default_factory=list)
+    #: `scored` ranks by relevance (BM25 or close to it), `filter` only
+    #: matches, `none` has no keyword search.
+    keyword: Literal["none", "filter", "scored"] = "none"
+    hybrid: bool = False
 
 
 class CollectionWidthError(KnowledgeProviderError):

@@ -47,8 +47,10 @@ claim literally true.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
+import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 
@@ -61,6 +63,7 @@ from tamtree_plugin_sdk import (
     ParamField,
     ParamOption,
     ScoredChunk,
+    StoreProbe,
     VectorStoreAdapterBase,
 )
 
@@ -405,16 +408,80 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
             verify_certs=config.get("verify_certs", True) is not False,
             ca_cert_path=str(config.get("ca_cert_path") or ""),
         )
+        # 3.3 (`StoreProbe`): what a knowledge base needs, not just an answer.
+        # OpenSearch's k-NN takes up to 16,000 dimensions and these metrics.
+        found = StoreProbe(
+            ok=False, max_dims=16_000, metrics=["cosine", "dot", "l2"], keyword="scored"
+        )
         try:
             client = await probe_adapter._client()
             info: dict[str, Any] = dict(await client.info())
         except Exception as error:
-            return {"ok": False, "detail": _probe_failure(error)}
+            status = getattr(error, "status_code", None)
+            return found.model_copy(
+                update={
+                    "reachable": status in (401, 403, 404),
+                    "authenticated": False if status in (401, 403) else None,
+                    "detail": _probe_failure(error),
+                }
+            ).model_dump()
         version = str(dict(info.get("version") or {}).get("number") or "unknown")
         cluster = str(info.get("cluster_name") or "unknown")
+        found = found.model_copy(
+            update={
+                "reachable": True,
+                "authenticated": None if auth_mode == AUTH_NONE else True,
+                "version": version,
+            }
+        )
+        # The whole job, through this adapter's own code, on a throwaway index
+        # that is removed whatever happens: a credential that can read but not
+        # create indices passed the old `GET /` and failed at the first ingest.
+        workspace, kb = "probe", uuid.uuid4().hex
+        index = probe_adapter._index(workspace, kb)
+        try:
+            await probe_adapter.ensure_collection(workspace, kb, 4)
+            marker = Chunk(
+                id=str(uuid.uuid4()),
+                document_id="probe",
+                ord=0,
+                text="tamtree connection probe",
+                embedding=[1.0, 0.0, 0.0, 0.0],
+            )
+            await probe_adapter.upsert(workspace, kb, [marker])
+            hits = await probe_adapter.dense_search(workspace, kb, [1.0, 0.0, 0.0, 0.0], 1)
+        except Exception as error:
+            return found.model_copy(
+                update={
+                    "round_trip": False,
+                    "detail": (
+                        f"Reached cluster {cluster!r}, but could not create, write and search a"
+                        f" test index ({type(error).__name__}). Check this credential may"
+                        " manage indices."
+                    ),
+                }
+            ).model_dump()
+        finally:
+            with contextlib.suppress(Exception):
+                await client.indices.delete(index=index)
+        if [hit.chunk.id for hit in hits] != [marker.id]:
+            return found.model_copy(
+                update={
+                    "round_trip": False,
+                    "detail": f"Reached cluster {cluster!r}, but a test document was not found.",
+                }
+            ).model_dump()
         return {
-            "ok": True,
-            "detail": f"Connected to cluster {cluster!r}, OpenSearch {version}.",
+            **found.model_copy(
+                update={
+                    "ok": True,
+                    "round_trip": True,
+                    "detail": (
+                        f"Connected to cluster {cluster!r}, OpenSearch {version}. Created, wrote"
+                        " to, searched and removed a test index."
+                    ),
+                }
+            ).model_dump(),
             "capabilities": {"native_hybrid": False, "native_keyword": True},
         }
 

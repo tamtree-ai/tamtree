@@ -110,11 +110,13 @@ from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSp
 if TYPE_CHECKING:
     from tamtree_plugin_sdk.testing.node_test_kit import NodeTestKit
 from tamtree_plugin_sdk.vectorstore import (
+    DISTANCE_METRICS,
     Chunk,
     ChunkFetchable,
     ChunkIterable,
     NeighborSearchable,
     ScoredChunk,
+    StoreProbe,
     VectorStoreAdapter,
 )
 
@@ -1451,3 +1453,21 @@ class QueryTransformContract:
         assert variants and all(isinstance(v, QueryVariant) for v in variants)
         assert all(v.text.strip() for v in variants)
         assert all(v.weight > 0 for v in variants)
+
+
+def check_store_probe(result: object) -> StoreProbe:
+    """The conformance check for a vector store's connection probe (2.16.0).
+
+    Call it with what `probe()` returned against a real, reachable store:
+    the result must validate as a `StoreProbe`, say it is ok, and have done
+    the whole round trip — a probe that only reached the store has not shown
+    a knowledge base can live there. Returns the parsed result for any
+    store-specific assertions."""
+    probe = StoreProbe.model_validate(result)
+    assert probe.ok, f"probe failed against a reachable store: {probe.detail}"
+    assert probe.reachable, "an ok probe must have reached the store"
+    assert probe.round_trip is True, "an ok probe must have written, searched and deleted"
+    assert probe.metrics, "a probe names the distance metrics the store supports"
+    assert set(probe.metrics) <= set(DISTANCE_METRICS), probe.metrics
+    assert probe.max_dims is None or probe.max_dims > 0
+    return probe

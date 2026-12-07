@@ -347,7 +347,10 @@ async def test_a_probe_with_no_auth_needs_no_credential(monkeypatch: pytest.Monk
     result = await OpenSearchAdapter().probe(
         {"url": "http://localhost:9200", "auth_mode": "none"}, credential=None
     )
-    assert result["ok"] is True and "local" in result["detail"]
+    # Reached with no credential at all; this fake cannot hold an index, so
+    # the 3.3 round trip — not the missing credential — is what stops it.
+    assert result["reachable"] is True and result["authenticated"] is None
+    assert result["round_trip"] is False and "local" in result["detail"]
 
 
 def test_an_unknown_auth_mode_is_refused() -> None:
@@ -430,7 +433,9 @@ async def test_a_probe_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     result = await OpenSearchAdapter().probe(
         {"url": "https://os.internal", "auth_mode": "basic"}, credential=BASIC
     )
-    assert result["ok"] is False and "connection refused" in result["detail"]
+    assert result["ok"] is False and "OSError" in result["detail"]
+    # 3.1: the type and what to check, never the client's raw text.
+    assert "connection refused" not in result["detail"]
 
 
 # -- writes: the refresh, and the no-op on a forged tenant --------------------

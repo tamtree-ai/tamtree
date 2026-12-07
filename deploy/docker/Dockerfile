@@ -79,6 +79,8 @@ COPY packages/plugin-sdk packages/plugin-sdk
 # First-party plugins the root project requests as `tamtree-server` extras
 # (root pyproject.toml) — the only plugins/ members whose code the image ships.
 COPY plugins/tamtree-social-publish plugins/tamtree-social-publish
+COPY plugins/tamtree-vectorstore-qdrant plugins/tamtree-vectorstore-qdrant
+COPY plugins/tamtree-vectorstore-opensearch plugins/tamtree-vectorstore-opensearch
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 

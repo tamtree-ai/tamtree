@@ -6,45 +6,43 @@ plugin of your own. `https://docs.tamtree.io/developer-guide/package/plugins/` w
 
 ## Install
 
+The Tamtree image ships it, with the OpenSearch adapter. Elsewhere:
+
 ```sh
 pip install "tamtree-server[qdrant]"
 ```
 
-Not in the default install. A stock Tamtree boots with pgvector only, which is
-what keeps the microkernel claim (D10) literally true rather than aspirational.
+Shipping it does not make Qdrant a default store. Knowledge lives only in a
+store you bring, and a knowledge base names the connection it uses.
 
 ## Configure
 
-```sh
-TAMTREE_QDRANT_URL=https://qdrant.internal:6333
-TAMTREE_QDRANT_API_KEY=…          # optional
-```
+Per workspace, not per process: add a vector-store connection in Studio (or
+`POST /api/vector-store-connections`) with provider `qdrant`, the store's `url`
+(for example `http://qdrant:6333`, or a Qdrant Cloud cluster URL), and an API
+key credential if the store needs one. Then choose that connection as a
+knowledge base's storage.
 
-Both are read through `registry.host.setting()` at boot, not from module globals
-— a plugin outside `packages/server` cannot be handed configuration by boot code,
-so it asks the host. Restart after changing them: discovery is boot-time.
-
-Then set a KB's `vector_store` to `qdrant`. If the adapter is not installed,
-the KB API refuses with a message naming the extra rather than a bare
-"unknown vector store".
+Where private ranges are blocked (`TAMTREE_EGRESS_BLOCK_PRIVATE`, on in prod),
+a connection to a private address is refused unless the operator names the host
+in `TAMTREE_VECTOR_STORE_PRIVATE_HOSTS`. Compose sets it to its bundled `qdrant`.
 
 ## What it does, and what it does not
 
 | | |
 |---|---|
 | Dense search | native, cosine |
-| Keyword search | **filter-grade, not BM25** — token-OR candidates from a full-text payload index, ranked in Python by token occurrence |
+| Keyword search | approximate BM25 over a full-text payload index: stop words dropped, candidates fetched rarest term first, ranked in Python. Exact scoring needs sparse vectors (plan task 3.5b) |
 | Hybrid | the SDK base class's RRF (k=60) over dense + keyword, in-process |
+| Width changes | a populated collection of another width is refused (`CollectionWidthError`), never dropped; re-index empties it first |
+| Re-index | upserts first and prunes after (`DocumentPrunable`), so a document stays searchable while it is rewritten |
 | Tenant isolation | one collection per (workspace, kb): `tt-{workspace_id}-{kb_id}` |
 
 Tenant isolation deserves the note. Postgres RLS does not reach an external
 store, so the collection namespace carries it: a caller scoped to workspace B
 who forges workspace A's `kb_id` addresses `tt-{B}-{kb_A}`, which was never
-created — every read returns `[]`, every write is a no-op. Same guarantee as
-pgvector's RLS, expressed as a naming invariant. `test_tenant_leakage_impossible`
-in the shared conformance suite is what holds it.
-
-If you need production lexical scoring, stay on pgvector's tsvector path.
+created — every read returns `[]`, every write is a no-op.
+`test_tenant_leakage_impossible` in the shared conformance suite is what holds it.
 
 ## Develop
 
@@ -54,5 +52,5 @@ uv run pytest packages/server/tests/test_vectorstore_conformance.py  # the real 
 ```
 
 The conformance suite runs against a real Qdrant in a testcontainer and is the
-acceptance criterion for this adapter — it is the *same* suite pgvector passes,
-parametrized, with no Qdrant-specific assertions.
+acceptance criterion for this adapter: the same suite the in-memory reference
+store passes, parametrized, with no Qdrant-specific assertions.

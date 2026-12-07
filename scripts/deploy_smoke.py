@@ -129,6 +129,17 @@ def main() -> int:
                 studio["Cookie"] = f"{cookie_name}={session}"
                 break
 
+        # Knowledge indexing 3.2: the image ships the Qdrant and OpenSearch
+        # adapters, so a stock install can connect a knowledge base to either.
+        stores = client.get("/api/extensions?family=vector_stores", headers=studio)
+        stores.raise_for_status()
+        names = {item.get("name") for item in stores.json().get("items", [])}
+        missing = {"qdrant", "opensearch"} - names
+        if missing:
+            print(f"SMOKE FAIL: vector-store adapters missing from the image: {sorted(missing)}")
+            return 1
+        print(f"vector-store adapters present: {sorted(names)}")
+
         # 2. Mint a /v1 API key (studio-session authenticated, one-time plaintext).
         key_resp = client.post(
             "/api/keys",

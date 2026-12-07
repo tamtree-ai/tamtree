@@ -3958,7 +3958,7 @@ dependencies = [
     { name = "tamtree-nodes" },
     { name = "tamtree-plugin-sdk" },
     { name = "tamtree-runner" },
-    { name = "tamtree-server", extra = ["social"] },
+    { name = "tamtree-server", extra = ["opensearch", "qdrant", "social"] },
     { name = "tamtree-testkit" },
 ]
 
@@ -3996,7 +3996,7 @@ requires-dist = [
     { name = "tamtree-nodes", editable = "packages/nodes" },
     { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
     { name = "tamtree-runner", editable = "packages/runner" },
-    { name = "tamtree-server", extras = ["social"], editable = "packages/server" },
+    { name = "tamtree-server", extras = ["social", "qdrant", "opensearch"], editable = "packages/server" },
     { name = "tamtree-testkit", editable = "packages/testkit" },
 ]
 

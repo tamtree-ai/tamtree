@@ -16,7 +16,10 @@ dependencies = [
     # First-party plugins this repo's deployments ship, as `tamtree-server`
     # extras: requested here so the app image (`uv sync --no-dev`) installs
     # them. Every other plugin under plugins/ stays dev-only (dependency-groups).
-    "tamtree-server[social]",
+    # Knowledge indexing 3.2: the Qdrant and OpenSearch vector-store adapters
+    # ship too, so a stock install can connect a knowledge base to either. They
+    # are not a default store: a knowledge base still names a connection.
+    "tamtree-server[social,qdrant,opensearch]",
     "tamtree-ai",
     "tamtree-guardrails",
     "tamtree-evals",

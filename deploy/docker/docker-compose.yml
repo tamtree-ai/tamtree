@@ -96,6 +96,8 @@ x-app-env: &app-env
   TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
   TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+  # 3.1: private hosts a vector-store connection may reach — the bundled ones.
+  TAMTREE_VECTOR_STORE_PRIVATE_HOSTS: ${TAMTREE_VECTOR_STORE_PRIVATE_HOSTS:-qdrant,opensearch}
 
   # ---- settings that exist in code and used to exist in no deploy artifact --
   # Each default below is the one the application already applies, so listing
@@ -489,15 +491,11 @@ services:
       start_period: 10s
 
   # ---- profile: qdrant — a vector store for knowledge bases -------------------
-  # Knowledge lives only in a store you bring (ADR D1), and there is no default.
+  # Knowledge lives only in a store you bring (ADR 0032), and there is no default.
   # Start this profile, then add a Qdrant vector-store connection in Studio with
-  # the URL http://qdrant:6333.
-  #
-  # NB: the production image does not install the Qdrant adapter
-  # (plugins/tamtree-vectorstore-qdrant/ is a dev-only dependency). To use it in
-  # production, declare the plugin in your plugin set, run `tamtree plugin
-  # export-requirements`, and rebuild the image. See
-  # https://docs.tamtree.io/contributing/ship-it/deployment-review/.
+  # the URL http://qdrant:6333. The image ships the Qdrant and OpenSearch
+  # adapters, and TAMTREE_VECTOR_STORE_PRIVATE_HOSTS lets connections reach this
+  # bundled service although it is on the private network.
   qdrant:
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]

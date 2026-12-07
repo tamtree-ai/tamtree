@@ -4355,6 +4355,63 @@
         "title": "ChecklistItemOut",
         "type": "object"
       },
+      "ChunkOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "ord": {
+            "title": "Ord",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ord",
+          "text",
+          "metadata"
+        ],
+        "title": "ChunkOut",
+        "type": "object"
+      },
+      "ChunkPage": {
+        "description": "One page of a document's passages, in order. `next_offset` is where\nthe next page starts, or `None` at the end.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ChunkPage",
+        "type": "object"
+      },
       "CodeGenIn": {
         "properties": {
           "current_code": {
@@ -6368,6 +6425,154 @@
           "source_kind"
         ],
         "title": "DocumentCreate",
+        "type": "object"
+      },
+      "DocumentDetailOut": {
+        "description": "Knowledge indexing 4.3: one document for the document drawer \u2014 the row,\nplus what it was read from and which metadata keys its passages carry.",
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ingest_stage": {
+            "title": "Ingest Stage",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "metadata_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metadata Keys",
+            "type": "array"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "parent_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Document Id"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/DocumentProgress"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "source_kind",
+          "uri",
+          "title",
+          "tags",
+          "mime_type",
+          "status",
+          "ingest_stage",
+          "error",
+          "chunk_count",
+          "warning",
+          "parent_document_id",
+          "source_version",
+          "run_id",
+          "created_at",
+          "updated_at",
+          "source",
+          "metadata_keys"
+        ],
+        "title": "DocumentDetailOut",
         "type": "object"
       },
       "DocumentOut": {

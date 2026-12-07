@@ -4355,6 +4355,63 @@
         "title": "ChecklistItemOut",
         "type": "object"
       },
+      "ChunkOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "ord": {
+            "title": "Ord",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ord",
+          "text",
+          "metadata"
+        ],
+        "title": "ChunkOut",
+        "type": "object"
+      },
+      "ChunkPage": {
+        "description": "One page of a document's passages, in order. `next_offset` is where\nthe next page starts, or `None` at the end.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ChunkPage",
+        "type": "object"
+      },
       "CodeGenIn": {
         "properties": {
           "current_code": {
@@ -6368,6 +6425,154 @@
           "source_kind"
         ],
         "title": "DocumentCreate",
+        "type": "object"
+      },
+      "DocumentDetailOut": {
+        "description": "Knowledge indexing 4.3: one document for the document drawer \u2014 the row,\nplus what it was read from and which metadata keys its passages carry.",
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ingest_stage": {
+            "title": "Ingest Stage",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "metadata_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metadata Keys",
+            "type": "array"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "parent_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Document Id"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/DocumentProgress"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "source_kind",
+          "uri",
+          "title",
+          "tags",
+          "mime_type",
+          "status",
+          "ingest_stage",
+          "error",
+          "chunk_count",
+          "warning",
+          "parent_document_id",
+          "source_version",
+          "run_id",
+          "created_at",
+          "updated_at",
+          "source",
+          "metadata_keys"
+        ],
+        "title": "DocumentDetailOut",
         "type": "object"
       },
       "DocumentOut": {
@@ -36935,6 +37140,53 @@
         },
         "summary": "Delete Document"
       },
+      "get": {
+        "description": "Knowledge indexing 4.3: one document, for the document drawer.",
+        "operationId": "get_document_api_knowledge_bases__kb_id__documents__document_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Document"
+      },
       "patch": {
         "description": "Edit a document's title and tags (P3.3).\n\nNeither re-ingests. A title is display-only, and tags reach the chunk\nmetadata on the *next* ingest \u2014 which is stated in the UI rather than\npapered over by re-embedding a whole document because someone fixed a typo\nin a tag. `reingest` is one click away when that is what was wanted.",
         "operationId": "update_document_api_knowledge_bases__kb_id__documents__document_id__patch",
@@ -37040,6 +37292,78 @@
           }
         },
         "summary": "Cancel Document Ingest"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/documents/{document_id}/chunks": {
+      "get": {
+        "description": "Knowledge indexing 4.3: what was indexed from one document, in order.\n\nRead from the store through `iter_chunks` (3.5a) and never kept here, so\nADR 0032 holds: Tamtree stores no knowledge content. One document at a\ntime, paged by position, because a store can only stream in order \u2014 there\nis no KB-wide listing. A store that cannot read back (no `ChunkIterable`)\nor a provider-backed base is a 409 that says so.",
+        "operationId": "list_document_chunks_api_knowledge_bases__kb_id__documents__document_id__chunks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Document Chunks"
       }
     },
     "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest": {

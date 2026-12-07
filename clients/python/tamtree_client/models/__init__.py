@@ -103,6 +103,9 @@ from .check_in import CheckIn
 from .check_item import CheckItem
 from .check_out import CheckOut
 from .checklist_item_out import ChecklistItemOut
+from .chunk_out import ChunkOut
+from .chunk_out_metadata import ChunkOutMetadata
+from .chunk_page import ChunkPage
 from .code_gen_in import CodeGenIn
 from .code_gen_out import CodeGenOut
 from .code_gen_out_usage import CodeGenOutUsage
@@ -172,6 +175,8 @@ from .disposition_in import DispositionIn
 from .document_create import DocumentCreate
 from .document_create_config import DocumentCreateConfig
 from .document_create_on_duplicate import DocumentCreateOnDuplicate
+from .document_detail_out import DocumentDetailOut
+from .document_detail_out_source import DocumentDetailOutSource
 from .document_out import DocumentOut
 from .document_page import DocumentPage
 from .document_patch import DocumentPatch
@@ -1005,6 +1010,9 @@ __all__ = (
     "CheckItem",
     "ChecklistItemOut",
     "CheckOut",
+    "ChunkOut",
+    "ChunkOutMetadata",
+    "ChunkPage",
     "CodeGenIn",
     "CodeGenOut",
     "CodeGenOutUsage",
@@ -1074,6 +1082,8 @@ __all__ = (
     "DocumentCreate",
     "DocumentCreateConfig",
     "DocumentCreateOnDuplicate",
+    "DocumentDetailOut",
+    "DocumentDetailOutSource",
     "DocumentOut",
     "DocumentPage",
     "DocumentPatch",

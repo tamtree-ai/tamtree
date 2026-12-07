@@ -97,6 +97,7 @@ const result = (overrides: Partial<KnowledgeSearchResult> = {}): KnowledgeSearch
 
 const applyMock = vi.fn();
 const showDocumentsMock = vi.fn();
+const openDocumentMock = vi.fn();
 
 /** An editor by default (4.5: `canManage`), since most tests are about what
  *  tuning sends; the viewer tests say so. */
@@ -109,6 +110,7 @@ function renderPlayground(base: KnowledgeBase = kb(), { canManage = true } = {})
         canManage={canManage}
         onApply={applyMock}
         onShowDocuments={showDocumentsMock}
+        onOpenDocument={openDocumentMock}
       />
     </QueryClientProvider>,
   );
@@ -634,5 +636,13 @@ describe('SearchPlayground — restricted bases (knowledge-plugins G2)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Couldn’t reach the vector store. Check its connection in Settings, then try again.',
     );
+  });
+
+  it('opens a result in its document (4.3)', async () => {
+    searchMock.mockResolvedValue(result({ chunks: [chunk({ id: 'hit', document_id: 'doc-7' })] }));
+    renderPlayground();
+    await runSearch();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open in document' }));
+    expect(openDocumentMock).toHaveBeenCalledWith('doc-7', 'hit');
   });
 });

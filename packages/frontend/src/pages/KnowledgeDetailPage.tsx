@@ -11,6 +11,7 @@ import { ArrowRight, BookOpen, CircleStop, Database, FileText, MoreHorizontal, P
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
+import { DocumentDrawer } from '../components/knowledge/DocumentDrawer';
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import {
@@ -676,6 +677,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     (draft.storage.vector_store !== kb.vector_store ||
       draft.storage.vector_store_connection_id !== kb.vector_store_connection_id);
   const [confirmingMove, setConfirmingMove] = useState(false);
+  // 4.3: the document drawer, and the passage to scroll to when a search
+  // result opened it.
+  const [openDoc, setOpenDoc] = useState<{ id: string; chunkId?: string } | null>(null);
 
   // 4.1: the rail is read-only facts, the same beside Documents and Settings.
   const rail = (
@@ -1105,7 +1109,14 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                       group that has to be opened hides exactly the
                                       per-page status the crawl exists to give. */}
                                   {isChild && <span className="text-ink-3">↳ </span>}
-                                  {documentLabel(doc)}
+                                  {/* 4.3: the name opens what was indexed from it. */}
+                                  <button
+                                    type="button"
+                                    className="text-left hover:underline"
+                                    onClick={() => setOpenDoc({ id: doc.id })}
+                                  >
+                                    {documentLabel(doc)}
+                                  </button>
                                 </span>
                                 {/* The uri stays visible under a real title: the
                                     title says what the document is, the uri says
@@ -1216,6 +1227,10 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             <SearchPlayground
               kb={kb}
               canManage={canManage}
+              onOpenDocument={(documentId, chunkId) => {
+                setTab('documents');
+                setOpenDoc({ id: documentId, chunkId });
+              }}
               onShowDocuments={() => setTab('documents')}
               onApply={(tuning) => {
                 // 4.5: into the draft, not saved — the Settings tab shows it
@@ -1396,6 +1411,14 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           setConfirmingMove(false);
           save.mutate();
         }}
+      />
+
+      <DocumentDrawer
+        kbId={kb.id}
+        documentId={openDoc?.id ?? null}
+        focusChunkId={openDoc?.chunkId ?? null}
+        onClose={() => setOpenDoc(null)}
+        onReingest={(documentId) => reingest.mutate(documentId)}
       />
 
       <ConfirmDialog

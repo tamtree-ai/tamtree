@@ -2951,6 +2951,30 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ChunkOut */
+        ChunkOut: {
+            /** Id */
+            id: string;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Ord */
+            ord: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ChunkPage
+         * @description One page of a document's passages, in order. `next_offset` is where
+         *     the next page starts, or `None` at the end.
+         */
+        ChunkPage: {
+            /** Items */
+            items: components["schemas"]["ChunkOut"][];
+            /** Next Offset */
+            next_offset?: number | null;
+        };
         /** CodeGenIn */
         CodeGenIn: {
             /** Current Code */
@@ -3786,6 +3810,62 @@ export interface components {
              * @default true
              */
             use_sitemap: boolean;
+        };
+        /**
+         * DocumentDetailOut
+         * @description Knowledge indexing 4.3: one document for the document drawer — the row,
+         *     plus what it was read from and which metadata keys its passages carry.
+         */
+        DocumentDetailOut: {
+            /** Asset Id */
+            asset_id?: string | null;
+            /** Chunk Count */
+            chunk_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string;
+            /** Id */
+            id: string;
+            /** Ingest Stage */
+            ingest_stage: string;
+            /** Kb Id */
+            kb_id: string;
+            /** Metadata Keys */
+            metadata_keys: string[];
+            /** Mime Type */
+            mime_type: string;
+            /** Parent Document Id */
+            parent_document_id: string | null;
+            progress?: components["schemas"]["DocumentProgress"];
+            /** Run Id */
+            run_id: string | null;
+            /** Source */
+            source: {
+                [key: string]: unknown;
+            };
+            /** Source Kind */
+            source_kind: string;
+            /** Source Version */
+            source_version: number | null;
+            /** Status */
+            status: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Uri */
+            uri: string;
+            /** Warning */
+            warning: string;
         };
         /** DocumentOut */
         DocumentOut: {

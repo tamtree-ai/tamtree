@@ -920,6 +920,29 @@ export function matchReuploads<F extends { name: string }>(
   return { matched, unmatched };
 }
 
+/** Knowledge indexing 4.3: one document for the drawer — the row, what it was
+ *  read from (Tamtree's own bookkeeping removed), and its passages' metadata keys. */
+export interface KbDocumentDetail extends KbDocument {
+  source: Record<string, unknown>;
+  metadata_keys: string[];
+}
+
+/** One indexed passage, read back from the store (never kept by Tamtree). */
+export interface DocumentChunk {
+  id: string;
+  ord: number;
+  text: string;
+  metadata: Record<string, unknown>;
+}
+
+export const getDocument = (kbId: string, documentId: string) =>
+  api<KbDocumentDetail>(`/api/knowledge-bases/${kbId}/documents/${documentId}`);
+
+export const listDocumentChunks = (kbId: string, documentId: string, offset = 0, limit = 50) =>
+  api<{ items: DocumentChunk[]; next_offset: number | null }>(
+    `/api/knowledge-bases/${kbId}/documents/${documentId}/chunks?offset=${offset}&limit=${limit}`,
+  );
+
 /** Knowledge indexing 4.2: what an ingest reports as it runs. Each field is
  *  `null` until it has been reported. */
 export interface DocumentProgress {

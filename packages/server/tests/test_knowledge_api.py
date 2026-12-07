@@ -2720,3 +2720,71 @@ async def test_only_an_editor_may_search_without_the_bases_scoping(
             )
             assert refused.status_code == 403, refused.text
             assert "can change this knowledge base" in refused.json()["error"]["message"]
+
+
+# -- knowledge indexing 4.3: see what was indexed ------------------------------
+
+
+async def _seeded_document(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[str, str]:
+    kb_id = await _create_kb(api, "Browsed KB")
+    doc = (await _upload(api, kb_id, b"browse me", "browse.txt")).json()
+    async with admin_engine.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+                )
+            ).scalar_one()
+        )
+    await current_memory_store().upsert(
+        ws,
+        kb_id,
+        [
+            Chunk(
+                id=f"c{n}",
+                document_id=doc["id"],
+                ord=n,
+                text=f"passage {n}",
+                embedding=[1.0] * 4,
+                metadata={"page": n + 1},
+            )
+            for n in (3, 1, 0, 2, 4)
+        ]
+        + [Chunk(id="x", document_id="another", ord=0, text="not this", embedding=[1.0] * 4)],
+    )
+    return kb_id, doc["id"]
+
+
+async def test_a_documents_passages_come_back_in_order_and_paged(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id, doc_id = await _seeded_document(api, admin_engine)
+    url = f"/api/knowledge-bases/{kb_id}/documents/{doc_id}/chunks"
+
+    first = (await api.get(url, params={"limit": 2})).json()
+    assert [c["text"] for c in first["items"]] == ["passage 0", "passage 1"]
+    assert first["items"][0]["metadata"] == {"page": 1}
+    assert first["next_offset"] == 2
+
+    rest = (await api.get(url, params={"offset": 2, "limit": 10})).json()
+    assert [c["ord"] for c in rest["items"]] == [2, 3, 4]
+    assert rest["next_offset"] is None
+
+
+async def test_passages_of_an_unknown_document_are_a_404(api: httpx.AsyncClient) -> None:
+    kb_id = await _create_kb(api)
+    missing = await api.get(f"/api/knowledge-bases/{kb_id}/documents/{uuid.uuid4()}/chunks")
+    assert missing.status_code == 404
+
+
+async def test_a_documents_detail_hides_tamtrees_own_bookkeeping(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id, doc_id = await _seeded_document(api, admin_engine)
+    detail = await api.get(f"/api/knowledge-bases/{kb_id}/documents/{doc_id}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["source"]["filename"] == "browse.txt"
+    for internal in ("content_ref", "sha256", "credential_id"):
+        assert internal not in body["source"]
+    assert body["metadata_keys"] == []

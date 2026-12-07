@@ -83,6 +83,16 @@ section as the GitHub Release notes (see `RELEASING.md`).
   and errors say what to do. Searching without the knowledge base's filters or
   floor, and searching as a particular person, are for people who can change
   the knowledge base.
+- **You can see what was indexed.** Clicking a document opens a panel with
+  its details, what Tamtree read from its source, and the passages it was
+  split into, in order, with their headings and page numbers. A failed
+  document shows its error with a Re-ingest button beside it. Each Test result
+  has "Open in document", which opens that panel at the matching passage.
+  Passages are read back from your vector store, so this needs a store that
+  can list them (Qdrant, OpenSearch and the built-in store can); a knowledge
+  base backed by a provider, or by a store that cannot, says so. Adds
+  `GET /api/knowledge-bases/{kb_id}/documents/{document_id}` and
+  `GET /api/knowledge-bases/{kb_id}/documents/{document_id}/chunks`.
 - **Vector-store connections obey the egress policy. Action needed if your
   store is on a private network.** Where private addresses are blocked
   (`TAMTREE_EGRESS_BLOCK_PRIVATE`, on by default in production), a Qdrant,

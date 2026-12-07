@@ -514,6 +514,10 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("PATCH", "/api/knowledge-bases/{kb_id}"): Rule("write:knowledge"),
     ("POST", "/api/knowledge-bases/{kb_id}/publish"): Rule("write:knowledge"),
     ("GET", "/api/knowledge-bases/{kb_id}/documents"): Rule("read:workspace"),
+    # Knowledge indexing 4.3: one document, and what was indexed from it. Viewer,
+    # like searching it: the passages are what a search would show.
+    ("GET", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): Rule("read:workspace"),
+    ("GET", "/api/knowledge-bases/{kb_id}/documents/{document_id}/chunks"): Rule("read:workspace"),
     # P4.2: what the KB can be filtered on. Viewer, matching search — describing
     # the shape of what is stored is not more sensitive than searching it.
     ("GET", "/api/knowledge-bases/{kb_id}/metadata-keys"): Rule("read:workspace"),

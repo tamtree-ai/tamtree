@@ -16,7 +16,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -37,7 +37,7 @@ from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProviderError,
     StoreUnavailableError,
 )
-from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
+from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS, ChunkIterable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
@@ -1840,6 +1840,154 @@ async def start_ingest(temporal_system: Any, workspace_id: str, document_id: str
                     raise
                 # It finished in between: start afresh.
     _log.warning("could not start or signal the ingest for document %s", document_id)
+
+
+class DocumentDetailOut(DocumentOut):
+    """Knowledge indexing 4.3: one document for the document drawer — the row,
+    plus what it was read from and which metadata keys its passages carry."""
+
+    #: The source settings, minus what is internal: where Tamtree keeps the
+    #: file, the content hash, and the credential binding.
+    source: dict[str, Any]
+    metadata_keys: list[str]
+
+
+class ChunkOut(BaseModel):
+    id: str
+    ord: int
+    text: str
+    metadata: dict[str, Any]
+
+
+class ChunkPage(BaseModel):
+    """One page of a document's passages, in order. `next_offset` is where
+    the next page starts, or `None` at the end."""
+
+    items: list[ChunkOut]
+    next_offset: int | None = None
+
+
+#: Source-config keys that are Tamtree's own bookkeeping, never shown.
+_INTERNAL_SOURCE_KEYS = frozenset({"content_ref", "sha256", "credential_id", "asset_id"})
+#: 4.3: passages per page in the drawer, and the most one request may ask for.
+_CHUNK_PAGE_DEFAULT = 50
+_CHUNK_PAGE_MAX = 200
+
+
+@knowledge_router.get("/{kb_id}/documents/{document_id}")
+async def get_document(
+    kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> DocumentDetailOut:
+    """Knowledge indexing 4.3: one document, for the document drawer."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+        keys = (
+            await conn.execute(
+                text("SELECT metadata_keys FROM kb_documents WHERE id = :id"),
+                {"id": document_id},
+            )
+        ).scalar()
+    base = _document_out(row)
+    source = {
+        key: value
+        for key, value in _as_dict(row.source_config).items()
+        if key not in _INTERNAL_SOURCE_KEYS
+    }
+    return DocumentDetailOut(
+        **base.model_dump(),
+        source=source,
+        metadata_keys=sorted(keys or []),
+    )
+
+
+@knowledge_router.get("/{kb_id}/documents/{document_id}/chunks")
+async def list_document_chunks(
+    kb_id: str,
+    document_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=_CHUNK_PAGE_DEFAULT, ge=1, le=_CHUNK_PAGE_MAX),
+) -> ChunkPage:
+    """Knowledge indexing 4.3: what was indexed from one document, in order.
+
+    Read from the store through `iter_chunks` (3.5a) and never kept here, so
+    ADR 0032 holds: Tamtree stores no knowledge content. One document at a
+    time, paged by position, because a store can only stream in order — there
+    is no KB-wide listing. A store that cannot read back (no `ChunkIterable`)
+    or a provider-backed base is a 409 that says so."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        found = (
+            await conn.execute(
+                text("SELECT 1 FROM kb_documents WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if found is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+        kb = (
+            await conn.execute(
+                text(
+                    "SELECT backing, vector_store, vector_store_connection_id"
+                    " FROM knowledge_bases WHERE id = :kb"
+                ),
+                {"kb": kb_id},
+            )
+        ).one()
+        if kb.backing != "vector_store":
+            raise ApiError(
+                409,
+                "chunks_unavailable",
+                "This knowledge base's passages live in its provider, which Tamtree cannot list.",
+            )
+        try:
+            adapter = await resolve_kb_adapter(
+                conn,
+                deps.registry,
+                workspace_id=ctx.workspace_id,
+                vector_store=str(kb.vector_store or ""),
+                connection_id=(
+                    str(kb.vector_store_connection_id)
+                    if kb.vector_store_connection_id is not None
+                    else None
+                ),
+            )
+        except EgressPolicyError as error:
+            raise ApiError(422, "egress_blocked", str(error)) from error
+    if not isinstance(adapter, ChunkIterable):
+        raise ApiError(
+            409,
+            "chunks_unavailable",
+            "This knowledge base's vector store cannot read its passages back.",
+        )
+    items: list[ChunkOut] = []
+    position = 0
+    more = False
+    try:
+        async for chunk in adapter.iter_chunks(ctx.workspace_id, kb_id, document_id=document_id):
+            if position >= offset + limit:
+                more = True
+                break
+            if position >= offset:
+                items.append(
+                    ChunkOut(
+                        id=chunk.id,
+                        ord=chunk.ord,
+                        text=chunk.text,
+                        metadata=dict(chunk.metadata),
+                    )
+                )
+            position += 1
+    except StoreUnavailableError as error:
+        raise ApiError(503, "store_unavailable", str(error)) from error
+    return ChunkPage(items=items, next_offset=offset + limit if more else None)
 
 
 @knowledge_router.get("/{kb_id}/documents")

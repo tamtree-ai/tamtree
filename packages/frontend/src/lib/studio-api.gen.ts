@@ -3894,7 +3894,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Document
+         * @description Knowledge indexing 4.3: one document, for the document drawer.
+         */
+        get: operations["get_document_api_knowledge_bases__kb_id__documents__document_id__get"];
         put?: never;
         post?: never;
         /** Delete Document */
@@ -3932,6 +3936,32 @@ export interface paths {
          *     is returned unchanged: there is nothing to stop.
          */
         post: operations["cancel_document_ingest_api_knowledge_bases__kb_id__documents__document_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/documents/{document_id}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Document Chunks
+         * @description Knowledge indexing 4.3: what was indexed from one document, in order.
+         *
+         *     Read from the store through `iter_chunks` (3.5a) and never kept here, so
+         *     ADR 0032 holds: Tamtree stores no knowledge content. One document at a
+         *     time, paged by position, because a store can only stream in order — there
+         *     is no KB-wide listing. A store that cannot read back (no `ChunkIterable`)
+         *     or a provider-backed base is a 409 that says so.
+         */
+        get: operations["list_document_chunks_api_knowledge_bases__kb_id__documents__document_id__chunks_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7954,6 +7984,30 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ChunkOut */
+        ChunkOut: {
+            /** Id */
+            id: string;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Ord */
+            ord: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ChunkPage
+         * @description One page of a document's passages, in order. `next_offset` is where
+         *     the next page starts, or `None` at the end.
+         */
+        ChunkPage: {
+            /** Items */
+            items: components["schemas"]["ChunkOut"][];
+            /** Next Offset */
+            next_offset?: number | null;
+        };
         /** CodeGenIn */
         CodeGenIn: {
             /** Current Code */
@@ -8789,6 +8843,62 @@ export interface components {
              * @default true
              */
             use_sitemap: boolean;
+        };
+        /**
+         * DocumentDetailOut
+         * @description Knowledge indexing 4.3: one document for the document drawer — the row,
+         *     plus what it was read from and which metadata keys its passages carry.
+         */
+        DocumentDetailOut: {
+            /** Asset Id */
+            asset_id?: string | null;
+            /** Chunk Count */
+            chunk_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string;
+            /** Id */
+            id: string;
+            /** Ingest Stage */
+            ingest_stage: string;
+            /** Kb Id */
+            kb_id: string;
+            /** Metadata Keys */
+            metadata_keys: string[];
+            /** Mime Type */
+            mime_type: string;
+            /** Parent Document Id */
+            parent_document_id: string | null;
+            progress?: components["schemas"]["DocumentProgress"];
+            /** Run Id */
+            run_id: string | null;
+            /** Source */
+            source: {
+                [key: string]: unknown;
+            };
+            /** Source Kind */
+            source_kind: string;
+            /** Source Version */
+            source_version: number | null;
+            /** Status */
+            status: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Uri */
+            uri: string;
+            /** Warning */
+            warning: string;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -23699,6 +23809,38 @@ export interface operations {
             };
         };
     };
+    get_document_api_knowledge_bases__kb_id__documents__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_document_api_knowledge_bases__kb_id__documents__document_id__delete: {
         parameters: {
             query?: never;
@@ -23784,6 +23926,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_document_chunks_api_knowledge_bases__kb_id__documents__document_id__chunks_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                kb_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkPage"];
                 };
             };
             /** @description Validation Error */

@@ -312,6 +312,7 @@ export function SearchPlayground({
   canManage = false,
   onApply,
   onShowDocuments,
+  onOpenDocument,
 }: {
   kb: KnowledgeBase;
   /** Whether the viewer may change this knowledge base. Shedding its filters
@@ -322,6 +323,8 @@ export function SearchPlayground({
   onApply?: (tuning: PlaygroundTuning) => void;
   /** Open the documents, from an empty result that is explained by them. */
   onShowDocuments?: () => void;
+  /** 4.3: open a result's document, scrolled to that passage. */
+  onOpenDocument?: (documentId: string, chunkId: string) => void;
 }) {
   const [query, setQuery] = useState('');
   // 4.5: the inherited values are read from `kb` on every render, so they
@@ -542,6 +545,16 @@ export function SearchPlayground({
                         >
                           {isOpen ? 'Show less' : 'Show more'}
                         </button>
+                        {/* 4.3: the passage in its document, among its neighbours. */}
+                        {onOpenDocument && !chunk.is_context && !federated && (
+                          <button
+                            type="button"
+                            className="mt-1 ml-3 text-xs text-brand-ink hover:underline"
+                            onClick={() => onOpenDocument(chunk.document_id, chunk.id)}
+                          >
+                            Open in document
+                          </button>
+                        )}
                         {federated && chunk.kb_id && !chunk.is_context && (
                           <p className="mt-1 text-xs text-ink-3">From {nameOf(chunk.kb_id)}</p>
                         )}

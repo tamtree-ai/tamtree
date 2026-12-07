@@ -57,6 +57,9 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     "GET /api/knowledge-bases/indexing-health": list(FIXED_ROLES),
     # Knowledge indexing 1.6: the upload types and size limit.
     "GET /api/knowledge-bases/document-types": list(FIXED_ROLES),
+    # Knowledge indexing 4.3: the document drawer and its passages.
+    "GET /api/knowledge-bases/{kb_id}/documents/{document_id}": list(FIXED_ROLES),
+    "GET /api/knowledge-bases/{kb_id}/documents/{document_id}/chunks": list(FIXED_ROLES),
     # Knowledge indexing 4.2: stopping an ingest, an editor's action.
     "POST /api/knowledge-bases/{kb_id}/documents/{document_id}/cancel": [
         "editor",

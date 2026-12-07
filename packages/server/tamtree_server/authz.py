@@ -541,6 +541,12 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
         "write:knowledge"
     ),
     ("POST", "/api/knowledge-bases/{kb_id}/reindex"): Rule("write:knowledge"),
+    # Knowledge indexing 2.3: rebuilds, an editor's action like reindex. The
+    # pre-flight is a read that prices one.
+    ("GET", "/api/knowledge-bases/{kb_id}/rebuild/preflight"): Rule("write:knowledge"),
+    ("POST", "/api/knowledge-bases/{kb_id}/rebuild"): Rule("write:knowledge"),
+    ("POST", "/api/knowledge-bases/{kb_id}/rebuild/cancel"): Rule("write:knowledge"),
+    ("POST", "/api/knowledge-bases/{kb_id}/rebuild/swap"): Rule("write:knowledge"),
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     ("POST", "/api/knowledge-bases/{kb_id}/sync"): Rule("write:knowledge"),

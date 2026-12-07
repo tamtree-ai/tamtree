@@ -127,6 +127,27 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Rebuilding a knowledge base no longer takes it offline.** Re-index
+  everything, or saving a new embedding model, store or distance metric on a
+  knowledge base that already has documents, now builds a second index beside
+  the current one. Search keeps answering from the current index until every
+  document is in the new one, and then they swap. Before, the old vectors were
+  deleted first, and search returned less until the re-index finished. While
+  a rebuild runs, the store holds two copies, and a document added meanwhile
+  is searchable once it swaps. You can cancel a rebuild (nothing changes), retry the
+  documents that failed, or swap anyway; documents left out of the new index
+  are marked Not searchable until re-ingested. Moving a knowledge base to
+  another store builds the new index there and deletes the old one only after
+  the swap. Settings saved without rebuilding stay pending, and the page says
+  so. A vector store plugin without `CollectionLifecycle` (contracts 2.17.0)
+  cannot be rebuilt; Tamtree refuses rather than empty the knowledge base.
+  New: `GET /api/knowledge-bases/{kb_id}/rebuild/preflight`,
+  `POST /api/knowledge-bases/{kb_id}/rebuild`, `…/rebuild/cancel`, and
+  `…/rebuild/swap`. `POST …/reindex` now starts a rebuild.
+- **Deleting a knowledge base removes its collections.** Its collections in
+  your vector store used to be emptied but left behind. Now every collection
+  it had is dropped once the knowledge base is gone. If the store is down,
+  Tamtree keeps trying every few minutes. Adds migration `1796300000`.
 - **A knowledge base's index is versioned, and search checks the model.**
   Groundwork for rebuilding a knowledge base without taking it offline: each
   knowledge base's collection is now recorded as a generation, with the

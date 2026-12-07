@@ -322,3 +322,62 @@ async def test_a_parent_starts_the_ingest_of_every_page_it_found(client: Client)
 
     assert sorted(done.document_id for done in kb.completed) == ["crawl", "page-1", "page-2"]
     assert kb.asked_for_children[0] == "crawl"
+
+
+class RebuildingIngestor(FakeIngestor):
+    """An ingestor whose knowledge base is being rebuilt (knowledge indexing
+    2.3): the first document's end asks for one catch-up re-read."""
+
+    def __init__(self) -> None:
+        super().__init__(result=IngestResult(chunk_count=1, embed_dim=8))
+        self.advanced: list[str] = []
+        self._catch_up = ["late-doc"]
+
+    async def advance_rebuild(self, workspace_id: str, document_id: str) -> list[str]:
+        self.advanced.append(document_id)
+        restart, self._catch_up = self._catch_up, []
+        return restart
+
+
+async def test_each_ingest_moves_its_rebuild_on_and_starts_the_catch_up(client: Client) -> None:
+    """Every ingest that ends advances its knowledge base's rebuild — which
+    is how the last document in swaps it — and starts what the rebuild says
+    to read again, under that document's own ingest id."""
+    kb = FakeKbStore()
+    ingestor = RebuildingIngestor()
+    ctx = _ctx(kb, ingestor)
+    async with create_worker(client, ctx, TQ_DEFAULT), create_worker(client, ctx, TQ_HEAVY):
+        await client.execute_workflow(
+            KbIngestWorkflow.run,
+            KbIngestInput(workspace_id="ws-1", document_id="doc-1"),
+            id=ingest_workflow_id("doc-1"),
+            task_queue=TQ_DEFAULT,
+        )
+        await client.get_workflow_handle(ingest_workflow_id("late-doc")).result()
+
+    assert ingestor.advanced == ["doc-1", "late-doc"]
+    assert sorted(done.document_id for done in kb.completed) == ["doc-1", "late-doc"]
+
+
+async def test_a_failed_ingest_still_moves_its_rebuild_on(client: Client) -> None:
+    """A document that failed is as finished as one that worked: a rebuild
+    waiting on it must hear that it ended."""
+
+    class FailingRebuild(RebuildingIngestor):
+        async def ingest(
+            self, plan: IngestPlan, *, heartbeat: Callable[[], None] | None = None
+        ) -> IngestResult:
+            raise ApplicationError("unreadable", non_retryable=True)
+
+    kb = FakeKbStore()
+    ingestor = FailingRebuild()
+    ingestor._catch_up = []
+    async with _worker(client, _ctx(kb, ingestor)):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                KbIngestWorkflow.run,
+                KbIngestInput(workspace_id="ws-1", document_id="doc-1"),
+                id=ingest_workflow_id("doc-1"),
+                task_queue=TQ_DEFAULT,
+            )
+    assert ingestor.advanced == ["doc-1"]

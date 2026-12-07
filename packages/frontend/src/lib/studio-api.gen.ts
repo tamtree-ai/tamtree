@@ -4119,6 +4119,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-bases/{kb_id}/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Kb
+         * @description 2.3: build a new index generation on the KB's saved settings, then
+         *     swap. Search keeps answering from the current one until every document
+         *     is in the new one; the store holds two copies meanwhile.
+         */
+        post: operations["rebuild_kb_api_knowledge_bases__kb_id__rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/rebuild/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Kb Rebuild
+         * @description 2.3: stop a rebuild. The current generation never stopped answering;
+         *     the one being built is dropped, and a document added during the rebuild
+         *     (so only in it) is read again into the current one.
+         */
+        post: operations["cancel_kb_rebuild_api_knowledge_bases__kb_id__rebuild_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/rebuild/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rebuild Preflight
+         * @description 2.3: what a rebuild on the KB's saved settings would do — how many
+         *     documents, how many cannot be read again, the tokens and what they cost
+         *     to embed, and whether it moves stores — for the dialog that asks first.
+         */
+        get: operations["rebuild_preflight_api_knowledge_bases__kb_id__rebuild_preflight_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/rebuild/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swap Kb Rebuild
+         * @description 2.3: swap now, with documents still missing from the new generation.
+         *     They are marked Not searchable (re-ingesting one adds it). A rebuild with
+         *     every document in swaps by itself; this is for one that cannot finish.
+         */
+        post: operations["swap_kb_rebuild_api_knowledge_bases__kb_id__rebuild_swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/{kb_id}/reindex": {
         parameters: {
             query?: never;
@@ -4130,21 +4218,12 @@ export interface paths {
         put?: never;
         /**
          * Reindex Kb
-         * @description Re-ingest every document (e.g. after an embedding-profile change).
+         * @description Re-read every document into a new index generation, then swap (2.3).
          *
-         *     Clears the KB's recorded embedding provenance first (P3.4). Re-index is
-         *     exactly the action the drift guard's message tells a user to take, so it has
-         *     to be the thing that releases the guard — otherwise the guard would refuse
-         *     every document of the re-index it asked for. The first document through
-         *     re-establishes `embed_model`/`embed_dim`, and the rest are then checked
-         *     against it, so a re-index cannot itself mix two models.
-         *
-         *     A KB on a vector store is **purged first** (a stopgap until index
-         *     generations): an adapter never drops a populated collection of another width
-         *     (`CollectionWidthError`), so a re-index onto a new model needs it empty. A
-         *     purge that fails rolls the whole request back, and the KB is left as it was.
-         *     Uploads that cannot be re-read lose their vectors and are flagged for
-         *     re-upload, which is what Studio's confirm dialog warns about.
+         *     Kept for the clients that call it; it is `POST /rebuild` with the
+         *     documents back. The in-place purge it used to do (the 1.0 stopgap) is
+         *     gone: search keeps answering from the current generation until the new
+         *     one is complete.
          */
         post: operations["reindex_kb_api_knowledge_bases__kb_id__reindex_post"];
         delete?: never;
@@ -8876,6 +8955,11 @@ export interface components {
             progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
+            /**
+             * Searchable After Rebuild
+             * @default false
+             */
+            searchable_after_rebuild: boolean;
             /** Source */
             source: {
                 [key: string]: unknown;
@@ -8926,6 +9010,11 @@ export interface components {
             progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
+            /**
+             * Searchable After Rebuild
+             * @default false
+             */
+            searchable_after_rebuild: boolean;
             /** Source Kind */
             source_kind: string;
             /** Source Version */
@@ -11304,6 +11393,22 @@ export interface components {
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
         };
+        /**
+         * KbIndexOut
+         * @description Knowledge indexing 2.2/2.3: the index behind a vector-store KB.
+         */
+        KbIndexOut: {
+            /** Generation */
+            generation: number;
+            /** Needs Rebuild */
+            needs_rebuild: boolean;
+            /**
+             * Pending Drops
+             * @default 0
+             */
+            pending_drops: number;
+            rebuild?: components["schemas"]["RebuildOut"] | null;
+        };
         /** KbOut */
         KbOut: {
             /** Active Document Count */
@@ -11343,6 +11448,7 @@ export interface components {
             error_document_count: number;
             /** Id */
             id: string;
+            index?: components["schemas"]["KbIndexOut"] | null;
             /** Last Synced At */
             last_synced_at: string | null;
             /** Name */
@@ -13717,6 +13823,57 @@ export interface components {
             name: string;
             /** Sample Count */
             sample_count: number;
+        };
+        /**
+         * RebuildOut
+         * @description Knowledge indexing 2.3: a rebuild in progress — the generation being
+         *     built, on which settings, and how many documents are in it.
+         */
+        RebuildOut: {
+            /** Connection Id */
+            connection_id: string | null;
+            /** Done */
+            done: number;
+            /** Embed Profile */
+            embed_profile: string;
+            /** Failed */
+            failed: number;
+            /** Generation */
+            generation: number;
+            /** Metric */
+            metric: string;
+            /** Pending */
+            pending: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Total */
+            total: number;
+        };
+        /**
+         * RebuildPreflightOut
+         * @description What a rebuild will do, for the dialog that asks before starting one.
+         */
+        RebuildPreflightOut: {
+            /** Cannot Rebuild */
+            cannot_rebuild: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Documents */
+            documents: number;
+            /** Moving */
+            moving: boolean;
+            /** Supported */
+            supported: boolean;
+            /** Tokens */
+            tokens: number;
         };
         /** RecentHit */
         RecentHit: {
@@ -24137,6 +24294,130 @@ export interface operations {
         };
     };
     publish_kb_api_knowledge_bases__kb_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_kb_api_knowledge_bases__kb_id__rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_kb_rebuild_api_knowledge_bases__kb_id__rebuild_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_preflight_api_knowledge_bases__kb_id__rebuild_preflight_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildPreflightOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    swap_kb_rebuild_api_knowledge_bases__kb_id__rebuild_swap_post: {
         parameters: {
             query?: never;
             header?: never;

@@ -88,6 +88,29 @@ class KbIngestActivities:
 
     @activity.defn
     @run_error_boundary
+    async def advance_rebuild(self, inp: KbIngestInput) -> list[str]:
+        """Knowledge indexing 2.3: after a document's ingest ends, move its
+        knowledge base's rebuild on — swap when every document is in, retire
+        the old generation — and return the documents to start again (the
+        catch-up). Nothing to do for an ingestor that does not rebuild."""
+        advance = getattr(self._ingestor(), "advance_rebuild", None)
+        if advance is None:
+            return []
+        return list(await advance(inp.workspace_id, inp.document_id))
+
+    @activity.defn
+    @run_error_boundary
+    async def advance_rebuilds(self, inp: KbStrandedSweepInput) -> KbSyncScan:
+        """Knowledge indexing 2.3/2.4, from the stranded sweep: advance every
+        running rebuild (one whose last document's own advance was lost) and
+        retry the collections a drop failed to remove."""
+        advance = getattr(self._ingestor(), "advance_rebuilds", None)
+        if advance is None:
+            return KbSyncScan()
+        return KbSyncScan(kbs=await advance(limit=inp.max_documents))
+
+    @activity.defn
+    @run_error_boundary
     async def fail_ingest(self, inp: KbIngestFail) -> None:
         await self._kb().fail_ingest(inp.workspace_id, inp.document_id, error=inp.error)
 

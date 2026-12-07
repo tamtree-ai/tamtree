@@ -61,6 +61,11 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         # writer's own updates run inside `set_tenant`. FORCE RLS on the table.
         ("knowledge_generations.py", "kb_index_generations"),
         ("knowledge_indexing.py", "kb_index_generations"),
+        # knowledge indexing 2.3/2.4: the coordinator's writes run in its own
+        # `set_tenant` blocks or on the caller's scoped connection.
+        ("knowledge_rebuild.py", "kb_index_generations"),
+        ("knowledge_rebuild.py", "kb_store_tombstones"),
+        ("knowledge_rebuild.py", "knowledge_bases"),
         ("knowledge_ingest.py", "kb_documents"),
         ("memories_api.py", "agent_memories"),
         ("organization_api.py", "folders"),

@@ -6502,6 +6502,11 @@
             ],
             "title": "Run Id"
           },
+          "searchable_after_rebuild": {
+            "default": false,
+            "title": "Searchable After Rebuild",
+            "type": "boolean"
+          },
           "source": {
             "additionalProperties": true,
             "title": "Source",
@@ -6641,6 +6646,11 @@
               }
             ],
             "title": "Run Id"
+          },
+          "searchable_after_rebuild": {
+            "default": false,
+            "title": "Searchable After Rebuild",
+            "type": "boolean"
           },
           "source_kind": {
             "title": "Source Kind",
@@ -12585,6 +12595,40 @@
         "title": "KbCreate",
         "type": "object"
       },
+      "KbIndexOut": {
+        "description": "Knowledge indexing 2.2/2.3: the index behind a vector-store KB.",
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "needs_rebuild": {
+            "title": "Needs Rebuild",
+            "type": "boolean"
+          },
+          "pending_drops": {
+            "default": 0,
+            "title": "Pending Drops",
+            "type": "integer"
+          },
+          "rebuild": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebuildOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "needs_rebuild"
+        ],
+        "title": "KbIndexOut",
+        "type": "object"
+      },
       "KbOut": {
         "properties": {
           "active_document_count": {
@@ -12659,6 +12703,16 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbIndexOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_synced_at": {
             "anyOf": [
@@ -18767,6 +18821,119 @@
           "drift_alert"
         ],
         "title": "QualityRow",
+        "type": "object"
+      },
+      "RebuildOut": {
+        "description": "Knowledge indexing 2.3: a rebuild in progress \u2014 the generation being\nbuilt, on which settings, and how many documents are in it.",
+        "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation",
+          "started_at",
+          "total",
+          "done",
+          "failed",
+          "pending",
+          "embed_profile",
+          "connection_id",
+          "metric"
+        ],
+        "title": "RebuildOut",
+        "type": "object"
+      },
+      "RebuildPreflightOut": {
+        "description": "What a rebuild will do, for the dialog that asks before starting one.",
+        "properties": {
+          "cannot_rebuild": {
+            "title": "Cannot Rebuild",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "moving": {
+            "title": "Moving",
+            "type": "boolean"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents",
+          "cannot_rebuild",
+          "tokens",
+          "cost_usd",
+          "moving",
+          "supported"
+        ],
+        "title": "RebuildPreflightOut",
         "type": "object"
       },
       "RecentHit": {

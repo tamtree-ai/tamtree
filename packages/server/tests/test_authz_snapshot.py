@@ -60,6 +60,11 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     # Knowledge indexing 4.3: the document drawer and its passages.
     "GET /api/knowledge-bases/{kb_id}/documents/{document_id}": list(FIXED_ROLES),
     "GET /api/knowledge-bases/{kb_id}/documents/{document_id}/chunks": list(FIXED_ROLES),
+    # Knowledge indexing 2.3: rebuilds, editor actions like reindex.
+    "GET /api/knowledge-bases/{kb_id}/rebuild/preflight": ["editor", "admin", "owner"],
+    "POST /api/knowledge-bases/{kb_id}/rebuild": ["editor", "admin", "owner"],
+    "POST /api/knowledge-bases/{kb_id}/rebuild/cancel": ["editor", "admin", "owner"],
+    "POST /api/knowledge-bases/{kb_id}/rebuild/swap": ["editor", "admin", "owner"],
     # Knowledge indexing 4.2: stopping an ingest, an editor's action.
     "POST /api/knowledge-bases/{kb_id}/documents/{document_id}/cancel": [
         "editor",

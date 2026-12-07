@@ -393,6 +393,7 @@ from .kb_create_draft import KbCreateDraft
 from .kb_create_provider_config import KbCreateProviderConfig
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
 from .kb_create_status import KbCreateStatus
+from .kb_index_out import KbIndexOut
 from .kb_out import KbOut
 from .kb_out_draft import KbOutDraft
 from .kb_out_pipeline_type_0 import KbOutPipelineType0
@@ -624,6 +625,8 @@ from .put_budget_v1v1_budgets_put_response_put_budget_v1v1_budgets_put import (
     PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut,
 )
 from .quality_row import QualityRow
+from .rebuild_out import RebuildOut
+from .rebuild_preflight_out import RebuildPreflightOut
 from .recent_hit import RecentHit
 from .recent_hit_meta import RecentHitMeta
 from .recent_items import RecentItems
@@ -1300,6 +1303,7 @@ __all__ = (
     "KbCreateProviderConfig",
     "KbCreateRetrieverFilters",
     "KbCreateStatus",
+    "KbIndexOut",
     "KbOut",
     "KbOutDraft",
     "KbOutPipelineType0",
@@ -1529,6 +1533,8 @@ __all__ = (
     "PurgedOut",
     "PutBudgetV1V1BudgetsPutResponsePutBudgetV1V1BudgetsPut",
     "QualityRow",
+    "RebuildOut",
+    "RebuildPreflightOut",
     "RecentHit",
     "RecentHitMeta",
     "RecentItems",

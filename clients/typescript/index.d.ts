@@ -3843,6 +3843,11 @@ export interface components {
             progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
+            /**
+             * Searchable After Rebuild
+             * @default false
+             */
+            searchable_after_rebuild: boolean;
             /** Source */
             source: {
                 [key: string]: unknown;
@@ -3893,6 +3898,11 @@ export interface components {
             progress?: components["schemas"]["DocumentProgress"];
             /** Run Id */
             run_id: string | null;
+            /**
+             * Searchable After Rebuild
+             * @default false
+             */
+            searchable_after_rebuild: boolean;
             /** Source Kind */
             source_kind: string;
             /** Source Version */
@@ -6271,6 +6281,22 @@ export interface components {
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
         };
+        /**
+         * KbIndexOut
+         * @description Knowledge indexing 2.2/2.3: the index behind a vector-store KB.
+         */
+        KbIndexOut: {
+            /** Generation */
+            generation: number;
+            /** Needs Rebuild */
+            needs_rebuild: boolean;
+            /**
+             * Pending Drops
+             * @default 0
+             */
+            pending_drops: number;
+            rebuild?: components["schemas"]["RebuildOut"] | null;
+        };
         /** KbOut */
         KbOut: {
             /** Active Document Count */
@@ -6310,6 +6336,7 @@ export interface components {
             error_document_count: number;
             /** Id */
             id: string;
+            index?: components["schemas"]["KbIndexOut"] | null;
             /** Last Synced At */
             last_synced_at: string | null;
             /** Name */
@@ -8684,6 +8711,57 @@ export interface components {
             name: string;
             /** Sample Count */
             sample_count: number;
+        };
+        /**
+         * RebuildOut
+         * @description Knowledge indexing 2.3: a rebuild in progress — the generation being
+         *     built, on which settings, and how many documents are in it.
+         */
+        RebuildOut: {
+            /** Connection Id */
+            connection_id: string | null;
+            /** Done */
+            done: number;
+            /** Embed Profile */
+            embed_profile: string;
+            /** Failed */
+            failed: number;
+            /** Generation */
+            generation: number;
+            /** Metric */
+            metric: string;
+            /** Pending */
+            pending: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Total */
+            total: number;
+        };
+        /**
+         * RebuildPreflightOut
+         * @description What a rebuild will do, for the dialog that asks before starting one.
+         */
+        RebuildPreflightOut: {
+            /** Cannot Rebuild */
+            cannot_rebuild: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Documents */
+            documents: number;
+            /** Moving */
+            moving: boolean;
+            /** Supported */
+            supported: boolean;
+            /** Tokens */
+            tokens: number;
         };
         /** RecentHit */
         RecentHit: {

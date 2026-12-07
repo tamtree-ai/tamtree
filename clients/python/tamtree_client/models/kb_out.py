@@ -10,6 +10,7 @@ from ..models.kb_out_status import KbOutStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.kb_index_out import KbIndexOut
     from ..models.kb_out_draft import KbOutDraft
     from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
     from ..models.kb_out_prep import KbOutPrep
@@ -58,6 +59,7 @@ class KbOut:
         vector_store (str):
         vector_store_connection_id (Union[None, str]):
         draft (Union[Unset, KbOutDraft]):
+        index (Union['KbIndexOut', None, Unset]):
         pipeline (Union['KbOutPipelineType0', None, Unset]):
         query_pipeline (Union['KbOutQueryPipelineType0', None, Unset]):
         restricted (Union[Unset, bool]):  Default: False.
@@ -97,6 +99,7 @@ class KbOut:
     vector_store: str
     vector_store_connection_id: Union[None, str]
     draft: Union[Unset, "KbOutDraft"] = UNSET
+    index: Union["KbIndexOut", None, Unset] = UNSET
     pipeline: Union["KbOutPipelineType0", None, Unset] = UNSET
     query_pipeline: Union["KbOutQueryPipelineType0", None, Unset] = UNSET
     restricted: Union[Unset, bool] = False
@@ -104,6 +107,7 @@ class KbOut:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_index_out import KbIndexOut
         from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
         from ..models.kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
 
@@ -185,6 +189,14 @@ class KbOut:
         if not isinstance(self.draft, Unset):
             draft = self.draft.to_dict()
 
+        index: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.index, Unset):
+            index = UNSET
+        elif isinstance(self.index, KbIndexOut):
+            index = self.index.to_dict()
+        else:
+            index = self.index
+
         pipeline: Union[None, Unset, dict[str, Any]]
         if isinstance(self.pipeline, Unset):
             pipeline = UNSET
@@ -247,6 +259,8 @@ class KbOut:
         )
         if draft is not UNSET:
             field_dict["draft"] = draft
+        if index is not UNSET:
+            field_dict["index"] = index
         if pipeline is not UNSET:
             field_dict["pipeline"] = pipeline
         if query_pipeline is not UNSET:
@@ -260,6 +274,7 @@ class KbOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_index_out import KbIndexOut
         from ..models.kb_out_draft import KbOutDraft
         from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
         from ..models.kb_out_prep import KbOutPrep
@@ -382,6 +397,23 @@ class KbOut:
         else:
             draft = KbOutDraft.from_dict(_draft)
 
+        def _parse_index(data: object) -> Union["KbIndexOut", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                index_type_0 = KbIndexOut.from_dict(data)
+
+                return index_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbIndexOut", None, Unset], data)
+
+        index = _parse_index(d.pop("index", UNSET))
+
         def _parse_pipeline(data: object) -> Union["KbOutPipelineType0", None, Unset]:
             if data is None:
                 return data
@@ -459,6 +491,7 @@ class KbOut:
             vector_store=vector_store,
             vector_store_connection_id=vector_store_connection_id,
             draft=draft,
+            index=index,
             pipeline=pipeline,
             query_pipeline=query_pipeline,
             restricted=restricted,

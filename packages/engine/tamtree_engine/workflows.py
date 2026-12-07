@@ -3075,6 +3075,8 @@ class KbIngestWorkflow:
                 start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                 retry_policy=_HOUSEKEEPING_RETRY,
             )
+            if workflow.patched("kb-rebuild-advance"):
+                await self._advance_rebuild(inp)
             raise
         if self._take_rerun():
             return None
@@ -3090,7 +3092,34 @@ class KbIngestWorkflow:
         )
         if workflow.patched("kb-ingest-children"):
             await self._ingest_children(inp)
+        if workflow.patched("kb-rebuild-advance"):
+            await self._advance_rebuild(inp)
         return result
+
+    async def _advance_rebuild(self, inp: KbIngestInput) -> None:
+        """Knowledge indexing 2.3: this document's ingest has ended, so its
+        knowledge base's rebuild may be done. The activity swaps if it is,
+        and names any document to read again (the catch-up), started here
+        like a discovered child. A failure is not this document's: the sweep
+        advances the rebuild again within five minutes."""
+        try:
+            restart: list[str] = await workflow.execute_activity_method(
+                KbIngestActivities.advance_rebuild,
+                inp,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError:
+            return
+        for document_id in restart:
+            with contextlib.suppress(WorkflowAlreadyStartedError):
+                await workflow.start_child_workflow(
+                    KbIngestWorkflow.run,
+                    KbIngestInput(workspace_id=inp.workspace_id, document_id=document_id),
+                    id=ingest_workflow_id(document_id),
+                    task_queue=TQ_HEAVY,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                )
 
     async def _ingest_children(self, inp: KbIngestInput) -> None:
         """Knowledge indexing 1.3: start the ingest of everything this document
@@ -3156,6 +3185,25 @@ class KbStrandedSweepWorkflow:
                 except WorkflowAlreadyStartedError:
                     continue  # alive: not stranded after all
                 started += 1
+        if workflow.patched("kb-rebuild-sweep"):
+            # 2.3/2.4: rebuilds whose last advance was lost, and drops to retry.
+            rebuilds: KbSyncScan = await workflow.execute_activity_method(
+                KbIngestActivities.advance_rebuilds,
+                inp,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            for kb in rebuilds.kbs:
+                for document_id in kb.document_ids:
+                    with contextlib.suppress(WorkflowAlreadyStartedError):
+                        await workflow.start_child_workflow(
+                            KbIngestWorkflow.run,
+                            KbIngestInput(workspace_id=kb.workspace_id, document_id=document_id),
+                            id=ingest_workflow_id(document_id),
+                            task_queue=TQ_HEAVY,
+                            parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                        )
+                        started += 1
         return KbStrandedSweepResult(found=found, started=started)
 
 

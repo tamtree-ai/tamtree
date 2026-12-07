@@ -368,8 +368,13 @@ class ChunkWriter:
         # its own profile and model are the ones to embed with and guard by:
         # the KB row's describe the generation search reads.
         target, adapter = await self._target(adapter, workspace_id, kb_id)
+        if target.id is not None:
+            # 2.3: a generation embeds with the profile it was built for. The
+            # KB row holds the settings it *should* have, which reach the
+            # vectors only through a rebuild.
+            embed_profile = target.embed_profile
         if target.state != ACTIVE:
-            embed_profile, embed_model = target.embed_profile, target.embed_model
+            embed_model = target.embed_model
         key = target.key
 
         profile = (
@@ -437,6 +442,9 @@ class ChunkWriter:
             await report_stage(STAGE_INDEXING)
         if heartbeat is not None:
             heartbeat()
+        # 2.4: a document deleted during embedding (its KB with it) must not
+        # get its collection created again by this write.
+        await self._require_document(workspace_id, document_id)
         try:
             built_metric = await ensure_index(adapter, workspace_id, key, dim, target.metric)
         except CollectionWidthError as error:
@@ -509,9 +517,10 @@ class ChunkWriter:
     ) -> tuple[Generation, VectorStoreAdapter]:
         """The generation a write lands in, with its adapter (2.2).
 
-        The caller's adapter is bound to the KB's connection, which is the
-        active generation's; a building one may live in another (a store
-        move), and gets the adapter of its own."""
+        The caller's adapter is bound to the connection the KB row names,
+        which is where the KB *should* live. A generation may live in another:
+        the active one until a store move's rebuild swaps, or the building
+        one of that rebuild. Each is written through its own connection."""
         async with self._engine.begin() as conn:
             await set_tenant(conn, workspace_id)
             target = await write_generation(conn, kb_id)
@@ -519,7 +528,15 @@ class ChunkWriter:
                 return Generation(kb_id=kb_id, generation=0, state=ACTIVE, connection_id=None), (
                     adapter
                 )
-            if target.state != ACTIVE and target.connection_id is not None:
+            named = (
+                await conn.execute(
+                    text("SELECT vector_store_connection_id FROM knowledge_bases WHERE id = :kb"),
+                    {"kb": kb_id},
+                )
+            ).scalar()
+            if target.connection_id is not None and target.connection_id != (
+                str(named) if named is not None else None
+            ):
                 adapter = await resolve_kb_adapter(
                     conn,
                     self._registry,

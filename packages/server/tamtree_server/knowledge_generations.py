@@ -53,7 +53,6 @@ __all__ = [
     "generation_targets",
     "generations",
     "index_key",
-    "mirror_active_generation",
     "reset_generations",
     "write_generation",
 ]
@@ -293,20 +292,4 @@ async def reset_generations(conn: AsyncConnection, kb_id: str) -> None:
     )
     await conn.execute(
         text("UPDATE kb_documents SET generation_id = NULL WHERE kb_id = :kb"), {"kb": kb_id}
-    )
-
-
-async def mirror_active_generation(conn: AsyncConnection, kb_id: str) -> None:
-    """Copy the KB row's index settings onto its active generation, after a
-    settings change that rebuilds nothing (until 2.3 makes those rebuilds):
-    the KB row is the active generation's record, and the two must agree."""
-    await conn.execute(
-        text(
-            "UPDATE kb_index_generations g SET connection_id = k.vector_store_connection_id,"
-            " embed_profile = k.embed_profile, embed_model = k.embed_model,"
-            " dim = k.embed_dim, metric = k.distance_metric"
-            " FROM knowledge_bases k WHERE k.id = g.kb_id AND g.kb_id = :kb"
-            " AND g.state = 'active'"
-        ),
-        {"kb": kb_id},
     )

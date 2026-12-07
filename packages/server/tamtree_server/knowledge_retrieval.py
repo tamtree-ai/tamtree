@@ -329,17 +329,28 @@ class KnowledgeRetrievalService:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT backing, provider, provider_config,"
-                        " embed_profile, retriever_mode, retriever_top_k,"
-                        " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
-                        " distance_metric, vector_store, vector_store_connection_id,"
-                        " retriever_neighbor_radius, rerank_profile, rerank_top_n,"
-                        " query_pipeline, restricted, status, active_generation, embed_model,"
-                        " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = knowledge_bases.id)"
+                        # 2.3: what the active generation was built with —
+                        # its profile, connection and metric — not the KB's
+                        # saved settings, which apply only once a rebuild
+                        # swaps. A KB with no generation row uses its own.
+                        "SELECT k.backing, k.provider, k.provider_config,"
+                        " coalesce(g.embed_profile, k.embed_profile) AS embed_profile,"
+                        " k.retriever_mode, k.retriever_top_k,"
+                        " k.retriever_min_score, k.retriever_filters, k.retriever_hybrid_alpha,"
+                        " coalesce(g.metric, k.distance_metric) AS distance_metric,"
+                        " k.vector_store,"
+                        " coalesce(g.connection_id, k.vector_store_connection_id)"
+                        " AS vector_store_connection_id,"
+                        " k.retriever_neighbor_radius, k.rerank_profile, k.rerank_top_n,"
+                        " k.query_pipeline, k.restricted, k.status, k.active_generation,"
+                        " k.embed_model,"
+                        " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id)"
                         " AS corpus_documents,"
                         " (SELECT coalesce(sum(d.token_count), 0) FROM kb_documents d"
-                        "  WHERE d.kb_id = knowledge_bases.id) AS corpus_tokens"
-                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
+                        "  WHERE d.kb_id = k.id) AS corpus_tokens"
+                        " FROM knowledge_bases k LEFT JOIN kb_index_generations g"
+                        " ON g.kb_id = k.id AND g.state = 'active'"
+                        " WHERE k.id = :kb AND k.workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )

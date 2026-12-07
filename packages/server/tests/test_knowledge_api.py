@@ -893,12 +893,14 @@ async def test_patching_a_missing_document_is_404(api: httpx.AsyncClient) -> Non
 # -- P3.4: provenance surfaced, and re-index releases the drift guard ----------
 
 
-async def test_reindex_clears_the_recorded_embedding_model(
+async def test_reindex_builds_a_new_generation_beside_the_current_one(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     """Re-index is the action the drift guard's own message tells a user to
-    take, so it has to be the thing that releases the guard — otherwise it would
-    refuse every document of the re-index it asked for."""
+    take. Since 2.3 it releases the guard by building a new generation, whose
+    model is unset until its first document records one, while the current
+    generation keeps its model and keeps answering. The in-place purge that
+    cleared the KB's model (the 1.0 stopgap) is gone."""
     kb_id = await _create_kb(api, "Drift KB")
     await api.post(
         f"/api/knowledge-bases/{kb_id}/documents",
@@ -920,8 +922,25 @@ async def test_reindex_clears_the_recorded_embedding_model(
     ).status_code == 200
 
     after = (await api.get(f"/api/knowledge-bases/{kb_id}")).json()
-    assert after["embed_model"] == ""
-    assert after["embed_dim"] == 0
+    assert after["embed_model"] == "openai/old"
+    assert after["index"]["generation"] == 0
+    rebuild = after["index"]["rebuild"]
+    assert rebuild["generation"] == 1 and rebuild["total"] == 1
+    async with admin_engine.connect() as conn:
+        building_model = (
+            await conn.execute(
+                text(
+                    "SELECT embed_model FROM kb_index_generations"
+                    " WHERE kb_id = :id AND state = 'building'"
+                ),
+                {"id": kb_id},
+            )
+        ).scalar_one()
+    assert building_model == ""
+    # One at a time.
+    again = await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "rebuild_running"
 
 
 async def test_reindex_purges_the_store_first(

@@ -37,7 +37,13 @@ from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProviderError,
     StoreUnavailableError,
 )
-from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS, ChunkIterable
+from tamtree_plugin_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    DISTANCE_METRICS,
+    ChunkIterable,
+    CollectionLifecycle,
+    VectorStoreAdapter,
+)
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import AuthzDep
@@ -50,8 +56,8 @@ from tamtree_server.knowledge_generations import (
     active_generation,
     empty_index,
     generation_targets,
+    generations,
     index_key,
-    mirror_active_generation,
     reset_generations,
 )
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND, EmbeddingDriftError
@@ -62,6 +68,15 @@ from tamtree_server.knowledge_pipeline import (
     unknown_transforms,
 )
 from tamtree_server.knowledge_providers import resolve_provider
+from tamtree_server.knowledge_rebuild import (
+    RebuildCoordinator,
+    RebuildError,
+    begin_rebuild,
+    cancel_rebuild,
+    needs_rebuild,
+    rebuild_progress,
+    swap_generation,
+)
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
@@ -223,6 +238,8 @@ def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> N
         adapter = resolve_adapter(deps.registry, vector_store)
     except UnknownVectorStoreError:
         return
+    if isinstance(adapter, CollectionLifecycle):
+        return  # 2.3: a rebuild builds a new collection with the new metric
     if getattr(adapter.capabilities, "fixed_metric", False):
         raise ApiError(
             409,
@@ -310,32 +327,6 @@ async def _best_effort_purge(
         await _delete_from_store(deps, conn, workspace_id, kb_id)
     except Exception:  # best-effort cleanup: a store failure must not fail the op
         _log.warning("best-effort store purge failed for kb %s", kb_id, exc_info=True)
-
-
-async def _purge_for_reindex(
-    deps: V1Deps, conn: AsyncConnection, workspace_id: str, kb_id: str
-) -> None:
-    """Empty a vector-store KB's collection before a re-index; a provider KB's
-    vectors are the provider's, so it is left alone. Unlike
-    `_best_effort_purge`, a failure here fails the request: re-indexing over a
-    store that could not be cleared would refuse every document anyway."""
-    backing = (
-        await conn.execute(
-            text("SELECT backing FROM knowledge_bases WHERE id = :kb"), {"kb": kb_id}
-        )
-    ).scalar()
-    if backing != "vector_store":
-        return
-    try:
-        await _delete_from_store(deps, conn, workspace_id, kb_id)
-    except Exception as error:  # the store's own client errors are not typed for us
-        _log.warning("re-index purge failed for kb %s", kb_id, exc_info=True)
-        raise ApiError(
-            503,
-            "store_unavailable",
-            "Could not clear this knowledge base's vector store, so nothing was"
-            " re-indexed. Check the store's connection and try again.",
-        ) from error
 
 
 knowledge_router = APIRouter(
@@ -456,6 +447,54 @@ class KbUpdate(BaseModel):
     draft: dict[str, object] | None = None
 
 
+class RebuildOut(BaseModel):
+    """Knowledge indexing 2.3: a rebuild in progress — the generation being
+    built, on which settings, and how many documents are in it."""
+
+    generation: int
+    started_at: datetime
+    total: int
+    done: int
+    #: Will not get there without someone acting: a failed ingest, an upload
+    #: whose file is gone, or something a workflow wrote.
+    failed: int
+    pending: int
+    embed_profile: str
+    connection_id: str | None
+    metric: str
+
+
+class KbIndexOut(BaseModel):
+    """Knowledge indexing 2.2/2.3: the index behind a vector-store KB."""
+
+    #: The generation search reads.
+    generation: int
+    #: Saved settings (model, store, metric) that differ from what the
+    #: vectors were made with, and apply once a rebuild swaps.
+    needs_rebuild: bool
+    rebuild: RebuildOut | None = None
+    #: 2.4: collections a drop failed to remove, retried every few minutes.
+    pending_drops: int = 0
+
+
+class RebuildPreflightOut(BaseModel):
+    """What a rebuild will do, for the dialog that asks before starting one."""
+
+    documents: int
+    #: Uploads whose file is gone and documents a workflow wrote: they keep
+    #: answering until the swap, and are not searchable after it.
+    cannot_rebuild: int
+    #: The documents' recorded tokens, which is what the embedding bill counts.
+    tokens: int
+    #: `None` when the embedding model has no price recorded.
+    cost_usd: float | None
+    #: The rebuild builds in another connection (a store move).
+    moving: bool
+    #: The store can build a second collection beside the first.
+    supported: bool
+    detail: str = ""
+
+
 class KbOut(BaseModel):
     id: str
     name: str
@@ -516,6 +555,8 @@ class KbOut(BaseModel):
     status: Literal["draft", "active"] = "active"
     #: H2: a draft's saved wizard state; `{}` once published.
     draft: dict[str, object] = Field(default_factory=dict)
+    #: 2.2/2.3: the index behind a vector-store KB, on the detail read only.
+    index: KbIndexOut | None = None
 
 
 class KbPage(BaseModel):
@@ -606,7 +647,44 @@ async def _load(conn: AsyncConnection, kb_id: str) -> KbOut:
     row = (await conn.execute(text(f"{_SELECT} WHERE k.id = :id"), {"id": kb_id})).first()
     if row is None:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
-    return _kb_out(row)
+    out = _kb_out(row)
+    if out.backing == "vector_store":
+        out.index = await _index_out(conn, kb_id)
+    return out
+
+
+async def _index_out(conn: AsyncConnection, kb_id: str) -> KbIndexOut:
+    generation = (
+        await conn.execute(
+            text("SELECT active_generation FROM knowledge_bases WHERE id = :kb"), {"kb": kb_id}
+        )
+    ).scalar()
+    progress = await rebuild_progress(conn, kb_id)
+    drops = (
+        await conn.execute(
+            text("SELECT count(*) FROM kb_store_tombstones WHERE kb_id = :kb"), {"kb": kb_id}
+        )
+    ).scalar()
+    return KbIndexOut(
+        generation=int(generation or 0),
+        needs_rebuild=await needs_rebuild(conn, kb_id),
+        rebuild=(
+            RebuildOut(
+                generation=progress.generation,
+                started_at=progress.started_at,
+                total=progress.total,
+                done=progress.done,
+                failed=progress.failed,
+                pending=progress.pending,
+                embed_profile=progress.embed_profile,
+                connection_id=progress.connection_id,
+                metric=progress.metric,
+            )
+            if progress is not None
+            else None
+        ),
+        pending_drops=int(drops or 0),
+    )
 
 
 @knowledge_router.get("")
@@ -904,20 +982,31 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             )
         if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
             _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
+        # 2.3: what a change to how vectors are made means. A vector-store KB
+        # with vectors keeps serving them from its active generation, made the
+        # old way, and the KB row saves the new settings for a rebuild to apply
+        # (build a new generation, then swap): nothing is purged or cleared,
+        # and the KB reports `needs_rebuild`. One with nothing indexed yet, or
+        # moving to or from a provider, has nothing to keep: the change applies
+        # now, on one empty generation.
+        profile_changed = (
+            "embed_profile" in fields and fields["embed_profile"] != existing.embed_profile
+        )
+        metric_changed = (
+            "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric
+        )
+        stays_in_a_store = existing.backing == "vector_store" and (
+            fields.get("backing", existing.backing) == "vector_store"
+        )
+        applies_now = (profile_changed or store_changed or metric_changed) and not (
+            stays_in_a_store and int(existing.chunk_count) > 0
+        )
         if fields:
-            # Changing the embedding profile invalidates existing vectors — clear
-            # embed_dim so the next ingest (or a reindex) re-establishes it (P6.1b).
-            if "embed_profile" in fields and fields["embed_profile"] != existing.embed_profile:
-                fields["embed_dim"] = 0
-                # P3.4: and the recorded model, or the drift guard would
-                # refuse the very reingest this change exists to invite.
-                fields["embed_model"] = ""
-            # Repointing the KB at a different store has the same reindex
-            # semantics; also drop the old store's now-orphaned content —
-            # through the *old* binding, before the row says otherwise.
-            if store_changed:
+            if applies_now:
+                # P6.1b / P3.4: the next write establishes the model and width.
                 fields["embed_dim"] = 0
                 fields["embed_model"] = ""
+                # Through the *old* binding, before the row says otherwise.
                 await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
             # retriever_filters is jsonb — serialize + cast; every other column
             # binds directly.
@@ -956,20 +1045,8 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 raise ApiError(
                     409, "conflict", f"a knowledge base named {body.name!r} already exists"
                 ) from error
-            # 2.2: the active generation follows the KB's index settings. A
-            # move purged the old store above, and an empty KB changing its
-            # metric drops its empty collection so the next write builds it
-            # with the new one; either way the KB starts one empty generation.
-            metric_changed = (
-                "distance_metric" in fields
-                and fields["distance_metric"] != existing.distance_metric
-            )
-            if store_changed or (metric_changed and int(existing.chunk_count) == 0):
-                if metric_changed and not store_changed:
-                    await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
+            if applies_now:
                 await reset_generations(conn, kb_id)
-            elif {"embed_profile", "embed_model", "embed_dim", "distance_metric"} & set(fields):
-                await mirror_active_generation(conn, kb_id)
         return await _load(conn, kb_id)
 
 
@@ -1065,14 +1142,38 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
-                text("SELECT vector_store FROM knowledge_bases WHERE id = :id"), {"id": kb_id}
+                text(
+                    "SELECT backing, vector_store, vector_store_connection_id"
+                    " FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb_id},
             )
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
-        # ADR D1: no DB cascade reaches the store, so its content goes first.
-        await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
+        # 2.4: a vector-store KB's collections — every generation's — are
+        # dropped once the row is gone, outside this transaction, and a drop
+        # that fails is retried by the sweep. A provider's documents are the
+        # provider's to delete, first (ADR D1: no cascade reaches either).
+        held = await generations(conn, kb_id) if existing.backing == "vector_store" else []
+        if existing.backing == "provider":
+            await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
         await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
+    coordinator = RebuildCoordinator(engine=deps.db, registry=deps.registry)
+    for generation in held:
+        await coordinator.drop(
+            ctx.workspace_id,
+            connection_id=generation.connection_id
+            or (
+                str(existing.vector_store_connection_id)
+                if existing.vector_store_connection_id is not None
+                else None
+            ),
+            vector_store=str(existing.vector_store or ""),
+            key=generation.key,
+            kb_id=kb_id,
+            reason="kb_deleted",
+        )
     # 1.5: and every file kept under it — uploads' originals included. Nothing
     # else swept this prefix: the binary GC only walks `ws/{ws}/binary`.
     if deps.object_store is not None:
@@ -1642,6 +1743,8 @@ class DocumentOut(BaseModel):
     asset_id: str | None = None
     #: 4.2: what the current or last ingest reported about itself.
     progress: DocumentProgress = Field(default_factory=lambda: DocumentProgress())
+    #: 2.3: added during a rebuild, so searchable once it swaps, not before.
+    searchable_after_rebuild: bool = False
 
 
 class DocumentPage(BaseModel):
@@ -1676,6 +1779,7 @@ def _document_out(row: object) -> DocumentOut:
         updated_at=r.updated_at,  # type: ignore[attr-defined]
         asset_id=_source_asset_id(r),
         progress=_document_progress(r),
+        searchable_after_rebuild=bool(getattr(r, "after_rebuild", False)),
     )
 
 
@@ -1716,7 +1820,11 @@ def _workflow_run_id(row: object) -> str | None:
 _DOC_SELECT = (
     "SELECT id, kb_id, source_kind, uri, title, tags, mime_type, status, ingest_stage, error,"
     " warning, parent_document_id, chunk_count, source_version, source_config,"
-    " ingest_progress, created_at, updated_at FROM kb_documents"
+    " ingest_progress, created_at, updated_at,"
+    # 2.3: added while a rebuild runs, so only in the generation being built.
+    " EXISTS (SELECT 1 FROM kb_index_generations g WHERE g.id = kb_documents.generation_id"
+    "  AND g.state = 'building' AND kb_documents.created_at >= g.started_at) AS after_rebuild"
+    " FROM kb_documents"
 )
 
 
@@ -2730,68 +2838,229 @@ async def delete_document(
 
 @knowledge_router.post("/{kb_id}/reindex")
 async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
-    """Re-ingest every document (e.g. after an embedding-profile change).
+    """Re-read every document into a new index generation, then swap (2.3).
 
-    Clears the KB's recorded embedding provenance first (P3.4). Re-index is
-    exactly the action the drift guard's message tells a user to take, so it has
-    to be the thing that releases the guard — otherwise the guard would refuse
-    every document of the re-index it asked for. The first document through
-    re-establishes `embed_model`/`embed_dim`, and the rest are then checked
-    against it, so a re-index cannot itself mix two models.
+    Kept for the clients that call it; it is `POST /rebuild` with the
+    documents back. The in-place purge it used to do (the 1.0 stopgap) is
+    gone: search keeps answering from the current generation until the new
+    one is complete."""
+    await _start_rebuild(deps, ctx.workspace_id, kb_id)
+    rows = await _document_rows(deps, ctx.workspace_id, kb_id)
+    return DocumentPage(items=[_document_out(row) for row in rows])
 
-    A KB on a vector store is **purged first** (a stopgap until index
-    generations): an adapter never drops a populated collection of another width
-    (`CollectionWidthError`), so a re-index onto a new model needs it empty. A
-    purge that fails rolls the whole request back, and the KB is left as it was.
-    Uploads that cannot be re-read lose their vectors and are flagged for
-    re-upload, which is what Studio's confirm dialog warns about.
-    """
+
+@knowledge_router.get("/{kb_id}/rebuild/preflight")
+async def rebuild_preflight(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RebuildPreflightOut:
+    """2.3: what a rebuild on the KB's saved settings would do — how many
+    documents, how many cannot be read again, the tokens and what they cost
+    to embed, and whether it moves stores — for the dialog that asks first."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        kb = await _rebuild_kb(conn, kb_id)
+        stats = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) AS documents,"
+                    " coalesce(sum(token_count), 0) AS tokens,"
+                    " count(*) FILTER (WHERE parent_document_id IS NULL AND"
+                    "  ((source_kind = 'upload' AND status = 'needs_reupload')"
+                    "   OR source_kind = 'workflow')) AS cannot_rebuild"
+                    " FROM kb_documents WHERE kb_id = :kb"
+                ),
+                {"kb": kb_id},
+            )
+        ).one()
+        serving = await active_generation(conn, kb_id)
+        supported, detail = True, ""
+        try:
+            adapter = await _rebuild_adapter(deps, conn, ctx.workspace_id, kb)
+            if not isinstance(adapter, CollectionLifecycle):
+                supported, detail = False, _NO_LIFECYCLE
+        except ApiError as error:
+            supported, detail = False, error.message
+    return RebuildPreflightOut(
+        documents=int(stats.documents),
+        cannot_rebuild=int(stats.cannot_rebuild),
+        tokens=int(stats.tokens),
+        cost_usd=await _embedding_cost(
+            deps, ctx.workspace_id, str(kb.embed_profile or ""), int(stats.tokens)
+        ),
+        moving=(
+            serving is not None
+            and serving.connection_id is not None
+            and serving.connection_id != str(kb.vector_store_connection_id)
+        ),
+        supported=supported,
+        detail=detail,
+    )
+
+
+@knowledge_router.post("/{kb_id}/rebuild")
+async def rebuild_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    """2.3: build a new index generation on the KB's saved settings, then
+    swap. Search keeps answering from the current one until every document
+    is in the new one; the store holds two copies meanwhile."""
+    await _start_rebuild(deps, ctx.workspace_id, kb_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        return await _load(conn, kb_id)
+
+
+@knowledge_router.post("/{kb_id}/rebuild/cancel")
+async def cancel_kb_rebuild(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    """2.3: stop a rebuild. The current generation never stopped answering;
+    the one being built is dropped, and a document added during the rebuild
+    (so only in it) is read again into the current one."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
-        await _purge_for_reindex(deps, conn, ctx.workspace_id, kb_id)
+        try:
+            building, again = await cancel_rebuild(conn, kb_id)
+        except RebuildError as error:
+            raise ApiError(409, error.code, error.message) from error
+        vector_store = (
+            await conn.execute(
+                text("SELECT vector_store FROM knowledge_bases WHERE id = :kb"), {"kb": kb_id}
+            )
+        ).scalar()
+    await RebuildCoordinator(engine=deps.db, registry=deps.registry).drop(
+        ctx.workspace_id,
+        connection_id=building.connection_id,
+        vector_store=str(vector_store or ""),
+        key=building.key,
+        kb_id=kb_id,
+        reason="cancelled",
+    )
+    for document_id in again:
+        await _trigger_ingest(deps, ctx.workspace_id, document_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        return await _load(conn, kb_id)
+
+
+@knowledge_router.post("/{kb_id}/rebuild/swap")
+async def swap_kb_rebuild(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    """2.3: swap now, with documents still missing from the new generation.
+    They are marked Not searchable (re-ingesting one adds it). A rebuild with
+    every document in swaps by itself; this is for one that cannot finish."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        if not await swap_generation(conn, kb_id, allow_missing=True):
+            raise ApiError(409, "no_rebuild", "this knowledge base is not being rebuilt")
+    await RebuildCoordinator(engine=deps.db, registry=deps.registry).retire(ctx.workspace_id, kb_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        return await _load(conn, kb_id)
+
+
+_NO_LIFECYCLE = (
+    "This vector store cannot build a second collection beside the first, so a rebuild"
+    " would mean emptying this knowledge base first. Update the store's plugin to rebuild."
+)
+
+
+async def _rebuild_kb(conn: AsyncConnection, kb_id: str) -> Any:
+    kb = (
         await conn.execute(
             text(
-                "UPDATE knowledge_bases SET embed_model = '', embed_dim = 0,"
-                " updated_at = now() WHERE id = :kb"
+                "SELECT backing, vector_store, vector_store_connection_id, embed_profile"
+                " FROM knowledge_bases WHERE id = :kb"
             ),
             {"kb": kb_id},
         )
-        # 2.2: the purge dropped every generation's collection; the KB has one
-        # empty generation again, on its current settings. (In place until
-        # 2.3 makes a re-index build a new generation and swap.)
-        await reset_generations(conn, kb_id)
-        # P6.1: clear the change-detection state as well, or D-K7's skip turns
-        # this into a no-op for every document whose bytes and settings are
-        # unchanged. Re-index means *rebuild the vectors*; the skip exists to
-        # make scheduled syncs cheap, not to overrule a user who asked for the
-        # work. Without this the guard-clearing above would also never be
-        # undone, leaving the KB permanently unprovenanced.
-        await conn.execute(
-            text(
-                "UPDATE kb_documents SET content_hash = '', config_fingerprint = ''"
-                " WHERE kb_id = :kb"
-            ),
-            {"kb": kb_id},
+    ).first()
+    if kb is None:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+    if kb.backing != "vector_store":
+        raise ApiError(
+            409,
+            "rebuild_unsupported",
+            "This knowledge base's index lives in its provider, which keeps it up to date.",
         )
+    return kb
+
+
+async def _rebuild_adapter(
+    deps: V1Deps, conn: AsyncConnection, workspace_id: str, kb: Any
+) -> VectorStoreAdapter:
+    try:
+        return await resolve_kb_adapter(
+            conn,
+            deps.registry,
+            workspace_id=workspace_id,
+            vector_store=str(kb.vector_store or ""),
+            connection_id=(
+                str(kb.vector_store_connection_id)
+                if kb.vector_store_connection_id is not None
+                else None
+            ),
+        )
+    except EgressPolicyError as error:
+        raise ApiError(422, "egress_blocked", str(error)) from error
+    except UnknownVectorStoreError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _start_rebuild(deps: V1Deps, workspace_id: str, kb_id: str) -> None:
+    """Record the building generation and queue every document that can be
+    read again. Refused while one runs, and for a store that cannot hold a
+    second collection: never a rebuild in place."""
+    async with _tx(deps, workspace_id) as conn:
+        kb = await _rebuild_kb(conn, kb_id)
+        if await rebuild_progress(conn, kb_id) is not None:
+            raise ApiError(409, "rebuild_running", "This knowledge base is already being rebuilt.")
+        adapter = await _rebuild_adapter(deps, conn, workspace_id, kb)
+        if not isinstance(adapter, CollectionLifecycle):
+            raise ApiError(409, "rebuild_unsupported", _NO_LIFECYCLE)
+        await begin_rebuild(conn, kb_id)
         rows = (
             await conn.execute(
-                text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
+                text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at"), {"kb": kb_id}
             )
         ).all()
-    # ADR D1: only what can be fetched again is re-ingested. A top-level upload
-    # whose asset is still in Assets is read from it (H4); one without needs its
-    # file again and is flagged; a fetched child is left alone,
-    # because its parent's re-ingest re-emits it with fresh bytes.
-    reupload: list[str] = []
-    for row in rows:
-        if await _readable_again(deps, ctx.workspace_id, row):
-            await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
-        elif row.parent_document_id is None:
-            reupload.append(str(row.id))
-    if reupload:
-        await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, reupload)
-        rows = await _document_rows(deps, ctx.workspace_id, kb_id)
-    return DocumentPage(items=[_document_out(row) for row in rows])
+    # ADR D1: only what can be fetched again is re-read. The rest keep
+    # answering from the current generation until the swap.
+    queued = [str(row.id) for row in rows if await _readable_again(deps, workspace_id, row)]
+    if queued:
+        async with _tx(deps, workspace_id) as conn:
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET status = 'pending', updated_at = now()"
+                    " WHERE kb_id = :kb AND id = ANY(:ids)"
+                ),
+                {"kb": kb_id, "ids": queued},
+            )
+    for document_id in queued:
+        await _trigger_ingest(deps, workspace_id, document_id)
+    if not queued:
+        # Nothing to wait for: a KB with no documents swaps at once.
+        await RebuildCoordinator(engine=deps.db, registry=deps.registry).advance(
+            workspace_id, kb_id
+        )
+
+
+async def _embedding_cost(
+    deps: V1Deps, workspace_id: str, embed_profile: str, tokens: int
+) -> float | None:
+    """What embedding `tokens` with the profile costs, from the recorded
+    price; `None` when there is none to go by."""
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    if deps.crypto is None:
+        return None
+    try:
+        models = PostgresModelResolver(deps.db, deps.crypto)
+        profile = (
+            await models.resolve_profile(workspace_id, embed_profile)
+            if embed_profile
+            else await models.resolve_builtin(workspace_id, "embedding")
+        )
+        if profile is None:
+            return None
+        pricing = await models.resolve_pricing(
+            str(profile.get("provider") or ""), str(profile.get("model") or "")
+        )
+    except Exception:  # an estimate is never worth failing the dialog over
+        _log.debug("no embedding price for %s", embed_profile, exc_info=True)
+        return None
+    if not pricing or pricing.get("input_per_1k") is None:
+        return None
+    return round(float(pricing["input_per_1k"]) * tokens / 1000, 4)
 
 
 async def _document_rows(deps: V1Deps, workspace_id: str, kb_id: str) -> list[Any]:

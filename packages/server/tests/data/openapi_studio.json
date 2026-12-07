@@ -6502,6 +6502,11 @@
             ],
             "title": "Run Id"
           },
+          "searchable_after_rebuild": {
+            "default": false,
+            "title": "Searchable After Rebuild",
+            "type": "boolean"
+          },
           "source": {
             "additionalProperties": true,
             "title": "Source",
@@ -6641,6 +6646,11 @@
               }
             ],
             "title": "Run Id"
+          },
+          "searchable_after_rebuild": {
+            "default": false,
+            "title": "Searchable After Rebuild",
+            "type": "boolean"
           },
           "source_kind": {
             "title": "Source Kind",
@@ -12585,6 +12595,40 @@
         "title": "KbCreate",
         "type": "object"
       },
+      "KbIndexOut": {
+        "description": "Knowledge indexing 2.2/2.3: the index behind a vector-store KB.",
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "needs_rebuild": {
+            "title": "Needs Rebuild",
+            "type": "boolean"
+          },
+          "pending_drops": {
+            "default": 0,
+            "title": "Pending Drops",
+            "type": "integer"
+          },
+          "rebuild": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebuildOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "needs_rebuild"
+        ],
+        "title": "KbIndexOut",
+        "type": "object"
+      },
       "KbOut": {
         "properties": {
           "active_document_count": {
@@ -12659,6 +12703,16 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbIndexOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_synced_at": {
             "anyOf": [
@@ -18767,6 +18821,119 @@
           "drift_alert"
         ],
         "title": "QualityRow",
+        "type": "object"
+      },
+      "RebuildOut": {
+        "description": "Knowledge indexing 2.3: a rebuild in progress \u2014 the generation being\nbuilt, on which settings, and how many documents are in it.",
+        "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "embed_profile": {
+            "title": "Embed Profile",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation",
+          "started_at",
+          "total",
+          "done",
+          "failed",
+          "pending",
+          "embed_profile",
+          "connection_id",
+          "metric"
+        ],
+        "title": "RebuildOut",
+        "type": "object"
+      },
+      "RebuildPreflightOut": {
+        "description": "What a rebuild will do, for the dialog that asks before starting one.",
+        "properties": {
+          "cannot_rebuild": {
+            "title": "Cannot Rebuild",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "moving": {
+            "title": "Moving",
+            "type": "boolean"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents",
+          "cannot_rebuild",
+          "tokens",
+          "cost_usd",
+          "moving",
+          "supported"
+        ],
+        "title": "RebuildPreflightOut",
         "type": "object"
       },
       "RecentHit": {
@@ -37634,9 +37801,169 @@
         "summary": "Publish Kb"
       }
     },
+    "/api/knowledge-bases/{kb_id}/rebuild": {
+      "post": {
+        "description": "2.3: build a new index generation on the KB's saved settings, then\nswap. Search keeps answering from the current one until every document\nis in the new one; the store holds two copies meanwhile.",
+        "operationId": "rebuild_kb_api_knowledge_bases__kb_id__rebuild_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Kb"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/rebuild/cancel": {
+      "post": {
+        "description": "2.3: stop a rebuild. The current generation never stopped answering;\nthe one being built is dropped, and a document added during the rebuild\n(so only in it) is read again into the current one.",
+        "operationId": "cancel_kb_rebuild_api_knowledge_bases__kb_id__rebuild_cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Kb Rebuild"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/rebuild/preflight": {
+      "get": {
+        "description": "2.3: what a rebuild on the KB's saved settings would do \u2014 how many\ndocuments, how many cannot be read again, the tokens and what they cost\nto embed, and whether it moves stores \u2014 for the dialog that asks first.",
+        "operationId": "rebuild_preflight_api_knowledge_bases__kb_id__rebuild_preflight_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildPreflightOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Preflight"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/rebuild/swap": {
+      "post": {
+        "description": "2.3: swap now, with documents still missing from the new generation.\nThey are marked Not searchable (re-ingesting one adds it). A rebuild with\nevery document in swaps by itself; this is for one that cannot finish.",
+        "operationId": "swap_kb_rebuild_api_knowledge_bases__kb_id__rebuild_swap_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Swap Kb Rebuild"
+      }
+    },
     "/api/knowledge-bases/{kb_id}/reindex": {
       "post": {
-        "description": "Re-ingest every document (e.g. after an embedding-profile change).\n\nClears the KB's recorded embedding provenance first (P3.4). Re-index is\nexactly the action the drift guard's message tells a user to take, so it has\nto be the thing that releases the guard \u2014 otherwise the guard would refuse\nevery document of the re-index it asked for. The first document through\nre-establishes `embed_model`/`embed_dim`, and the rest are then checked\nagainst it, so a re-index cannot itself mix two models.\n\nA KB on a vector store is **purged first** (a stopgap until index\ngenerations): an adapter never drops a populated collection of another width\n(`CollectionWidthError`), so a re-index onto a new model needs it empty. A\npurge that fails rolls the whole request back, and the KB is left as it was.\nUploads that cannot be re-read lose their vectors and are flagged for\nre-upload, which is what Studio's confirm dialog warns about.",
+        "description": "Re-read every document into a new index generation, then swap (2.3).\n\nKept for the clients that call it; it is `POST /rebuild` with the\ndocuments back. The in-place purge it used to do (the 1.0 stopgap) is\ngone: search keeps answering from the current generation until the new\none is complete.",
         "operationId": "reindex_kb_api_knowledge_bases__kb_id__reindex_post",
         "parameters": [
           {

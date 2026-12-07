@@ -46,6 +46,7 @@ class DocumentDetailOut:
                 Studio's
                 "1,200 / 3,400 passages" and "started 2 min ago". Best-effort, reported by
                 the pipeline as it runs; each field is absent until it has been reported.
+            searchable_after_rebuild (Union[Unset, bool]):  Default: False.
     """
 
     chunk_count: int
@@ -69,6 +70,7 @@ class DocumentDetailOut:
     warning: str
     asset_id: Union[None, Unset, str] = UNSET
     progress: Union[Unset, "DocumentProgress"] = UNSET
+    searchable_after_rebuild: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -123,6 +125,8 @@ class DocumentDetailOut:
         if not isinstance(self.progress, Unset):
             progress = self.progress.to_dict()
 
+        searchable_after_rebuild = self.searchable_after_rebuild
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -152,6 +156,8 @@ class DocumentDetailOut:
             field_dict["asset_id"] = asset_id
         if progress is not UNSET:
             field_dict["progress"] = progress
+        if searchable_after_rebuild is not UNSET:
+            field_dict["searchable_after_rebuild"] = searchable_after_rebuild
 
         return field_dict
 
@@ -230,6 +236,8 @@ class DocumentDetailOut:
         else:
             progress = DocumentProgress.from_dict(_progress)
 
+        searchable_after_rebuild = d.pop("searchable_after_rebuild", UNSET)
+
         document_detail_out = cls(
             chunk_count=chunk_count,
             created_at=created_at,
@@ -252,6 +260,7 @@ class DocumentDetailOut:
             warning=warning,
             asset_id=asset_id,
             progress=progress,
+            searchable_after_rebuild=searchable_after_rebuild,
         )
 
         document_detail_out.additional_properties = d

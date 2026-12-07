@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine.models import IngestPlan, IngestResult
+from tamtree_engine.models import IngestPlan, IngestResult, KbSyncDueKb
 from tamtree_engine.stores import ModelResolver, ObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.errors import TamtreeRunError
@@ -57,6 +57,7 @@ from tamtree_server.knowledge_pipeline import (
     run_stage,
 )
 from tamtree_server.knowledge_providers import resolve_provider
+from tamtree_server.knowledge_rebuild import RebuildCoordinator
 from tamtree_server.knowledge_retrieval import KnowledgeBaseUnboundError
 from tamtree_server.vector_store_resolution import resolve_kb_adapter
 
@@ -862,6 +863,44 @@ class ServerIngestor:
         # a pipeline indexes and what an upload indexes go through the same
         # code, which is why a KB cannot end up holding two kinds of chunk.
         self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
+        # 2.3: rebuilds are advanced from the end of every ingest and the sweep.
+        self._rebuilds = RebuildCoordinator(engine=engine, registry=registry)
+
+    async def advance_rebuild(self, workspace_id: str, document_id: str) -> list[str]:
+        """2.3: this document's ingest ended; move its KB's rebuild on and
+        return the documents to start again. Nothing for a document deleted
+        meanwhile, or a KB that is not rebuilding."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            kb_id = (
+                await conn.execute(
+                    text("SELECT kb_id FROM kb_documents WHERE id = :doc"), {"doc": document_id}
+                )
+            ).scalar()
+        if kb_id is None:
+            return []
+        return await self._rebuilds.advance(workspace_id, str(kb_id))
+
+    async def advance_rebuilds(self, *, limit: int) -> list[KbSyncDueKb]:
+        """2.3/2.4, from the stranded sweep: advance every running rebuild and
+        retry failed drops, workspace by workspace. Returns the documents to
+        start again, grouped by KB, at most `limit` of them."""
+        async with self._engine.begin() as conn:
+            workspaces = [
+                str(row.id) for row in (await conn.execute(text("SELECT id FROM workspaces"))).all()
+            ]
+        restart: list[KbSyncDueKb] = []
+        remaining = limit
+        for workspace_id in workspaces:
+            await self._rebuilds.retry_tombstones(workspace_id)
+            for kb_id in await self._rebuilds.rebuilding(workspace_id):
+                ids = (await self._rebuilds.advance(workspace_id, kb_id))[: max(0, remaining)]
+                remaining -= len(ids)
+                if ids:
+                    restart.append(
+                        KbSyncDueKb(workspace_id=workspace_id, kb_id=kb_id, document_ids=ids)
+                    )
+        return restart
 
     async def _ingesting_provider(self, workspace_id: str, kb_id: str) -> Ingestable | None:
         """The KB's provider when it is provider-backed, or `None` for a

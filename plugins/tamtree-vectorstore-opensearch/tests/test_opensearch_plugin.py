@@ -638,3 +638,16 @@ async def test_the_same_width_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> 
     await adapter.ensure_collection("ws", "kb", 4)
     names = [name for name, _ in client.calls]
     assert "count" not in names and "indices.delete" not in names
+
+
+def test_a_probe_failure_never_echoes_the_clients_raw_text() -> None:
+    """3.1: a client's message can quote an internal address or a response
+    body; the probe says what to do and names the error type only."""
+    from tamtree_vectorstore_opensearch import _probe_failure
+
+    class ConnectionError(Exception):
+        pass
+
+    detail = _probe_failure(ConnectionError("dial tcp 10.0.3.7:9200: refused; body=<secret>"))
+    assert "10.0.3.7" not in detail and "secret" not in detail
+    assert "ConnectionError" in detail

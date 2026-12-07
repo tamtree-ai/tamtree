@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import text
 from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
 
+from tamtree_server.store_egress import guard_store_params
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["CONNECTION_SELECT", "adapter_for_connection", "connection_params", "resolve_kb_adapter"]
@@ -49,6 +50,11 @@ async def adapter_for_connection(
     adapter = resolve_adapter(deps_registry, provider)
     if not isinstance(adapter, ConnectionConfigurable):
         raise UnknownVectorStoreError(provider, sorted(deps_registry.vector_stores()))
+    # 3.1: also at use, so a connection saved before the guard existed, or a
+    # host that now resolves somewhere else, is caught. Unlike an uninstalled
+    # plugin this is not operational: it is the policy saying no, and it raises
+    # `EgressPolicyError`, which a run reports as `workflow.egress_blocked`.
+    await guard_store_params(params)
     return adapter.for_connection(params=params, credential=credential)
 
 

@@ -37,6 +37,7 @@ from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.store_egress import EgressPolicyError, guard_store_params
 from tamtree_server.store_health import (
     StoreHealthOut,
     check_store_health,
@@ -190,6 +191,14 @@ def _coerce(field: ParamField, value: Any) -> Any:
     return str(value)
 
 
+async def _guard_hosts(params: dict[str, Any]) -> None:
+    """3.1: refuse a connection that points where this deployment must not go."""
+    try:
+        await guard_store_params(params)
+    except EgressPolicyError as error:
+        raise ApiError(422, "egress_blocked", str(error)) from error
+
+
 def validate_connection(
     deps: V1Deps, provider: str, params: dict[str, Any], credential_id: str | None
 ) -> dict[str, Any]:
@@ -240,6 +249,7 @@ async def create_connection(
     body: ConnectionCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ConnectionOut:
     params = validate_connection(deps, body.provider, body.params, body.credential_id)
+    await _guard_hosts(params)
     connection_id = str(uuid7())
     async with deps.db.begin() as conn:
         await set_tenant(conn, ctx.workspace_id)
@@ -292,6 +302,7 @@ async def update_connection(
             else body.credential_id
         )
         validated = validate_connection(deps, current.provider, params, credential_id)
+        await _guard_hosts(validated)
         fields: dict[str, Any] = {"params": json.dumps(validated), "credential_id": credential_id}
         if body.name is not None:
             fields["name"] = body.name

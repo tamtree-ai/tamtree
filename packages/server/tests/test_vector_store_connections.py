@@ -606,3 +606,30 @@ async def test_kb_health_probes_whatever_backs_the_kb(api: httpx.AsyncClient) ->
     ).json()
     body = (await api.post(f"/api/knowledge-bases/{kb['id']}/health", headers=CSRF)).json()
     assert body["ok"] is True
+
+
+# -- knowledge indexing 3.1: the egress guard -----------------------------------
+
+
+async def test_a_connection_to_a_private_address_is_refused_at_save(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    refused = await _connection(
+        api, admin_engine, name="Sneaky", params={"endpoint": "http://169.254.169.254"}
+    )
+    assert refused.status_code == 422, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "egress_blocked"
+    assert "TAMTREE_VECTOR_STORE_PRIVATE_HOSTS" in error["message"]
+
+
+async def test_an_operator_named_private_host_is_saved(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    monkeypatch.setenv("TAMTREE_VECTOR_STORE_PRIVATE_HOSTS", "localhost")
+    saved = await _connection(
+        api, admin_engine, name="Local store", params={"endpoint": "http://localhost:6333"}
+    )
+    assert saved.status_code == 201, saved.text

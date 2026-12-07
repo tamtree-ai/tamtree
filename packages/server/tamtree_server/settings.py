@@ -349,6 +349,13 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # Knowledge indexing 3.1: private hosts a vector-store connection may reach
+    # where TAMTREE_EGRESS_BLOCK_PRIVATE is on — a self-hosted store on the
+    # private network. Comma-separated host names; each also matches its
+    # subdomains. Compose sets its bundled services (`qdrant,opensearch`).
+    vector_store_private_hosts: str = Field(
+        default="", validation_alias="TAMTREE_VECTOR_STORE_PRIVATE_HOSTS"
+    )
     # §17.13 Cloud Functions on AWS. The principal a customer's role trusts —
     # this Tamtree's own AWS identity. Blank asks STS who we are
     # (GetCallerIdentity), which is right for an IAM user or a role without a
@@ -914,6 +921,14 @@ class Settings(BaseSettings):
         `tamtree_threads` role in deployment, falling back to the admin URL for
         a single-superuser dev box."""
         return self.threads_database_url or self.database_url
+
+    def vector_store_private_hosts_effective(self) -> list[str]:
+        """The operator's allowlist of private vector-store hosts, normalized."""
+        return [
+            entry.strip().lower().rstrip(".")
+            for entry in self.vector_store_private_hosts.split(",")
+            if entry.strip()
+        ]
 
     def egress_block_private_effective(self) -> bool:
         """SEC-C1 default: block private ranges in prod, allow in dev/Compose."""

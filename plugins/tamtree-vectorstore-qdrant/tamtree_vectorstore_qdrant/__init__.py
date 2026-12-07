@@ -257,7 +257,17 @@ class QdrantAdapter(VectorStoreAdapterBase):
         try:
             await self._client.get_collections()
         except Exception as error:
-            return ProviderHealth(ok=False, detail=f"{type(error).__name__}: {error}"[:300])
+            # 3.1: what to do, not the client's raw text, which can quote an
+            # internal address or a response body.
+            status = getattr(error, "status_code", None)
+            if status in (401, 403):
+                return ProviderHealth(
+                    ok=False, detail="The store refused this connection's API key."
+                )
+            return ProviderHealth(
+                ok=False,
+                detail=f"Could not reach the store at that address ({type(error).__name__}).",
+            )
         return ProviderHealth(ok=True, latency_ms=(time.monotonic() - started) * 1000)
 
     @staticmethod

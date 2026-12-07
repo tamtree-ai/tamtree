@@ -65,6 +65,7 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeRetrievalService,
     UnknownKnowledgeProviderError,
 )
+from tamtree_server.store_egress import EgressPolicyError
 from tamtree_server.store_health import (
     StoreHealthOut,
     check_store_health,
@@ -1202,6 +1203,9 @@ async def search_kb(
     except StoreUnavailableError as error:
         # ADR D1, decision 7: never an empty result — say the store is down.
         raise ApiError(503, "store_unavailable", str(error)) from error
+    except EgressPolicyError as error:
+        # 3.1: the connection points where this deployment must not go.
+        raise ApiError(422, "egress_blocked", str(error)) from error
     except KnowledgeProviderError as error:
         raise ApiError(502, "provider_error", str(error)) from error
     return KbSearchResponse(

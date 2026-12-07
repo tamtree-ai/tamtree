@@ -64,6 +64,11 @@ config:
   # SEC-C1: block egress to private IP ranges in prod. Set false only on a
   # trusted private network where flows must reach internal hosts.
   egressBlockPrivate: true
+  # Private hosts a vector-store connection may reach although private ranges
+  # are blocked: a self-hosted Qdrant or OpenSearch inside the cluster or VPC.
+  # Comma-separated names; each also matches its subdomains (knowledge
+  # indexing 3.1). Empty: no private store host is reachable.
+  vectorStorePrivateHosts: ""
   temporal:
     # BYO: point at the official Temporal chart's frontend service when
     # temporal.enabled=false, e.g. "temporal-frontend.temporal.svc:7233".

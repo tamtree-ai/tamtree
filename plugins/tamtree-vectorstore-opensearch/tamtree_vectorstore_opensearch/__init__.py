@@ -867,15 +867,24 @@ def _looks_serverless(url: str) -> bool:
 
 
 def _probe_failure(error: Exception) -> str:
-    """One sentence a person can act on, for the three failures that actually
-    happen: wrong credential, unreachable host, everything else."""
-    text = str(error)
+    """One sentence a person can act on, for the failures that actually happen.
+
+    Never the client's raw text (3.1): it can quote an internal address or a
+    response body, which turns a probe into a way to map a network."""
     status = getattr(error, "status_code", None)
     if status in (401, 403):
         return "The cluster refused this credential — check the mode matches the credential type."
     if status == 404:
         return "Reached the endpoint, but it does not answer as an OpenSearch cluster."
-    return f"Could not reach the cluster: {text}"
+    name = type(error).__name__
+    if "SSL" in name or "Certificate" in name:
+        return (
+            "The cluster's TLS certificate was not accepted — check the CA path, or turn off"
+            " certificate checks for a test cluster."
+        )
+    if "Timeout" in name:
+        return "The cluster did not answer in time."
+    return f"Could not reach the cluster at that address ({name})."
 
 
 def _scope(workspace_id: str, kb_id: str) -> list[dict[str, Any]]:

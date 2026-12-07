@@ -574,6 +574,15 @@ async def probe_extension(
             raise ApiError(
                 422, "validation_error", f"credential {body.credential_id!r} not found"
             ) from error
+    if group == GROUP_VECTOR_STORES:
+        # 3.1: a probe dials the candidate URL, so the egress guard applies
+        # before it does, exactly as it will at save.
+        from tamtree_server.store_egress import EgressPolicyError, guard_store_params
+
+        try:
+            await guard_store_params(dict(body.config))
+        except EgressPolicyError as error:
+            raise ApiError(422, "egress_blocked", str(error)) from error
     probe = getattr(implementation, "probe", None)
     if not callable(probe):  # pragma: no cover — refused at boot (`register`)
         raise ApiError(500, "internal", f"{name!r} declares supports_probe but has no probe()")

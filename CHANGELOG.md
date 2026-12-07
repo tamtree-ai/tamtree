@@ -83,6 +83,20 @@ section as the GitHub Release notes (see `RELEASING.md`).
   and errors say what to do. Searching without the knowledge base's filters or
   floor, and searching as a particular person, are for people who can change
   the knowledge base.
+- **Vector-store connections obey the egress policy. Action needed if your
+  store is on a private network.** Where private addresses are blocked
+  (`TAMTREE_EGRESS_BLOCK_PRIVATE`, on by default in production), a Qdrant,
+  OpenSearch or other vector-store connection that points at a private
+  address is now refused when it is saved, tested or used. If your store runs
+  on your private network, list its host in the new
+  `TAMTREE_VECTOR_STORE_PRIVATE_HOSTS` (comma-separated; each name also covers
+  its subdomains; Helm: `config.vectorStorePrivateHosts`). Compose sets it to
+  its bundled `qdrant,opensearch` services, so the bundled stores keep working.
+  Connection tests and health checks no longer show a store client's raw error
+  text, which could quote internal addresses; they say what to check instead.
+- **The image includes the Qdrant and OpenSearch adapters.** A knowledge base
+  can be connected to either without rebuilding the image. Neither is a
+  default store: you still add a connection and choose it.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

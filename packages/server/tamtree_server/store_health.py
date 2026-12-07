@@ -18,6 +18,7 @@ nobody could afford to run often.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -28,6 +29,8 @@ from tamtree_plugin_sdk.knowledge_provider import HealthCheckable
 
 from tamtree_server.bounded_cache import BoundedTTLCache
 from tamtree_server.retrieval_budget import RetrievalBudget
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["CACHE_TTL_S", "StoreHealthOut", "check_store_health", "host_breakers", "host_budget"]
 
@@ -112,9 +115,14 @@ async def check_store_health(
                 checked_at=datetime.now(UTC),
             )
         except Exception as error:
+            # 3.1: the type and what to do, never the raw text — a store
+            # client's message can quote an internal address or a response
+            # body, which is an oracle for whoever is pointing connections
+            # around. The whole of it goes to the log for an operator.
+            logger.warning("store health probe failed for %s", cache_key, exc_info=True)
             result = StoreHealthOut(
                 ok=False,
-                detail=f"{type(error).__name__}: {error}"[:300],
+                detail=f"Could not reach the store ({type(error).__name__}).",
                 breaker=breaker,
                 checked_at=datetime.now(UTC),
             )

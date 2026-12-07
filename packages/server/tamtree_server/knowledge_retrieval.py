@@ -50,6 +50,7 @@ from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, Chunk
 
 from tamtree_server.context_packing import PackOrder
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.knowledge_generations import index_key
 from tamtree_server.knowledge_pipeline import StageRef, parse_query_pipeline
 from tamtree_server.knowledge_providers import (
     MAX_NEIGHBOR_RADIUS,
@@ -333,7 +334,7 @@ class KnowledgeRetrievalService:
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
                         " distance_metric, vector_store, vector_store_connection_id,"
                         " retriever_neighbor_radius, rerank_profile, rerank_top_n,"
-                        " query_pipeline, restricted, status,"
+                        " query_pipeline, restricted, status, active_generation, embed_model,"
                         " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = knowledge_bases.id)"
                         " AS corpus_documents,"
                         " (SELECT coalesce(sum(d.token_count), 0) FROM kb_documents d"
@@ -377,6 +378,8 @@ class KnowledgeRetrievalService:
             restricted=bool(row.restricted),
             corpus_documents=int(row.corpus_documents or 0),
             corpus_tokens=int(row.corpus_tokens or 0),
+            index_key=index_key(kb_id, int(row.active_generation or 0)),
+            embed_model=str(row.embed_model or ""),
         )
 
 

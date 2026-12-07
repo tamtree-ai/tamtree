@@ -51,10 +51,10 @@ from tamtree_plugin_sdk.knowledge_provider import Deletable
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.deps import workspace_tx as _tx
+from tamtree_server.knowledge_generations import generation_targets
 from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.run_cascade import delete_runs, reclaim_run_objects
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
-from tamtree_server.vector_store_connections import resolve_kb_adapter
 
 __all__ = ["privacy_router"]
 
@@ -119,18 +119,22 @@ async def _erase_kb_documents(
         kb_id = str(row.kb_id)
         try:
             if row.backing == "vector_store":
-                adapter = await resolve_kb_adapter(
+                # 2.2: from every generation, active and building alike. An
+                # erase that missed the one a rebuild is filling would bring
+                # the document back at the swap.
+                for target in await generation_targets(
                     conn,
                     deps.registry,
                     workspace_id=workspace_id,
+                    kb_id=kb_id,
                     vector_store=str(row.vector_store or ""),
                     connection_id=(
                         str(row.vector_store_connection_id)
                         if row.vector_store_connection_id is not None
                         else None
                     ),
-                )
-                await adapter.delete(workspace_id, kb_id, document_id=doc_id)
+                ):
+                    await target.adapter.delete(workspace_id, target.key, document_id=doc_id)
             elif row.backing == "provider":
                 provider = await resolve_provider(
                     deps.registry,

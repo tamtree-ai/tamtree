@@ -54,6 +54,13 @@ from tamtree_server.knowledge_errors import (
     as_knowledge_error,
     knowledge_error,
 )
+from tamtree_server.knowledge_generations import (
+    ACTIVE,
+    Generation,
+    ensure_index,
+    generation_targets,
+    write_generation,
+)
 from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
@@ -356,6 +363,15 @@ class ChunkWriter:
         from tamtree_ai.embeddings import embed_texts
         from tamtree_ai.models import provider_failure
 
+        # 2.2: the generation this write lands in, and the adapter bound to
+        # its connection. While a rebuild runs that is the building one, and
+        # its own profile and model are the ones to embed with and guard by:
+        # the KB row's describe the generation search reads.
+        target, adapter = await self._target(adapter, workspace_id, kb_id)
+        if target.state != ACTIVE:
+            embed_profile, embed_model = target.embed_profile, target.embed_model
+        key = target.key
+
         profile = (
             await self._models.resolve_profile(workspace_id, embed_profile)
             if embed_profile
@@ -422,7 +438,7 @@ class ChunkWriter:
         if heartbeat is not None:
             heartbeat()
         try:
-            await adapter.ensure_collection(workspace_id, kb_id, dim)
+            built_metric = await ensure_index(adapter, workspace_id, key, dim, target.metric)
         except CollectionWidthError as error:
             # The store holds this KB's vectors at another width: the model
             # changed (a cleared `embed_model` let the guard above through).
@@ -444,7 +460,7 @@ class ChunkWriter:
         # other store still deletes first.
         prunable = isinstance(adapter, DocumentPrunable)
         if not prunable:
-            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+            await adapter.delete(workspace_id, key, document_id=document_id)
         chunks = [
             Chunk(
                 # 1.7: deterministic, so a retried upsert overwrites rather
@@ -465,24 +481,91 @@ class ChunkWriter:
             )
             for ordinal, (piece, vector) in enumerate(zip(pieces, vectors, strict=True))
         ]
-        await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
+        await _upsert_with_heartbeat(adapter, workspace_id, key, chunks, heartbeat=heartbeat)
         if prunable:
             await adapter.delete_document_except(  # type: ignore[attr-defined]
-                workspace_id, kb_id, document_id, [chunk.id for chunk in chunks]
+                workspace_id, key, document_id, [chunk.id for chunk in chunks]
             )
         # And after: a delete that ran between the check above and the upsert
         # deleted vectors that did not exist yet, and these would outlive it.
         if not await self._document_exists(workspace_id, document_id):
-            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+            await adapter.delete(workspace_id, key, document_id=document_id)
             raise _document_deleted()
         if heartbeat is not None:
             heartbeat()
-        await self._record_embedding(workspace_id, kb_id, batch, dim)
+        await self._record_embedding(
+            workspace_id, kb_id, batch, dim, target=target, built_metric=built_metric
+        )
         await self.ledger_embedding(
             workspace_id, batch, node_id=ledger_node_id, run_id=run_id or None
         )
-        token_count = await self._record_document(workspace_id, document_id, chunks)
+        token_count = await self._record_document(
+            workspace_id, document_id, chunks, generation_id=target.id
+        )
         return StoredChunks(chunk_count=len(chunks), embed_dim=dim, token_count=token_count)
+
+    async def _target(
+        self, adapter: VectorStoreAdapter, workspace_id: str, kb_id: str
+    ) -> tuple[Generation, VectorStoreAdapter]:
+        """The generation a write lands in, with its adapter (2.2).
+
+        The caller's adapter is bound to the KB's connection, which is the
+        active generation's; a building one may live in another (a store
+        move), and gets the adapter of its own."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            target = await write_generation(conn, kb_id)
+            if target is None:  # not a vector-store KB; nothing records it
+                return Generation(kb_id=kb_id, generation=0, state=ACTIVE, connection_id=None), (
+                    adapter
+                )
+            if target.state != ACTIVE and target.connection_id is not None:
+                adapter = await resolve_kb_adapter(
+                    conn,
+                    self._registry,
+                    workspace_id=workspace_id,
+                    vector_store="",
+                    connection_id=target.connection_id,
+                )
+        return target, adapter
+
+    async def delete_document(
+        self, adapter: VectorStoreAdapter, workspace_id: str, kb_id: str, document_id: str
+    ) -> None:
+        """Delete a document's chunks from every generation of its KB (2.2): a
+        document can be in the active and the building one at once, and a
+        delete that left either would bring it back at the swap."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT vector_store, vector_store_connection_id"
+                        " FROM knowledge_bases WHERE id = :kb"
+                    ),
+                    {"kb": kb_id},
+                )
+            ).first()
+            if row is None:
+                return
+            connection_id = (
+                str(row.vector_store_connection_id)
+                if row.vector_store_connection_id is not None
+                else None
+            )
+            targets = await generation_targets(
+                conn,
+                self._registry,
+                workspace_id=workspace_id,
+                kb_id=kb_id,
+                vector_store=str(row.vector_store or ""),
+                connection_id=connection_id,
+                adapter=adapter,
+            )
+        if not targets:
+            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+        for target in targets:
+            await target.adapter.delete(workspace_id, target.key, document_id=document_id)
 
     async def _document_exists(self, workspace_id: str, document_id: str) -> bool:
         async with self._engine.begin() as conn:
@@ -500,7 +583,12 @@ class ChunkWriter:
             raise _document_deleted()
 
     async def _record_document(
-        self, workspace_id: str, document_id: str, chunks: list[Chunk]
+        self,
+        workspace_id: str,
+        document_id: str,
+        chunks: list[Chunk],
+        *,
+        generation_id: str | None = None,
     ) -> int:
         """What Studio shows about a document, written where Studio reads it.
 
@@ -520,10 +608,12 @@ class ChunkWriter:
             await conn.execute(
                 text(
                     "UPDATE kb_documents SET chunk_count = :chunks, token_count = :tokens,"
-                    " metadata_keys = :keys, updated_at = now()"
+                    " metadata_keys = :keys, generation_id = :generation, updated_at = now()"
                     " WHERE id = :doc AND workspace_id = :ws"
                 ),
                 {
+                    # 2.2: the generation that now holds it.
+                    "generation": generation_id,
                     "chunks": len(chunks),
                     "tokens": tokens,
                     "keys": keys,
@@ -533,7 +623,16 @@ class ChunkWriter:
             )
         return tokens
 
-    async def _record_embedding(self, workspace_id: str, kb_id: str, batch: Any, dim: int) -> None:
+    async def _record_embedding(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        batch: Any,
+        dim: int,
+        *,
+        target: Generation | None = None,
+        built_metric: str | None = None,
+    ) -> None:
         """Stamp the KB with what its vectors were produced by (P3.4).
 
         `embed_dim` was already written by `ensure_collection`; this adds the
@@ -550,14 +649,32 @@ class ChunkWriter:
         model = f"{batch.provider}/{batch.model}"
         async with self._engine.begin() as conn:
             await set_tenant(conn, workspace_id)
-            await conn.execute(
-                text(
-                    "UPDATE knowledge_bases SET embed_model = :model, embed_dim = :dim,"
-                    " updated_at = now()"
-                    " WHERE id = :kb AND workspace_id = :ws AND embed_model = ''"
-                ),
-                {"model": model, "dim": dim, "kb": kb_id, "ws": workspace_id},
-            )
+            # 2.2: the KB row is the active generation's record. A building
+            # generation's vectors are not what search reads yet.
+            if target is None or target.state == ACTIVE:
+                await conn.execute(
+                    text(
+                        "UPDATE knowledge_bases SET embed_model = :model, embed_dim = :dim,"
+                        " updated_at = now()"
+                        " WHERE id = :kb AND workspace_id = :ws AND embed_model = ''"
+                    ),
+                    {"model": model, "dim": dim, "kb": kb_id, "ws": workspace_id},
+                )
+            if target is not None and target.id is not None:
+                await conn.execute(
+                    text(
+                        "UPDATE kb_index_generations SET embed_model = :model, dim = :dim"
+                        " WHERE id = :id AND embed_model = ''"
+                    ),
+                    {"model": model, "dim": dim, "id": target.id},
+                )
+                if built_metric is not None:
+                    # The collection was built before metrics were honoured,
+                    # so it has the one it has; record that, not the wish.
+                    await conn.execute(
+                        text("UPDATE kb_index_generations SET metric = :metric WHERE id = :id"),
+                        {"metric": built_metric, "id": target.id},
+                    )
 
     async def ledger_embedding(
         self, workspace_id: str, batch: Any, *, node_id: str, run_id: str | None
@@ -784,7 +901,7 @@ class KnowledgeIndexService:
                 # An item that redacted or trimmed down to nothing is still a
                 # real answer: the document exists and holds no chunks. Recorded
                 # rather than left half-written, so the next run skips it.
-                await adapter.delete(workspace_id, kb_id, document_id=document_id)
+                await self._writer.delete_document(adapter, workspace_id, kb_id, document_id)
                 chunk_count = 0
             else:
                 result = await self._writer.write(

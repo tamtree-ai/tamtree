@@ -46,7 +46,15 @@ from tamtree_server.deps import workspace_tx as _tx
 from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.keyset import PageLimit, keyset
-from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
+from tamtree_server.knowledge_generations import (
+    active_generation,
+    empty_index,
+    generation_targets,
+    index_key,
+    mirror_active_generation,
+    reset_generations,
+)
+from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND, EmbeddingDriftError
 from tamtree_server.knowledge_pipeline import (
     KbPipeline,
     KbQueryPipeline,
@@ -252,10 +260,15 @@ async def _delete_from_store(
     if row is None or row.backing is None:
         return
     if row.backing == "vector_store":
-        adapter = await resolve_kb_adapter(
+        # 2.2: every generation — a document may be in the active one and the
+        # one a rebuild is filling, and a delete that missed either would bring
+        # it back at the swap. A whole-KB purge drops each collection, so the
+        # next write may build it at another width or metric.
+        targets = await generation_targets(
             conn,
             deps.registry,
             workspace_id=workspace_id,
+            kb_id=kb_id,
             vector_store=str(row.vector_store or ""),
             connection_id=(
                 str(row.vector_store_connection_id)
@@ -263,10 +276,11 @@ async def _delete_from_store(
                 else None
             ),
         )
-        if document_ids is None:
-            await adapter.delete(workspace_id, kb_id)
-        for document_id in document_ids or []:
-            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+        for target in targets:
+            if document_ids is None:
+                await empty_index(target.adapter, workspace_id, target.key)
+            for document_id in document_ids or []:
+                await target.adapter.delete(workspace_id, target.key, document_id=document_id)
         return
     provider = await resolve_provider(
         deps.registry, workspace_id, str(row.provider or ""), dict(row.provider_config or {})
@@ -942,6 +956,20 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 raise ApiError(
                     409, "conflict", f"a knowledge base named {body.name!r} already exists"
                 ) from error
+            # 2.2: the active generation follows the KB's index settings. A
+            # move purged the old store above, and an empty KB changing its
+            # metric drops its empty collection so the next write builds it
+            # with the new one; either way the KB starts one empty generation.
+            metric_changed = (
+                "distance_metric" in fields
+                and fields["distance_metric"] != existing.distance_metric
+            )
+            if store_changed or (metric_changed and int(existing.chunk_count) == 0):
+                if metric_changed and not store_changed:
+                    await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
+                await reset_generations(conn, kb_id)
+            elif {"embed_profile", "embed_model", "embed_dim", "distance_metric"} & set(fields):
+                await mirror_active_generation(conn, kb_id)
         return await _load(conn, kb_id)
 
 
@@ -1206,6 +1234,10 @@ async def search_kb(
     except EgressPolicyError as error:
         # 3.1: the connection points where this deployment must not go.
         raise ApiError(422, "egress_blocked", str(error)) from error
+    except EmbeddingDriftError as error:
+        # 2.2: the question would be embedded by another model than the
+        # passages were. The message says what to do.
+        raise ApiError(409, "embedding_drift", error.error.message) from error
     except KnowledgeProviderError as error:
         raise ApiError(502, "provider_error", str(error)) from error
     return KbSearchResponse(
@@ -1926,12 +1958,24 @@ async def list_document_chunks(
     async with _tx(deps, ctx.workspace_id) as conn:
         found = (
             await conn.execute(
-                text("SELECT 1 FROM kb_documents WHERE id = :id AND kb_id = :kb"),
+                text(
+                    # 2.2: read from the generation that holds the document; a
+                    # document added mid-rebuild is only in the building one.
+                    "SELECT g.generation, g.connection_id FROM kb_documents d"
+                    " LEFT JOIN kb_index_generations g ON g.id = d.generation_id"
+                    " WHERE d.id = :id AND d.kb_id = :kb"
+                ),
                 {"id": document_id, "kb": kb_id},
             )
         ).first()
         if found is None:
             raise ApiError(404, "not_found", f"document {document_id} not found")
+        holder = await active_generation(conn, kb_id)
+        generation = (
+            int(found.generation)
+            if found.generation is not None
+            else (holder.generation if holder is not None else 0)
+        )
         kb = (
             await conn.execute(
                 text(
@@ -1954,7 +1998,9 @@ async def list_document_chunks(
                 workspace_id=ctx.workspace_id,
                 vector_store=str(kb.vector_store or ""),
                 connection_id=(
-                    str(kb.vector_store_connection_id)
+                    str(found.connection_id)
+                    if found.connection_id is not None
+                    else str(kb.vector_store_connection_id)
                     if kb.vector_store_connection_id is not None
                     else None
                 ),
@@ -1971,7 +2017,9 @@ async def list_document_chunks(
     position = 0
     more = False
     try:
-        async for chunk in adapter.iter_chunks(ctx.workspace_id, kb_id, document_id=document_id):
+        async for chunk in adapter.iter_chunks(
+            ctx.workspace_id, index_key(kb_id, generation), document_id=document_id
+        ):
             if position >= offset + limit:
                 more = True
                 break
@@ -2708,6 +2756,10 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
             ),
             {"kb": kb_id},
         )
+        # 2.2: the purge dropped every generation's collection; the KB has one
+        # empty generation again, on its current settings. (In place until
+        # 2.3 makes a re-index build a new generation and swap.)
+        await reset_generations(conn, kb_id)
         # P6.1: clear the change-detection state as well, or D-K7's skip turns
         # this into a no-op for every document whose bytes and settings are
         # unchanged. Re-index means *rebuild the vectors*; the skip exists to

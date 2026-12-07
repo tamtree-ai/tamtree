@@ -1371,7 +1371,9 @@ class ServerIngestor:
             # is a crawl or a folder, whose content is the children it found.
             if fetched and not ctx.emitted_uris:
                 warnings.append(_no_text_warning(fetched))
-            await adapter.delete(plan.workspace_id, plan.kb_id, document_id=plan.document_id)
+            await self._writer.delete_document(
+                adapter, plan.workspace_id, plan.kb_id, plan.document_id
+            )
             # Recorded even though nothing was indexed: "these bytes under this
             # config produce no chunks" is a real result, and re-deriving it
             # every sync would re-parse the document forever.
@@ -1882,7 +1884,7 @@ class ServerIngestor:
             return
         for row in stale:
             child_id = str(row.id)
-            await adapter.delete(plan.workspace_id, plan.kb_id, document_id=child_id)
+            await self._writer.delete_document(adapter, plan.workspace_id, plan.kb_id, child_id)
             # A fetched child still waiting to be ingested holds its bytes; the
             # row is going, so they go too (ADR D1: no originals left behind).
             await self._delete_objects([_as_dict(row.source_config).get("content_ref")])

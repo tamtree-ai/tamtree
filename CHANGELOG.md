@@ -127,6 +127,16 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **A knowledge base's index is versioned, and search checks the model.**
+  Groundwork for rebuilding a knowledge base without taking it offline: each
+  knowledge base's collection is now recorded as a generation, with the
+  embedding model and width that made it. Existing collections keep their
+  names. Deleting a document, or erasing someone's data, now removes it from
+  every generation. Search now refuses to compare a question embedded by one
+  model with passages from another, which used to return unrelated results
+  without any error. That happens when the workspace's default embedding model
+  or a profile changes under a knowledge base. The error says to re-index, or
+  to set the model back. Adds migration `1796200000`.
 - **A knowledge base's distance metric is used by the store.** Qdrant and
   OpenSearch used to build every collection for cosine whatever the knowledge
   base chose. New collections are now built with its metric (cosine, dot or

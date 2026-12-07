@@ -120,6 +120,37 @@ class KbRetrievalConfig:
     #: G2: searched only for a known end user, through a source that can
     #: filter by them.
     restricted: bool = False
+    #: 2.2: the active generation's index key (`index_key(kb_id, n)`), which
+    #: is what goes in the adapter's `kb_id` slot; empty means the KB's id.
+    index_key: str = ""
+    #: 2.2: the model the active generation's vectors were made with. A query
+    #: embedded by another is refused rather than compared against them.
+    embed_model: str = ""
+
+
+def _guard_query_model(indexed_with: str, profile: dict[str, Any]) -> None:
+    """Refuse a query embedded by another model than the one that made the
+    knowledge base's vectors (2.2).
+
+    Comparing a question from one embedding space with passages from another
+    returns results, and they are noise: nothing errors, so nothing tells
+    anyone. The write side has refused this since P3.4; this is the read side.
+    It fires when the KB's embedding profile now resolves to another model
+    than its vectors came from, such as when the workspace's default
+    embedding model changed or a profile was pointed at another model. Silent
+    when the KB has recorded no model yet."""
+    if not indexed_with:
+        return
+    resolved = f"{profile.get('provider', '')}/{profile.get('model', '')}"
+    if resolved == indexed_with:
+        return
+    from tamtree_server.knowledge_indexing import EmbeddingDriftError
+
+    raise EmbeddingDriftError(
+        f"This knowledge base was indexed with {indexed_with}, but its embedding model is"
+        f" now {resolved}, so a search would compare questions and passages from two"
+        " different models. Re-index the knowledge base, or set its embedding model back."
+    )
 
 
 def register(registry: PluginRegistrar) -> None:
@@ -247,11 +278,15 @@ class VectorStoreProvider:
         # silent — the agent tool and the playground both show it.
         degraded: list[str] = []
         adapter = await self._adapter(workspace_id)
+        # 2.2: the active generation's collection, not necessarily the KB id.
+        key = config.index_key or kb_id
         embedding: list[float] | None = None
         if effective_mode != "keyword":
             try:
                 embedding = await self._budget.run(
-                    lambda: self._embed_query(workspace_id, config.embed_profile, query)
+                    lambda: self._embed_query(
+                        workspace_id, config.embed_profile, query, indexed_with=config.embed_model
+                    )
                 )
             except Exception as error:
                 if not is_transient(error):
@@ -276,7 +311,7 @@ class VectorStoreProvider:
             call=lambda: self._dispatch(
                 adapter,
                 workspace_id,
-                kb_id,
+                key,
                 query,
                 k=fetch_k,
                 mode=effective_mode,
@@ -332,9 +367,7 @@ class VectorStoreProvider:
         seen = {s.chunk.id for s in scored}
         try:
             context = await self._budget.run(
-                lambda: self._neighbors(
-                    adapter, workspace_id, kb_id, scored, effective_radius, seen
-                ),
+                lambda: self._neighbors(adapter, workspace_id, key, scored, effective_radius, seen),
                 retries=0,
             )
         except Exception as error:
@@ -528,7 +561,9 @@ class VectorStoreProvider:
             metric=metric,
         )
 
-    async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
+    async def _embed_query(
+        self, workspace_id: str, embed_profile: str, query: str, *, indexed_with: str = ""
+    ) -> list[float]:
         from tamtree_ai.embeddings import embed_texts
 
         profile = (
@@ -542,6 +577,7 @@ class VectorStoreProvider:
                 if embed_profile
                 else "no embedding model configured — add one to the Embedding collection"
             )
+        _guard_query_model(indexed_with, profile)
         # P5.1: the registry is what makes a *registered* embedding provider
         # reachable (D-G7). Without it the in-process branch inside `embed_texts`
         # is dead code in production, and — worse for retrieval — a KB indexed by
@@ -564,7 +600,7 @@ class VectorStoreProvider:
         adapter = await self._adapter(workspace_id)
         if not isinstance(adapter, ChunkIterable):
             return None
-        return adapter.iter_chunks(workspace_id, kb_id)
+        return adapter.iter_chunks(workspace_id, self._config.index_key or kb_id)
 
     async def read_all(
         self,
@@ -586,7 +622,7 @@ class VectorStoreProvider:
         async def read() -> list[Chunk] | None:
             chunks: list[Chunk] = []
             used = 0
-            async for chunk in adapter.iter_chunks(workspace_id, kb_id):
+            async for chunk in adapter.iter_chunks(workspace_id, self._config.index_key or kb_id):
                 used += count(chunk.text)
                 if used > max_tokens:
                     return None

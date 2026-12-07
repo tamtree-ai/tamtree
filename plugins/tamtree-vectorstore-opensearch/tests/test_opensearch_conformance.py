@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 import tamtree_vectorstore_opensearch as plugin
 from tamtree_plugin_sdk import Chunk, CollectionWidthError
-from tamtree_plugin_sdk.testing import VectorStoreAdapterContract
+from tamtree_plugin_sdk.testing import CollectionLifecycleContract, VectorStoreAdapterContract
 from tamtree_plugin_sdk.vectorstore import ChunkFetchable, NeighborSearchable, VectorStoreAdapter
 from tamtree_vectorstore_opensearch import OpenSearchAdapter
 
@@ -119,6 +119,20 @@ class TestOpenSearchAdapter(VectorStoreAdapterContract):
         return _adapter(self.url, self.prefix)
 
 
+class TestOpenSearchCollectionLifecycle(CollectionLifecycleContract):
+    """`CollectionLifecycle` (2.17.0) against a real cluster."""
+
+    url: str = ""
+
+    @pytest.fixture(autouse=True)
+    def _bind(self, opensearch_url: str) -> None:
+        self.url = opensearch_url
+        self.prefix = _prefix()
+
+    def make_adapter(self) -> VectorStoreAdapter:
+        return _adapter(self.url, self.prefix)
+
+
 # -- the rest of the matrix ---------------------------------------------------
 
 _CAT = "the cat sat on the warm mat"
@@ -190,7 +204,7 @@ async def test_ensure_collection_records_the_width(opensearch_url: str) -> None:
     adapter = _adapter(opensearch_url, _prefix())
     ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
     await adapter.ensure_collection(ws, kb, 4)
-    assert await adapter._mapped_dim(adapter._index(ws, kb)) == 4
+    assert (await adapter._mapped_shape(adapter._index(ws, kb)))[0] == 4
 
 
 async def test_a_populated_index_is_never_dropped_for_another_width(opensearch_url: str) -> None:
@@ -202,20 +216,31 @@ async def test_a_populated_index_is_never_dropped_for_another_width(opensearch_u
     await adapter.upsert(ws, kb, [_chunk("doc", 0, "text", [1.0, 0.0, 0.0, 0.0])])
     with pytest.raises(CollectionWidthError):
         await adapter.ensure_collection(ws, kb, 8)
-    assert await adapter._mapped_dim(adapter._index(ws, kb)) == 4
+    assert (await adapter._mapped_shape(adapter._index(ws, kb)))[0] == 4
     assert len(await adapter.dense_search(ws, kb, [1.0, 0.0, 0.0, 0.0], 5)) == 1
 
 
-async def test_an_emptied_index_is_rebuilt_at_the_new_width(opensearch_url: str) -> None:
-    """OpenSearch will not alter a `knn_vector` dimension in place, so once a
-    re-index has purged the KB, the empty index is dropped and rebuilt."""
+async def test_an_emptied_index_is_dropped_not_rebuilt_in_place(opensearch_url: str) -> None:
+    """OpenSearch will not alter a `knn_vector` dimension in place. Since
+    2.17.0 `ensure_collection` refuses even an empty index of another width:
+    core drops the index it means to replace (`CollectionLifecycle.drop`)."""
     adapter = _adapter(opensearch_url, _prefix())
     ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
     await adapter.ensure_collection(ws, kb, 4)
     await adapter.upsert(ws, kb, [_chunk("doc", 0, "text", [1.0, 0.0, 0.0, 0.0])])
     await adapter.delete(ws, kb)
+    with pytest.raises(CollectionWidthError):
+        await adapter.ensure_collection(ws, kb, 8)
+    await adapter.drop(ws, kb)
     await adapter.ensure_collection(ws, kb, 8)
-    assert await adapter._mapped_dim(adapter._index(ws, kb)) == 8
+    assert (await adapter._mapped_shape(adapter._index(ws, kb)))[0] == 8
+
+
+async def test_create_writes_the_kbs_metric_into_the_mapping(opensearch_url: str) -> None:
+    adapter = _adapter(opensearch_url, _prefix())
+    ws, kb = str(uuid.uuid4()), str(uuid.uuid4())
+    await adapter.create(ws, kb, 4, "l2")
+    assert await adapter._mapped_shape(adapter._index(ws, kb)) == (4, "l2")
 
 
 async def test_upsert_twice_updates_rather_than_duplicates(opensearch_url: str) -> None:

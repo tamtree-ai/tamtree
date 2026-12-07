@@ -127,6 +127,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **A knowledge base's distance metric is used by the store.** Qdrant and
+  OpenSearch used to build every collection for cosine whatever the knowledge
+  base chose. New collections are now built with its metric (cosine, dot or
+  l2); existing ones keep the metric they were built with. Plugin authors:
+  contracts 2.17.0 add the optional `CollectionLifecycle` (`create`, `drop`,
+  `count`, `describe`) with `testing.CollectionLifecycleContract`, and
+  `ensure_collection` should no longer recreate even an empty collection of
+  another width. A store without `CollectionLifecycle` keeps working, but
+  safe rebuilds (coming next) will need it.
 - **Uploaded files are kept while their document exists.** Tamtree used to
   delete an uploaded file once it was indexed (after 24 hours in Assets), so
   changing a knowledge base's embedding model or splitting meant uploading

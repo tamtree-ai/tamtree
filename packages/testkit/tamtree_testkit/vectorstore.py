@@ -36,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
+    CollectionInfo,
+    CollectionMetricError,
     CollectionWidthError,
     ExtensionManifest,
     ParamField,
@@ -61,6 +63,8 @@ __all__ = [
 MEMORY_STORE = "memory"
 
 _Collections = dict[tuple[str, str], dict[str, Chunk]]
+#: A collection's width and metric, once it was created with them.
+_Shapes = dict[tuple[str, str], tuple[int, str]]
 _WORD = re.compile(r"\w+")
 
 
@@ -76,13 +80,16 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         params=[ParamField(name="label", label="Label", type="string", required=False)],
     )
 
-    def __init__(self, collections: _Collections | None = None) -> None:
+    def __init__(
+        self, collections: _Collections | None = None, shapes: _Shapes | None = None
+    ) -> None:
         self._collections: _Collections = collections if collections is not None else {}
+        self._shapes: _Shapes = shapes if shapes is not None else {}
 
     def for_connection(
         self, *, params: dict[str, Any], credential: dict[str, str]
     ) -> InMemoryVectorStore:
-        return InMemoryVectorStore(self._collections)
+        return InMemoryVectorStore(self._collections, self._shapes)
 
     def _rows(self, workspace_id: str, kb_id: str) -> dict[str, Chunk]:
         return self._collections.setdefault((workspace_id, kb_id), {})
@@ -106,15 +113,59 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
                 rows[chunk_id] = chunk.model_copy(update={"metadata": dict(metadata)})
 
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
-        """The width is whatever the held vectors have. Like a real store, a
-        populated collection of another width is refused, never emptied
-        (`CollectionWidthError`, 2.16.0); an empty one simply takes the new width."""
-        rows = self._rows(workspace_id, kb_id)
-        stored = next((len(c.embedding) for c in rows.values() if c.embedding), None)
-        if stored is not None and stored != dim:
+        """Like a real store, a collection of another width is refused, never
+        emptied (`CollectionWidthError`) — since 2.17.0 not even an empty one;
+        `drop` is how a collection makes way. One that was never created but
+        holds vectors (a suite seeding by `upsert`) has their width."""
+        key = (workspace_id, kb_id)
+        stored = self._shape(workspace_id, kb_id)
+        if stored is not None and stored[0] != dim:
             raise CollectionWidthError(
-                f"memory:{workspace_id}/{kb_id}", stored_dim=stored, requested_dim=dim
+                f"memory:{workspace_id}/{kb_id}", stored_dim=stored[0], requested_dim=dim
             )
+        self._shapes.setdefault(key, (dim, "cosine"))
+        self._rows(workspace_id, kb_id)
+
+    def _shape(self, workspace_id: str, kb_id: str) -> tuple[int, str] | None:
+        key = (workspace_id, kb_id)
+        if key in self._shapes:
+            return self._shapes[key]
+        rows = self._collections.get(key) or {}
+        width = next((len(c.embedding) for c in rows.values() if c.embedding), None)
+        return None if width is None else (width, "cosine")
+
+    # -- CollectionLifecycle (2.17.0) ----------------------------------------
+
+    async def create(self, workspace_id: str, key: str, dim: int, metric: str) -> None:
+        stored = self._shape(workspace_id, key)
+        target = f"memory:{workspace_id}/{key}"
+        if stored is not None:
+            if stored[0] != dim:
+                raise CollectionWidthError(target, stored_dim=stored[0], requested_dim=dim)
+            if stored[1] != metric:
+                raise CollectionMetricError(
+                    target, stored_metric=stored[1], requested_metric=metric
+                )
+        self._shapes[(workspace_id, key)] = (dim, metric)
+        self._rows(workspace_id, key)
+
+    async def drop(self, workspace_id: str, key: str) -> None:
+        self._collections.pop((workspace_id, key), None)
+        self._shapes.pop((workspace_id, key), None)
+
+    async def count(self, workspace_id: str, key: str) -> int:
+        return len(self._collections.get((workspace_id, key)) or {})
+
+    async def describe(self, workspace_id: str, key: str) -> CollectionInfo | None:
+        shape = self._shape(workspace_id, key)
+        if shape is None:
+            return None
+        return CollectionInfo(
+            dim=shape[0],
+            metric=shape[1],
+            count=await self.count(workspace_id, key),
+            fields=["document_id", "ord", "text"],
+        )
 
     async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
         rows = self._rows(workspace_id, kb_id)
@@ -160,6 +211,10 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         *,
         metric: str = "cosine",
     ) -> list[ScoredChunk]:
+        # The collection's own metric when it was created with one, as a
+        # store that binds it at creation computes whatever the caller says.
+        shape = self._shapes.get((workspace_id, kb_id))
+        metric = shape[1] if shape is not None else metric
         results = [
             ScoredChunk(chunk=chunk, score=_similarity(embedding, chunk.embedding, metric))
             for chunk in self._matching(workspace_id, kb_id, filters)
@@ -278,12 +333,13 @@ _current: InMemoryVectorStore | None = None
 #: its own registry and searches through the app's must see one store, not two.
 #: Tests stay apart by their fresh workspace and KB ids, as they did then.
 _SHARED: _Collections = {}
+_SHARED_SHAPES: _Shapes = {}
 
 
 def install_memory_store(registry: Any) -> InMemoryVectorStore:
     """Register a fresh `InMemoryVectorStore` as `memory` on a `PluginRegistry`."""
     global _current
-    store = InMemoryVectorStore(_SHARED)
+    store = InMemoryVectorStore(_SHARED, _SHARED_SHAPES)
     registry.register(GROUP_VECTOR_STORES, MEMORY_STORE, store, plugin="tamtree-testkit")
     _current = store
     return store
@@ -302,11 +358,12 @@ def memory_chunks(kb_id: str | None = None, *, document_id: str | None = None) -
 
     Across workspaces, as that query was under the admin engine: the KB id is
     unique on its own, and a test asserting isolation asks the store directly.
+    Every index generation of the KB (`{kb_id}-g{n}`) counts as the KB's.
     """
     found = [
         chunk
         for (_, kb), rows in current_memory_store()._collections.items()
-        if kb_id is None or kb == kb_id
+        if kb_id is None or kb == kb_id or kb.startswith(f"{kb_id}-g")
         for chunk in rows.values()
         if document_id is None or chunk.document_id == document_id
     ]

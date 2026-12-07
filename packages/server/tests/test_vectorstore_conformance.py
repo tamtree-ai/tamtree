@@ -17,10 +17,12 @@ import uuid
 from abc import ABC, abstractmethod
 
 import pytest
+from tamtree_plugin_sdk.testing import CollectionLifecycleContract
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     ChunkIterable,
+    CollectionLifecycle,
     CollectionWidthError,
     DocumentPrunable,
     NeighborSearchable,
@@ -202,14 +204,21 @@ async def test_a_populated_collection_is_never_dropped_for_another_width(
     assert [hit.chunk.id for hit in hits] == [kept.id]
 
 
-async def test_an_empty_collection_takes_a_new_width(harness: VectorStoreHarness) -> None:
-    """A re-index purges the KB first, so the switch it asked for still works."""
+async def test_an_empty_collection_is_dropped_to_take_a_new_width(
+    harness: VectorStoreHarness,
+) -> None:
+    """2.17.0: `ensure_collection` refuses even an empty collection of another
+    width. A re-index that switches models drops it (`CollectionLifecycle`)."""
     adapter = harness.make_adapter()
     ws, kb, doc = await harness.make_tenant()
     await adapter.ensure_collection(ws, kb, 4)
     await adapter.upsert(ws, kb, [_chunk(doc, 0, "old", [1.0, 0.0, 0.0, 0.0])])
     await adapter.delete(ws, kb)
+    with pytest.raises(CollectionWidthError):
+        await adapter.ensure_collection(ws, kb, 8)
 
+    assert isinstance(adapter, CollectionLifecycle)
+    await adapter.drop(ws, kb)
     await adapter.ensure_collection(ws, kb, 8)
     new = _chunk(doc, 0, "new", [0.0] * 7 + [1.0])
     await adapter.upsert(ws, kb, [new])
@@ -616,3 +625,17 @@ async def test_iter_chunks_reads_back_in_document_then_ord_order(
     other_ws, other_kb, _ = await harness.make_tenant()
     assert [chunk async for chunk in adapter.iter_chunks(other_ws, kb)] == []
     assert [chunk async for chunk in adapter.iter_chunks(other_ws, other_kb)] == []
+
+
+class TestQdrantCollectionLifecycle(CollectionLifecycleContract):
+    """`CollectionLifecycle` (2.17.0) against a real Qdrant, including the
+    Euclid metric's distance turned into a higher-is-better score."""
+
+    url: str = ""
+
+    @pytest.fixture(autouse=True)
+    def _bind(self, qdrant_container: str) -> None:
+        self.url = qdrant_container
+
+    def make_adapter(self) -> VectorStoreAdapter:
+        return QdrantAdapter(self.url, None)

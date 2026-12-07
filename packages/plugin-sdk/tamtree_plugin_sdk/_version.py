@@ -839,4 +839,14 @@ from typing import Final
 # Also in 2.16.0 (knowledge indexing 3.5a): `ClientCache`, a bounded LRU of
 # vendor clients keyed by a hash of the connection, closing an evicted client
 # only once no adapter that leased it is alive.
-CONTRACTS_VERSION: Final = "2.16.0"
+# 2.17.0 (knowledge indexing 2.1, index generations): additive —
+# `vectorstore.CollectionLifecycle`, an optional Protocol: `create(ws, key, dim,
+# metric)` (idempotent, honours the metric, never drops), `drop`, `count` and
+# `describe` → `CollectionInfo`. Core passes an index key in the `kb_id` slot
+# (`{kb_id}` for a KB's first generation, `{kb_id}-g{n}` after), so the data
+# plane is unchanged. `CollectionMetricError` joins `CollectionWidthError`.
+# `ensure_collection` no longer recreates even an empty collection of another
+# width; core drops through `CollectionLifecycle` instead. An adapter without
+# the Protocol keeps loading; core refuses to rebuild its KBs.
+# `testing.CollectionLifecycleContract` is the conformance suite.
+CONTRACTS_VERSION: Final = "2.17.0"

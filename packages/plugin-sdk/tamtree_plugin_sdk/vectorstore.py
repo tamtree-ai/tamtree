@@ -112,13 +112,46 @@ class CollectionWidthError(KnowledgeProviderError):
         )
 
 
+class CollectionMetricError(KnowledgeProviderError):
+    """`CollectionLifecycle.create` found the collection already there with
+    another distance metric (2.17.0). A store binds its metric at creation, so
+    the only way to change it is a new collection: a new index generation.
+    Not retryable."""
+
+    retryable: ClassVar[bool] = False
+
+    def __init__(self, target: str, *, stored_metric: str, requested_metric: str) -> None:
+        self.target = target
+        self.stored_metric = stored_metric
+        self.requested_metric = requested_metric
+        super().__init__(
+            f"collection {target!r} uses the {stored_metric} metric, not {requested_metric}"
+        )
+
+
+class CollectionInfo(BaseModel):
+    """What `CollectionLifecycle.describe` found (2.17.0).
+
+    `metric` is in `DISTANCE_METRICS`' vocabulary, `None` when the store keeps
+    a distance the platform has no name for. `fields` names the payload fields
+    the store indexes, for the attach-an-existing-collection flow to map."""
+
+    dim: int
+    metric: str | None = None
+    count: int = 0
+    fields: list[str] = Field(default_factory=list)
+
+
 @runtime_checkable
 class VectorStoreAdapter(Protocol):
     capabilities: AdapterCapabilities
 
     #: Create the KB's collection at `dim`, or leave it if it already has that
-    #: width. An **empty** collection of another width may be recreated; a
-    #: populated one is never dropped — raise `CollectionWidthError` (2.16.0).
+    #: width. A collection of another width is never dropped — raise
+    #: `CollectionWidthError` (2.16.0). Since 2.17.0 not even an empty one:
+    #: core drops a collection it means to replace through `CollectionLifecycle`.
+    #: An adapter written for 2.16.0 that still recreates an empty one keeps
+    #: working, because core only asks for another width on an empty collection.
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None: ...
 
     async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None: ...
@@ -298,6 +331,49 @@ class ChunkIterable(Protocol):
         """Every chunk of the KB (or of `document_id`), with its text and
         metadata, in `(document_id, ord)` order. Embeddings may be omitted —
         these are read to be read. Streams, so a large KB is never held whole."""
+        ...
+
+
+@runtime_checkable
+class CollectionLifecycle(Protocol):
+    """Optional capability (2.17.0): manage a collection as a whole.
+
+    A knowledge base's index is versioned (index generations, ADR "build new,
+    then swap"). Core addresses a generation by passing an opaque **index key**
+    in the `kb_id` slot of every call — the KB's id for its first generation,
+    `{kb_id}-g{n}` after — so search, upsert and delete need no change. What
+    they cannot express is building a collection at a chosen width *and
+    metric*, and removing one, which is what a rebuild does. This is that.
+
+    Every method still takes `workspace_id` first: the tenancy namespace is
+    unchanged, and a key that belongs to another workspace addresses a
+    collection that does not exist.
+
+    Optional for the reason `NeighborSearchable` records. Without it core
+    keeps `ensure_collection`, never builds a second generation in the store,
+    and refuses a rebuild rather than rebuilding in place.
+    """
+
+    async def create(self, workspace_id: str, key: str, dim: int, metric: str) -> None:
+        """Create the collection at `dim` with `metric` (in `DISTANCE_METRICS`).
+
+        Idempotent: if it exists with the same width and metric, that is
+        success, and two callers racing to create it both succeed. If it exists
+        with another width raise `CollectionWidthError`, with another metric
+        `CollectionMetricError`; never drop it."""
+        ...
+
+    async def drop(self, workspace_id: str, key: str) -> None:
+        """Remove the collection and everything in it. A missing one is a no-op."""
+        ...
+
+    async def count(self, workspace_id: str, key: str) -> int:
+        """How many chunks the collection holds; 0 when it does not exist."""
+        ...
+
+    async def describe(self, workspace_id: str, key: str) -> CollectionInfo | None:
+        """The collection's width, metric, count and indexed fields, or `None`
+        when it does not exist."""
         ...
 
 

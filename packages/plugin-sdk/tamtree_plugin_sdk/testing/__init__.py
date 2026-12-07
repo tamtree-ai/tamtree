@@ -9,6 +9,7 @@ these suites. Requires the `testing` extra
 from tamtree_plugin_sdk.testing.contracts import (
     ChunkEnricherContract,
     ChunkerContract,
+    CollectionLifecycleContract,
     CredentialProviderContract,
     CredentialSetupProviderContract,
     CuratedBackendContract,
@@ -55,6 +56,7 @@ __all__ = [
     "Cassette",
     "ChunkEnricherContract",
     "ChunkerContract",
+    "CollectionLifecycleContract",
     "CredentialProviderContract",
     "CredentialSetupProviderContract",
     "CuratedBackendContract",

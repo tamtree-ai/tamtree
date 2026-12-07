@@ -58,6 +58,8 @@ from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
     ClientCache,
+    CollectionInfo,
+    CollectionMetricError,
     CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
@@ -131,6 +133,7 @@ _SPACE_TYPE: Final[dict[str, str]] = {
     "dot": "innerproduct",
     "l2": "l2",
 }
+_METRIC_OF_SPACE: Final[dict[str, str]] = {space: metric for metric, space in _SPACE_TYPE.items()}
 
 #: Index names are lowercase and exclude `\ / * ? " < > | ,` and whitespace, and
 #: may not begin with `-`, `_` or `+`. Workspace and KB ids are UUIDs and already
@@ -574,42 +577,103 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
         """Create the KB's index with a k-NN mapping, if it is not there already.
 
-        **Created in the default metric's space, always**, because
-        `ensure_collection` carries `dim` and no metric — the KB's
-        `distance_metric` never reaches an external adapter, and the only route to
-        it would be reading `knowledge_bases` directly, which would mean declaring
-        the `database` permission a vector store has no business holding.
-        `space_type_for()` is written for all three metrics because that is the
-        mapping the platform needs the day the contract carries one; until then
-        `fixed_metric=True` states the consequence honestly and core refuses a
-        metric change on a populated KB. Recorded as a platform gap, not worked
-        around.
+        **Created in the default metric's space**, because `ensure_collection`
+        carries `dim` and no metric. Since 2.17.0 core creates a generation's
+        index through `create`, which carries the KB's metric; this remains for
+        a caller that only knows the width.
 
-        OpenSearch will not change a `knn_vector` dimension in place, so a
-        mismatched `dimension` is answered by dropping and recreating the index —
-        but only when it is **empty**. A populated index raises
-        `CollectionWidthError` instead: the width only changes with the embedding
-        model, and dropping it here would delete every other document's vectors
-        to index this one. A re-index purges the KB first, so it finds it empty.
+        OpenSearch will not change a `knn_vector` dimension in place. A
+        mismatched `dimension` raises `CollectionWidthError` and the index is
+        never dropped, not even an empty one (2.17.0): the width only changes
+        with the embedding model, dropping a populated index would delete every
+        other document's vectors to index this one, and core drops an index it
+        means to replace through `drop`.
         """
         client = await self._client()
         index = self._index(workspace_id, kb_id)
         if bool(await client.indices.exists(index=index)):
-            mapped = await self._mapped_dim(index)
-            if mapped == dim:
-                return
-            held = int(dict(await client.count(index=index)).get("count", 0))
-            if held:
+            mapped, _space = await self._mapped_shape(index)
+            if mapped != dim:
                 raise CollectionWidthError(index, stored_dim=int(mapped or 0), requested_dim=dim)
-            await client.indices.delete(index=index)
-        await client.indices.create(index=index, body=_index_body(dim))
+            return
+        await self._create_index(index, dim, DEFAULT_DISTANCE_METRIC)
 
-    async def _mapped_dim(self, index: str) -> int | None:
+    # -- CollectionLifecycle (2.17.0) ------------------------------------------
+
+    async def create(self, workspace_id: str, key: str, dim: int, metric: str) -> None:
+        """Create the index at `dim` in `metric`'s space, idempotently. The
+        `space_type` is fixed at creation, which is why it is honoured here."""
+        index = self._index(workspace_id, key)
+        if await self._exists(index):
+            await self._check_shape(index, dim, metric)
+            return
+        await self._create_index(index, dim, metric)
+
+    async def drop(self, workspace_id: str, key: str) -> None:
+        index = self._index(workspace_id, key)
+        if not await self._exists(index):
+            return
+        client = await self._client()
+        try:
+            await client.indices.delete(index=index)
+        except Exception:
+            if await self._exists(index):
+                raise  # dropped by someone else in between is fine; anything else is not
+
+    async def count(self, workspace_id: str, key: str) -> int:
+        index = self._index(workspace_id, key)
+        if not await self._exists(index):
+            return 0
+        client = await self._client()
+        return int(dict(await client.count(index=index)).get("count", 0))
+
+    async def describe(self, workspace_id: str, key: str) -> CollectionInfo | None:
+        index = self._index(workspace_id, key)
+        if not await self._exists(index):
+            return None
+        dim, space = await self._mapped_shape(index)
+        return CollectionInfo(
+            dim=int(dim or 0),
+            metric=_METRIC_OF_SPACE.get(space or ""),
+            count=await self.count(workspace_id, key),
+            fields=await self._mapped_fields(index),
+        )
+
+    async def _create_index(self, index: str, dim: int, metric: str) -> None:
+        client = await self._client()
+        try:
+            await client.indices.create(index=index, body=_index_body(dim, metric))
+        except Exception:
+            # Raced: created between the check and here. Success if it has the
+            # shape asked for, else the shape error.
+            if not await self._exists(index):
+                raise
+            await self._check_shape(index, dim, metric)
+
+    async def _check_shape(self, index: str, dim: int, metric: str) -> None:
+        mapped, space = await self._mapped_shape(index)
+        if mapped != dim:
+            raise CollectionWidthError(index, stored_dim=int(mapped or 0), requested_dim=dim)
+        if space is not None and space != space_type_for(metric):
+            raise CollectionMetricError(
+                index, stored_metric=_METRIC_OF_SPACE.get(space, space), requested_metric=metric
+            )
+
+    async def _properties(self, index: str) -> dict[str, Any]:
         client = await self._client()
         mapping: dict[str, Any] = dict(await client.indices.get_mapping(index=index))
-        properties = dict(mapping.get(index) or {}).get("mappings", {}).get("properties", {}) or {}
-        dimension = dict(properties.get("embedding") or {}).get("dimension")
-        return None if dimension is None else int(dimension)
+        return dict(dict(mapping.get(index) or {}).get("mappings", {}).get("properties", {}) or {})
+
+    async def _mapped_shape(self, index: str) -> tuple[int | None, str | None]:
+        embedding = dict((await self._properties(index)).get("embedding") or {})
+        dimension = embedding.get("dimension")
+        space = dict(embedding.get("method") or {}).get("space_type")
+        return (None if dimension is None else int(dimension)), (
+            None if space is None else str(space)
+        )
+
+    async def _mapped_fields(self, index: str) -> list[str]:
+        return sorted(await self._properties(index))
 
     async def _exists(self, index: str) -> bool:
         client = await self._client()
@@ -1017,7 +1081,7 @@ def _metadata_filters(filters: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [{"term": {f"metadata.{key}": value}} for key, value in filters.items()]
 
 
-def _index_body(dim: int) -> dict[str, Any]:
+def _index_body(dim: int, metric: str = DEFAULT_DISTANCE_METRIC) -> dict[str, Any]:
     """The per-KB index: one k-NN field, one analyzed text field, the rest exact.
 
     No `engine` is named in the HNSW method. OpenSearch picks its own default
@@ -1042,7 +1106,7 @@ def _index_body(dim: int) -> dict[str, Any]:
                     "dimension": dim,
                     "method": {
                         "name": "hnsw",
-                        "space_type": space_type_for(DEFAULT_DISTANCE_METRIC),
+                        "space_type": space_type_for(metric),
                     },
                 },
                 # The standard analyzer, which is what makes BM25 scoring real

@@ -114,6 +114,9 @@ from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     ChunkIterable,
+    CollectionLifecycle,
+    CollectionMetricError,
+    CollectionWidthError,
     NeighborSearchable,
     ScoredChunk,
     StoreProbe,
@@ -642,6 +645,150 @@ class VectorStoreAdapterContract:
         await self._seed_ordered(adapter)
         await adapter.ensure_collection("ws_b", "kb1", 2)
         assert await adapter.get_chunks("ws_b", "kb1", ["n1", "n2"]) == []
+
+
+class CollectionLifecycleContract:
+    """`CollectionLifecycle` conformance (2.17.0, index generations).
+
+    Subclass it beside `VectorStoreAdapterContract` and override
+    `make_adapter`. Every test works in a workspace of its own, so a suite run
+    against a shared store does not trip over another test's collections.
+    """
+
+    def make_adapter(self) -> VectorStoreAdapter:
+        raise NotImplementedError("override make_adapter()")
+
+    def _lifecycle(self) -> Any:
+        adapter = self.make_adapter()
+        assert isinstance(adapter, CollectionLifecycle), "adapter is not a CollectionLifecycle"
+        return adapter
+
+    @staticmethod
+    def _workspace() -> str:
+        import uuid
+
+        return f"ws-{uuid.uuid4().hex[:12]}"
+
+    @staticmethod
+    def _chunk(chunk_id: str, embedding: list[float], *, document_id: str = "doc1") -> Chunk:
+        return Chunk(
+            id=chunk_id,
+            document_id=document_id,
+            ord=0,
+            text=f"text {chunk_id}",
+            embedding=embedding,
+        )
+
+    async def test_create_then_describe(self) -> None:
+        adapter, ws = self._lifecycle(), self._workspace()
+        assert await adapter.describe(ws, "kb1") is None
+        await adapter.create(ws, "kb1", 3, "cosine")
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None
+        assert (info.dim, info.count) == (3, 0)
+        assert info.metric in (None, "cosine")
+
+    async def test_create_is_idempotent_even_when_raced(self) -> None:
+        import asyncio
+
+        adapter, ws = self._lifecycle(), self._workspace()
+        await asyncio.gather(*(adapter.create(ws, "kb1", 3, "cosine") for _ in range(4)))
+        await adapter.create(ws, "kb1", 3, "cosine")
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None and info.dim == 3
+
+    async def test_another_width_is_refused_and_nothing_is_dropped(self) -> None:
+        adapter, ws = self._lifecycle(), self._workspace()
+        await adapter.create(ws, "kb1", 2, "cosine")
+        await adapter.upsert(ws, "kb1", [self._chunk("c1", [1.0, 0.0])])
+        with pytest.raises(CollectionWidthError):
+            await adapter.create(ws, "kb1", 4, "cosine")
+        # Not even an empty one is recreated by `ensure_collection` (2.17.0).
+        await adapter.delete(ws, "kb1")
+        with pytest.raises(CollectionWidthError):
+            await adapter.ensure_collection(ws, "kb1", 4)
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None and info.dim == 2
+
+    async def test_another_metric_is_refused(self) -> None:
+        adapter, ws = self._lifecycle(), self._workspace()
+        await adapter.create(ws, "kb1", 2, "cosine")
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None
+        if info.metric is None:
+            pytest.skip("store does not report its metric")
+        with pytest.raises(CollectionMetricError):
+            await adapter.create(ws, "kb1", 2, "l2")
+
+    async def test_count_follows_writes(self) -> None:
+        adapter, ws = self._lifecycle(), self._workspace()
+        assert await adapter.count(ws, "kb1") == 0
+        await adapter.create(ws, "kb1", 2, "cosine")
+        await adapter.upsert(
+            ws, "kb1", [self._chunk("c1", [1.0, 0.0]), self._chunk("c2", [0.0, 1.0])]
+        )
+        assert await adapter.count(ws, "kb1") == 2
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None and info.count == 2
+
+    async def test_drop_removes_the_collection_and_is_idempotent(self) -> None:
+        adapter, ws = self._lifecycle(), self._workspace()
+        await adapter.create(ws, "kb1", 2, "cosine")
+        await adapter.upsert(ws, "kb1", [self._chunk("c1", [1.0, 0.0])])
+        await adapter.drop(ws, "kb1")
+        assert await adapter.describe(ws, "kb1") is None
+        assert await adapter.count(ws, "kb1") == 0
+        assert await adapter.dense_search(ws, "kb1", [1.0, 0.0], 5) == []
+        await adapter.drop(ws, "kb1")  # a missing collection is a no-op
+        # Dropped, it can be created again at another width.
+        await adapter.create(ws, "kb1", 3, "cosine")
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None and info.dim == 3
+
+    async def test_generations_are_separate_collections(self) -> None:
+        """An index key in the `kb_id` slot is a collection of its own: the
+        building generation of a rebuild does not see the active one's chunks,
+        and dropping one leaves the other answering."""
+        adapter, ws = self._lifecycle(), self._workspace()
+        await adapter.create(ws, "kb1", 2, "cosine")
+        await adapter.create(ws, "kb1-g1", 3, "cosine")
+        await adapter.upsert(ws, "kb1", [self._chunk("old", [1.0, 0.0])])
+        await adapter.upsert(ws, "kb1-g1", [self._chunk("new", [1.0, 0.0, 0.0])])
+
+        old = await adapter.dense_search(ws, "kb1", [1.0, 0.0], 5)
+        new = await adapter.dense_search(ws, "kb1-g1", [1.0, 0.0, 0.0], 5)
+        assert [hit.chunk.id for hit in old] == ["old"]
+        assert [hit.chunk.id for hit in new] == ["new"]
+
+        await adapter.drop(ws, "kb1")
+        new = await adapter.dense_search(ws, "kb1-g1", [1.0, 0.0, 0.0], 5)
+        assert [hit.chunk.id for hit in new] == ["new"]
+
+    async def test_lifecycle_cannot_cross_a_tenant_boundary(self) -> None:
+        adapter, ws_a, ws_b = self._lifecycle(), self._workspace(), self._workspace()
+        await adapter.create(ws_a, "kb1", 2, "cosine")
+        await adapter.upsert(ws_a, "kb1", [self._chunk("c1", [1.0, 0.0])])
+        assert await adapter.describe(ws_b, "kb1") is None
+        assert await adapter.count(ws_b, "kb1") == 0
+        await adapter.drop(ws_b, "kb1")
+        assert await adapter.count(ws_a, "kb1") == 1
+
+    @pytest.mark.parametrize("metric", DISTANCE_METRICS)
+    async def test_the_metric_is_honoured(self, metric: str) -> None:
+        """`near` is closest by distance, `far` points the same way and is
+        longer: cosine and dot rank `far` first, l2 ranks `near` first. Scores
+        are higher-is-better whatever the metric."""
+        adapter, ws = self._lifecycle(), self._workspace()
+        await adapter.create(ws, "kb1", 2, metric)
+        info = await adapter.describe(ws, "kb1")
+        assert info is not None and info.metric in (None, metric)
+        await adapter.upsert(
+            ws, "kb1", [self._chunk("far", [2.0, 0.0]), self._chunk("near", [0.9, 0.1])]
+        )
+        hits = await adapter.dense_search(ws, "kb1", [1.0, 0.0], 2, metric=metric)
+        expected = ["near", "far"] if metric == "l2" else ["far", "near"]
+        assert [hit.chunk.id for hit in hits] == expected
+        assert hits[0].score >= hits[1].score
 
 
 class EmbeddingProviderContract:

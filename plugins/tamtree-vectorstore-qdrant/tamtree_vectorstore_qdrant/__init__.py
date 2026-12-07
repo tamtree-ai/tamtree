@@ -61,6 +61,8 @@ from tamtree_plugin_sdk import (
     AdapterCapabilities,
     Chunk,
     ClientCache,
+    CollectionInfo,
+    CollectionMetricError,
     CollectionWidthError,
     CredentialRequirement,
     ExtensionManifest,
@@ -169,6 +171,13 @@ _STOP_WORDS = frozenset(
 _INDEXED: set[str] = set()
 #: Points per scroll page in `iter_chunks`.
 _SCROLL_PAGE = 256
+
+#: 2.17.0: a KB distance metric ↔ Qdrant's `Distance` value.
+_DISTANCES: dict[str, str] = {"cosine": "Cosine", "dot": "Dot", "l2": "Euclid"}
+_METRICS: dict[str, str] = {value: key for key, value in _DISTANCES.items()}
+#: A collection's Qdrant distance, once seen in this process. Search reads it to
+#: turn a Euclid *distance* (lower is nearer) into a higher-is-better score.
+_DISTANCE_OF: dict[str, str] = {}
 
 #: 3.5a: one client per connection, shared by every adapter bound to it.
 _CLIENTS: ClientCache[Any] = ClientCache(close=lambda client: client.close())
@@ -407,34 +416,80 @@ class QdrantAdapter(VectorStoreAdapterBase):
     async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
         """Create the KB's collection (cosine) if missing.
 
-        A collection of another width is recreated only when it is **empty**.
-        A populated one raises `CollectionWidthError` rather than being dropped:
-        the width only changes with the embedding model, and dropping it here
-        would delete every other document's vectors to index this one. A
-        re-index purges the KB first, so it finds the collection empty."""
+        A collection of another width raises `CollectionWidthError` and is
+        never dropped, not even an empty one (2.17.0): the width only changes
+        with the embedding model, dropping a populated one would delete every
+        other document's vectors to index this one, and core drops a
+        collection it means to replace through `drop`."""
+        coll = self._collection(workspace_id, kb_id)
+        if await self._client.collection_exists(coll):
+            size, _distance = await self._shape(coll)
+            if size != dim:
+                raise CollectionWidthError(coll, stored_dim=int(size or 0), requested_dim=dim)
+            # 3.5a: a collection made before the lookup indexes existed
+            # gets them on its next write, once per process.
+            await self._ensure_lookup_indexes(coll)
+            return
+        await self._create(coll, dim, "cosine")
+
+    # -- CollectionLifecycle (2.17.0) ----------------------------------------
+
+    async def create(self, workspace_id: str, key: str, dim: int, metric: str) -> None:
+        """Create the collection at `dim` with `metric`, idempotently. Qdrant
+        binds the distance at creation, which is why it is honoured here and
+        not per search."""
+        coll = self._collection(workspace_id, key)
+        if await self._client.collection_exists(coll):
+            await self._check_shape(coll, dim, metric)
+            await self._ensure_lookup_indexes(coll)
+            return
+        await self._create(coll, dim, metric)
+
+    async def drop(self, workspace_id: str, key: str) -> None:
+        coll = self._collection(workspace_id, key)
+        if await self._client.collection_exists(coll):
+            await self._client.delete_collection(coll)
+        _INDEXED.discard(coll)
+        _DISTANCE_OF.pop(coll, None)
+
+    async def count(self, workspace_id: str, key: str) -> int:
+        coll = self._collection(workspace_id, key)
+        if not await self._client.collection_exists(coll):
+            return 0
+        return int((await self._client.count(coll, exact=True)).count)
+
+    async def describe(self, workspace_id: str, key: str) -> CollectionInfo | None:
+        coll = self._collection(workspace_id, key)
+        if not await self._client.collection_exists(coll):
+            return None
+        info = await self._client.get_collection(coll)
+        vectors = info.config.params.vectors
+        distance = getattr(getattr(vectors, "distance", None), "value", None)
+        return CollectionInfo(
+            dim=int(getattr(vectors, "size", 0) or 0),
+            metric=_METRICS.get(str(distance)) if distance is not None else None,
+            count=await self.count(workspace_id, key),
+            fields=sorted((info.payload_schema or {}).keys()),
+        )
+
+    async def _create(self, coll: str, dim: int, metric: str) -> None:
         from qdrant_client import models as qm
 
-        coll = self._collection(workspace_id, kb_id)
-        client = self._client
-        if await client.collection_exists(coll):
-            info = await client.get_collection(coll)
-            size = getattr(info.config.params.vectors, "size", None)
-            if size == dim:
-                # 3.5a: a collection made before the lookup indexes existed
-                # gets them on its next write, once per process.
-                await self._ensure_lookup_indexes(coll)
-                return
-            held = (await client.count(coll, exact=True)).count
-            if held:
-                raise CollectionWidthError(coll, stored_dim=int(size or 0), requested_dim=dim)
-            await client.delete_collection(coll)
-            _INDEXED.discard(coll)  # recreated below, indexes and all
-        await client.create_collection(
-            coll,
-            vectors_config=qm.VectorParams(size=dim, distance=qm.Distance.COSINE),
-        )
+        distance = _DISTANCES.get(metric, _DISTANCES["cosine"])
+        try:
+            await self._client.create_collection(
+                coll,
+                vectors_config=qm.VectorParams(size=dim, distance=qm.Distance(distance)),
+            )
+        except Exception:
+            # Raced: another worker created it between the check and here.
+            # Success if it has the shape asked for, else the shape error.
+            if not await self._client.collection_exists(coll):
+                raise
+            await self._check_shape(coll, dim, metric)
+        _DISTANCE_OF[coll] = distance
         # Full-text index over `text` powers the filter-grade keyword candidate fetch.
-        await client.create_payload_index(
+        await self._client.create_payload_index(
             coll,
             field_name="text",
             field_schema=qm.TextIndexParams(
@@ -446,6 +501,30 @@ class QdrantAdapter(VectorStoreAdapterBase):
             ),
         )
         await self._ensure_lookup_indexes(coll)
+
+    async def _shape(self, coll: str) -> tuple[int | None, str | None]:
+        info = await self._client.get_collection(coll)
+        vectors = info.config.params.vectors
+        size = getattr(vectors, "size", None)
+        distance = getattr(getattr(vectors, "distance", None), "value", None)
+        if distance is not None:
+            _DISTANCE_OF[coll] = str(distance)
+        return (None if size is None else int(size)), (None if distance is None else str(distance))
+
+    async def _check_shape(self, coll: str, dim: int, metric: str) -> None:
+        size, distance = await self._shape(coll)
+        if size != dim:
+            raise CollectionWidthError(coll, stored_dim=int(size or 0), requested_dim=dim)
+        wanted = _DISTANCES.get(metric, _DISTANCES["cosine"])
+        if distance is not None and distance != wanted:
+            raise CollectionMetricError(
+                coll, stored_metric=_METRICS.get(distance, distance), requested_metric=metric
+            )
+
+    async def _distance(self, coll: str) -> str | None:
+        if coll not in _DISTANCE_OF:
+            await self._shape(coll)
+        return _DISTANCE_OF.get(coll)
 
     async def _ensure_lookup_indexes(self, coll: str) -> None:
         """3.5a: `document_id` (keyword) and `ord` (integer) payload indexes.
@@ -695,9 +774,10 @@ class QdrantAdapter(VectorStoreAdapterBase):
     ) -> list[ScoredChunk]:
         """`metric` is accepted and ignored — see `fixed_metric` on the
         capabilities above. Qdrant binds the distance function when the
-        collection is created, so honouring a per-search metric would mean
-        silently answering a dot-product query with cosine neighbours. Declaring
-        the limitation lets core refuse the change up front instead."""
+        collection is created (`create` honours the KB's, 2.17.0), so a
+        per-search metric would mean answering a dot-product query with cosine
+        neighbours. Declaring the limitation lets core refuse the change on a
+        populated KB up front instead."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)
@@ -712,8 +792,14 @@ class QdrantAdapter(VectorStoreAdapterBase):
             with_payload=True,
             query_filter=qm.Filter(must=conditions) if conditions else None,
         )
+        # 2.17.0: a Euclid collection answers with distances, nearest first;
+        # the contract is higher-is-better whatever the metric.
+        euclid = await self._distance(coll) == _DISTANCES["l2"]
         return [
-            ScoredChunk(chunk=_chunk_from_payload(p.payload), score=float(p.score))
+            ScoredChunk(
+                chunk=_chunk_from_payload(p.payload),
+                score=1.0 / (1.0 + float(p.score)) if euclid else float(p.score),
+            )
             for p in resp.points
         ]
 

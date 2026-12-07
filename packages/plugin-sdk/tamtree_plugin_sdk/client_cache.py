@@ -49,7 +49,11 @@ class ClientCache[T]:
         self._close = close
         self._max_size = max_size
         self._entries: OrderedDict[str, _Entry[T]] = OrderedDict()
-        self._lock = threading.Lock()
+        # Re-entrant: `factory()` and `weakref.finalize` allocate, an allocation
+        # can run the garbage collector, and collecting an old holder runs
+        # `_release` on this same thread while `lease` still holds the lock.
+        # A plain Lock deadlocks there (it did, under the conformance suite).
+        self._lock = threading.RLock()
         # Close tasks in flight, held so the loop cannot drop one unfinished.
         self._closing: set[asyncio.Task[None]] = set()
 

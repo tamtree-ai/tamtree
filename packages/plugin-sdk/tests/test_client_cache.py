@@ -78,3 +78,32 @@ async def test_aclose_closes_everything() -> None:
 def test_a_cache_needs_room_for_one() -> None:
     with pytest.raises(ValueError):
         _cache(max_size=0)
+
+
+def test_a_holder_collected_while_a_client_is_built_does_not_deadlock() -> None:
+    """Building a client allocates, and an allocation can run the garbage
+    collector. Collecting an old holder releases its lease from inside
+    `lease`, on the same thread; that must not wait on the lock `lease`
+    already holds."""
+    import threading
+
+    cache = _cache(max_size=1)
+    old = _Holder()
+    old.cycle = old  # type: ignore[attr-defined]  # freed only by the collector
+    cache.lease(("http://a", ""), lambda: _Client("a"), holder=old)
+    del old
+
+    def build() -> _Client:
+        gc.collect()  # the collector runs mid-build, as an allocation can make it
+        return _Client("b")
+
+    done = threading.Event()
+
+    def lease_again() -> None:
+        cache.lease(("http://b", ""), build, holder=_Holder())
+        done.set()
+
+    worker = threading.Thread(target=lease_again, daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert done.is_set(), "lease deadlocked releasing a holder collected mid-build"

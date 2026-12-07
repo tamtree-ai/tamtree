@@ -470,6 +470,16 @@ async def test_probe_runs_the_extensions_own_check(api: httpx.AsyncClient) -> No
         "status": None,
         "sample_records": None,
         "record_count_on_page": None,
+        # Knowledge indexing 3.3: a vector store's `StoreProbe` fields, null
+        # for a probe that reports only ok/detail — as this one does.
+        "reachable": None,
+        "authenticated": None,
+        "version": None,
+        "round_trip": None,
+        "max_dims": None,
+        "metrics": None,
+        "keyword": None,
+        "hybrid": None,
     }
     assert _ProbeableStore.probes == [
         {"config": {"endpoint": "https://acme.example"}, "credential": None}

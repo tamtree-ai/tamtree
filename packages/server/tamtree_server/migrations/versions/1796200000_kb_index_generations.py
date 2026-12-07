@@ -65,7 +65,12 @@ def upgrade() -> None:
         "CREATE POLICY tenant_isolation ON kb_index_generations USING "
         "(workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)"
     )
-    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON kb_index_generations TO tamtree_app")
+    # The ingest and retrieval workers write and read it too, as they do
+    # `kb_documents`.
+    op.execute(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON kb_index_generations"
+        " TO tamtree_app, tamtree_engine, tamtree_ai"
+    )
 
     op.execute(
         "ALTER TABLE knowledge_bases ADD COLUMN active_generation integer NOT NULL DEFAULT 0"

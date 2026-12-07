@@ -132,7 +132,7 @@ async def test_during_a_rebuild_writes_go_to_the_building_generation(
 
     assert _held(ws, kb) == ["Old leave policy."]
     assert _held(ws, index_key(kb, 1)) == ["New expenses policy."]
-    assert (await _document(admin_engine, kb, "expenses")).generation_id == building
+    assert str((await _document(admin_engine, kb, "expenses")).generation_id) == building
     rows = {row.generation: row for row in await _generations(admin_engine, kb)}
     assert rows[1].embed_model == "fake/fakemodel"
     assert rows[1].dim == rows[0].dim

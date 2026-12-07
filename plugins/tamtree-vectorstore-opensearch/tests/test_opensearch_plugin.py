@@ -629,12 +629,17 @@ async def test_a_populated_index_of_another_width_is_refused_not_dropped(
     assert "indices.create" not in [name for name, _ in client.calls]
 
 
-async def test_an_empty_index_of_another_width_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_not_even_an_empty_index_of_another_width_is_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2.17.0: core drops an index it means to replace (`CollectionLifecycle`);
+    `ensure_collection` never does."""
     adapter = _bound()
     client = _with_fake_client(monkeypatch, adapter, held=0)
-    await adapter.ensure_collection("ws", "kb", 8)
+    with pytest.raises(CollectionWidthError):
+        await adapter.ensure_collection("ws", "kb", 8)
     names = [name for name, _ in client.calls]
-    assert names.index("indices.delete") < names.index("indices.create")
+    assert "indices.delete" not in names and "indices.create" not in names
 
 
 async def test_the_same_width_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:

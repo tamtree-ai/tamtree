@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_plugin_sdk.vectorstore import (
     CollectionLifecycle,
     CollectionMetricError,
@@ -119,7 +120,7 @@ def _from_row(row: Any) -> Generation:
     )
 
 
-async def _implicit(conn: Any, kb_id: str) -> Generation | None:
+async def _implicit(conn: AsyncConnection, kb_id: str) -> Generation | None:
     row = (
         await conn.execute(
             text(
@@ -147,7 +148,7 @@ async def _implicit(conn: Any, kb_id: str) -> Generation | None:
     )
 
 
-async def generations(conn: Any, kb_id: str) -> list[Generation]:
+async def generations(conn: AsyncConnection, kb_id: str) -> list[Generation]:
     """Every generation of a vector-store KB, oldest first; the implicit
     generation 0 when it has no row; nothing for any other KB."""
     rows = (
@@ -164,12 +165,12 @@ async def generations(conn: Any, kb_id: str) -> list[Generation]:
     return [implicit] if implicit is not None else []
 
 
-async def active_generation(conn: Any, kb_id: str) -> Generation | None:
+async def active_generation(conn: AsyncConnection, kb_id: str) -> Generation | None:
     """The generation search reads."""
     return next((g for g in await generations(conn, kb_id) if g.state == ACTIVE), None)
 
 
-async def ensure_generations(conn: Any, kb_id: str) -> None:
+async def ensure_generations(conn: AsyncConnection, kb_id: str) -> None:
     """Record a KB's implicit generation 0 as a row, if it has none yet."""
     await conn.execute(
         text(
@@ -185,7 +186,7 @@ async def ensure_generations(conn: Any, kb_id: str) -> None:
     )
 
 
-async def write_generation(conn: Any, kb_id: str) -> Generation | None:
+async def write_generation(conn: AsyncConnection, kb_id: str) -> Generation | None:
     """Where a new or changed document goes: the building generation while a
     rebuild runs, the active one otherwise. Records an implicit generation 0
     first, so the document can name the row that holds it."""
@@ -198,7 +199,7 @@ async def write_generation(conn: Any, kb_id: str) -> Generation | None:
 
 
 async def generation_targets(
-    conn: Any,
+    conn: AsyncConnection,
     registry: Any,
     *,
     workspace_id: str,
@@ -263,7 +264,7 @@ async def empty_index(adapter: VectorStoreAdapter, workspace_id: str, key: str) 
         await adapter.delete(workspace_id, key)
 
 
-async def reset_generations(conn: Any, kb_id: str) -> None:
+async def reset_generations(conn: AsyncConnection, kb_id: str) -> None:
     """After a whole-KB purge, the KB has one empty generation again (the
     in-place stopgap until rebuilds build a new one and swap, 2.3).
 
@@ -295,7 +296,7 @@ async def reset_generations(conn: Any, kb_id: str) -> None:
     )
 
 
-async def mirror_active_generation(conn: Any, kb_id: str) -> None:
+async def mirror_active_generation(conn: AsyncConnection, kb_id: str) -> None:
     """Copy the KB row's index settings onto its active generation, after a
     settings change that rebuilds nothing (until 2.3 makes those rebuilds):
     the KB row is the active generation's record, and the two must agree."""

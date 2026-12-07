@@ -56,6 +56,11 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("keys_api.py", "api_keys"),
         ("knowledge_api.py", "kb_documents"),
         ("knowledge_api.py", "knowledge_bases"),
+        # knowledge indexing 2.2: the generation helpers take the caller's
+        # connection (`_tx`, or the writer's `set_tenant` block), and the
+        # writer's own updates run inside `set_tenant`. FORCE RLS on the table.
+        ("knowledge_generations.py", "kb_index_generations"),
+        ("knowledge_indexing.py", "kb_index_generations"),
         ("knowledge_ingest.py", "kb_documents"),
         ("memories_api.py", "agent_memories"),
         ("organization_api.py", "folders"),

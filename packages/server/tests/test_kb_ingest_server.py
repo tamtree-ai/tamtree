@@ -2766,10 +2766,11 @@ async def test_a_store_that_refuses_the_credentials_names_the_fix(
 ) -> None:
     from tamtree_testkit.vectorstore import InMemoryVectorStore
 
-    async def refuse(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+    async def refuse(self: Any, workspace_id: str, kb_id: str, dim: int, metric: str) -> None:
         raise _StoreClientError(401)
 
-    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", refuse)
+    # 2.2: the collection step, which for a `CollectionLifecycle` store is `create`.
+    monkeypatch.setattr(InMemoryVectorStore, "create", refuse)
     ws, _kb, doc = await _seed(admin_engine)
     store = InMemoryObjectStore()
     await store.put_bytes("REF", b"Some words to embed.")
@@ -2792,10 +2793,11 @@ async def test_an_unreachable_store_is_retried_and_explained_as_knowledge(
 ) -> None:
     from tamtree_testkit.vectorstore import InMemoryVectorStore
 
-    async def unavailable(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+    async def unavailable(self: Any, workspace_id: str, kb_id: str, dim: int, metric: str) -> None:
         raise _StoreClientError(503)
 
-    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", unavailable)
+    # 2.2: the collection step, which for a `CollectionLifecycle` store is `create`.
+    monkeypatch.setattr(InMemoryVectorStore, "create", unavailable)
     ws, _kb, doc = await _seed(admin_engine)
     store = InMemoryObjectStore()
     await store.put_bytes("REF", b"Some words to embed.")
@@ -2819,10 +2821,11 @@ async def test_our_own_bug_still_reads_as_ours_but_not_as_a_workflow(
 ) -> None:
     from tamtree_testkit.vectorstore import InMemoryVectorStore
 
-    async def broken(self: Any, workspace_id: str, kb_id: str, dim: int) -> None:
+    async def broken(self: Any, workspace_id: str, kb_id: str, dim: int, metric: str) -> None:
         raise KeyError("an internal detail nobody should read")
 
-    monkeypatch.setattr(InMemoryVectorStore, "ensure_collection", broken)
+    # 2.2: the collection step, which for a `CollectionLifecycle` store is `create`.
+    monkeypatch.setattr(InMemoryVectorStore, "create", broken)
     ws, _kb, doc = await _seed(admin_engine)
     store = InMemoryObjectStore()
     await store.put_bytes("REF", b"Some words to embed.")
